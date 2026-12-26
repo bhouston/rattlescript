@@ -67,6 +67,8 @@ interface LoadRequest {
   trackFields?: boolean;
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
+  /** Runs before the search for code that no proof may rely on. */
+  acceptErrors?: (program: ts.Program, files: string[]) => void;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -401,6 +403,7 @@ function inspectProgram(
   taken: ts.Identifier[],
   projected: boolean,
   indexed: ts.TypeChecker | undefined,
+  acceptErrors: () => void,
 ) {
   const overloads = new Set<ts.Declaration>();
   const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
@@ -425,6 +428,7 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
+  if (!problems.length) acceptErrors();
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
   const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
   const fields = new Set(walked?.early.values());
@@ -553,6 +557,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
+    () => request.acceptErrors?.(program, files),
   );
   if (problems.length) return { rejected: [...diagnostics, ...problems] };
   const contracts = loadContracts(packSources, packs);
