@@ -1,5 +1,5 @@
 // Adds one contract at a time to a pinned checkout, runs the CLI and restores the file.
-// Usage: node studies/projects/run.mjs <project> <checkout> [--every]
+// Usage: node studies/projects/run.mjs <project> <checkout> [--every | --coverage]
 import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -8,8 +8,9 @@ import ts from 'typescript';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '../../packages/cli/dist/cli.js');
-const [project, folder, every] = process.argv.slice(2);
-const study = JSON.parse(readFileSync(join(here, 'contracts.json'), 'utf8'))[project];
+const [project, folder, mode] = process.argv.slice(2);
+const read = (file) => JSON.parse(readFileSync(join(here, file), 'utf8'));
+const study = mode === '--coverage' ? read(`coverage/${project}.json`) : read('contracts.json')[project];
 const checkout = resolve(folder);
 const tsconfig = join(checkout, study.tsconfig);
 
@@ -38,13 +39,25 @@ const parse = (path, text) => ts.createSourceFile(path, text, ts.ScriptTarget.La
 // Every overload has the same name. The contract belongs to the declaration with a body, which is the last.
 const target = (file, name) => declarations(file).findLast((d) => d.name === name).statement;
 
-// Adds the tags to the existing JSDoc comment of the declaration, or writes a new comment.
-function annotate(path, text, name, tags) {
+const comment = (tags) => `/**\n${tags.map((tag) => ` * ${tag}\n`).join('')} */\n`;
+
+// Adds the tags to the existing JSDoc comment of the declaration, or writes a new comment. `loops` has the tags of
+// each loop in the order of the text.
+function annotate(path, original, name, tags, loops = []) {
+  let text = original;
+  const starts = [];
+  const visit = (node) => {
+    if (ts.isIterationStatement(node, false)) starts.push(node.getStart());
+    ts.forEachChild(node, visit);
+  };
+  visit(target(parse(path, text), name));
+  for (const [i, own] of [...loops.entries()].toReversed())
+    text = text.slice(0, starts[i]) + comment(own) + text.slice(starts[i]);
   const statement = target(parse(path, text), name);
+  const existing = ts.getJSDocCommentsAndTags(statement).findLast((node) => ts.isJSDoc(node));
+  if (!existing) return text.slice(0, statement.getStart()) + comment(tags) + text.slice(statement.getStart());
   const lines = tags.map((tag) => ` * ${tag}\n`).join('');
-  const comment = ts.getJSDocCommentsAndTags(statement).findLast((node) => ts.isJSDoc(node));
-  if (!comment) return `${text.slice(0, statement.getStart())}/**\n${lines} */\n${text.slice(statement.getStart())}`;
-  return `${text.slice(0, comment.end - 2).trimEnd()}\n${lines} ${text.slice(comment.end - 2)}`;
+  return `${text.slice(0, existing.end - 2).trimEnd()}\n${lines} ${text.slice(existing.end - 2)}`;
 }
 
 // The function with only the imports and declarations of its file that it reaches. Names of scalar types in its
@@ -100,13 +113,14 @@ function excerpt(path, original, name) {
 }
 
 // Writes the annotated text, checks the project and puts everything back. An excerpt gets a project of its own, so
-// that the other files and global declarations of the real project are left out.
+// that the other files and global declarations of the real project are left out. With --coverage, so does the file.
 function check(path, original, text, name) {
   const file = parse(path, text);
   const statement = target(file, name);
   const line = (position) => file.getLineAndCharacterOfPosition(position).line + 1;
   const [first, last] = [line(statement.getStart(file, true)), line(statement.end)];
-  const config = original === undefined ? join(dirname(tsconfig), 'tsconfig.rts-excerpt.json') : tsconfig;
+  const single = original === undefined || mode === '--coverage';
+  const config = single ? join(dirname(tsconfig), 'tsconfig.rts-excerpt.json') : tsconfig;
   const started = performance.now();
   let run;
   try {
@@ -119,7 +133,8 @@ function check(path, original, text, name) {
       maxBuffer: 2 ** 28,
     });
   } finally {
-    if (original === undefined) for (const extra of [path, config]) rmSync(extra, { force: true });
+    if (config !== tsconfig) rmSync(config, { force: true });
+    if (original === undefined) rmSync(path, { force: true });
     else writeFileSync(path, original);
   }
   const seconds = Number(((performance.now() - started) / 1000).toFixed(1));
@@ -139,7 +154,12 @@ function check(path, original, text, name) {
     else if (first <= d.line && d.line <= last) own.push(entry);
     else rest.push(entry);
   }
-  const verified = report.verified.some((v) => v === name || v.startsWith(`${name} (`));
+  // The report adds the end of the path to a name that occurs more than once.
+  const verified =
+    !own.length &&
+    report.verified.some(
+      (v) => v === name || (v.startsWith(`${name} (`) && path.endsWith(v.slice(name.length + 2, -1))),
+    );
   const status = verified
     ? 'verified'
     : own.some((d) => d.counterexample)
@@ -158,7 +178,10 @@ export function rtsControl(x: number): number {
 }
 `;
 
-function measure({ file, name, contract, wrong }) {
+const wrongTags = ({ contract, wrong }) => [...contract.filter((tag) => !tag.startsWith('@ensures')), wrong];
+
+function measure(entry) {
+  const { file, name, contract, wrong } = entry;
   const path = join(checkout, study.source, file);
   const original = readFileSync(path, 'utf8');
   const beside = path.slice(0, -extname(path).length) + `.rts-excerpt${extname(path)}`;
@@ -167,15 +190,44 @@ function measure({ file, name, contract, wrong }) {
   const alone = annotate(beside, excerpt(path, original, name), name, contract);
   result.excerpt = check(beside, undefined, alone, name);
   if (wrong) {
-    const tags = [...contract.filter((tag) => !tag.startsWith('@ensures')), wrong];
+    const tags = wrongTags(entry);
     result.wrongInPlace = check(path, original, annotate(path, original, name, tags), name);
     result.wrongExcerpt = check(beside, undefined, annotate(beside, excerpt(path, original, name), name, tags), name);
   }
   return result;
 }
 
+// Puts all contracts in place, since callers need those of their helpers. Then it checks the file of each function,
+// once as it is and once with the wrong postcondition of this function.
+function cover() {
+  const at = ({ file }) => join(checkout, study.source, file);
+  const originals = new Map(study.functions.map((entry) => [at(entry), readFileSync(at(entry), 'utf8')]));
+  const annotated = (path, wrong) =>
+    study.functions
+      .filter((entry) => at(entry) === path)
+      .reduce(
+        (text, entry) =>
+          annotate(path, text, entry.name, entry === wrong ? wrongTags(entry) : entry.contract, entry.loops),
+        originals.get(path),
+      );
+  try {
+    for (const path of originals.keys()) writeFileSync(path, annotated(path));
+    return study.functions.map((entry) => {
+      const { file, name, wrong } = entry;
+      const path = at(entry);
+      const text = annotated(path);
+      const result = { file, name, inPlace: check(path, text, text, name) };
+      if (wrong) result.wrongInPlace = check(path, text, annotated(path, entry), name);
+      console.error(`${file} ${name}: ${result.inPlace.status}, wrong contract ${result.wrongInPlace?.status}`);
+      return result;
+    });
+  } finally {
+    for (const [path, text] of originals) writeFileSync(path, text);
+  }
+}
+
 let functions = study.functions;
-if (every) {
+if (mode === '--every') {
   const select = spawnSync(process.execPath, [join(here, 'select.mjs'), tsconfig, join(checkout, study.source)], {
     encoding: 'utf8',
   });
@@ -187,8 +239,8 @@ if (every) {
       return { file, name, contract: ['@ensures true'] };
     });
 }
-const results = [];
-for (const entry of functions) {
+const results = mode === '--coverage' ? cover() : [];
+for (const entry of mode === '--coverage' ? [] : functions) {
   results.push(measure(entry));
   const { name, inPlace, excerpt: alone, control: other, wrongInPlace, wrongExcerpt } = results.at(-1);
   const wrong = wrongInPlace ? `, wrong contract ${wrongInPlace.status}/${wrongExcerpt.status}` : '';
