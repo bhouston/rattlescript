@@ -55,7 +55,8 @@ function blankLiterals(text: string, all = false): string {
   };
   (function visit(node: ts.Node) {
     if (isLiteralText(node) && (all || !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())))
-      replace(node, '0'.repeat(node.end - node.getStart()));
+      // Not a letter or a digit, which would join the name after the `${` of a template.
+      replace(node, '+'.repeat(node.end - node.getStart()));
     if (ts.isObjectLiteralExpression(node) || ts.isObjectBindingPattern(node)) {
       const [open, close] = [node.getFirstToken(), node.getLastToken()];
       // Text that is not an expression, such as `{@link a}`, can lack them. Its braces stay.
