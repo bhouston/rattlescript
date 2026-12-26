@@ -206,7 +206,7 @@ test.each([
 
 const text = (method: string) =>
   curve.replace(/\/\*\* @param[^]*return this;\n {2}\}/, () => '/** @return {void}\n * @ensures true */\n ' + method);
-test('a nullable object field holds only a known null or undefined', async () => {
+test('a nullable object field holds no number', async () => {
   expect(await failure(text('set() { this.cacheArcLengths = this.arcLengthDivisions; }'))).toBe(
     'Field cacheArcLengths is declared as ?Array<number> but holds this.arcLengthDivisions, which has another type. Declare one type',
   );
@@ -214,7 +214,7 @@ test('a nullable object field holds only a known null or undefined', async () =>
     await failure(
       text('set() { this.cacheArcLengths = null; }').replace('@ensures true', '@ensures this.cacheArcLengths !== 0'),
     ),
-  ).toBe('Expected null or undefined in a comparison with the nullable object field in this.cacheArcLengths !== 0');
+  ).toBe('Expected object, got float64');
 });
 
 test('a null precondition still specializes a declared nullable collaborator', async () => {
@@ -293,4 +293,188 @@ test('a class field starts as null', async () => {
     `class Cell {\n  /** @type {number|null} */\n  value = null;\n  /** @ensures this.value === ${claim} */\n  constructor() {}\n}`;
   expect(await check(cell('null'))).toEqual({ verified: ['Cell.constructor'], diagnostics: [] });
   expect(await failure(cell('undefined'))).toBe('Postcondition failed');
+});
+
+const holder = (
+  contract: string,
+  method: string,
+  own = (type: string) => `/** @type {${type}} */\n    this.box = null;`,
+) =>
+  ['?Box', 'Box|null', '(?(Box))'].map(
+    (type) => `export class Box {
+  constructor() {
+    /** @type {number} */
+    this.size = 1;
+  }
+}
+class Small extends Box {}
+export class Holder {
+  constructor(p) {
+    ${own(type)}
+    /** @type {${type}} */
+    this.other = null;
+    /** @type {?Array<number>} */
+    this.list = null;
+    /** @type {?Texture} */
+    this.map = null;
+    /** @type {?Texture} */
+    this.env = null;
+  }
+  clear() { this.box = null; }
+  /**
+   * ${contract.replaceAll('\n', '\n   * ')} */
+  ${method}
+}`,
+  );
+const size = '@returns {number}\n@ensures this.box === null || Object.is(result, this.box.size)';
+
+test.each([
+  ['a guarded read', size, 'm() { return this.box !== null ? this.box.size : 0; }'],
+  ['a test without a comparison', size, 'm() { return this.box ? this.box.size : 0; }'],
+  ['a negated test', size, 'm() { if (!this.box) return 0; return this.box.size; }'],
+  [
+    'a guard with &&',
+    size,
+    'm() { if (this.box && this.box.size > 0) return this.box.size; return this.box ? this.box.size : 0; }',
+  ],
+  ['a constant', size, 'm() { const b = this.box; if (b === null) return 0; return b.size; }'],
+  ['a precondition', `@requires this.box !== null\n${size}`, 'm() { return this.box.size; }'],
+  ['!!', '@returns {boolean}\n@ensures result === (this.box !== null)', 'm() { return !!this.box; }'],
+  [
+    'undefined',
+    '@returns {boolean}\n@ensures result',
+    'm() { return this.box !== undefined && this.box !== null || this.box === null; }',
+  ],
+  ['null', '@ensures this.box === null && this.box !== undefined', 'm() { this.box = null; }'],
+  ['an object', '@param {Box} b\n@ensures this.box === b && this.box !== null', 'm(b) { this.box = b; }'],
+  [
+    'an object of a subclass',
+    '@param {Small} b\n@ensures this.box === b && this.box !== null',
+    'm(b) { this.box = b; }',
+  ],
+  [
+    'another field',
+    '@ensures this.box === old(this.other) && this.other === old(this.box)',
+    'm() { const b = this.box; this.box = this.other; this.other = b; }',
+  ],
+  ['a new object', '@ensures this.box !== null && this.box.size === 1', 'm() { this.box = new Box(); }'],
+  ['a call that stores null', size, 'm() { const b = this.box; this.clear(); return b ? b.size : 0; }'],
+  [
+    'an array',
+    '@returns {number}\n@ensures this.list === null || result === this.list.length',
+    'm() { return this.list ? this.list.length : 0; }',
+  ],
+  [
+    'an array that is cleared',
+    '@ensures this.list === null && this.box === null',
+    'm() { this.list = null; this.box = null; }',
+  ],
+  [
+    'an unknown type and null',
+    '@returns {boolean}\n@ensures result === (this.map === null)',
+    'm() { return this.map === null; }',
+  ],
+  [
+    'a copy of an unknown type',
+    '@param {Holder} h\n@ensures (this.map === null) === (h.map === null)',
+    'm(h) { this.map = h.map; }',
+  ],
+])('a field that can be null: %s', async (_, contract, method) => {
+  for (const source of holder(contract, method))
+    expect(await check(source)).toEqual({ verified: ['Holder.m'], diagnostics: [] });
+});
+
+const canBeNull = 'The object can be null';
+test.each([
+  ['a read without a guard', '@returns {number}\n@ensures true', 'm() { return this.box.size; }', canBeNull],
+  ['the wrong branch', '@returns {number}\n@ensures true', 'm() { return this.box ? 0 : this.box.size; }', canBeNull],
+  [
+    'a guard of another field',
+    '@returns {number}\n@ensures true',
+    'm() { return this.box || this.other ? this.box.size : 0; }',
+    canBeNull,
+  ],
+  [
+    'null after a guard',
+    '@returns {number}\n@ensures true',
+    'm() { if (this.box) { this.clear(); return this.box.size; } return 0; }',
+    canBeNull,
+  ],
+  [
+    'null in another object',
+    '@param {Holder} h\n@returns {number}\n@ensures true',
+    'm(h) { if (this.box) { h.box = null; return this.box.size; } return 0; }',
+    canBeNull,
+  ],
+  [
+    'a field that is never null',
+    '@returns {number}\n@ensures result === 1',
+    'm() { return this.box ? 1 : 0; }',
+    'Postcondition failed',
+  ],
+  [
+    'a field that is always null',
+    '@returns {number}\n@ensures result === 0',
+    'm() { return this.box ? 1 : 0; }',
+    'Postcondition failed',
+  ],
+  [
+    'a shared object',
+    '@requires this.box !== null && this.other !== null\n@ensures this.other.size === old(this.other.size)',
+    'm() { this.box.size = 5; }',
+    'Postcondition failed',
+  ],
+  [
+    'a copy of another field',
+    '@param {Holder} h\n@ensures Object.is(this.map, h.map)',
+    'm(h) { this.map = h.env; }',
+    undefined,
+  ],
+  [
+    'that a copy of an unknown type is null',
+    '@param {Holder} h\n@ensures this.map === null',
+    'm(h) { this.map = h.map; }',
+    'Postcondition failed',
+  ],
+  ['two fields of an unknown type that differ', '@ensures !Object.is(this.map, this.env)', 'm() {}', undefined],
+  [
+    'an unknown type that is never null',
+    '@returns {boolean}\n@ensures result',
+    'm() { return this.map !== null; }',
+    'Postcondition failed',
+  ],
+  [
+    'an unknown type that is always null',
+    '@returns {boolean}\n@ensures result',
+    'm() { return this.map === null; }',
+    'Postcondition failed',
+  ],
+  ['a test of an unknown type', '@returns {number}\n@ensures true', 'm() { return this.map ? 1 : 0; }', undefined],
+  [
+    'undefined and an unknown type',
+    '@returns {boolean}\n@ensures result',
+    'm() { return this.map !== undefined; }',
+    undefined,
+  ],
+  [
+    'a read through an unknown type',
+    '@returns {number}\n@ensures true',
+    'm() { return this.map !== null ? this.map.id : 0; }',
+    undefined,
+  ],
+])('a field that can be null does not prove %s', async (_, contract, method, message) => {
+  for (const source of holder(contract, method)) {
+    const { verified, diagnostics } = await check(source);
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]?.message).toEqual(message ?? expect.any(String));
+  }
+});
+
+test.each([
+  ['set in one branch', (type: string) => `if (p) {\n      /** @type {${type}} */\n      this.box = null;\n    }`],
+  ['read before it is set', (type: string) => `this.m();\n    /** @type {${type}} */\n    this.box = null;`],
+])('a field that is %s can be undefined', async (_, own) => {
+  const contract = '@returns {boolean}\n@ensures result';
+  for (const source of holder(contract, 'm() { return this.box !== undefined; }', own))
+    expect((await check(source)).verified).toEqual([]);
 });

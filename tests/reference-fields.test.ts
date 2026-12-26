@@ -128,11 +128,11 @@ test.each([
     'Field untyped holds {}, which is not a number. Declare its type',
   ],
   [
-    'a nullable field',
+    'a wrong claim about a nullable field',
     `/** @param {Object} a
-   * @ensures this.maybe === a */
+   * @ensures this.maybe === null */
   set(a) { this.maybe = a; return this; }`,
-    'Expected null or undefined in a comparison with the nullable object field in this.maybe === a',
+    'Postcondition failed',
   ],
   [
     'a nullable parameter',

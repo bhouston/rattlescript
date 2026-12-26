@@ -411,7 +411,7 @@ test.each([
     /^Cannot resolve Proxy, so length may be an accessor/,
   ],
   ['{Array<number>}', '{Float32Array}', /^Field _availableInstanceIds is declared as Float32Array but holds \[\]/],
-  ['{Array<number>}', '{?Array<number>}', /^A nullable field is not a number/],
+  ['{Array<number>}', '{?Array<number>}', /^The object can be null$/],
   [
     'return this._instanceInfo.length;',
     'return this._instanceInfo.size;',

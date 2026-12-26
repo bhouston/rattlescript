@@ -1,0 +1,145 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-static-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+async function check(source: string, others: Record<string, string> = {}, ext = 'ts') {
+  const folder = mkdtempSync(join(dir, `case${count++}-`));
+  const files = Object.entries({ ...others, [`a.${ext}`]: source }).map(([name, text]) => {
+    writeFileSync(join(folder, name), text);
+    return join(folder, name);
+  });
+  const report = await verify(files);
+  return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
+}
+
+const cell = (member: string, ensures = 'Object.is(result, this.n)', body = 'return this.n;') => `export class T {
+  ${member}
+  n: number = 0;
+  /** @ensures ${ensures} */
+  get(): number { ${body} }
+}
+`;
+
+describe('a class with a static field that has a value', () => {
+  test.each([
+    'static readonly max: number = 60;',
+    "private static name2 = 'a' as const;",
+    'static readonly table: Record<string, number> = { a: 1, b: -2 };',
+    'static make = (n: number): T => { const t = new T(); return t; };',
+    'static shared: T = new T();',
+    'static readonly keys = new Map<string, number>([["a", 1]]);',
+    '/** Not a contract. */ static n = 5;',
+    'static #count = 0;',
+  ])('%s', async (member) => {
+    expect(await check(cell(member))).toEqual({ verified: ['T.get'], messages: [] });
+    const { verified, messages } = await check(cell(member, 'Object.is(result, this.n + 1)'));
+    expect(verified).toEqual([]);
+    expect(messages).toEqual(['Postcondition failed']);
+  });
+
+  test.each(['static get = 5', 'static set = 5', 'static get: number = 5', 'static set: number', 'set!: number'])(
+    '%s without a semicolon before a method',
+    async (member) => {
+      const code = (ensures: string) => `export class T {
+  n: number = 0;
+  ${member}
+  /** @ensures ${ensures} */
+  value(x: number): number { return x; }
+}
+`;
+      const right = await check(code('Object.is(result, x)'));
+      expect(right).toEqual({ verified: ['T.value'], messages: [] });
+      const wrong = await check(code('Object.is(result, x + 1)'));
+      expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed'] });
+    },
+  );
+
+  test('in JavaScript', async () => {
+    const code = `export class T {
+  static max = 60;
+  constructor() { this.n = 0; }
+  /** @ensures Object.is(result, this.n) */
+  get() { return this.n; }
+}
+`;
+    expect(await check(code, {}, 'js')).toEqual({ verified: ['T.get'], messages: [] });
+    const wrong = await check(code.replace('return this.n;', 'return this.n + 1;'), {}, 'js');
+    expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  });
+
+  test.each([
+    ['a method', 'static q = (T.prototype.get = () => 5);', /T\.get may be replaced/],
+    ['a method through this', 'static q = (this.prototype.get = () => 5);', /T\.get may be replaced/],
+    ['a method in a call', 'static q = Object.assign(T.prototype, { get: () => 5 });', /T\.get may be replaced/],
+    [
+      'a field by an accessor',
+      "static q = Object.defineProperty(T.prototype, 'n', { get: () => 5 });",
+      /n may be|T\.n|accessor/,
+    ],
+  ])('whose value replaces %s', async (_, member, message) => {
+    const { verified, messages } = await check(cell(member));
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringMatching(message));
+  });
+
+  test('whose value replaces a built-in', async () => {
+    const code = cell('static q = (Math.abs = () => -7);', 'result >= 0', 'return Math.abs(1);');
+    const { verified, messages } = await check(code);
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringMatching(/Math/));
+    expect((await check(code.replace('(Math.abs = () => -7)', 'Math.abs(-7)'))).verified).toEqual(['T.get']);
+  });
+
+  test('whose value replaces a method of another file', async () => {
+    const user = `import { T } from './a.js';\nexport class U {\n  static q = (T.prototype.get = () => 5);\n  m: number = 0;\n  /** @ensures Object.is(result, this.m) */\n  own(): number { return this.m; }\n}\n`;
+    const { verified, messages } = await check(cell('static max = 60;'), { 'b.ts': user });
+    expect(verified).toEqual(['U.own']);
+    expect(messages).toEqual(['The method get may be replaced by code in b.ts']);
+  });
+
+  test('whose value has a class derived from it', async () => {
+    const code = cell('static q = class extends T { override get() { return 5; } };');
+    const caller = code.replace(
+      'n: number = 0;',
+      'n: number = 0;\n  /** @ensures Object.is(result, this.n) */\n  twice(): number { return this.get(); }',
+    );
+    const { verified } = await check(caller);
+    expect(verified).not.toContain('T.twice');
+  });
+
+  test('that a method reads', async () => {
+    const code = cell('static readonly max: number = 60;', 'result === 60', 'return T.max;');
+    expect(await check(code)).toEqual({
+      verified: [],
+      messages: ['T.max is a static member of a class, whose value is unknown here'],
+    });
+  });
+
+  test('with a contract inside its value', async () => {
+    const message = 'Contracts are unsupported in the value of a static field';
+    const code = cell('static f = /** @ensures result === 1 */ (): number => 2;');
+    expect(await check(code)).toEqual({ verified: [], messages: [message] });
+  });
+
+  test('that a method of another class uses', async () => {
+    const user = (ensures: string) =>
+      cell('static max = 60;') +
+      `export class U {\n  m: number = 0;\n  /** @ensures ${ensures} */\n  read(t: T): number { return t.get(); }\n}\n`;
+    expect((await check(user('Object.is(result, t.n)'))).verified).toEqual(['T.get', 'U.read']);
+    expect((await check(user('Object.is(result, this.m)'))).verified).toEqual(['T.get']);
+  });
+
+  test('that a method uses without a contract of its own', async () => {
+    const user = (ensures: string, value: string) =>
+      `class Point {\n  static origin = ${value};\n  x: number = 0;\n}\nexport class U {\n  m: number = 0;\n  /** @ensures ${ensures} */\n  read(p: Point): number { return p.x; }\n}\n`;
+    expect((await check(user('Object.is(result, p.x)', 'new Point()'))).verified).toEqual(['U.read']);
+    expect((await check(user('Object.is(result, this.m)', 'new Point()'))).verified).toEqual([]);
+    const getter = "Object.defineProperty(Point.prototype, 'x', { get: () => Math.random() })";
+    expect((await check(user('Object.is(result, p.x)', getter))).verified).toEqual([]);
+  });
+});

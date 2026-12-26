@@ -556,7 +556,6 @@ test('the evidence is that of a check of all functions', async () => {
 
 test.each([
   ['extends another class', 'class B {}\nexport class C extends B {'],
-  ['has the static field n with a value', 'export class C {\n  static n: number = 0;'],
   ['has the computed member name [Symbol.iterator]', 'export class C {\n  [Symbol.iterator](): void {}'],
   ['has a static block', 'export class C {\n  static { console.log(); }'],
 ])(
@@ -573,6 +572,21 @@ test.each([
   },
   60000,
 );
+
+test('a class with a static field that has a value is checked', async () => {
+  const cls = (n: number) =>
+    `export class C {\n  static n: number = 0;\n  /** @returns {number}\n   * @ensures result === 1 */\n  get(): number { return ${n}; }\n}\n`;
+  for (const contractsOnly of [true, false]) {
+    expect(await check({ 'a.ts': one, 'b.ts': cls(1) }, contractsOnly)).toMatchObject({
+      verified: ['C.get', 'one'],
+      problems: [],
+    });
+    expect(await check({ 'a.ts': one, 'b.ts': cls(2) }, contractsOnly)).toMatchObject({
+      verified: ['one'],
+      problems: [contains('Postcondition failed')],
+    });
+  }
+}, 60000);
 
 test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });

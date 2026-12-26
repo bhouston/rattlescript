@@ -58,7 +58,7 @@ import { setsField } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { isGlobal } from './scopes.js';
-import { notNumber, nullableDomain, type NullableDomain } from './null-guard.js';
+import { notNumber, nullableDomain, unreadable, type NullableDomain } from './null-guard.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
@@ -78,10 +78,11 @@ type Declared = ObjectType & {
   class?: string;
 };
 
-const reference = ({ type, union, unsure, array, sequence, elements, view, field }: ObjectType): ObjectType => ({
+const reference = ({ type, union, unsure, known, array, sequence, elements, view, field }: ObjectType): ObjectType => ({
   type,
   union,
   unsure,
+  known,
   array,
   sequence,
   elements,
@@ -204,10 +205,15 @@ function present(type: ts.TypeNode): ts.TypeNode | undefined {
   return rest.length === 1 ? rest[0] : undefined;
 }
 
+/** Whether a caller can leave the argument out, which gives undefined. A tag can say so with `[x]`. */
+const canBeOmitted = (param: ts.ParameterDeclaration) =>
+  !param.initializer &&
+  (canBeUndefined(ts.getJSDocType(param)) || ts.getJSDocParameterTags(param).some((tag) => tag.isBracketed));
+
 /** Whether a parameter without a default is a scalar that can be undefined. */
 function optionalScalar(param: ts.ParameterDeclaration): boolean {
   const type = ts.getJSDocType(param);
-  const value = !param.initializer && canBeUndefined(type) && present(type!);
+  const value = !!type && canBeOmitted(param) && present(type);
   return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
 }
 
@@ -330,7 +336,11 @@ function lowerWith(
     if (node.kind === ts.SyntaxKind.StringKeyword) return { sort: 'string' };
     const listed = listedValues(node);
     if (listed) return { sort: 'string', refinement: listed };
-    if (isNumberArray(node)) return { sort: 'object', array: true };
+    if (isNumberArray(node)) return { sort: 'object', array: true, known: true };
+    // The name of a class that is not found can be that of a number, or of another type with null.
+    const orNull = (type?: Declared): Declared | undefined =>
+      type?.sort === 'object' && !type.unsure ? { ...type, nullable: true } : undefined;
+    if (ts.isJSDocNullableType(node)) return orNull(declaredType(node.type));
     if (ts.isUnionTypeNode(node)) {
       const isNull = (t: ts.TypeNode) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword;
       const union = node.types.flatMap((t) => namedType(t) ?? []);
@@ -339,19 +349,19 @@ function lowerWith(
       if (union.length === node.types.length && union.every(known))
         return { sort: 'object', union, ...(union.some((type) => methods.mayBeNumber(type)) && { unsure: true }) };
       const rest = node.types.filter((t) => !isNull(t));
-      const only = rest.length === 1 && node.types.length === 2 ? declaredType(rest[0]) : undefined;
-      return only?.sort === 'object' ? { ...only, nullable: true } : undefined;
+      return rest.length === 1 && node.types.length === 2 ? orNull(declaredType(rest[0])) : undefined;
     }
     const type = namedType(node);
     const elements = type?.element;
     if (elements && !elements.element && !elements.generic && methods.classDeclaration(elements))
-      return { sort: 'object', array: true, elements };
-    if (isView(node) && !methods.classDeclaration(type!)) return { sort: 'object', view: true };
+      return { sort: 'object', array: true, elements, known: true };
+    if (isView(node) && !methods.classDeclaration(type!)) return { sort: 'object', view: true, known: true };
     if (!type || type.element || (type.generic && type.name !== 'Object')) return;
     const invariantClass = methods.classDeclaration(type) && classOf(type, node);
     return {
       sort: 'object',
       type,
+      ...(methods.classDeclaration(type) && { known: true }),
       ...(invariantClass && { class: invariantClass }),
       ...(methods.mayBeNumber(type) && { unsure: true }),
     };
@@ -584,7 +594,8 @@ function lowerWith(
       const record = methods.field(cls, key);
       if (typeof record === 'object') return { sort: 'object', type: record };
     }
-    if (nullableDomain(annotation) && !declaredType(annotation)) fail(node, notNumber);
+    const domain = nullableDomain(annotation);
+    if (domain && !declaredType(annotation)) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
     const typed = declaredType(annotation);
@@ -773,18 +784,18 @@ function lowerWith(
     for (const [i, param] of method.parameters.entries()) {
       const given = annotated(method, param);
       const declared = given?.declared;
-      const optional = !given?.supported && optionalScalar(param);
-      if ((!given?.supported && !optional) || declared?.nullable)
-        fail(
-          param,
-          given?.problem ??
-            (canBeUndefined(ts.getJSDocType(param))
-              ? 'Only a number, bigint, boolean or string can be undefined here. Give the parameter a default, such as `new C()` for an object of a class'
-              : 'Expected a parameter with a supported JSDoc type'),
-        );
-      nullable ||= optional;
       // An omitted string is a field of the receiver.
       const fallback = defaultOf(method, param);
+      const optional = !fallback && optionalScalar(param);
+      const omitted = !fallback && !optional && canBeOmitted(param);
+      if ((!given?.supported && !optional) || omitted || declared?.nullable)
+        fail(
+          param,
+          omitted
+            ? 'Only a number, bigint, boolean or string can be undefined here. Give the parameter a default, such as `new C()` for an object of a class'
+            : (given?.problem ?? 'Expected a parameter with a supported JSDoc type'),
+        );
+      nullable ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const readsField = !!fields && stringDefault(param, fields);
       // A call records what the default reads. The method itself can be called without the argument too.
@@ -802,11 +813,10 @@ function lowerWith(
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name });
       params.push({
         name,
-        // Every argument is there, so `[x]` in a tag does not add undefined to its type.
         sort:
-          views.integers.has(name) && isPlain(declared)
+          views.integers.has(name) && isPlain(declared) && !optional
             ? 'number'
-            : (declared?.sort ?? parameterSort(declaration.parameters[i]!, checker, policy, optional)),
+            : (!optional && declared?.sort) || parameterSort(declaration.parameters[i]!, checker, policy, optional),
         ...(declared?.class && { class: declared.class }),
       });
     }
@@ -1065,8 +1075,9 @@ function lowerWith(
       const named = (n: ts.Node) =>
         ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);
       // A read through null throws, so the getter must read a field on every path.
+      const certain = object.expr.kind === 'var' && object.expr.name === 'this';
       const reads = (n: ts.Node): boolean =>
-        n.kind === ts.SyntaxKind.ThisKeyword ||
+        (n.kind === ts.SyntaxKind.ThisKeyword && (certain || isAccess(n.parent))) ||
         (ts.isConditionalExpression(n) ||
         (ts.isBinaryExpression(n) && /^(&&|\|\||\?\?)$/.test(n.operatorToken.getText()))
           ? reads(n.getChildAt(0))
@@ -1207,9 +1218,16 @@ function lowerWith(
       const [x, y] = ts.isBinaryExpression(node) ? [node.left, node.right] : (node as ts.CallExpression).arguments;
       if (!x || !y) return;
       const [a, b] = [x, y].map((side) => nullish(lowering, side, scope, mode));
-      if (!a?.domain && !b?.domain && !(a && b)) return;
       const loc = location(node);
       const test = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+      const field = a ? !b && y : x;
+      if (field && isUndefined(field === x ? y : x) && isAccess(field) && refers(lowering, field, scope, mode)) {
+        const { object, expr: value } = lowering.expression(field, scope, mode);
+        // The type leaves undefined out. The result does not depend on the value, but the field has to have one.
+        const [is, not] = ['===', '!=='].map((op) => test(op, value, { kind: 'null', loc }));
+        if (object?.known) return { sort: 'boolean', expr: test(differs ? '||' : '&&', is!, not!) };
+      }
+      if (!a?.domain && !b?.domain && !(a && b)) return;
       const is = (side: Nullish, value: bigint) => test('===', side.kind, { kind: 'literal', value, loc });
       const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', operand, loc });
       const holds = (side: Nullish) => test('&&', not(is(side, 0n)), not(is(side, 1n)));
@@ -1246,15 +1264,29 @@ function lowerWith(
       const field = (kind as Extract<Expr, { kind: 'field' }>).field;
       const mark = (at: Expr, value: Expr): Stmt => ({ kind: 'write', object: at, field, value, loc });
       const from = nullish(lowering, right, scope, {});
-      if (from?.domain) fail(right, notNumber);
+      if (from?.domain) {
+        const { null: none, undefined: missing } = from.domain;
+        if (declared || from.declared || (none && !domain.null) || (missing && !domain.undefined))
+          fail(right, notNumber);
+        return [mark(object, from.kind)];
+      }
       if (from) {
         if (!((from.kind as Extract<Expr, { kind: 'literal' }>).value === 0n ? domain.null : domain.undefined))
           fail(right, name + ' is not declared to hold ' + right.getText() + ': add it to the @type');
         return [mark(object, from.kind)];
       }
-      if (!declared) fail(right, 'Expected null or undefined for the nullable object field ' + name);
       const id = temporaries++;
       const owner: Expr = { kind: 'var', name: '#nullable' + id, loc };
+      if (!declared) {
+        const value = lowering.expression(right, scope, {});
+        if (value.sort !== 'object') fail(right, 'Expected null or an object for the nullable field ' + name);
+        return [
+          { kind: 'const', name: owner.name, expr: object, loc },
+          { kind: 'const', name: '#given' + id, expr: value.expr, loc },
+          // A type that is not known here can have null in it.
+          { kind: 'write', object: owner, field, loc },
+        ];
+      }
       const place = { object: owner, key: field.replace('.kind', ''), declared, id };
       return [
         { kind: 'const', name: owner.name, expr: object, loc },
@@ -1606,7 +1638,8 @@ function lowerWith(
       const name = (id: number | string, kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
       const [first] = places;
       for (const { key, declared } of places) if (declared.sort === 'object') replaced.add(key);
-      if (places.some(({ declared }) => declared.array)) {
+      const none = right.kind === ts.SyntaxKind.NullKeyword && places.every(({ declared }) => declared.nullable);
+      if (!none && places.some(({ declared }) => declared.array)) {
         if (places.length > 1 || !isEmptyArray(right)) fail(right, 'Expected [] as the new value of an array field');
         const { object, key: field, id } = first!;
         const array = name(id, '#array');

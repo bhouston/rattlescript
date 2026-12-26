@@ -125,7 +125,7 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
 export const otherClass = 'class without a JavaScript form';
 export const supportedClass =
   'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
-  'initialized static fields, parameter properties and optional fields';
+  'static blocks, parameter properties and optional fields';
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
@@ -168,22 +168,28 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
   return { file: type.getSourceFile(), name: '<record>', record };
 }
 
-// A top-level inert class whose JSDoc carries contract tags. Ordinary checks
+// A top-level plain class whose JSDoc carries contract tags. Ordinary checks
 // hand such a class to the isolated method checker.
 export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
-  return ts.isClassDeclaration(node) && inert(node) && hasContractTag(node);
+  return plainClass(node) && hasContractTag(node);
 }
 
 /** The invariants that every method of a class assumes. */
 export const classInvariants = (cls: ts.ClassDeclaration) =>
   ts.getJSDocTags(cls).filter(({ tagName }) => tagName.text === 'invariant');
 
+const isStaticValue = (m: ts.ClassElement) => ts.isPropertyDeclaration(m) && !!m.initializer && isStaticMember(m);
+
 // Declarations that run no code when the module loads, so no proof can
 // depend on them. They are reported but do not stop other functions.
 export const inert = (node: ts.Node) =>
   ts.isInterfaceDeclaration(node) ||
   ts.isTypeAliasDeclaration(node) ||
-  (ts.isClassDeclaration(node) && !uncheckedPart(node));
+  (plainClass(node) && !node.members.some(isStaticValue));
+
+/** A class whose methods can be checked. The value of a static field is code of the module, like that of a constant. */
+export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
+  ts.isClassDeclaration(node) && !uncheckedPart(node);
 
 /** What the default check does not support in a class, in words that follow "because it". */
 export function uncheckedPart(cls: ts.ClassDeclaration) {
@@ -195,8 +201,6 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
     if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
     if (m.name && ts.isComputedPropertyName(m.name)) return 'has the computed member name ' + m.name.getText();
     if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
-    if (ts.isPropertyDeclaration(m) && m.initializer && isStaticMember(m))
-      return `has the static field ${m.name.getText()} with a value`;
     if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
   }
 }
@@ -2227,7 +2231,7 @@ export class Methods {
     const own = this.ownTypeNode(cls, key);
     const base = this.base(cls);
     const inherited = base && this.initialTypeNode(base, key);
-    if (own && inherited && !this.sameDeclaredType(own, inherited))
+    if (own && inherited && !(this.covers(own, inherited) && this.covers(inherited, own)))
       throw new Error(
         `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
           'Declare one type',
