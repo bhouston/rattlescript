@@ -690,7 +690,8 @@ async function checkProgram(
           acceptErrors(
             program,
             connection.groups.flat(),
-            (strictNullChecks ?? strict) === false ? withoutNullChecks : undefined,
+            // Without either option, TypeScript 5 checks no null, and TypeScript 6 does.
+            (strictNullChecks ?? strict) === true ? undefined : withoutNullChecks,
           );
         },
       }),

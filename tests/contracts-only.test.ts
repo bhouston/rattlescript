@@ -629,7 +629,8 @@ test('a class with a static field that has a value is checked', async () => {
 
 // Errors that only strict null checks give: a field without a value, and code in a method, a constructor or a getter.
 test('a project without strict null checks verifies what --all verifies', async () => {
-  const store = (body: string) => `import type { Label } from './label';
+  const store = (body: string) => `import type { int } from '@rattlescript/core';
+import type { Label } from './label';
 import { run } from './hook';
 export class Shape {
   size: number = 1;
@@ -637,10 +638,14 @@ export class Shape {
   label: Label = null!;
   box: { width: number } = { width: 1 };
   next: Shape | null = null;
+  count: int = 1;
+  maybe: number | undefined = undefined;
   private cache: Label;
   start(): void { run(this); }
   /** @ensures result !== result || result <= 0 || result > 0 */
   read(): number { return this.size; }
+  /** @ensures Number.isInteger(result) */
+  counted(): int { return this.count; }
   /** @ensures result === this.name */
   title(): string { return this.name; }
   ${body}
@@ -664,11 +669,15 @@ export class Label {
   const hook =
     "import type { Shape } from './shape';\ndeclare global { var SHAPE_HOOK: undefined | ((shape: Shape) => void); }\n" +
     'export const run = (shape: Shape) => SHAPE_HOOK?.(shape);\n';
-  const verified = async (body: string, contractsOnly: boolean, strictNullChecks = false) => {
+  const verified = async (
+    body: string,
+    contractsOnly: boolean,
+    options: ts.CompilerOptions = { strictNullChecks: false },
+  ) => {
     const files = { 'a.ts': one, 'shape.ts': store(body), 'label.ts': label, 'hook.ts': hook };
-    return check(files, contractsOnly, { strictNullChecks });
+    return check(files, contractsOnly, options);
   };
-  const all = ['Label.far', 'Label.one', 'Shape.read', 'Shape.title', 'named', 'one', 'reads'];
+  const all = ['Label.far', 'Label.one', 'Shape.counted', 'Shape.read', 'Shape.title', 'named', 'one', 'reads'];
   expect(await verified('', true)).toMatchObject({ verified: all, problems: [] });
   const reader = ['Label.far', 'Shape.read'];
   const use = 'this.next.start(); }';
@@ -687,6 +696,9 @@ export class Label {
     ['clear(): void { this.box.width = null; }'],
     ['clear(): void { this.box = { width: null }; }'],
     ['none(): number { return null; }'],
+    // NaN, which is no `int`.
+    ['clear(): void { this.count = this.maybe + 1; }'],
+    ['clear(): void { this.count += this.maybe; }'],
   ];
   for (const [body, broken] of bodies) {
     const report = await verified(body, true);
@@ -703,10 +715,18 @@ export class Label {
           ]),
         ]);
   }
+  // TypeScript 5 checks no null either if the project does not say so.
+  expect((await verified('clear(): void { this.size = null; }', true, {})).verified).toEqual([
+    'Label.one',
+    'Shape.counted',
+    'Shape.title',
+    'named',
+    'one',
+  ]);
   // An error that the project has too rejects the class, and so does each error in a project with null checks. There, a
   // field without a value also rejects what names the class.
   expect((await verified("clear(): void { this.size = 'a'; }", true)).verified).toEqual(['named', 'one']);
-  expect((await verified(`clear(): void { ${use}`, true, true)).verified).toEqual(['one']);
+  expect((await verified(`clear(): void { ${use}`, true, { strict: true })).verified).toEqual(['one']);
 }, 120000);
 
 test('a global variable stops only the functions that use it', async () => {

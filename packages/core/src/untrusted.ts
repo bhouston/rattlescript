@@ -124,10 +124,10 @@ function suppressedStatements(source: ts.SourceFile): Map<ts.Node, number> {
 // The body or value of a declaration if TypeScript takes the type from the declaration alone.
 function typedCode(d: ts.Node, checker: ts.TypeChecker): ts.Node | undefined {
   if (ts.isFunctionLike(d) && 'body' in d) {
+    if (d.type || ts.isSetAccessorDeclaration(d) || ts.isConstructorDeclaration(d)) return d.body;
     // TypeScript infers void from a body that gives no value, whatever else is wrong in it.
-    const result = d.type ? undefined : checker.getSignatureFromDeclaration(d)?.getReturnType();
-    const known = d.type || ts.isSetAccessorDeclaration(d) || ts.isConstructorDeclaration(d);
-    return known || (result && result.flags & ts.TypeFlags.Void) ? d.body : undefined;
+    const result = checker.getSignatureFromDeclaration(d)?.getReturnType();
+    return result && result.flags & ts.TypeFlags.Void ? d.body : undefined;
   }
   if (!ts.isPropertyDeclaration(d) && !ts.isVariableDeclaration(d)) return;
   if (!d.type) return d.initializer && typedCode(d.initializer, checker);
@@ -184,25 +184,35 @@ function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   );
 }
 
-// A use of a value that can be null or undefined. The code throws there, or the value has its type.
+// A use of a value that can be null or undefined. `x.y` and `x()` throw then, but `x + 1` is NaN, which is no `int`.
 const nullUses = [2531, 2532, 2533, 2721, 2722, 2723, 18047, 18048, 18049];
 
 /**
  * Whether an error about null gives no other code a wrong value, except through a field of a class, which `wrongStores`
  * follows. It does not follow a field of an interface, of a plain object or of a generic class.
  */
-export function staysInMember({ code, file, start }: ts.Diagnostic, checker: ts.TypeChecker): boolean {
-  if (nullUses.includes(code)) return true;
-  if (code !== 2322 || !file) return false;
-  const storesField = (node: ts.Node): boolean => {
+export function staysInMember({ code, file, start, length }: ts.Diagnostic, checker: ts.TypeChecker): boolean {
+  const use = nullUses.includes(code);
+  if (!file || (!use && code !== 2322)) return false;
+  const contained = (node: ts.Node): boolean => {
     if (start! < node.getStart(file) || node.end <= start!) return false;
-    if (ts.isPropertyAccessExpression(node) && node.getStart(file) === start && assigned(node)) {
+    if (use) {
+      const { parent } = node;
+      const throws =
+        node.getStart(file) === start &&
+        node.end === start + length! &&
+        (ts.isPropertyAccessExpression(parent) ||
+          ts.isElementAccessExpression(parent) ||
+          ts.isCallExpression(parent)) &&
+        parent.expression === node;
+      if (throws) return true;
+    } else if (ts.isPropertyAccessExpression(node) && node.getStart(file) === start && assigned(node)) {
       const field = checker.getSymbolAtLocation(node.name)?.valueDeclaration;
       return !!field && ts.isPropertyDeclaration(field) && !field.parent.typeParameters;
     }
-    return !!ts.forEachChild(node, storesField);
+    return !!ts.forEachChild(node, contained);
   };
-  return storesField(file);
+  return contained(file);
 }
 
 /**
