@@ -153,6 +153,122 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
     '/** @param {TemplateStringsArray} _ @param {C} c */ function tag(_, c) { return c.x; }',
   ],
   ['Object.assign with an optional field', 'Object.assign(this, some(a)); this.y = this.x; this.x = a;', '', some],
+  [
+    'a local that gets another object',
+    `${S} let o = /** @type {C | D} */ (this); o = new D(); o.x = 1; this.y = s.x; this.x = a;`,
+    '',
+    'class D { x = 5; }',
+  ],
+  [
+    'a local that is the object in one branch',
+    `${S} let o = /** @type {C | D} */ (new D()); if (a > 5) o = this; o.x = 1; this.y = s.x; this.x = a;`,
+    '',
+    'class D { x = 5; }',
+  ],
+  ['one of two functions', `${S} const g = a > 5 ? () => 0 : () => s.x; this.y = g(); this.x = a;`],
+  [
+    'a function that a variable gets later',
+    `${S} let g = () => s.x; if (a > 5) g = () => 0; this.y = g(); this.x = a;`,
+  ],
+  [
+    'a store in one of two functions',
+    `${S} const g = a > 5 ? () => { s.x = 1; } : () => {}; g(); this.y = s.x; this.x = a;`,
+  ],
+  [
+    'import * as',
+    'this.y = ns.take(this); this.x = a;',
+    '',
+    `import * as ns from './m.js';\nexport /** @param {C} c */ function take(c) { return c.x; }`,
+  ],
+  [
+    'a shorthand member',
+    'this.y = U.take(this); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }\nconst U = { take };',
+  ],
+  [
+    'a static arrow function',
+    'this.y = U.take(this); this.x = a;',
+    '',
+    'class U { static take = (/** @type {C} */ c) => c.x; }',
+  ],
+  [
+    'a second name of a function',
+    'this.y = take2(this); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }\nconst take2 = take;',
+  ],
+  [
+    'a function from a pattern',
+    'this.y = take3(this); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }\nconst { take: take3 } = { take };',
+  ],
+  [
+    'a spread argument',
+    'this.y = take(...[this]); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }',
+  ],
+  [
+    'a rest parameter',
+    'this.y = first(this); this.x = a;',
+    '',
+    '/** @param {...C} cs */ function first(...cs) { return cs[0].x; }',
+  ],
+  ['a default parameter', 'this.y = this.d(); this.x = a;', 'd(c = this) { return c.x; }'],
+  ['a pattern as a default parameter', 'this.y = this.d(); this.x = a;', 'd({ x } = this) { return x; }'],
+  ['a function in a list', `${S} const fs = [() => s.x]; this.y = fs[0](); this.x = a;`],
+  ['a function that a function returns', `${S} const make = () => () => s.x; this.y = make()(); this.x = a;`],
+  ['the object as a result', 'const me = () => this; this.y = me().x; this.x = a;'],
+  ['the object from a getter', 'this.y = this.me.x; this.x = a;', '/** @returns {C} */\n get me() { return this; }'],
+  [
+    'an inherited constructor',
+    'this.y = new H(this).v; this.x = a;',
+    '',
+    'class G { constructor(/** @type {C} */ c) { /** @type {number} */\n this.v = c.x; } } class H extends G {}',
+  ],
+  [
+    'super() of another class',
+    'this.y = new H(this).v; this.x = a;',
+    '',
+    'class G { constructor(/** @type {C} */ c) { /** @type {number} */\n this.v = c.x; } } class H extends G { constructor(/** @type {C} */ c) { super(c); } }',
+  ],
+  [
+    'a class in a constant',
+    'this.y = new H(this).v; this.x = a;',
+    '',
+    'const H = class G { constructor(/** @type {C} */ c) { /** @type {number} */\n this.v = c.x; } };',
+  ],
+  ['a local class', `${S} class H { v = s.x; } this.y = new H().v; this.x = a;`],
+  ['a static field of a local class', `${S} class H { static v = s.x; } this.y = H.v; this.x = a;`],
+  ['a pattern in an assignment', 'let x = 0; ({ x } = this); this.y = x; this.x = a;'],
+  ['a constant key in a pattern', 'const { [K]: q } = this; this.y = q; this.x = a;', '', `const K = 'x';`],
+  ['a store in the default of a pattern', `${S} const { q = (this.x = 1) } = { q: a }; this.y = s.x; this.x = a;`],
+  [
+    'a shorthand property',
+    `${S} this.y = f({ s }); this.x = a;`,
+    '',
+    '/** @param {{ s: C }} o */ function f(o) { return o.s.x; }',
+  ],
+  [
+    'a type with the same members',
+    'this.y = f({ c: this }); this.x = a;',
+    '',
+    '/** @param {{ c: { x: number } }} o */ function f(o) { return o.c.x; }',
+  ],
+  ['a list', '\n /** @type {C[]} */\n const l = []; l.push(this); this.y = l[0].x; this.x = a;'],
+  [
+    'a map',
+    `\n /** @type {Map<string, C>} */\n const m = new Map(); m.set('a', this); this.y = /** @type {C} */ (m.get('a')).x; this.x = a;`,
+  ],
+  [
+    'a variable of the module',
+    'current = this; this.y = now(); this.x = a;',
+    '',
+    '/** @type {C} */\n let current; const now = () => current.x;',
+  ],
+  ['a static field', 'C.last = this; this.y = C.last.x; this.x = a;', '/** @type {C} */\n static last;'],
 ];
 
 describe.each([false, true])('with a twin that sets the field first, isolated: %s', (isolated) => {
@@ -161,7 +277,7 @@ describe.each([false, true])('with a twin that sets the field first, isolated: %
     expect(bad.verified).toEqual([]);
     expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
     const good = await check(js('this.x = a; ' + body, members, before), { isolated });
-    expect(good.verified, JSON.stringify(good.diagnostics)).toEqual(['C.read']);
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
   });
 
   const fields = '/** @type {number} */\nx;\n/** @type {number} */\ny;';
@@ -841,4 +957,22 @@ export class Root { constructor() {
     expect((await check(code('this.init();' + late))).verified).toEqual([]);
     expect((await check(code(late))).verified).toEqual(['A.constructor', 'A.get', 'A.init']);
   });
+});
+
+test.each([
+  ['a default in a pattern', 'const { x = 5 } = this; this.y = x; this.x = a;'],
+  ['a test with typeof', `if (typeof this.x !== 'number') this.x = 1; this.y = this.x;`],
+  ['a variable without a first value', 'let self; self = this; self.x = a; this.y = this.x;'],
+  [
+    'a store in each of two functions',
+    `${S} const g = a > 5 ? () => { s.x = 1; } : () => { s.x = 2; }; g(); this.y = s.x;`,
+  ],
+  [
+    'a list that gets the object',
+    'registry.push(this); this.y = a; this.x = a;',
+    '/** @type {C[]} */\n const registry = [];',
+  ],
+])('accepts %s', async (_, body, before = '') => {
+  const report = await check(js(body, '/** @type {number} */\nx;\n/** @type {number} */\ny;', before));
+  expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['C.read']);
 });
