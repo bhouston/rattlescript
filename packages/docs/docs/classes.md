@@ -61,7 +61,7 @@ class Box {
 
 A method that sets `x` of any `Vector` is rejected here, also `Box` methods that set `this.min.x`, because the vector may be a corner of another box too. Keep the numbers in the box itself, as in `@invariant this.minX <= this.maxX`, or leave the invariant out and state the order in the `@requires` of the methods that need it. A constant limit, as in `@invariant this.min.x >= 0`, works if each method keeps it for the vectors that it changes.
 
-`--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
+`--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A function or method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 
 ### When a method is rejected
 
