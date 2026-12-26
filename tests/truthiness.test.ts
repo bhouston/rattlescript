@@ -303,7 +303,7 @@ test('an array guard in a class method', async () => {
   expect((await run(method('xs', 'result === xs.length', body))).messages).toEqual([]);
   expect((await run(method('xs', 'result === 0', body))).messages).toEqual(['Postcondition failed']);
   expect((await run(method('[xs]', 'result === 1', 'return xs ? 1 : 0;'))).messages).toEqual([
-    'Arrays support only .length and indexed reads',
+    expect.stringContaining('Only a number, bigint, boolean or string can be undefined here'),
   ]);
 });
 
@@ -334,15 +334,19 @@ test.each([
   expect(wrong.messages).toEqual(['Postcondition failed']);
 });
 
-test('an object is no condition in a method', async () => {
-  const { verified, messages } = await check(
-    `export class C {
-  /** @param {C} other\n * @returns {boolean}\n * @ensures result */
+test('an object of a method is a condition only if its class is found', async () => {
+  const run = (type: string, ensures: string) =>
+    check(
+      `export class C {
+  /** @param {${type}} other\n * @returns {boolean}\n * @ensures ${ensures} */
   f(other) { return other ? true : false; }
 }`,
-    {},
-    'js',
-  );
+      {},
+      'js',
+    );
+  expect(await run('C', 'result')).toMatchObject({ verified: ['C.f'], messages: [] });
+  expect((await run('C', '!result')).messages).toEqual(['Postcondition failed']);
+  const { verified, messages } = await run('Object', 'result');
   expect(verified).toEqual([]);
   expect(messages).toEqual(['An object is unsupported as a condition. Compare it with null or undefined']);
 });

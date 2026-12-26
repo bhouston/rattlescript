@@ -309,7 +309,7 @@ export function read(o: { readonly opt?: bigint }): bigint { return o.opt ?? 0n;
 
   test('CommonJS can export another value', async () => {
     const js = '/** @returns {bigint} @ensures result === 1n */\nexport function f() { return 1n; }\n';
-    const message = 'CommonJS require and module.exports are unsupported';
+    const message = 'CommonJS require and module.exports are unsupported. Use import and export';
     for (const [name, code] of [
       ['a.js', js.replace('export ', '') + 'module.exports = { f: () => 2n };'],
       ['a.cts', good + "const q = require('./b.cjs');"],

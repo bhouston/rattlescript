@@ -26,12 +26,12 @@ import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import {
+  innerTypes,
   noReplacement,
   fileSuppression,
   uncheckedFile,
   untrustedNames,
   untrustedStatements,
-  type Untrusted,
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
@@ -426,7 +426,7 @@ function inspectProgram(
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
-  const untrusted: Untrusted = walked ? untrustedStatements(program, overloads, walked.early, indexed) : new Map();
+  const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
   // make a type wrong: it only matters where a name leads to its class.
@@ -434,9 +434,11 @@ function inspectProgram(
     if (
       ts.isModuleDeclaration(node) &&
       (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
-      !node.getSourceFile().isDeclarationFile
+      !node.getSourceFile().isDeclarationFile &&
+      // Code that needs a variable or an alias names it. Only an interface can change a type without a name.
+      (!distrust.last || innerTypes(node).some((type) => ts.isInterfaceDeclaration(type) && untrusted.has(type)))
     ) {
-      const problem = distrust(node.name.getText());
+      const problem = distrust(node.name.getText(), node);
       if (!fields.has(problem)) problems.push(problem);
     }
   return { problems, untrusted, unsetField: walked?.unset };
