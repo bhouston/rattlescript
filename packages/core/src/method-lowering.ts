@@ -192,7 +192,6 @@ function plain(node: ts.TypeNode): boolean {
   return !!node.typeArguments?.every(plain);
 }
 
-/** The test and the annotations of a loop run, and the contract of a method does not. */
 const canBeUndefined = (type: ts.TypeNode | undefined) => !!type && unionMembers(type).includes('undefined');
 
 /** A type without null and undefined, or undefined if several types are left. */
@@ -237,6 +236,7 @@ function bodyDefault({ body }: Callable, name: string): ts.NewExpression | undef
   return effect && isObjectDefault(effect) && effect.left.text === name ? effect.right : undefined;
 }
 
+/** The test and the annotations of a loop run, and the contract of a method does not. */
 const inLoop = (node: ts.Node) => !!ts.findAncestor(node, (parent) => ts.isIterationStatement(parent, false));
 
 /** The statement in the file that has the contracts as code. Both files have the same statements in the same places. */

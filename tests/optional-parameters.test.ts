@@ -48,6 +48,43 @@ describe('a method without a contract', () => {
     expect(messages).toEqual([expect.stringContaining('Cannot check that this member keeps the class invariant')]);
   });
 
+  // Whether the checker can follow the store. A wrong store is an error either way.
+  test.each([
+    ['a field', true, 'this.x = V;', ''],
+    ['an alias of this', true, 'const s = this; s.x = V;', ''],
+    ['a setter', false, 'this.v = V;', '/** @requires n >= 0 */\nset v(n: number) { this.x = n; }'],
+    ['a calculated key', false, "const k = 'x' as string; (this as any)[k] = V;", ''],
+    ['Object.assign', false, 'Object.assign(this, { x: V });', ''],
+    ['Object.defineProperty', false, "Object.defineProperty(this, 'x', { value: V });", ''],
+    ['a pattern', false, '[this.x] = [V];', ''],
+    ['a callback', false, '[V].forEach((n) => { this.x = n; });', ''],
+    ['a function that gets this', false, 'put(this, V);', '', 'function put(p: P, n: number) { p.x = n; }\n'],
+  ])('is an error if it breaks the invariant through %s', async (_, followed, store, member, before = '') => {
+    const source = (value: number, type: string) =>
+      cls(
+        `${get}set1(n?: ${type}): void { ${store.replace('V', String(value))} }\n${member}`,
+        create,
+        before + '/** @invariant this.x >= 0 */\n',
+      );
+    const errors = async (value: number, type = 'number') =>
+      (await check(source(value, type))).messages.filter((m) => !m.startsWith('Object parameter'));
+    expect(await errors(-7)).not.toEqual([]);
+    // Without a type that the checker supports, even the right store is an error.
+    expect(await errors(7, 'P')).toEqual([
+      expect.stringContaining('Cannot check that this member keeps the class invariant'),
+    ]);
+    if (followed) expect(await errors(7)).toEqual([]);
+  });
+
+  test('of a subclass still replaces the one that a method calls', async () => {
+    const one =
+      'one(p?: P): number { return 1; }\n/** @ensures result === 1 */\ntwo(): number { return this.one(this); }\n';
+    const subclass = 'export class Q extends P { one(p?: P): number { return 2; } }';
+    const { verified, messages } = await check(cls(one) + subclass);
+    expect(verified).toEqual([]);
+    expect(messages).toContain('P.one is overridden in Q');
+  });
+
   test('is a reason to reject a method that calls it', async () => {
     const source = cls(
       'sum(xs?: number[]): number { return xs ? xs.length : 0; }\n/** @ensures result === 0 */\nzero(): number { return this.sum(); }',
