@@ -18,7 +18,8 @@ import ts from 'typescript';
 import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, reserved, stable, isStaticMember } from './methods.js';
-import { contractCalls, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
+import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
+import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -252,9 +253,31 @@ export function replacedExports(node: ts.Node, checker: ts.TypeChecker): ts.Node
       ?.declarations?.some(
         (d) => !d.getSourceFile().isDeclarationFile && !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient),
       );
-    if (!property && !other && !local) return node;
+    if (!property && !other && !local && !tested(node)) return node;
   }
   return ts.forEachChild(node, (child) => replacedExports(child, checker));
+}
+
+/** Whether code only asks for CommonJS, as in `const free = typeof module == 'object' && module && !module.nodeType && module`. */
+function tested(name: ts.Identifier) {
+  let use: ts.Node = name;
+  while (wrapper(use.parent) || (isAccess(use.parent) && use.parent.expression === use)) use = use.parent;
+  const { parent } = use;
+  if (ts.isTypeOfExpression(parent)) return true;
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  const reads = (node: ts.Node) =>
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind < ts.SyntaxKind.FirstAssignment || node.operatorToken.kind > ts.SyntaxKind.LastAssignment);
+  if (!reads(parent)) return false;
+  while (reads(use.parent) || wrapper(use.parent)) use = use.parent;
+  const { parent: holder } = use;
+  if (!ts.isVariableDeclaration(holder) || !ts.isIdentifier(holder.name)) return false;
+  const held = holder.name.text;
+  return !fieldChanges(name.getSourceFile()).some(({ object }) => {
+    let root: ts.Node = object;
+    while (wrapper(root) || isAccess(root)) root = root.expression;
+    return ts.isIdentifier(root) && root.text === held;
+  });
 }
 
 // A declaration whose body a method can run.

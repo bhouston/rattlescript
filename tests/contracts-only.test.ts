@@ -124,6 +124,38 @@ export class Small {
 `;
 const load = (name: string) => `import { ${name} } from './a';\n${one}`;
 
+test('a module can ask whether it runs as CommonJS, but not change its exports', async () => {
+  const contract = '/** @param {number} n\n * @returns {number}\n * @ensures result === 1 */\n';
+  const f = contract + 'export function f(n) {\n  return 1;\n}\n';
+  // As in lodash-es.
+  const free = `var freeExports = typeof exports == 'object' && exports && !exports.nodeType && exports;
+var freeModule = freeExports && typeof module == 'object' && module && !module.nodeType && module;
+var moduleExports = freeModule && freeModule.exports === freeExports;
+export function isBuffer(x) { return !!moduleExports && x === 1; }
+`;
+  expect(await check({ 'a.js': f + free })).toMatchObject({ verified: ['f'], problems: [] });
+  const trusted = f
+    .replace('return 1', 'return isBuffer(n) ? 1 : 1')
+    .replace(' * @ensures', ' * @trusted\n * @ensures');
+  const files = { 'a.js': "import { isBuffer } from './b.js';\n" + trusted, 'b.js': free };
+  expect(await check(files)).toMatchObject({ problems: [] });
+  for (const code of [
+    'exports.f = () => 2;',
+    'module.exports.f = () => 2;',
+    'module.exports = {};',
+    'Object.assign(exports, { f: () => 2 });',
+    'const e = exports; e.f = () => 2;',
+    'freeExports.f = () => 2;',
+    'freeModule.exports.f = () => 2;',
+    '(freeExports && exports).f = () => 2;',
+    '!(exports.f = () => 2);',
+  ])
+    expect(await check({ 'a.js': f + free + `export function g() { ${code} }\n` })).toMatchObject({
+      verified: [],
+      problems: [contains('CommonJS require and module.exports are unsupported')],
+    });
+}, 60000);
+
 test('a mistake in a JSDoc type counts only where a proof depends on it', async () => {
   const wrong = {
     TS8024: '/** @param {number} y\n * @returns {number} */\nexport function h(x) { return 1; }\n',
