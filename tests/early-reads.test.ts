@@ -583,3 +583,102 @@ export class D extends C { ${field} }`;
   expect((await check(source('y = 1;'), { ext: 'ts' })).verified).toEqual(['C.read']);
   expect((await check(source('y!: number;'), { ext: 'ts' })).verified).toEqual([]);
 });
+
+describe('a method and a class with an early read in a namespace', () => {
+  const files = {
+    'early.ts': `export class Early {
+  width!: number;
+  constructor(options: { width?: number }) { this.update(options); }
+  update(options: { width?: number }) { this.width = options.width ?? this.width; }
+}`,
+    'mixins.d.ts': `declare global {
+  namespace Mix {
+    interface Other { early: import('./early.ts').Early }
+    interface Point {}
+    interface Chained extends Other {}
+    type Alias = Other['early'];
+    interface Free { free: number }
+    namespace Inner { interface Deep { early: Alias } interface Clear { free: number } }
+    const table: { early: import('./early.ts').Early };
+    const count: number;
+  }
+}
+export {};`,
+  };
+  async function run(point: string, more: Record<string, string> = {}) {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const all: Record<string, string> = { ...files, 'point.ts': point, ...more };
+    for (const [name, text] of Object.entries(all)) writeFileSync(join(folder, name), text + '\n');
+    const report = await verify(Object.keys(all).map((name) => join(folder, name)));
+    const messages = report.diagnostics.map((d) => d.message);
+    return {
+      verified: report.verified,
+      messages: messages.filter((m) => !m.startsWith('Unsupported top-level class')),
+    };
+  }
+  const point = (parameter: string, body = 'return 1;', before = '') => `${before}
+export class Point {
+  x = 0;
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+}
+/** ${number} */
+export function read(${parameter}): number { ${body} }`;
+
+  test.each([
+    [
+      'an empty interface that the class extends',
+      point('a: number', 'return a;', 'export interface Point extends Mix.Point {}'),
+    ],
+    ['a parameter', point('o: Mix.Free', 'return o.free;')],
+    ['a namespace in a namespace', point('o: Mix.Inner.Clear', 'return o.free;')],
+    ['an indexed access type', point("o: Mix.Free['free']", 'return o;')],
+  ])('does not connect them through another interface: %s', async (_, source) => {
+    const { verified, messages } = await run(source);
+    expect(messages).toEqual([]);
+    expect(verified).toEqual(expect.arrayContaining(['Point.one', 'read']));
+  });
+
+  const w = 'return o.early.width;';
+  test.each([
+    ['an interface', point('o: Mix.Other', w), {}],
+    ['an interface that extends it', point('o: Mix.Chained', w), {}],
+    ['an interface of the file that extends it', point('o: Own', w, 'interface Own extends Mix.Other {}'), {}],
+    ['a namespace in a namespace', point('o: Mix.Inner.Deep', w), {}],
+    ['an indexed access type', point("o: Mix.Other['early']", 'return o.width;'), {}],
+    ['a type alias', point('o: Mix.Alias', 'return o.width;'), {}],
+    ['an intersection', point('o: Mix.Point & Mix.Other', w), {}],
+    ['a mapped type', point("o: Pick<Mix.Other, 'early'>", w), {}],
+    ['typeof a constant', point('o: typeof Mix.table', w), {}],
+    ['typeof the namespace', point('o: typeof Mix', 'return o.table.early.width;'), {}],
+    ['an alias of the interface', point('o: Short', w, 'import Short = Mix.Other;'), {}],
+    ['a pattern', point('{ early }: Mix.Other', 'return early.width;'), {}],
+    [
+      'an interface merged in the same namespace',
+      point('o: Mix.Point', w),
+      { 'more.d.ts': "declare global { namespace Mix { interface Point { early: Other['early'] } } }\nexport {};" },
+    ],
+    [
+      'an interface that a file adds to another module',
+      point('o: Holder', w, "import type { Holder } from './holder.ts';"),
+      {
+        'holder.ts': 'export interface Holder { free: number }',
+        'more.d.ts': "declare module './holder.ts' { interface Holder extends Mix.Other {} }\nexport {};",
+      },
+    ],
+    [
+      'an interface merged with a namespace',
+      point('o: Both.Part', w),
+      {
+        'more.d.ts':
+          'declare interface Both { free: number }\ndeclare namespace Both { interface Part extends Mix.Other {} }',
+      },
+    ],
+    ['an interface merged with a class', point('o: Point', w, 'export interface Point extends Mix.Other {}'), {}],
+  ])('stops a function that reads the field: %s', async (_, source, more) => {
+    const { verified, messages } = await run(source, more);
+    expect(verified).not.toContain('read');
+    expect(messages).toEqual(expect.arrayContaining([expect.stringMatching(early)]));
+  });
+});
