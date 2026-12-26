@@ -7,10 +7,10 @@ import { createVerificationSession, verify } from '../packages/core/src/verify.j
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-number-locals-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-async function check(code: string) {
+async function check(code: string, options = {}) {
   const file = join(dir, `case${id++}.ts`);
   writeFileSync(file, `import { invariant, type int } from '@rattlescript/core';\n${code}`);
-  const { verified, diagnostics } = await verify([file]);
+  const { verified, diagnostics } = await verify([file], options);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
@@ -245,4 +245,14 @@ test('a session uses the version that was proved', async () => {
   expect(await run(2 ** 53)).toEqual({ verified: ['two', 'caller'], checked: 2, reused: 0 });
   expect(await run(2 ** 53)).toEqual({ verified: ['two', 'caller'], checked: 0, reused: 2 });
   expect(await run(2 ** 53 + 2)).toEqual({ verified: ['two'], checked: 1, reused: 1 });
+});
+
+test('the range of a number is checked where a number is an integer by default', async () => {
+  const code = (tag: string) => `
+    /** ${tag}\n * @ensures true */
+    export function sum(xs: readonly number[]): number { let s = 0; for (const x of xs) s += x; return 0; }`;
+  const wrong = { verified: [], messages: [expect.stringMatching(/^Unsafe integer arithmetic/)] };
+  expect(await check(code('@numeric int'))).toEqual(wrong);
+  expect(await check(code(''), { numericMode: 'safe-integer' })).toEqual(wrong);
+  expect(await check(code(''))).toEqual({ verified: ['sum'], messages: [] });
 });

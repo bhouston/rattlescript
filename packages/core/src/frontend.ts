@@ -977,6 +977,8 @@ function inferNumbers(signature: Signature, environment: Environment): () => Fn 
   const { floats, whole, names } = numbers;
   const integers = [...names.keys()].filter((d) => !floats.has(d) && !whole.has(d));
   return () => {
+    // Where a number is an integer by default, the range is part of its type.
+    if (signature.policy.defaultSort !== 'float64') return undefined;
     const fn = copyBody(start);
     const wide = { ...numbers, floats: new Set([...floats, ...integers]), whole: new Map(whole), folds: true };
     try {
