@@ -29,7 +29,14 @@ import { mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
-import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
+import {
+  acceptedErrors,
+  fileSuppression,
+  staysInMember,
+  uncheckedFile,
+  type Distrust,
+  type Untrusted,
+} from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
@@ -233,7 +240,11 @@ function acceptErrors(program: ts.Program, files: string[], withoutNullChecks: (
       errors
         // A field without a value makes no type wrong. `earlyReads` follows it, as it does for `x!: number`.
         .filter((error) => !(error.code === 2564 && onlyNull(error)))
-        .map((error) => ({ start: error.start!, problem: typeError(error), onlyNull: onlyNull(error) })),
+        .map((error) => ({
+          start: error.start!,
+          problem: typeError(error),
+          inMember: onlyNull(error) && staysInMember(error, program.getTypeChecker()),
+        })),
     );
   }
 }

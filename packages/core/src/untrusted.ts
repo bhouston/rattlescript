@@ -45,8 +45,8 @@ export const acceptedErrors = new WeakMap<ts.SourceFile, readonly AcceptedError[
 export interface AcceptedError {
   start: number;
   problem: Diagnostic;
-  /** Whether the project itself has no such error, because it turns `strictNullChecks` off. */
-  onlyNull: boolean;
+  /** See {@link staysInMember}. Only for an error that the project itself does not have. */
+  inMember: boolean;
 }
 
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
@@ -184,17 +184,37 @@ function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   );
 }
 
+// A use of a value that can be null or undefined. The code throws there, or the value has its type.
+const nullUses = [2531, 2532, 2533, 2721, 2722, 2723, 18047, 18048, 18049];
+
 /**
- * Whether the only errors of a class are in the code of its members, and only about null. The check of the class finds
- * the member with the error, and `wrongStores` the fields that it breaks, so the other members can be checked. No proof
- * covers a call that gives null for a parameter in a project without `strictNullChecks`.
+ * Whether an error about null gives no other code a wrong value, except through a field of a class, which `wrongStores`
+ * follows. It does not follow a field of an interface, of a plain object or of a generic class.
+ */
+export function staysInMember({ code, file, start }: ts.Diagnostic, checker: ts.TypeChecker): boolean {
+  if (nullUses.includes(code)) return true;
+  if (code !== 2322 || !file) return false;
+  const storesField = (node: ts.Node): boolean => {
+    if (start! < node.getStart(file) || node.end <= start!) return false;
+    if (ts.isPropertyAccessExpression(node) && node.getStart(file) === start && assigned(node)) {
+      const field = checker.getSymbolAtLocation(node.name)?.valueDeclaration;
+      return !!field && ts.isPropertyDeclaration(field) && !field.parent.typeParameters;
+    }
+    return !!ts.forEachChild(node, storesField);
+  };
+  return storesField(file);
+}
+
+/**
+ * Whether the only errors of a class are in the code of its members and stay there. The check of the class finds the
+ * member with the error, so the other members can be checked.
  */
 const onlyInMembers = (node: ts.Node, checker: ts.TypeChecker) =>
   ts.isClassDeclaration(node) &&
   ![...commentedLines(node.getSourceFile()).keys()].some((line) => touches(node, line)) &&
   !acceptedErrors
     .get(node.getSourceFile())
-    ?.some(({ start, onlyNull }) => !onlyNull && node.pos <= start && start < node.end) &&
+    ?.some(({ start, inMember }) => !inMember && node.pos <= start && start < node.end) &&
   !hidesType(node, checker);
 
 /** The functions and classes that an isolated check of this file must leave out, by name. */
@@ -717,9 +737,8 @@ export function untrustedStatements(
           const { types, reach, members } = partsOf(statement);
           const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
           edge(reach, own.reach);
-          // The check of a class with contracts looks at each member that it uses, but not at the stores of a generic class.
-          const generic = ts.isClassDeclaration(statement) && !!statement.typeParameters;
-          const runsCode = !onlyType && (!follows || generic);
+          // The check of a class with contracts looks at each member that it uses.
+          const runsCode = !onlyType && !follows;
           if (runsCode) edge(members, own.reach);
           if (!exports) edge(follows ? reach : onlyType ? types : statement, user);
           if (!exports && runsCode) edge(members, user);

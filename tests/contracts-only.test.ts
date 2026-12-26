@@ -635,6 +635,8 @@ export class Shape {
   size: number = 1;
   name: string = 'a';
   label: Label = null!;
+  box: { width: number } = { width: 1 };
+  next: Shape | null = null;
   private cache: Label;
   start(): void { run(this); }
   /** @ensures result !== result || result <= 0 || result > 0 */
@@ -668,29 +670,43 @@ export class Label {
   };
   const all = ['Label.far', 'Label.one', 'Shape.read', 'Shape.title', 'named', 'one', 'reads'];
   expect(await verified('', true)).toMatchObject({ verified: all, problems: [] });
-  const local = 'const text: string = null; }';
-  for (const [body, broken] of [
-    [`clear(): void { ${local}`, []],
-    [`clear() { ${local}`, []],
-    [`constructor() { ${local}`, []],
-    ['clear(): void { this.size = null; }', ['Label.far', 'Shape.read']],
-    ['clear() { this.size = null; }', ['Label.far', 'Shape.read']],
-    ['constructor() { this.size = null; }', ['Label.far', 'Shape.read']],
-    ['get empty(): boolean { this.size = null; return true; }', ['Label.far', 'Shape.read']],
-    ['clear(): void { const size: number = null; this.size = size; }', ['Label.far', 'Shape.read']],
-    ['clear(): void { [this.size] = [null]; }', ['Label.far', 'Shape.read']],
-  ] as const) {
+  const reader = ['Label.far', 'Shape.read'];
+  const use = 'this.next.start(); }';
+  const bodies: [body: string, broken?: string[]][] = [
+    [`clear(): void { ${use}`, []],
+    [`clear() { ${use}`, []],
+    [`constructor() { ${use}`, []],
+    ['clear(): void { this.size = null; }', reader],
+    ['clear() { this.size = null; }', reader],
+    ['constructor() { this.size = null; }', reader],
+    ['get empty(): boolean { this.size = null; return true; }', reader],
+    ['clear(): void { [this.size] = [null]; }', reader],
+    // The wrong value can go where nothing follows it.
+    ['clear(): void { const size: number = null; this.size = size; }'],
+    ['clear(): void { this.set(null); }\n  set(size: number): void { this.size = size; }'],
+    ['clear(): void { this.box.width = null; }'],
+    ['clear(): void { this.box = { width: null }; }'],
+    ['none(): number { return null; }'],
+  ];
+  for (const [body, broken] of bodies) {
     const report = await verified(body, true);
-    const expected = all.filter((name) => name !== 'reads' && !(broken as readonly string[]).includes(name));
+    const expected = broken ? all.filter((name) => name !== 'reads' && !broken.includes(name)) : ['named', 'one'];
     expect([body, report.verified]).toEqual([body, expected]);
-    expect(report.problems).toContainEqual(contains('reads uses code with a type error. TS2322'));
-    for (const name of (await verified(body, false)).verified)
-      expect([body, report.verified]).toEqual([body, expect.arrayContaining([name])]);
+    expect(report.problems).toContainEqual(contains('reads uses code with a type error. TS'));
+    // A contract that only --all verifies has a message.
+    for (const name of (await verified(body, false)).verified.filter((name) => all.includes(name)))
+      if (!expected.includes(name))
+        expect([body, report.problems]).toEqual([
+          body,
+          expect.arrayContaining([
+            expect.stringMatching(`(${name.split('.')[0]} uses code with a type error|shape.ts:\\d+ TS)`),
+          ]),
+        ]);
   }
   // An error that the project has too rejects the class, and so does each error in a project with null checks. There, a
   // field without a value also rejects what names the class.
   expect((await verified("clear(): void { this.size = 'a'; }", true)).verified).toEqual(['named', 'one']);
-  expect((await verified(`clear(): void { ${local}`, true, true)).verified).toEqual(['one']);
+  expect((await verified(`clear(): void { ${use}`, true, true)).verified).toEqual(['one']);
 }, 120000);
 
 test('a global variable stops only the functions that use it', async () => {
