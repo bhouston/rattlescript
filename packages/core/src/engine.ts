@@ -141,7 +141,7 @@ import {
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { patienceMs } from './solver-limits.js';
-import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
+import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
 let context: Promise<Context> | undefined;
@@ -759,8 +759,18 @@ class Execution {
       // An integer has the sign of a zero apart.
       return input.sort === 'number' ? [input.z, minusZero(input)] : [input.z];
     });
+    // A field such as `.id` is a function of the values of one type parameter, which a call can replace with another.
+    const object = args.at(0);
+    if (name.startsWith('.') && object?.sort !== 'generic')
+      throw new Unsupported(
+        loc,
+        `A call gives the type parameter of this value the type ${object?.sort}, and the field ${name.slice(1)} of such a value is unknown. Call the function with a value of a type parameter that declares the field`,
+      );
+    const owner = object?.sort === 'generic' && name.startsWith('.') ? parameterOf(object.type) : '';
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${name}${read}`, ...inputs.map((z) => z.sort), result).call(...inputs);
+      this.ctx.Function.declare(`#apply ${part}${owner}${name}${read}`, ...inputs.map((z) => z.sort), result).call(
+        ...inputs,
+      );
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
@@ -2040,6 +2050,7 @@ class Execution {
             this.queries.push({
               loc,
               message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
               formula: path.and(valid.and(safe(z)).not()),
             });
             return { sort: 'number', z, original: source.z, negativeZero };
@@ -2069,6 +2080,7 @@ class Execution {
             loc,
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
+            hint: e.hint,
             formula: path
               .and(guard ? guard.not() : this.ctx.Bool.val(true))
               .and(fp.classify('isSafeInteger', fp.floating(value)).not()),
@@ -4093,6 +4105,7 @@ async function solveAlone(
         const other = wider?.get(members.find((fn) => fn.name === name)!)?.();
         return other?.map(([, version]) => version);
       };
+      const first = new Map<Fn, ProofDiagnostic>();
       const check = async (widened: Proof['widened'] = new Map()): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
@@ -4104,6 +4117,7 @@ async function solveAlone(
           const wide =
             diagnostic?.kind === 'overflow' && !tape && !certify && !widened.has(fn.name) && wider?.get(fn)?.();
           if (wide) {
+            first.set(fn, diagnostic);
             widened.set(
               fn.name,
               wide.map(([, version]) => version),
@@ -4111,6 +4125,11 @@ async function solveAlone(
             for (const [old, version] of wide) Object.assign(old, version);
             goals.clear();
             return check(widened);
+          }
+          if (first.has(fn) && diagnostic?.message.startsWith(inconclusive())) {
+            // The answer about integers says more, but its context is gone.
+            simplify = undefined;
+            return first.get(fn);
           }
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);

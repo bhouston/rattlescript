@@ -57,6 +57,7 @@ rts check --isolated file.js       # check only the annotated functions in an ex
 rts check --watch file.js          # check again whenever a file changes
 rts check --format github file.js  # also annotate failures in GitHub Actions
 rts check --json file.js           # print the report as JSON
+rts check --warn-number-types      # also list the numbers without a type such as int or float64
 rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
 rts build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
 ```

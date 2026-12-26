@@ -85,6 +85,8 @@ If you run `rts check` with options, set the same ones in the plugin entry.
 | `"approvedContracts": ["es", "node"]`                                     | `--approved-contracts es,node`. An empty list means `none`    |
 | `requirePostconditions`, `requireCertificates`, `inlineCalls`, `failFast` | The option of the same name, such as `--require-certificates` |
 
+With `"warnNumberTypes": true`, the editor also shows a warning at each [number without a numeric type](numbers.md#narrow-your-numbers), as `--warn-number-types` does.
+
 Set `lib` and `types` in `compilerOptions`.
 
 ## Limits

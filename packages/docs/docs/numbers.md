@@ -57,6 +57,43 @@ A narrow type is a promise that callers have to keep:
 - Code that is not checked can still pass any number, because the types do nothing at run time. Test input from users, files and the network.
 - Integer arithmetic must stay in the safe range, so `x + 1` for an `int` needs a limit on `x`.
 
+If a parameter with the type `number` is the reason that a check fails, the report suggests a type:
+
+```text
+pick.ts:6:13  Conversion to int requires a safe integer
+  6 |   return xs[i]!;
+    |             ^
+  Solver model (may be abstract)  xs.length = 268435456, i = 1.0936683029334596e-303, xs[0] = NaN
+  Declare i as int if it is always whole
+```
+
+If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
+
+To find the numbers that have no numeric type yet, run `rts check --warn-number-types`:
+
+```text
+pages.ts:4:23  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
+1 declaration without a numeric type
+```
+
+Look at what the number stands for, and take its type from the table above. A count is whole and never negative, so `count: number` becomes:
+
+```ts
+import type { int, NonNegativeInteger } from '@rattlescript/core';
+
+/** @ensures result >= 0 */
+export function pages(count: NonNegativeInteger): int {
+  return Math.ceil(count / 10);
+}
+```
+
+In short: `int` for a whole number, `uint32` for a mask or a hash, `float32` for a value from a `Float32Array`, and `float64` if every number is fine, also a fraction or NaN.
+
+- It lists the parameters, results, fields and typed variables of functions, methods and classes with a contract, and of the types and constants that they use. `float64` counts as a numeric type.
+- A variable without a type, such as `let total = 0`, is listed if it gets other values later. A counter such as `i` in `for (let i = 0; i < n; i++)` is not, and neither is `const n = xs.length`: their types follow from their values.
+- It leaves out functions without a contract, even if checked code calls them, functions with `@numeric` or `@trusted`, and the types of packages.
+- A warning changes neither the results nor the exit code. With `--json`, `warnings` lists them, so a CI job can fail if the list is not empty.
+
 [All numeric types](#numeric-types-in-javascript) lists the exact ranges.
 
 ## Mix integers and floats

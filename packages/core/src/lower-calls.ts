@@ -48,6 +48,7 @@ import {
   type Signature,
   type Use,
 } from './lowering.js';
+import { checkFieldConstraints } from './generic-fields.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { isAsync, refuseUnawaited } from './lower-await.js';
@@ -540,6 +541,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     lowering.expected(value, scope, mode, 'bigint');
   }
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  if (types) checkFieldConstraints(node, types, { ...target, name: declaredName(target.fn.name) }, lowering, checker);
   const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
