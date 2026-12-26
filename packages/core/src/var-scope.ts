@@ -119,7 +119,7 @@ export function checkVars(fn: ts.FunctionLikeDeclaration, checker: ts.TypeChecke
   if (fn.body) visit(fn.body);
 }
 
-const contains = (node: ts.Node, test: (node: ts.Node) => boolean): boolean =>
+export const contains = (node: ts.Node, test: (node: ts.Node) => boolean): boolean =>
   test(node) || !!ts.forEachChild(node, (child) => contains(child, test));
 
 /** Whether the code of a declaration stays in the JavaScript. Any other kind of declaration can be left out. */

@@ -352,3 +352,141 @@ export class Derived extends Base {
     expect((await check(base() + derived() + deeper + user(writer))).verified).toContain('User.m');
   });
 });
+
+describe('an invariant that reads an array', () => {
+  const field = (key: string, value: string, type = 'Array<number>') =>
+    `\n    /** @type {${type}} */\n    this.${key} = ${value};`;
+  const made = field('a', '[0, 1]');
+  const list = ({ store = made, param = '', members = '', reads = 'this.a[0]' } = {}) => `
+/**
+ * @invariant this.a.length === 2
+ * @invariant ${reads} <= 5 */
+export class List {${param && `\n  /** @param {${param}} p */`}
+  constructor(${param && 'p'}) {${store}
+  }${members}
+}
+`;
+  const xs = { requires: 'xs.length === 2', params: { xs: 'Array<number>' } };
+  const own = (value = 100, name = 'm') =>
+    method({ name, requires: 'this.xs.length === 2', body: `this.xs[0] = ${value};` });
+  const holder = (value: string, members = own()) => `
+export class Holder {
+  /** @param {List} q */
+  constructor(q) {${field('xs', value)}
+  }${members}
+}
+`;
+  const share = (body: string) => `
+/**
+ * @param {Holder} h
+ * @param {List} q
+ * @param {'xs'} k */
+export function share(h, q, k) { ${body} }
+`;
+  const item = '{ value: number }';
+  const queue = (members = '') => `
+/** @invariant boundedSequence(this.items, this.capacity) */
+export class Queue {
+  /**
+   * @param {number} capacity
+   * @requires validCapacity(capacity) */
+  constructor(capacity) {${field('items', '[]', `Array<${item}>`)}
+    this.capacity = capacity;
+  }${members}
+}
+`;
+  const pushes = (value: string) => `
+export class Log {
+  /** @param {Queue} q */
+  constructor(q) {${field('xs', value, `Array<${item}>`)}
+  }
+  /**
+   * @requires writableRanges(this.xs)
+   * @requires this.xs.length < 9
+   * @ensures true */
+  m() { this.xs.push({ value: 1 }); }
+}
+`;
+  const missed = expect.stringMatching(/This can break the invariant of another (List|Queue), /);
+
+  test.each<[string, string, string]>([
+    ['a parameter', list() + user({ ...xs, body: 'xs[0] = 100;' }), 'User.m'],
+    ['a field that gets the array', list() + holder('q.a'), 'Holder.m'],
+    ['a field that may get the array', list() + holder('q.a.length > 2 ? [0, 1] : q.a'), 'Holder.m'],
+    [
+      'a local name of the array',
+      list() + holder('q.a', method({ requires: 'this.xs.length === 2', body: 'const c = this.xs; c[0] = 100;' })),
+      'Holder.m',
+    ],
+    [
+      'a class that takes the array',
+      list({ store: field('a', 'p'), param: 'Array<number>' }) + holder('[0, 1]'),
+      'Holder.m',
+    ],
+    [
+      'another object with the same array',
+      list({
+        store: field('a', 'p') + '\n    this.max = 5;',
+        param: 'Array<number>',
+        members: method({ params: v, requires: 'this.a.length === 2', body: 'this.a[0] = v;' }),
+      }),
+      'List.m',
+    ],
+    ['one new array in two fields', list() + holder('q.a = [0, 1]'), 'Holder.m'],
+    [
+      'a subclass that stores the array',
+      list() +
+        holder('[0, 1]') +
+        'export class Sub extends Holder {\n  /** @param {List} q */\n  constructor(q) { super(q); this.xs = q.a; }\n}\n',
+      'Holder.m',
+    ],
+    ['a store elsewhere', list() + holder('[0, 1]') + share('h.xs = q.a;'), 'Holder.m'],
+    ['a pattern', list() + holder('[0, 1]') + share('[h.xs] = [q.a];'), 'Holder.m'],
+    ['a calculated key', list() + holder('[0, 1]') + share('h[k] = q.a;'), 'Holder.m'],
+    ['Object.assign', list() + holder('[0, 1]') + share('Object.assign(h, { xs: q.a });'), 'Holder.m'],
+    [
+      'an object in the array',
+      inner() +
+        list({ store: field('a', '[new Inner(), new Inner()]', 'Array<Inner>'), reads: 'this.a[0].n' }) +
+        user({ params: b, body: 'b.n = 100;' }),
+      'User.m',
+    ],
+    ['a push to a shared array', queue() + pushes('q.items'), 'Log.m'],
+  ])('can be broken through %s', async (_, text, name) => {
+    const { verified, diagnostics } = await check(text);
+    expect(verified).not.toContain(name);
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(name === 'List.m' ? expect.anything() : missed);
+    expect((await check(text, false)).verified).not.toContain(name);
+  });
+
+  test.each<[string, string, string]>([
+    ['the value keeps it', list() + user({ ...xs, body: 'xs[0] = 3;' }), 'User.m'],
+    ['the invariant reads another element', list() + user({ ...xs, body: 'xs[1] = 100;' }), 'User.m'],
+    ['each field has a new array', list() + holder('[0, 1]'), 'Holder.m'],
+    ['the array is a copy', list() + holder('[...q.a]'), 'Holder.m'],
+    [
+      'another array gets a value at a calculated index',
+      list() +
+        holder('[0, 1]') +
+        '/** @param {number[]} r */\nexport function fill(r) { for (let i = 0; i < r.length; i++) r[i] = 0; }\n',
+      'Holder.m',
+    ],
+    ['each field has a new array to push to', queue() + pushes('[]'), 'Log.m'],
+    [
+      'the class changes its own array',
+      queue(
+        '\n  /**\n   * @requires this.items.length < this.capacity\n   * @ensures true */\n  m() { this.items.push({ value: 1 }); }',
+      ),
+      'Queue.m',
+    ],
+  ])('holds if %s', async (_, text, name) => {
+    for (const isolated of [true, false]) expect((await check(text, isolated)).verified).toContain(name);
+  });
+
+  test('holds if the method stores a new object instead', async () => {
+    const text =
+      inner() +
+      outer({ members: method({ params: v, requires: 'v <= 5', body: 'this.k = new Inner(); this.k.n = v;' }) });
+    expect((await check(text)).verified).toContain('Outer.m');
+  });
+});

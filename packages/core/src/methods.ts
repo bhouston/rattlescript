@@ -6,6 +6,7 @@ import {
   intrinsics,
   memberKey,
   moduleWrites,
+  reflected,
   refuseTrustedCode,
   instanceClass,
   returnsOnly,
@@ -26,6 +27,7 @@ import {
   elementType,
   foreignName,
   placesOf,
+  replaces,
   placeType,
   placeValue,
   reassigned,
@@ -34,6 +36,7 @@ import {
   unwrapped,
   type TypedPlace,
 } from './field-types.js';
+import { contains } from './var-scope.js';
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { extensionOf, importedScript, javascriptFile, relativePath, sourceCandidates } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
@@ -592,6 +595,9 @@ const declaresData = (type: ClassRef, key: string) =>
   !!typedef(type) ||
   browserProperty(type.name, key);
 
+/** The key of an element whose index the code calculates. It is no name of a field. */
+export const anyIndex = '[]';
+
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
 
@@ -978,12 +984,54 @@ export class Methods {
     return !x || !y || typeof x === 'string' || typeof y === 'string' || this.related(x, y) || this.related(y, x);
   }
 
-  /** The fields that a read of `key` may read: the field itself, or those that a getter of that name reads. */
+  /**
+   * Whether every store in a field makes a new array there, so that no other field holds the same one. Without a known
+   * class, the array can be any.
+   */
+  makesArrays(field?: { owner?: ClassRef; key: string }) {
+    const cls = field?.owner && this.kindOfName(field.owner);
+    if (!cls || typeof cls === 'string') return false;
+    const fields = this.newArrays.get(cls) ?? new Map<string, boolean>();
+    this.newArrays.set(cls, fields);
+    const known = fields.get(field.key) ?? this.consult(() => this.storesNewArrays(cls, field.key));
+    fields.set(field.key, known);
+    return known;
+  }
+
+  private newArrays = new Map<ts.ClassDeclaration, Map<string, boolean>>();
+  private storesNewArrays(cls: ts.ClassDeclaration, field: string) {
+    const files = this.program();
+    // `Object.assign(q, { xs })` can store in any field.
+    const reflects = (node: ts.Node): boolean =>
+      ['assign', 'defineProperties', 'defineProperty', 'set'].includes(reflected(node) ?? '') &&
+      ts.isCallExpression(node) &&
+      node.arguments.some((argument) => this.mayHold(argument, cls) !== false);
+    if (files.some((file) => contains(file, reflects))) return false;
+    const values = files
+      .flatMap(fieldChanges)
+      // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
+      .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
+      .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
+      .filter(({ object }) => this.mayHold(object, cls) !== false)
+      .map((change) => (change.key === undefined ? undefined : placeValue(change)));
+    // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
+    const isNew = (value: ts.Expression) =>
+      value.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(value) && containerOf(value) === 'Array');
+    return (
+      values.length > 0 && values.every((value) => value && !contains(value, assigns) && results(value).every(isNew))
+    );
+  }
+
+  /**
+   * The fields that a read of `key` may read: the field itself, or those that a getter of that name reads, with
+   * `anyIndex` for an element.
+   */
   dataKeys(key: string, seen = new Set<string>()): Set<string> {
     if (seen.has(key)) return seen;
     seen.add(key);
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) this.dataKeys(node.name.text, seen);
+      if (ts.isElementAccessExpression(node)) seen.add(anyIndex);
       ts.forEachChild(node, visit);
     };
     for (const file of this.program())

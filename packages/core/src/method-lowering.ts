@@ -29,6 +29,7 @@ import type { Scope } from './loop-inference.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   lengthField,
+  declarations,
   sequenceClause,
   newArray,
   sequenceEffect,
@@ -47,13 +48,15 @@ import {
   isStaticMember,
   Methods,
   namedType,
+  anyIndex,
   supportedClass,
   scalarDefault,
   stable,
 } from './methods.js';
 import { setsField } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
-import { moduleWrites } from './module-writes.js';
+import { moduleWrites, wrapper } from './module-writes.js';
+import { isGlobal } from './scopes.js';
 import { notNumber, nullableDomain, type NullableDomain } from './null-guard.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
@@ -135,8 +138,8 @@ type Access = {
   kind: 'read' | 'write';
   element?: true;
   type?: ClassRef;
-  /** The field with the array, for a write of its length. */
-  field?: ObjectType['field'];
+  /** The field with the array, for a write of an element or of the length. */
+  array?: { field?: ObjectType['field'] };
 };
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
@@ -395,29 +398,52 @@ function lowerWith(
    * reads `this.child.x`, or one that reads `this.x` where the written object may be of the class, as a subclass.
    */
   function unknownObjects(accesses: Access[], at: Callable) {
-    const writes = accesses
-      .filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh)
-      // An invariant such as `boundedSequence(this.items, 9)` names the array and not its length.
-      .flatMap((write) => [write, ...(write.field ? [{ key: write.field.key, type: write.field.owner }] : [])]);
+    const writes = accesses.filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh);
     if (!writes.length) return [];
     return methods.withInvariants().flatMap((cls) => {
       const { copy } = withContracts(sources, cls);
       const other = { file: cls.getSourceFile(), name: cls.name!.text };
       const getters = new Set<ts.Node>();
       const breaks = (node: ts.Node): boolean => {
+        const reads = (keys: ReadonlySet<string>, write: Access) =>
+          keys.has(write.key) || (keys.has(anyIndex) && !!write.array);
         const path = fieldPath(node);
-        if (!path) return false;
+        // A local of a getter can hold any object.
+        if (!path)
+          return (
+            isAccess(node) && !ofGlobal(node) && writes.some((write) => reads(methods.dataKeys(readKey(node)), write))
+          );
+        const { parent } = node;
+        // `boundedSequence(this.items, 9)` reads the length.
+        if (
+          ts.isCallExpression(parent) &&
+          parent.arguments[0] === node &&
+          declarations.includes(parent.expression.getText())
+        )
+          path.push('length');
         const getter = methods.accessor(other, path[0]!);
         if (getter?.body && !getters.has(getter)) {
           getters.add(getter);
           if (some(getter.body, breaks)) return true;
         }
         let owner: ClassRef | undefined = other;
+        let held: ObjectType['field'];
         return path.some((key, i) => {
           const holder = owner;
-          const next: ReturnType<Methods['field']> = owner && methods.field(owner, key);
+          const from = held;
+          const next: ClassRef | string | undefined = holder?.element ?? (holder && methods.field(holder, key));
           owner = typeof next === 'object' ? next : undefined;
+          held = { owner: holder, key };
           const keys = methods.dataKeys(key);
+          // Two arrays that their fields make are not the same one, unless an object is.
+          const apart = ({ array }: Access) =>
+            keys.size === 1 &&
+            !!array?.field &&
+            methods.makesArrays(array.field) &&
+            methods.makesArrays(from) &&
+            (array.field.key !== from!.key ||
+              (i === 1 && !!array.field.owner && methods.sameType(array.field.owner, other)) ||
+              !methods.mayBeSame(array.field.owner, from!.owner));
           // The invariants of an object with this type are checked, but not those of one that may only be of the class.
           if (!i)
             return writes.some(
@@ -426,7 +452,7 @@ function lowerWith(
             );
           // A getter can read the field of any object that it reaches.
           return writes.some(
-            (write) => keys.has(write.key) && (keys.size > 1 || methods.mayBeSame(write.type, holder)),
+            (write) => reads(keys, write) && (keys.size > 1 || methods.mayBeSame(write.type, holder)) && !apart(write),
           );
         });
       };
@@ -534,7 +560,7 @@ function lowerWith(
     if (stated === 'view' && annotation && written && !written.view && !unknown)
       fail(node, 'Expected Float64Array fields, but the type of ' + key + ' is ' + annotation.getText());
     const declared: Declared | undefined = sequence
-      ? { sort: 'object', array: true, sequence: true, field: { owner: cls, key } }
+      ? { sort: 'object', array: true, sequence: true }
       : capacity || (stated === 'integer' && isPlain(written))
         ? { sort: 'number' }
         : stated === 'view' ||
@@ -547,7 +573,7 @@ function lowerWith(
     if (declared === number || capacity) methods.checkNumber(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
     if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
-    return declared;
+    return declared.array ? { ...declared, field: { owner: cls, key } } : declared;
   }
 
   /** The value as one of the declared type. */
@@ -915,7 +941,8 @@ function lowerWith(
         : number;
       const key = String(index);
       field(key, declared, node);
-      if (!mode.inContract || inLoop(node)) accesses.push({ root: type && path, key, kind });
+      if (!mode.inContract || inLoop(node))
+        accesses.push({ root: type && path, key, kind, array: { field: object.object?.field } });
       return { object, key, declared };
     }
 
@@ -934,7 +961,7 @@ function lowerWith(
       if (name !== 'length' && moduleWrites(file).properties.has(name))
         fail(array, 'The array method ' + name + ' may be replaced in this file');
       resizes = array;
-      accesses.push({ root: target.object.path, key: 'length', kind: 'write', field: target.object.field });
+      accesses.push({ root: target.object.path, key: 'length', kind: 'write', array: { field: target.object.field } });
       return sequenceEffect(lowering, array.parent as ts.Expression, target, name, args, scope, slot(array));
     }
 
@@ -1892,12 +1919,25 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
   }
 }
 
+/** The key that an access reads. */
+function readKey(node: ts.AccessExpression) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  const index = node.argumentExpression;
+  return ts.isNumericLiteral(index) || ts.isStringLiteralLike(index) ? index.text : anyIndex;
+}
+
+/** Whether an access reads a global object, as `Math.max` does. */
+function ofGlobal(node: ts.Node): boolean {
+  if (isAccess(node) || wrapper(node)) return ofGlobal(node.expression);
+  return ts.isIdentifier(node) && isGlobal(node);
+}
+
 /** The fields from `this` to the value of an expression, as `child` and `x` for `this.child.x`. */
 function fieldPath(node: ts.Node): string[] | undefined {
-  if (ts.isParenthesizedExpression(node)) return fieldPath(node.expression);
+  if (wrapper(node)) return fieldPath(node.expression);
   if (node.kind === ts.SyntaxKind.ThisKeyword) return [];
-  const path = ts.isPropertyAccessExpression(node) && fieldPath(node.expression);
-  return path ? [...path, (node as ts.PropertyAccessExpression).name.text] : undefined;
+  const path = isAccess(node) && fieldPath(node.expression);
+  return path ? [...path, readKey(node)] : undefined;
 }
 
 /** The class that contains the call `super.m()` in the method, or undefined for any other call. */

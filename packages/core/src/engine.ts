@@ -719,7 +719,7 @@ class Execution {
             : at === 'throw'
               ? `The class invariant of ${type} can be broken where this throws`
               : this.others.includes(object)
-                ? `This can break the invariant of another ${type}, because an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, or keep the numbers that it compares in ${type} itself`
+                ? `This can break the invariant of another ${type}, because an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, store a new object instead of changing this one, or keep the numbers that it compares in ${type} itself`
                 : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });

@@ -80,9 +80,9 @@ export function changed(node: ts.Expression): boolean {
 }
 
 // Whether code gives the variable itself another value, and not an element of the array in it.
-function assigns(node: ts.Expression): boolean {
+export function replaces(node: ts.Node): boolean {
   const { parent } = node;
-  if (wrapper(parent)) return assigns(parent);
+  if (wrapper(parent)) return replaces(parent);
   return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent);
 }
 
@@ -112,7 +112,7 @@ export function fieldChanges(file: ts.SourceFile): FieldChange[] {
     if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && changed(node))
       found.push({ key: accessKey(node), node, object: node.expression });
     // `const xs = p.xs; xs[0] = 1`
-    if (ts.isIdentifier(node) && ts.isExpression(node.parent) && !assigns(node) && changed(node)) {
+    if (ts.isIdentifier(node) && ts.isExpression(node.parent) && !replaces(node) && changed(node)) {
       const field = heldField(node);
       if (field) found.push({ ...field, node });
     }
