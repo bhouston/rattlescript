@@ -780,8 +780,8 @@ class Execution {
   }
 
   private notNull(value: ObjectTerm, message: string, loc: Location, path: Bool) {
-    // Only a field that can be null, or a null literal, leads to null.
-    if (this.heap!.fields.some((field) => field.nullable))
+    // Only a field or a result that can be null leads to null.
+    if ([...this.heap!.fields, ...this.functions].some(({ nullable }) => nullable))
       this.queries.push({ loc, message, formula: path.and(this.heap!.isNull(value)) });
   }
 
@@ -3578,9 +3578,11 @@ class Execution {
       }
     }
     if (!call) {
-      for (const exit of exits)
-        if (exit.result.sort === 'object')
-          this.refuse(this.heap!.isGlobal(exit.result), 'Cannot return a scratch object', loc, exit.path);
+      for (const { result, path, loc: at } of exits)
+        if (result.sort === 'object') {
+          this.refuse(this.heap!.isGlobal(result), 'Cannot return a scratch object', loc, path);
+          if (!fn.nullable) this.notNull(result, 'The result can be null', at, path);
+        }
       // An invariant can lead to more objects.
       for (const object of this.live)
         for (const leave of [...exits, ...thrown]) {
@@ -3812,7 +3814,7 @@ class Execution {
   }
 }
 
-const maxRounds = 8;
+const maxRounds = 40;
 
 function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
   for (const s of statements(body)) if (s.kind === 'while') visit(s);
@@ -4027,7 +4029,8 @@ async function solveAlone(
       if (refuted?.size) {
         for (const [inv, loop] of refuted) {
           dropped.add(inv);
-          lines.add(loop.loc.line);
+          // A loop with invariants of its own needs a better one, and the diagnostic is about that one.
+          if (loop.inferred.invariant) lines.add(loop.loc.line);
         }
         continue;
       }
