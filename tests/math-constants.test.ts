@@ -123,8 +123,16 @@ test.each([
     'with one inline arrow',
   ],
   ['new', max + f('return new m(a, 1);'), "'new' expression"],
-  ['call', max + f('return m.call(null, a, 1);'), 'Unsupported library method max.call'],
-  ['apply', max + f('return m.apply(null, [a, 1]);'), 'Unsupported library method max.apply'],
+  [
+    'call',
+    max + f('return m.call(null, a, 1);'),
+    'call is unsupported on a function. Call the function directly, as in f(x)',
+  ],
+  [
+    'apply',
+    max + f('return m.apply(null, [a, 1]);'),
+    'apply is unsupported on a function. Call the function directly, as in f(x)',
+  ],
   ['a receiver', max + f('return { m }.m(a, 1);'), 'Unsupported expression'],
   ['an optional call', max + f('return m?.(a, 1);'), 'Optional chaining is unsupported'],
   ['a replaced member', 'Math.max = () => 0;\n' + max + f('return m(a, 1);'), 'Unsupported top-level statement'],

@@ -97,6 +97,10 @@ For the setters, the receiver must have two distinct destination vectors. A sing
 
 The separate scalar `MathUtils.lerp` uses weighted terms and has a finite-input endpoint proof with `===`. That proof does not require signed-zero preservation. No general interpolation error bound has been established.
 
+### Required parameters documented as optional
+
+The tags of `Matrix3.set` and `Matrix4.set` mark every argument as optional, as in `@param {number} [n11]`, but the methods store each argument in `elements` without a default or a test. `new Matrix3().set()` therefore holds nine `undefined` values, and its determinant is NaN. The contracts of both methods do not verify until the JSDoc is corrected, which is how this was found: RattleScript rejects the first store, because a value that may be `undefined` does not fit an array of numbers. The code is right for every caller in the library, so the correction only removes the brackets. It is proposed upstream in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), which also corrects `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors test their first argument, so theirs stay optional.
+
 ## Independent property checks (#110)
 
 At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/math/Sphere.js), a sphere centered at the origin with radius `1e200` accepts the point `(2e200, 2e200, 2e200)`. Every coordinate alone exceeds the radius. Both the squared distance and the squared radius overflow to infinity, so the existing formula contract passes. The suggested axis bounds fail directly on the fork's `Sphere.containsPoint` and Node reproduces the result. This bug is open.
