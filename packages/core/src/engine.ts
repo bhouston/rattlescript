@@ -346,12 +346,12 @@ function floatingLiteral(expr: Expr) {
 const lengthBound = (term: StringTerm) => term.z.length().le(Number.MAX_SAFE_INTEGER);
 // Every engine throws a RangeError from 2^31 on. The limit is the one of arrays, so that the code units of a string fit
 // in one. Z3 can take a hundred times as long if it sees a limit of 32 bits, so only a proof that reads the length gets
-// it, as a limit of the quotient.
+// it, as a limit of the quotient. A smaller divisor would make counterexamples of its size.
 const engineBound = (z: Seq) =>
   z
     .length()
-    .div(2 ** 16)
-    .lt(2 ** 16);
+    .div(2 ** 32)
+    .le(0);
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
 

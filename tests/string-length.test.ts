@@ -259,6 +259,7 @@ describe('a string that is too long', () => {
     expect(verified).toEqual(['long', 'fits']);
     expect(messages).toEqual(Array.from({ length: 8 }, () => 'Postcondition failed'));
     const more = `lemma function fits(s: string): void ensures s.length <= 9007199254740991; { }
+      lemma function limit(s: string): void ensures s.length <= ${max}; { }
       export function cased(s: string): int ensures s.length <= ${short}; { assert s.repeat(100).toUpperCase().length >= 0; return 1; }
       export function call(n: int): int requires n >= 0; ensures n <= ${2 ** 52}; { fits('ab'.repeat(n)); return 1; }`;
     expect((await check(more, 'rts', quick)).verified).toEqual(['fits']);
