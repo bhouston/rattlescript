@@ -649,6 +649,65 @@ test('a class with a static field that has a value is checked', async () => {
   }
 }, 60000);
 
+test('a global variable stops only the functions that use it', async () => {
+  const shape = "export class Shape {\n  size(): number {\n    return 'a';\n  }\n}\n";
+  const hook = (code: string) =>
+    `import { Shape } from './shape';\nexport const s = Shape;\ndeclare global { ${code} }\n`;
+  const use =
+    "import { s } from './hook';\nexport const shape = () => s;\n" +
+    '/** @ensures result === 1 */\nexport function use(hook: typeof HOOK): number { return 1; }\n';
+  const verified = async (code: string) =>
+    (await check({ 'a.ts': one, 'b.ts': use, 'shape.ts': shape, 'hook.ts': hook(code) })).verified;
+  // Its type is known, so naming it is fine. The value of a class with an error is not.
+  expect(await verified('var HOOK: undefined | ((shape: Shape) => void)')).toEqual(['one', 'use']);
+  expect(await verified('var HOOK: typeof s')).toEqual(['one']);
+  expect(await verified("var HOOK: number; interface Array<T> { shape: ReturnType<Shape['size']> & Missing }")).toEqual(
+    [],
+  );
+  // An error in the block itself can be about a built-in.
+  expect(await verified('var HOOK: Missing')).toEqual([]);
+}, 60000);
+
+test.each([
+  ['a variable', 'var HOOK: Size;', 'typeof HOOK'],
+  ['a property of globalThis', 'var HOOK: Size;', "(typeof globalThis)['HOOK']"],
+  ['a constant', 'const HOOK: Size;', 'typeof HOOK'],
+  ['a function', 'function hook(): Size;', 'ReturnType<typeof hook>'],
+  ['a namespace', 'namespace NS { var HOOK: Size; }', 'typeof NS.HOOK'],
+  ['a class', 'class Hook { size: Size; }', "Hook['size']"],
+  ['an alias of a variable', 'var HOOK: Size; type Hook = typeof HOOK;', 'Hook'],
+  ['an alias in another file', 'var HOOK: Size;', "import('./other').Hook"],
+  ['an inferred type in another file', 'var HOOK: Size;', "typeof import('./other').hook"],
+  ['another block', 'var HOOK: Size;', 'typeof OTHER'],
+  ['an interface', 'interface Array<T> { size: Size; }', "number[]['size']"],
+  [
+    'an interface with the type of a variable',
+    'var HOOK: Size; interface Array<T> { size: typeof HOOK }',
+    "number[]['size']",
+  ],
+])(
+  'code that gets a wrong type from the global scope through %s is refused',
+  async (_, block, type) => {
+    // The project loads a file only if another one imports it.
+    const files = (size: string) => ({
+      'shape.ts': `export class Shape {\n  ${size}\n}\n`,
+      'hook.ts': `import { Shape } from './shape';\nexport const one = 1;\ndeclare global {\n  ${block.replaceAll('Size;', "ReturnType<Shape['size']>;")}\n}\n`,
+      'other.ts': /OTHER|other/.test(type)
+        ? 'export const two = 2;\ndeclare global {\n  var OTHER: typeof HOOK;\n}\nexport type Hook = typeof HOOK;\nexport const hook = HOOK;\n'
+        : 'export const two = 2;\n',
+      'use.ts': `import { one } from './hook';\nimport { two } from './other';\nexport const sum = () => one + two;\n/** @ensures result === 1 */\nexport function use(size: ${type}): number { return 1; }\n`,
+    });
+    expect(await check(files('size(): number { return 1; }'))).toMatchObject({ verified: ['use'], problems: [] });
+    for (const size of [
+      "size(): number { return 'a'; }",
+      'size() { return missing; }',
+      'size(): Missing { return 1; }',
+    ])
+      expect((await check(files(size))).verified).toEqual([]);
+  },
+  60000,
+);
+
 test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });
   const run = (...args: string[]) => {

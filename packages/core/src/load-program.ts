@@ -27,12 +27,13 @@ import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import {
-  innerTypes,
   noReplacement,
   fileSuppression,
+  hidesError,
   uncheckedFile,
   untrustedNames,
   untrustedStatements,
+  type Untrusted,
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
@@ -406,6 +407,17 @@ function rewriteProgram(
   };
 }
 
+// Whether a distrusted augmentation can change a type that code uses without its name. Code that needs a variable, a
+// function or an alias names it, and an interface has an entry of its own.
+const changesUnnamed = (node: ts.Node, untrusted: Untrusted): boolean =>
+  ts.isModuleDeclaration(node)
+    ? !!node.body && changesUnnamed(node.body, untrusted)
+    : ts.isModuleBlock(node)
+      ? node.statements.some((s) => changesUnnamed(s, untrusted))
+      : ts.isInterfaceDeclaration(node)
+        ? untrusted.has(node)
+        : !ts.isVariableStatement(node) && !ts.isFunctionDeclaration(node) && !ts.isTypeAliasDeclaration(node);
+
 // Find problems in the types that every check relies on, and the statements that no proof may rely on.
 function inspectProgram(
   program: ts.Program,
@@ -452,8 +464,8 @@ function inspectProgram(
       ts.isModuleDeclaration(node) &&
       (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
       !node.getSourceFile().isDeclarationFile &&
-      // Code that needs a variable or an alias names it. Only an interface can change a type without a name.
-      (!distrust.last || innerTypes(node).some((type) => ts.isInterfaceDeclaration(type) && untrusted.has(type)))
+      // A hidden error in the block itself can be about a built-in, which contracts name too.
+      (hidesError(node) || changesUnnamed(node, untrusted))
     ) {
       const problem = distrust(node.name.getText(), node);
       if (!fields.has(problem)) problems.push(problem);

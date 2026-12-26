@@ -135,6 +135,18 @@ function privateCode(node: ts.Node, checker: ts.TypeChecker): ts.Node[] {
   return node.members.flatMap((m) => (inferred && ts.isConstructorDeclaration(m) ? [] : (typedCode(m, checker) ?? [])));
 }
 
+/** Whether a line has a part of a statement. */
+function touches(node: ts.Node, line: number) {
+  const source = node.getSourceFile();
+  const starts = [...source.getLineStarts(), source.end];
+  return starts[line]! < node.end && starts[line + 1]! > node.getStart(source, true);
+}
+
+/** Whether a statement itself can contain a hidden error. */
+export const hidesError = (node: ts.Node) =>
+  uncheckedFile(node.getSourceFile()) >= 0 ||
+  [...suppressedLines(node.getSourceFile()).keys()].some((line) => touches(node, line));
+
 /** Whether a hidden error in a statement can make its type wrong, and not only what its code does. */
 function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   const source = node.getSourceFile();
@@ -143,10 +155,7 @@ function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   const starts = [...source.getLineStarts(), source.end];
   // The whole line must be inside the code, because the comment hides every error of the line.
   return [...suppressedLines(source).keys()].some(
-    (line) =>
-      starts[line]! < node.end &&
-      starts[line + 1]! > node.getStart(source, true) &&
-      !code.some((c) => c.getStart(source) < starts[line]! && starts[line + 1]! < c.end),
+    (line) => touches(node, line) && !code.some((c) => c.getStart(source) < starts[line]! && starts[line + 1]! < c.end),
   );
 }
 
