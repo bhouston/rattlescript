@@ -53,6 +53,26 @@ test('reports proof inputs, goals and alternative returns', async () => {
   expect(review).toHaveStdout(/alternative returns checked/);
 });
 
+test('lists the numbers without a numeric type, which do not change the exit code', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'same.ts');
+  writeFileSync(file, '/** @ensures true */\nexport function same(x: number): number { return x; }');
+  const found = await cli.run(['check', file, '--warn-number-types']);
+  expect(found).toSucceed();
+  expect(found).toHaveStderr(/same\.ts:2:22  Warning: x has the type number\. Declare it as int/);
+  expect(found).toHaveStdout(/^2 declarations without a numeric type$/m);
+  const json = await cli.run(['check', file, '--warn-number-types', '--json']);
+  expect(json).toSucceed();
+  expect(json.json()).toMatchObject({
+    warnings: [
+      { line: 2, column: 22 },
+      { line: 2, column: 34 },
+    ],
+  });
+  expect((await cli.run(['check', file, '--json'])).json()).not.toHaveProperty('warnings');
+});
+
 test('usage and command errors return status 2', async () => {
   for (const [args, pattern] of [
     [['check', '--nope'], /Usage/],

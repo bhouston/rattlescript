@@ -24,6 +24,10 @@ export const command = defineCommand({
         describe:
           'Without files, also check the functions without a contract that no function with one uses. --require-postconditions implies it',
       },
+      'warn-number-types': {
+        type: 'boolean',
+        describe: 'Also list each number in code with a contract that has no numeric type, such as int or float64',
+      },
       'trace-solver': { type: 'boolean', describe: 'Write solver attempts as JSON lines on stderr' },
       json: { type: 'boolean', describe: 'Print the report as JSON' },
       evidence: {
@@ -63,6 +67,7 @@ export const command = defineCommand({
     options.isolated = args.isolated;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;
+    options.warnNumberTypes = args.warnNumberTypes;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { genTests, json } = args;

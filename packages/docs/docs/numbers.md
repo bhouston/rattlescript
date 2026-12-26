@@ -69,6 +69,18 @@ pick.ts:6:13  Conversion to int requires a safe integer
 
 If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
 
+To find the numbers that have no numeric type yet, run `rts check --warn-number-types`:
+
+```text
+a.ts:3:24  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
+1 declaration without a numeric type
+```
+
+- It lists the parameters, results, fields and typed variables of functions, methods and classes with a contract, and of the types and constants that they use. `float64` counts as a numeric type.
+- A variable without a type, such as `let total = 0`, is listed if it gets other values later. A counter such as `i` in `for (let i = 0; i < n; i++)` is not, and neither is `const n = xs.length`: their types follow from their values.
+- It leaves out code without a contract, functions with `@numeric` or `@trusted`, and the types of packages.
+- A warning changes neither the results nor the exit code. With `--json`, `warnings` lists them, so a CI job can fail if the list is not empty.
+
 [All numeric types](#numeric-types-in-javascript) lists the exact ranges.
 
 ## Mix integers and floats
