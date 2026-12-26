@@ -681,6 +681,74 @@ export class A {
   if (!valid) expect(messages).toContain(notModeled('e', 'E | F'));
 });
 
+// The name of a type hides that its values can be null, undefined or a number.
+const named = 'Cannot compare a value whose type may name a number, null or undefined by identity';
+test.each([
+  ['V|null', '', false],
+  ['?V', '', false],
+  ['V|undefined', '', false],
+  ['any', '', false],
+  ['*', '', false],
+  ['unknown', '', false],
+  ['null', '', false],
+  ['U', '/** @typedef {V|null} U */', false],
+  ['V|U', '/** @typedef {?W} U */', false],
+  ['U', '/** @typedef U */', false],
+  ['U', '/** @typedef {T} U */', false],
+  ['string|null', '', false],
+  ['Array<number>|null', '', false],
+  ['U<V>', '/** @template X\n * @typedef {X|null} U */', false],
+  ['any & null', '', false],
+  ['number & {unit: string}', '', false],
+  ['V', '', true],
+  ['V|W', '', true],
+  ['Object', '', true],
+  ['{x: number, y: ?V}', '', true],
+  ['function(number): number', '', true],
+  ['U', '/** @typedef {V} U */', true],
+  ['U', '/** @typedef {Object} U\n * @property {?V} v */', true],
+])('compares a typedef of %s with null only if it names objects', async (type, other, valid) => {
+  const code = `class V { constructor() { this.x = 0; } }
+class W { constructor() { this.x = 0; } }
+${other}
+/** @typedef {${type}} T */
+export class A {
+  constructor() { this.x = 0; }
+  /** @param {T} t
+   * @returns {boolean}
+   * @ensures result */
+  m(t) { return t !== null; }
+}`;
+  for (const isolated of [true, false]) {
+    const { verified, messages } = await check(code, isolated, 'js');
+    expect(verified).toEqual(valid ? ['A.m'] : []);
+    if (!valid) expect(messages.join('\n')).toContain(named);
+  }
+});
+
+test.each([
+  ['a field', '/** @type {T} */\n  t = new V();', '@ensures result', 'm() { return this.t !== null; }'],
+  [
+    'a result',
+    '/** @param {T} a\n   * @returns {T} */\n  t(a) { return a; }',
+    '@param {T} a\n * @ensures result',
+    'm(a) { return this.t(a) !== null; }',
+  ],
+  ['two values', '', '@param {T} a\n * @param {T} b\n * @ensures result === (a === b)', 'm(a, b) { return a === b; }'],
+  ['a contract', '', '@param {T} a\n * @ensures a !== null', 'm(a) { return true; }'],
+])('compares no typedef that can be null in %s', async (_, member, contract, method) => {
+  const code = (type: string) => `class V { constructor() { this.x = 0; } }
+/** @typedef {${type}} T */
+export class A {
+  ${member}
+  /** ${contract} */
+  ${method}
+}`;
+  const { verified, messages } = await check(code('V|null'), true, 'js');
+  expect(verified).toEqual([]);
+  expect(messages.join('\n')).toContain(named);
+});
+
 test('does not compare an alias that can be a number by identity', async () => {
   const code = `class V { x: number = 0; }
 type E = V | number;
@@ -691,7 +759,9 @@ export class A {
 }`;
   const { verified, messages } = await check(code, false, 'ts');
   expect(verified).toEqual([]);
-  expect(messages).toContain('Cannot compare a value whose type may name a number by identity');
+  expect(messages).toContain(
+    'Cannot compare a value whose type may name a number, null or undefined by identity. Write its type here, such as Box | null',
+  );
 });
 
 test.each([
@@ -713,5 +783,6 @@ export class A {
 }`;
   const { verified, messages } = await check(code);
   expect(verified).toEqual(valid ? ['A.m'] : []);
-  expect(messages).toEqual(valid ? [] : ['Expected float64, got object']);
+  // A name that leads back to itself says nothing.
+  expect(messages).toEqual(valid ? [] : [second === 'F' ? notModeled('e', '(E|F)') : 'Expected float64, got object']);
 });
