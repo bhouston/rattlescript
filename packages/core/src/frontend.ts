@@ -1309,7 +1309,8 @@ export function lower(
   unsupported: Set<string>;
   /** Library types that the rejected code uses. */
   unmodeled: Set<string>;
-  fatal: boolean;
+  /** The first problem that makes every module of the group unusable. */
+  fatal?: Diagnostic;
   /** Components without a contract. */
   skipped: number;
   /** Files with classes whose methods other code may replace. */
@@ -1329,7 +1330,7 @@ export function lower(
   const unmodeled = new Set<string>();
   // The names of the functions with `@trusted`.
   const assumed = new Set<string>();
-  let fatal = false;
+  let fatal: Diagnostic | undefined;
   let owner: string | undefined;
   // A numeric type of this package states a range, so a function with one in its signature has a contract too.
   const namesRange = (node: ts.Node): boolean =>
@@ -1359,7 +1360,7 @@ export function lower(
           };
       // Code such as `eval` stops the check of its function and then that of the file.
       if (!diagnostics.some((d) => JSON.stringify(d) === JSON.stringify(found))) diagnostics.push(found);
-      if (owner === undefined) fatal = true;
+      if (owner === undefined) fatal ??= found;
       else if (owner) unsupported.add(owner);
     }
   }
@@ -1405,8 +1406,9 @@ export function lower(
           distrust &&
           node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d) && !tableOf(d));
         if (unsafe) {
-          diagnostics.push(distrust(unsafe.name.getText(), unsafe.name));
-          fatal = true;
+          const problem = distrust(unsafe.name.getText(), unsafe.name);
+          diagnostics.push(problem);
+          fatal ??= problem;
         }
       }
   // Imported functions, collected from the sources and then read like their functions.
@@ -1574,7 +1576,7 @@ export function lower(
           else {
             // Each overload is a declaration of the same function.
             if (owner === undefined || !unsupported.has(owner)) diagnostics.push(problem);
-            if (owner === undefined) fatal = true;
+            if (owner === undefined) fatal ??= problem;
             else unsupported.add(owner);
             return;
           }
