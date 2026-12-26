@@ -671,9 +671,12 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
   // TS erases aliases and can collapse unions of numeric types to number.
   // Do not silently drop a proof obligation in these unsupported forms.
   const visited = new Set<ts.Node>();
+  let constraints = 0;
   function checkNested(node: ts.Node): void {
     if (visited.has(node)) return;
     visited.add(node);
+    // A field of the constraint of a type parameter is only read as that field, with its own type (generic-fields.ts).
+    if (constraints && ts.isPropertySignature(node) && node.type && annotationSort(node.type, checker)) return;
     if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
       if (annotationSort(node, checker)) fail(node, 'Use a numeric annotation directly, without aliases or unions');
       const type = ts.isTypeReferenceNode(node) ? node.typeName : node.qualifier;
@@ -684,7 +687,9 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
         if (ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
         if (ts.isTypeParameterDeclaration(binding)) {
           const constraint = ts.getEffectiveConstraintOfTypeParameter(binding);
+          constraints++;
           if (constraint) checkNested(constraint);
+          constraints--;
           if (binding.default) checkNested(binding.default);
         }
         if (!ts.isTypeAliasDeclaration(binding)) continue;

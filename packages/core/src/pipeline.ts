@@ -15,6 +15,8 @@ import {
   typescriptFile,
 } from './extensions.js';
 import { contracted, lower } from './frontend.js';
+import { numberWarnings } from './number-warnings.js';
+import { sourceProgram } from './class-types.js';
 import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
@@ -302,8 +304,11 @@ function checkTypes(
         diagnostics.push({ file, line: line + 1, column: character + 1, message: dropped.message });
       }
     }
-    const { others = [], ...annotationError } = annotationErrors.get(file) ?? { message: '' };
-    if ('file' in annotationError) diagnostics.push(annotationError, ...others);
+    const rejection = annotationErrors.get(file);
+    if (rejection) {
+      const { others, ...first } = rejection;
+      diagnostics.push(...(others ? [first, ...others] : [rejection]));
+    }
     if (acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;
@@ -359,6 +364,38 @@ interface GroupResult {
 const ownTrusted = (signature: CheckedSignature | undefined) =>
   !!signature?.trusted && signature.trusted.package === undefined;
 
+// A problem that no single function owns stops a whole group. Each function with a contract in it gets a message with that
+// problem, unless it has one of its own.
+function stoppedFunctions(
+  files: string[],
+  stop: Diagnostic | undefined,
+  diagnostics: readonly Diagnostic[],
+  { program, checker, rejectedSources, parsedSource }: LoadedProgram,
+): Diagnostic[] {
+  if (!stop) return [];
+  const original = (d: Diagnostic) => parsedSource(d.file)?.original(d) ?? d;
+  const cause = original(stop);
+  return files.flatMap((file) => {
+    const rejected = rejectedSources.get(file);
+    const source = rejected ?? program.getSourceFile(file);
+    if (!source) return [];
+    return source.statements.flatMap((node) => {
+      const name = ts.isFunctionDeclaration(node) ? node.body && node.name : constArrow(node)?.name;
+      if (!name || !(hasContractTag(node) || (!rejected && contracted(node, checker)))) return [];
+      const at = { ...location(name), file };
+      const [first, last] = [node.getStart(source, true), node.end].map(
+        (position) => source.getLineAndCharacterOfPosition(position).line + 1,
+      );
+      const own = (d: Diagnostic) =>
+        (d.file === file && first! <= d.line && d.line <= last!) || d.message.startsWith(`${name.getText(source)} `);
+      if (diagnostics.some(own)) return [];
+      const place = `${basename(cause.file)}:${cause.line}`;
+      const message = `${name.getText(source)} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
+      return [original({ ...at, message })];
+    });
+  });
+}
+
 // Type check, lower and solve one group of connected modules.
 async function checkGroup(
   files: string[],
@@ -373,9 +410,12 @@ async function checkGroup(
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
   const untrusted: Untrusted = new Map([...loaded.untrusted, ...types.untrusted]);
   let patchedClasses: string[] = [];
-  const rejected = (): GroupResult => ({
+  const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
-    diagnostics,
+    diagnostics:
+      config.contractsOnly && !config.projected
+        ? [...diagnostics, ...stoppedFunctions(files, stop, diagnostics, loaded)]
+        : diagnostics,
     failures: [],
     unchecked: files.reduce((sum, file) => {
       const source = rejectedSources.get(file) ?? program.getSourceFile(file);
@@ -414,7 +454,7 @@ async function checkGroup(
       diagnostics.push(...found.diagnostics);
       ({ patchedClasses } = found);
     }
-    return rejected();
+    return rejected(diagnostics[0] ?? loaded.diagnostics.find((d) => files.includes(d.file)));
   }
   const lowered = lowerAll(
     // Nothing is left of a file if each of its methods was lowered from the source itself.
@@ -430,13 +470,16 @@ async function checkGroup(
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
-    for (const { declaration, functions: found, returnsVoid, policy } of methods) {
+    for (const { declaration, functions: found, returnsVoid, policy, wider } of methods) {
       const [method, ...callees] = found;
       const fn = { ...method!, name: names.get(declaration)! };
       for (const each of [fn, ...callees])
         signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
       functions.push(fn);
       expanded.push(...callees);
+      lowered.wider.set(fn, () =>
+        wider()?.map((version, i) => (i ? [callees[i - 1]!, version] : [fn, { ...version, name: fn.name }])),
+      );
     }
     // Report in the order of the source.
     const place = ({ loc }: Fn) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
@@ -450,7 +493,7 @@ async function checkGroup(
   diagnostics.push(...lowered.diagnostics.filter((d) => !diagnostics.includes(d)));
   diagnostics.push(...files.flatMap((file) => parsedSource(file)?.problems ?? []));
   for (const type of lowered.unmodeled) unmodeled.add(type);
-  if (diagnostics.length && (config.failFast || !functions.length)) return rejected();
+  if (diagnostics.length && (config.failFast || !functions.length)) return rejected(lowered.fatal);
   if (pass && usage)
     for (const fn of functions) {
       const effects = usage.get(resolve(sourceOfMethod(fn.loc.file) ?? fn.loc.file));
@@ -476,6 +519,7 @@ async function checkGroup(
     tape,
     policy: config.requirePostconditions ? policy : undefined,
     unsupported,
+    wider: lowered.wider,
   });
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);
@@ -699,6 +743,7 @@ async function checkProgram(
   const suppressed = [...loaded.suppressions.values()].flat();
   const original = found.map((d): ProofDiagnostic => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
+    if (loaded.placed.has(d)) return { ...d, file };
     return parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
   });
   original.push(...suppressed);
@@ -964,6 +1009,22 @@ function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked
   });
 }
 
+// Read the files as they were written, because a check reads a rewritten form of them.
+function warnNumbers({ program, options, sourceHost, native, parsedSource }: LoadedProgram, files: string[]) {
+  const written = sourceProgram(files, options, sourceHost);
+  return [program, written]
+    .flatMap((from) =>
+      numberWarnings(
+        files
+          .filter((file) => native.has(file) === (from === program))
+          .flatMap((file) => from.getSourceFile(file) ?? []),
+        from.getTypeChecker(),
+        isImplementation(from),
+      ),
+    )
+    .map((d) => (native.has(resolve(d.file)) ? parsedSource(d.file)!.original(d) : { ...d, file: resolve(d.file) }));
+}
+
 function validate(paths: string[], build: boolean, config: Options) {
   for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
     const limit = config[name];
@@ -1039,6 +1100,7 @@ export async function analyze(
     for (const type of methods.unmodeled) unmodeled.add(type);
     for (const file of methods.checked?.loaded.used ?? []) if (!selected.classes.generated.has(file)) used.add(file);
   }
+  const warnings = config.warnNumberTypes && warnNumbers(loaded, files);
   // An isolated check reports only on its own files, also for an import that runs.
   const typesOnly = config.isolated ? [] : unreadContracts(checked, used);
   for (const { contracts } of typesOnly) total += contracts;
@@ -1062,6 +1124,7 @@ export async function analyze(
     ...(withoutContract && { withoutContract }),
     ...(uncheckedCalls.length && { uncheckedCalls }),
     ...(typesOnly.length && { typesOnly }),
+    ...(warnings && { warnings }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };
 }

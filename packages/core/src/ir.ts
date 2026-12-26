@@ -128,11 +128,11 @@ export interface Diagnostic extends Location {
   counterexample?: Record<string, string>;
   /** Names in `counterexample` that this failure does not depend on. It happens for every value of these inputs. */
   irrelevant?: string[];
-  /** What to change when only unusual floating-point values fail. */
+  /** What to change when only unusual floating-point values fail, or a narrower type that helps. */
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'other';
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -188,7 +188,8 @@ export type Expr = { loc: Location } & (
   // `message` names the place that needs an integer, or explains why a value can be null.
   // A 'bigint' is an integer without a limit, for layouts in contracts.
   // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
-  | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string }
+  // `hint` names a type that makes the conversion unnecessary.
+  | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
@@ -424,6 +425,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
       update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
+      /** The candidates about an array that the loop fills, which get fewer solver steps. */
+      filled?: Set<Expr>;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
@@ -541,6 +544,8 @@ export interface FunctionType {
 
 export interface Fn {
   effectKey?: string;
+  /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
+  constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
@@ -581,6 +586,8 @@ export interface Fn {
   expanded?: boolean;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
+  /** Whether the object that a method returns can be null. */
+  nullable?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
@@ -626,6 +633,8 @@ export interface Report {
     /** Number of functions and class members with a contract. */
     contracts: number;
   }[];
+  /** With `warnNumberTypes`, the numbers without a numeric type. They change neither `verified` nor `diagnostics`. */
+  warnings?: Diagnostic[];
 }
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];
