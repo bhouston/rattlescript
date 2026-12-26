@@ -269,7 +269,7 @@ You trust the same things as for a [package function](#contracts-of-packages):
 
 - Each `@ensures` and the declared result type hold whenever the function returns. It [may throw](#a-package-function-may-throw).
 - It does not run forever, also when it calls the functions that call it.
-- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array or object that the caller changes later.
+- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array or object that the caller changes later. It also does not return an object that checked code changes later, unless the object is new.
 
 RattleScript still proves each `@requires` at every call, and reports a call for which it finds that no result could satisfy the contract. Two calls with the same arguments can have different results.
 
