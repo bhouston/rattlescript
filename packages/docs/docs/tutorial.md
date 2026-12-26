@@ -37,7 +37,7 @@ The contract is a comment, so it does not change how the function runs.
 
 - `@requires` says what callers must provide. The checker only considers inputs that satisfy it.
 - `@ensures` says what the function promises. `result` is the return value. `everyItemFits` is an optional name that shows up in failures.
-- `int` means a [safe integer](numbers.md). Plain `number` also allows fractions, infinities and NaN.
+- `int` means a [safe integer](numbers.md#narrow-your-numbers). Plain `number` also allows fractions, infinities and NaN.
 
 ## 3. Read the counterexample
 
