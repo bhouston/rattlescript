@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
-import { bindingOf, bindingsOf, isFileVar, isGlobal } from './scopes.js';
+import { bindingOf, bindingsOf, isFileVar, isGlobal, namesOf } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
@@ -211,6 +211,51 @@ function isNewObject(given: ts.Expression) {
   const constant =
     declared && ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
   return ts.isObjectLiteralExpression(unwrap((constant && declared.initializer) || node));
+}
+
+/** Whether an expression makes a new value, so that it is no built-in. `Object(Math)` gives its argument. */
+function isFresh(given: ts.Expression): boolean {
+  const node = unwrap(given);
+  if (ts.isNewExpression(node)) return !/^(?:Object|Proxy)$/.test(node.expression.getText());
+  return (
+    ts.isObjectLiteralExpression(node) ||
+    ts.isArrayLiteralExpression(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isClassExpression(node) ||
+    ts.isLiteralExpression(node)
+  );
+}
+
+/** Whether a name always holds one object that this file makes, as in `const settings = { Date: {} }`. */
+function isOwnObject(given: ts.Expression) {
+  const node = unwrap(given);
+  const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+  const declared = name?.parent;
+  if (!declared || !ts.isVariableDeclaration(declared) || !declared.initializer) return false;
+  const value = unwrap(declared.initializer);
+  const made = ts.isObjectLiteralExpression(value)
+    ? value.properties.every((p) => p.name && memberKey(p.name) !== undefined)
+    : ts.isNewExpression(value) && isFresh(value);
+  if (!made || ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) return made;
+  // Without `const`, code that only reads its members does not assign it. Another script could.
+  const file = node.getSourceFile();
+  const onlyRead = (use: ts.Identifier) => use === name || (isAccess(use.parent) && use.parent.expression === use);
+  return ts.isExternalModule(file) && namesOf(file).get(name.text)!.every(onlyRead);
+}
+
+/** Whether a declaration or an object literal of the file gives a member with this name something that it did not make. */
+function declaresOther(node: ts.Node, key: string): boolean {
+  if (ts.isShorthandPropertyAssignment(node) && node.name.text === key) return true;
+  if (
+    (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) &&
+    memberKey(node.name) === key &&
+    node.initializer &&
+    !isFresh(node.initializer)
+  )
+    return true;
+  if (ts.isGetAccessor(node) && memberKey(node.name) === key) return true;
+  return !!ts.forEachChild(node, (child) => declaresOther(child, key));
 }
 
 // A data descriptor written out in full cannot run code on a read.
@@ -542,8 +587,20 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
     if (!trusted) fail(node, message);
     if (!writes.refused.has(trusted)) writes.refused.set(trusted, new Unsupported(node, message));
   };
+  const later: (() => void)[] = [];
   const refuse = (changed: ReturnType<typeof builtin>) => {
-    if (changed) reject(changed, replaced(changed.text));
+    if (!changed) return;
+    const { parent } = changed;
+    const object = isAccess(parent) && parent.expression !== changed ? parent.expression : undefined;
+    if (!object || globalObject(object) || !isOwnObject(object)) return reject(changed, replaced(changed.text));
+    // The member is an own one too, unless the file stores something else there, as in `const g = { Math }`.
+    const body = trusted;
+    later.push(() => {
+      const values = writes.stores.get(changed.text) ?? [];
+      if (values.every((v) => v !== 'unseen' && isFresh(v)) && !declaresOther(file, changed.text)) return;
+      trusted = body;
+      reject(changed, replaced(changed.text));
+    });
   };
   const store = (key: string, value: Stored) => writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
   function property(key: string, object: ts.Expression, value?: Stored) {
@@ -692,6 +749,7 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
   if (call) note(call.tag, ownCall(call.name));
   ownTypes(file, note);
   visit(file);
+  for (const check of later) check();
   cache.set(file, writes);
   return writes;
 }

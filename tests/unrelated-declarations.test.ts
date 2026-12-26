@@ -579,6 +579,48 @@ ${includes}`,
     });
   });
 
+  const seven = '() => -7';
+  const written = async (code: string) =>
+    (await all({ 'a.ts': beside(`import * as m from './m.js';\n${code}\n${run}`), ...sources })).verified;
+
+  test.each([
+    'const settings: any = { Math: {} };\nsettings.Math.abs = 1;',
+    'const settings: any = {};\nsettings.Math = {};\nsettings.Math.abs = 1;',
+    'export const schema: any = { Math: { abs: 0 }, other: m };\nschema.Math.abs += 1;',
+    'const types: any = { Math: class {} };\nObject.assign(types.Math, { abs: 1 });',
+    `const g: any = { Math: { abs: (x: number) => x } };\ng.Math.abs = ${seven};`,
+    `class C { Math: any = {}; }\nconst c = new C();\nc.Math.abs = ${seven};`,
+    `let settings: any = { Math: {} };\nsettings.Math.abs = ${seven};`,
+    `export function set() { const o: any = { Math: {} }; o.Math.abs = ${seven}; return o; }`,
+  ])('a member of an own object with the name of a built-in: %s', async (code) => {
+    expect(await written(code)).toContain('abs');
+  });
+
+  test.each([
+    `const g: any = globalThis;\ng.Math.abs = ${seven};`,
+    `const g: any = m;\ng.Math.abs = ${seven};`,
+    `const g: any = m.isNaN(1) ? {} : globalThis;\ng.Math.abs = ${seven};`,
+    `const g: any = { Math };\ng.Math.abs = ${seven};`,
+    `const g: any = { Math: m.Math };\ng.Math.abs = ${seven};`,
+    `const g: any = { Math: Object(Math) };\ng.Math.abs = ${seven};`,
+    `const g: any = { get Math() { return globalThis.Math; } };\ng.Math.abs = ${seven};`,
+    `const g: any = { ...m };\ng.Math.abs = ${seven};`,
+    `const g: any = { ['Ma' + 'th']: Math };\ng.Math.abs = ${seven};`,
+    `const g: any = {};\ng.Math = Math;\ng.Math.abs = ${seven};`,
+    `const g: any = {};\n[g.Math] = [Math];\ng.Math.abs = ${seven};`,
+    `const g: any = {};\nObject.assign(g, { Math });\ng.Math.abs = ${seven};`,
+    `const g: any = { m };\ng.m.Math.abs = ${seven};`,
+    `const g: any = new Proxy(globalThis, {});\ng.Math.abs = ${seven};`,
+    `const g: any = new Object(globalThis);\ng.Math.abs = ${seven};`,
+    `class C { Math: any = Math; }\nconst c = new C();\nc.Math.abs = ${seven};`,
+    `class C { Math: any; constructor() { this.Math = Math; } }\nconst c = new C();\nc.Math.abs = ${seven};`,
+    `let g: any = {};\ng = globalThis;\ng.Math.abs = ${seven};`,
+    `let g: any = {};\n({ g } = { g: globalThis });\ng.Math.abs = ${seven};`,
+    `export function patch(g: any) { g.Math.abs = ${seven}; }`,
+  ])('a member that can be the built-in: %s', async (code) => {
+    expect(await written(code)).not.toContain('abs');
+  });
+
   test.each([
     ['m(@D Math: any) {}', false],
     ['constructor(@D Math: any) {}', false],
