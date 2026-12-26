@@ -48,6 +48,8 @@ export interface ObjectType {
   array?: true;
   /** The class of the elements of an array of objects. */
   elements?: ClassRef;
+  /** The numeric type of the elements of an array of numbers, if it says more than `number`. */
+  items?: string;
   /** An array of records that a contract declares. See lower-sequences.ts. */
   sequence?: true;
   /** A Float64Array. See lower-views.ts. */

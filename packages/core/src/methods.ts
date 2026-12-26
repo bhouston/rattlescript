@@ -63,7 +63,8 @@ export type ClassRef = {
   name: string;
   hidden?: string;
   element?: ClassRef;
-  record?: ReadonlySet<string>;
+  /** The fields of an inline object type. */
+  record?: ReadonlyMap<string, 'number' | 'float64'>;
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
 };
@@ -151,19 +152,28 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
   // A declared boolean is a scalar field with its own sort, never a number.
   if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
   if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
-  const record = new Set<string>();
+  const record = new Map<string, 'number' | 'float64'>();
   for (const field of type.members) {
+    // ponytail: nothing checks what other code stores in such a field, so a type that says more than `number`, such as
+    // uint8, needs a class. To allow it, find the wrong stores of these fields like those of a class.
+    const sort = !ts.isPropertySignature(field)
+      ? undefined
+      : field.type?.kind === ts.SyntaxKind.NumberKeyword
+        ? 'number'
+        : jsdocNumericName(field.type) === 'float64'
+          ? 'float64'
+          : undefined;
     if (
+      !sort ||
       !ts.isPropertySignature(field) ||
       !ts.isIdentifier(field.name) ||
       field.questionToken ||
       field.modifiers?.length ||
-      field.type?.kind !== ts.SyntaxKind.NumberKeyword ||
       record.has(field.name.text) ||
       field.name.text === '__proto__'
     )
       return;
-    record.add(field.name.text);
+    record.set(field.name.text, sort);
   }
   return { file: type.getSourceFile(), name: '<record>', record };
 }
@@ -205,14 +215,12 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
   }
 }
 
-export function isNumberArray(type: ts.TypeNode | undefined) {
-  return (
-    !!type &&
-    ts.isTypeReferenceNode(type) &&
-    type.typeName.getText() === 'Array' &&
-    type.typeArguments?.length === 1 &&
-    type.typeArguments[0]?.kind === ts.SyntaxKind.NumberKeyword
-  );
+/** The type of the elements of `Array<number>` or of an array of a numeric type. */
+export function numberElement(type: ts.TypeNode | undefined): string | undefined {
+  if (!type || !ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array') return;
+  const [element, ...rest] = type.typeArguments ?? [];
+  if (rest.length) return;
+  return element?.kind === ts.SyntaxKind.NumberKeyword ? 'number' : jsdocNumericName(element);
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
