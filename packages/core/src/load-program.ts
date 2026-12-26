@@ -426,7 +426,7 @@ function inspectProgram(
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
-  const untrusted: Untrusted = walked ? untrustedStatements(program, overloads, walked.early, indexed) : new Map();
+  const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
   // make a type wrong: it only matters where a name leads to its class.

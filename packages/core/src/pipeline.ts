@@ -338,7 +338,7 @@ async function checkGroup(
 ): Promise<GroupResult> {
   const { program, checker, libs, usage, rejectedSources, parsedSource } = loaded;
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
-  const untrusted: Untrusted = config.projected ? types.untrusted : loaded.untrusted;
+  const untrusted: Untrusted = new Map([...loaded.untrusted, ...types.untrusted]);
   let patchedClasses: string[] = [];
   const rejected = (): GroupResult => ({
     files,
