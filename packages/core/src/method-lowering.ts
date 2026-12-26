@@ -1881,7 +1881,7 @@ function lowerWith(
 
     const forms: ObjectForms = {
       known: objects,
-      ...((missing || result?.sort === 'object') && { result: missing ? { missing } : reference(result!) }),
+      ...(missing ? { result: { missing } } : result?.sort === 'object' && { result: reference(result) }),
       nullable,
       refers,
       expression,
