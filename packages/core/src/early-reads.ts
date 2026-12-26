@@ -10,6 +10,7 @@ import { classInvariants, isStaticMember } from './methods.js';
 import { memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { location } from './unsupported.js';
+import type { WrongFields } from './wrong-fields.js';
 
 // A constructor can read a field before it sets it. The field is undefined then, although its type does not say so, and
 // TypeScript finds only a direct read. This walks through the code that `new` runs, in its order, also through the
@@ -55,10 +56,10 @@ const readsArgument =
 const fieldName = (field: ts.Symbol) => field.name.replace(/^__#\d+@/, '');
 
 /** Whether a type leaves out undefined. The type any is trusted, as in a store. */
-const hasValue = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any) || !nilOf(type).undefined;
+export const hasValue = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any) || !nilOf(type).undefined;
 
 /** A class and its base classes, up to one that is built in or cannot be told. */
-function lineage(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
+export function lineage(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
   const chain: ts.ClassLikeDeclaration[] = [];
   for (let at: ts.Declaration | undefined = cls; at && ts.isClassLike(at) && !chain.includes(at);) {
     chain.push(at);
@@ -111,7 +112,7 @@ const { ExclamationEqualsEqualsToken, AmpersandAmpersandToken, BarBarToken, Ques
 const equal = [EqualsEqualsToken, EqualsEqualsEqualsToken];
 const unequal = [ExclamationEqualsToken, ExclamationEqualsEqualsToken];
 
-const isAccess = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
+export const isAccess = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** The operators that store their right side as it is. */
@@ -123,14 +124,14 @@ const storing: ts.SyntaxKind[] = [
 ];
 
 /** Whether `node.x` throws if there is no value. */
-function throws(node: ts.Node): boolean {
+export function throws(node: ts.Node): boolean {
   const { parent } = node;
   if (wrapper(parent)) return throws(parent);
   return (isAccess(parent) || ts.isCallExpression(parent)) && parent.expression === node && !parent.questionDotToken;
 }
 
 /** Whether the code around an expression only tests it, so that a missing value goes no further. */
-function tested(node: ts.Node): boolean {
+export function tested(node: ts.Node): boolean {
   const { parent } = node;
   if (wrapper(parent)) return tested(parent);
   if ((ts.isPropertyAccessExpression(parent) || ts.isCallExpression(parent)) && parent.expression === node) {
@@ -203,7 +204,12 @@ export type UnsetField = (file: string, cls: string, key: string) => string | un
  * and the fields that the constructor does not certainly set. An object of a derived class can stand for one of its base
  * class.
  */
-export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeChecker) {
+export function earlyReads(
+  files: Iterable<ts.SourceFile>,
+  checker: ts.TypeChecker,
+  /** Fields that some code gives a value of another type, each with a message. */
+  wrong?: WrongFields,
+) {
   const found = new Map<ts.ClassLikeDeclaration, Diagnostic>();
   const fields = new Map<string, string>();
   const idOf = (file: string, cls: string | undefined, key: string) => [resolve(file), cls, key].join('\n');
@@ -227,7 +233,12 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
       if (!found.has(at) && !at.getSourceFile().isDeclarationFile) found.set(at, { ...location(early.node), message });
   };
   for (const file of files) if (!file.isDeclarationFile) visit(file);
-  const member = missingMembers(files, checker, left);
+  for (const [cls, keys] of wrong?.classes ?? [])
+    for (const [key, message] of keys) {
+      left.set(cls, (left.get(cls) ?? new Map<string, string>()).set(key, message));
+      if (ts.isSourceFile(cls.parent)) fields.set(idOf(cls.parent.fileName, cls.name?.text, key), message);
+    }
+  const member = missingMembers(files, checker, left, wrong?.members);
   const unset: UnsetField = (file, cls, key) => {
     const known = indexed.get(idOf(file, cls, ''));
     if (known && !known.has(key)) return onlyInterface(cls, key);
@@ -244,6 +255,39 @@ const holdsObject = (node: ts.Node): node is ts.Expression =>
   ts.isCallExpression(node) ||
   ts.isNewExpression(node);
 
+const usesOf = new WeakMap<ts.TypeChecker, Map<ts.Type, Set<ts.Type>>>();
+/** The types that the code gives to objects of each type, such as an interface to an object of a class. */
+export function objectUses(files: Iterable<ts.SourceFile>, checker: ts.TypeChecker) {
+  const known = usesOf.get(checker);
+  if (known) return known;
+  const uses = new Map<ts.Type, Set<ts.Type>>();
+  usesOf.set(checker, uses);
+  const use = (given: ts.Type, to: ts.Type): void => {
+    const from = checker.getBaseConstraintOfType(given) ?? given;
+    if (from === to || uses.get(from)?.has(to)) return;
+    if (from.isUnion()) return from.types.forEach((type) => use(type, to));
+    if (to.isUnionOrIntersection()) return to.types.forEach((type) => use(from, type));
+    if (!(from.flags & to.flags & ts.TypeFlags.Object || from.isIntersection())) return;
+    uses.set(from, (uses.get(from) ?? new Set()).add(to));
+    // The elements of an array, and what a `Map` or a `Promise` holds.
+    const [a, b] = [from, to].map((type) =>
+      (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference
+        ? checker.getTypeArguments(type as ts.TypeReference)
+        : [],
+    );
+    if (a!.length === b!.length) a!.forEach((type, i) => use(type, b![i]!));
+  };
+  const visit = (node: ts.Node): void => {
+    if (holdsObject(node) && !ts.isExpressionStatement(node.parent)) {
+      const to = checker.getContextualType(node);
+      if (to) use(checker.getTypeAtLocation(node), to);
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const file of files) if (!file.isDeclarationFile) visit(file);
+  return uses;
+}
+
 /**
  * The members of interfaces and of types such as `{ x: number }` that can be missing, because the code uses an object of
  * a class as one of the type, and the constructor of the class can leave the field without a value.
@@ -252,35 +296,14 @@ function missingMembers(
   files: Iterable<ts.SourceFile>,
   checker: ts.TypeChecker,
   left: ReadonlyMap<ts.ClassLikeDeclaration, ReadonlyMap<string, string>>,
+  wrong: WrongFields['members'] = new Map(),
 ) {
   const keys = new Set([...left.values()].flatMap((fields) => [...fields.keys()]));
+  for (const node of wrong.keys()) keys.add(memberKey((node as ts.PropertySignature).name)!);
   let missing: Map<ts.Node, string> | undefined;
   const find = () => {
-    const found = new Map<ts.Node, string>();
-    const uses = new Map<ts.Type, Set<ts.Type>>();
-    const use = (given: ts.Type, to: ts.Type): void => {
-      const from = checker.getBaseConstraintOfType(given) ?? given;
-      if (from === to || uses.get(from)?.has(to)) return;
-      if (from.isUnion()) return from.types.forEach((type) => use(type, to));
-      if (to.isUnionOrIntersection()) return to.types.forEach((type) => use(from, type));
-      if (!(from.flags & to.flags & ts.TypeFlags.Object || from.isIntersection())) return;
-      uses.set(from, (uses.get(from) ?? new Set()).add(to));
-      // The elements of an array, and what a `Map` or a `Promise` holds.
-      const [a, b] = [from, to].map((type) =>
-        (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference
-          ? checker.getTypeArguments(type as ts.TypeReference)
-          : [],
-      );
-      if (a!.length === b!.length) a!.forEach((type, i) => use(type, b![i]!));
-    };
-    const visit = (node: ts.Node): void => {
-      if (holdsObject(node) && !ts.isExpressionStatement(node.parent)) {
-        const to = checker.getContextualType(node);
-        if (to) use(checker.getTypeAtLocation(node), to);
-      }
-      ts.forEachChild(node, visit);
-    };
-    for (const file of files) if (!file.isDeclarationFile) visit(file);
+    const found = new Map(wrong);
+    const uses = objectUses(files, checker);
     const why = (type: ts.Type, key: string): string | undefined => {
       if (type.isIntersection()) return type.types.map((part) => why(part, key)).find(Boolean);
       const cls = type.symbol?.valueDeclaration;

@@ -25,7 +25,7 @@ const otherCodes = new Set([2540, 2542, 2704, 2416]);
 const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
 
 /** Whether the object of a store may be an instance of a class or share its fields. */
-function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checker: ts.TypeChecker): boolean {
+export function mayHold(object: FieldChange['object'], cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
   const related = (other: ts.ClassLikeDeclaration) =>
     other === cls || mayDerive(other, cls, checker) || mayDerive(cls, other, checker);
   if (ts.isClassLike(object)) return related(object);

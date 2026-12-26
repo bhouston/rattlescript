@@ -34,6 +34,7 @@ import {
   untrustedStatements,
   type Untrusted,
 } from './untrusted.js';
+import { wrongFields } from './wrong-fields.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
 import { usedClasses } from './patches.js';
@@ -449,7 +450,10 @@ function inspectProgram(
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
   if (!problems.length) acceptErrors();
-  const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
+  const files = program.getSourceFiles();
+  const walked = projected
+    ? undefined
+    : earlyReads(files, program.getTypeChecker(), wrongFields(files, program.getTypeChecker()));
   if (walked) registerMissing(program.getTypeChecker(), walked);
   const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
   const fields = new Set(walked?.early.values());

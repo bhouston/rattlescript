@@ -1,5 +1,6 @@
 import { relative } from 'node:path';
 import ts from 'typescript';
+import { isPattern } from './module-writes.js';
 import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from './ir.js';
 import { platformFile } from './library.js';
@@ -121,16 +122,16 @@ function suppressedStatements(source: ts.SourceFile): Map<ts.Node, number> {
   return found;
 }
 
-// The body or value of a declaration if TypeScript takes the type from the declaration alone.
-function typedCode(d: ts.Node, checker: ts.TypeChecker): ts.Node | undefined {
+// The body or value of a declaration if TypeScript takes the type from the declaration alone. With `voids`, also a body
+// that gives no value.
+function typedCode(d: ts.Node, checker: ts.TypeChecker, voids: boolean): ts.Node | undefined {
   if (ts.isFunctionLike(d) && 'body' in d) {
     if (d.type || ts.isSetAccessorDeclaration(d) || ts.isConstructorDeclaration(d)) return d.body;
-    // TypeScript infers void from a body that gives no value, whatever else is wrong in it.
-    const result = checker.getSignatureFromDeclaration(d)?.getReturnType();
+    const result = voids && checker.getSignatureFromDeclaration(d)?.getReturnType();
     return result && result.flags & ts.TypeFlags.Void ? d.body : undefined;
   }
   if (!ts.isPropertyDeclaration(d) && !ts.isVariableDeclaration(d)) return;
-  if (!d.type) return d.initializer && typedCode(d.initializer, checker);
+  if (!d.type) return d.initializer && typedCode(d.initializer, checker, voids);
   // With `const x: A | B = value`, `typeof x` can be the member that the value has.
   const fixed =
     ts.isPropertyDeclaration(d) || (ts.isIdentifier(d.name) && !checker.getTypeAtLocation(d.name).isUnion());
@@ -141,14 +142,14 @@ function typedCode(d: ts.Node, checker: ts.TypeChecker): ts.Node | undefined {
  * The code of a statement that cannot change the types that it declares: each body and value with a declared type.
  * TypeScript infers types from other code, and in JavaScript from every body.
  */
-function privateCode(node: ts.Node, checker: ts.TypeChecker): ts.Node[] {
+function privateCode(node: ts.Node, checker: ts.TypeChecker, voids = false): ts.Node[] {
   if (!typescriptFile.test(node.getSourceFile().fileName)) return [];
   if (ts.isVariableStatement(node))
-    return node.declarationList.declarations.flatMap((d) => typedCode(d, checker) ?? []);
-  if (!ts.isClassDeclaration(node)) return [typedCode(node, checker) ?? []].flat();
+    return node.declarationList.declarations.flatMap((d) => typedCode(d, checker, voids) ?? []);
+  if (!ts.isClassDeclaration(node)) return [typedCode(node, checker, voids) ?? []].flat();
   // TypeScript finds the type of such a field in the constructor.
   const inferred = node.members.some((m) => ts.isPropertyDeclaration(m) && !m.type && !m.initializer);
-  return node.members.flatMap((m) => (inferred && ts.isConstructorDeclaration(m) ? [] : (typedCode(m, checker) ?? [])));
+  return node.members.flatMap((m) => (inferred && ts.isConstructorDeclaration(m) ? [] : (typedCode(m, checker, voids) ?? [])));
 }
 
 /** Whether a line has a part of a statement. */
@@ -169,23 +170,37 @@ function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   if (uncheckedFile(source) >= 0) return true;
   const code = privateCode(node, checker);
   const starts = [...source.getLineStarts(), source.end];
-  // The whole line must be inside the code, because the comment hides every error of the line.
+  const errors = acceptedErrors.get(source) ?? [];
+  // `wrongFields` follows an error that stays in a member, so only its own place matters.
+  const wide = errors.flatMap((e) => (e.inMember ? [] : source.getLineAndCharacterOfPosition(e.start).line));
+  // For any other error the whole line must be inside the code, because the comment hides every error of the line.
   return (
-    [...commentedLines(source).keys()].some(
+    [...commentedLines(source).keys(), ...wide].some(
       (line) =>
         touches(node, line) && !code.some((c) => c.getStart(source) < starts[line]! && starts[line + 1]! < c.end),
     ) ||
-    (acceptedErrors.get(source) ?? []).some(
-      ({ start }) =>
+    errors.some(
+      ({ start, inMember }) =>
+        inMember &&
         node.getStart(source, true) <= start &&
         start < node.end &&
-        !code.some((c) => c.getStart(source) <= start && start < c.end),
+        !privateCode(node, checker, true).some((c) => c.getStart(source) <= start && start < c.end),
     )
   );
 }
 
 // A use of a value that can be null or undefined. `x.y` and `x()` throw then, but `x + 1` is NaN, which is no `int`.
 const nullUses = [2531, 2532, 2533, 2721, 2722, 2723, 18047, 18048, 18049];
+
+/** Whether the value that `x.y = value` stores would fit if it were not null or undefined. */
+export function givesNil(target: ts.Node, checker: ts.TypeChecker) {
+  const { parent } = target;
+  if (!ts.isBinaryExpression(parent) || parent.left !== target || isPattern(parent)) return false;
+  const type = checker.getTypeAtLocation(parent.right);
+  const field = checker.getBaseTypeOfLiteralType(checker.getTypeAtLocation(target));
+  const nil = ts.TypeFlags.Null | ts.TypeFlags.Undefined;
+  return (type.isUnion() ? type.types : [type]).every((t) => t.flags & nil || checker.isTypeAssignableTo(t, field));
+}
 
 /**
  * Whether an error about null gives no other code a wrong value, except through a field of a class, which `wrongStores`
@@ -208,7 +223,7 @@ export function staysInMember({ code, file, start, length }: ts.Diagnostic, chec
       if (throws) return true;
     } else if (ts.isPropertyAccessExpression(node) && node.getStart(file) === start && assigned(node)) {
       const field = checker.getSymbolAtLocation(node.name)?.valueDeclaration;
-      return !!field && ts.isPropertyDeclaration(field) && !field.parent.typeParameters;
+      return !!field && ts.isPropertyDeclaration(field) && !field.parent.typeParameters && givesNil(node, checker);
     }
     return !!ts.forEachChild(node, contained);
   };
