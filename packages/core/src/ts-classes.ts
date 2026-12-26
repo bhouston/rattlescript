@@ -89,14 +89,13 @@ function derived(source: ts.SourceFile) {
   return text;
 }
 
-// An optional field or parameter may be undefined, unlike its JSDoc type, and
-// a parameter property declares a field that JavaScript would not.
+// An optional field may be undefined, unlike its JSDoc type, and a parameter
+// property declares a field that JavaScript would not.
 function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
   for (const member of cls.members) {
     const optional = [member, ...(ts.isFunctionLike(member) ? member.parameters : [])].find(
       (node) =>
-        ((ts.isPropertyDeclaration(node) || ts.isParameter(node)) && node.questionToken) ||
-        ts.isParameterPropertyDeclaration(node, member),
+        (ts.isPropertyDeclaration(node) && node.questionToken) || ts.isParameterPropertyDeclaration(node, member),
     );
     if (optional) return optional;
   }
@@ -290,6 +289,7 @@ export function classesAsJavaScript(
   }
   for (const cls of classes) {
     modifiers(cls);
+    cls.heritageClauses?.forEach((clause) => remove(clause));
     for (const member of cls.members) {
       modifiers(member);
       typeSyntax(member);
@@ -308,8 +308,11 @@ export function classesAsJavaScript(
         cls.members.indexOf(member)
       ] as typeof method;
       for (const [i, param] of method.parameters.entries()) {
+        const optional = param.questionToken;
+        if (optional) remove(optional);
         if (!param.type) continue;
-        tags.push('@param {' + annotation(param.type, same.parameters[i]!.type) + '} ' + param.name.getText());
+        const given = annotation(param.type, same.parameters[i]!.type);
+        tags.push('@param {' + (optional ? `(${given})|undefined` : given) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {

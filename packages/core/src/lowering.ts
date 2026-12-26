@@ -17,7 +17,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
-import type { Expr, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
+import type { Expr, Location, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -186,6 +186,8 @@ export interface ObjectForms {
   /** The parameters and locals that are references, by IR name. */
   known: Map<string, ObjectType>;
   result?: ObjectType;
+  /** Whether a parameter can be undefined. */
+  nullable: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
@@ -219,6 +221,11 @@ export type CheckedSignature = Omit<Signature, 'declaration'>;
 export function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
   return convertScalar(value, sort, node, fail);
 }
+
+export const nothing = (value: null | undefined, loc: Location): Typed => ({
+  sort: value === null ? 'null' : 'undefined',
+  expr: { kind: 'literal', loc, value },
+});
 
 /** The value with a sort that admits less. The engine has to prove that the value is one of the sort. */
 export function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
@@ -308,6 +315,8 @@ export class Lowering {
   readonly unreachable = new Map<ts.Node, ts.Statement>();
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
+  /** The locals that start as undefined because their declaration gives them no value. */
+  readonly unset = new Set<string>();
   /** The arrays without a name that a statement reads, which its first statements make. See `unnamed`. */
   readonly parts = new Map<ts.Expression, { name: string; records?: RecordPath }>();
   /** The arm of an object argument such as `c ? a : b` that the call now being lowered passes. */
@@ -386,7 +395,7 @@ export class Lowering {
     } = signature);
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
-    this.nullable = !this.methods;
+    this.nullable = this.methods?.nullable ?? true;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
@@ -600,6 +609,8 @@ export class Lowering {
     const value = this.lowerExpression(this, node, scope, mode, use);
     if (value.sort === 'unknown') value.kinds = allKinds(this.checker.getTypeAtLocation(node));
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
+    // The checker does not know the default of a parameter in another file, or a getter there.
+    if (node.getSourceFile() !== this.declaration.getSourceFile()) return value;
     const proved = (at: ts.Node) => this.provesValue(at);
     const type = this.checker.getTypeAtLocation(node);
     const { flags } = type;
