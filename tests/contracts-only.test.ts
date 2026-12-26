@@ -106,7 +106,7 @@ test('a type error counts where a proof depends on it', async () => {
   expect(await check({ 'a.ts': one + 'let a = 1;\nlet a = 2;\n' })).toMatchObject({ verified: [] });
 }, 60000);
 
-const max = '/** @ensures result >= x */\nexport function f(x: number): number { return Math.max(x, x + 0); }\n';
+const max = '/** @ensures result >= x || x !== x */\nexport function f(x: number): number { return Math.max(x, x); }\n';
 const counter = `/** @invariant this.count >= 0 */
 export class Counter {
   count: number = 0;
@@ -123,6 +123,14 @@ export class Small {
 }
 `;
 const load = (name: string) => `import { ${name} } from './a';\n${one}`;
+
+test('the functions of the next test verify without the code that is not checked', async () => {
+  const files = { 'a.ts': max, 'b.ts': counter, 'c.ts': small, 'd.ts': plain.replace('Counter', 'Plain') };
+  expect(await check(files)).toMatchObject({
+    verified: expect.arrayContaining(['f', 'Counter.get', 'Small.get', 'Plain.get']),
+    problems: [],
+  });
+}, 60000);
 
 test.each<[string, Record<string, string>, string, string]>([
   ['a built-in', { 'a.ts': max + 'export function g(): void { Math.max = () => 0; }\n' }, 'f', 'may be replaced'],
@@ -356,6 +364,23 @@ export class Debt extends Account { constructor() { super(-1); } }
   // A function with a contract is a checked caller.
   const needed = files['a.ts'].replace('export function g', '/** @ensures true */\nexport function g');
   expect(await check({ 'a.ts': needed })).toMatchObject({ verified: ['f'], problems: [contains('Precondition')] });
+}, 60000);
+
+test('the code of a function with @trusted needs no other function', async () => {
+  const trusted = (code: string) =>
+    `/** @trusted\n * @ensures result === 1 */\nexport function far(): number { ${code} return 1; }\n` +
+    '/** @ensures result === 1 */\nexport function f(): number { return far(); }\n';
+  expect(await check({ 'a.ts': trusted('void broken();') + broken })).toEqual({
+    verified: ['f'],
+    problems: [],
+    without: 1,
+    calls: undefined,
+  });
+  // A wrong type in it can be one of its result.
+  expect(await check({ 'a.ts': trusted('const s: string = 1; s;') })).toMatchObject({
+    verified: [],
+    problems: [contains('a.ts:3 TS2322'), contains('f uses code with a type error')],
+  });
 }, 60000);
 
 test('the evidence is that of a check of all functions', async () => {
