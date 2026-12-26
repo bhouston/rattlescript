@@ -132,7 +132,7 @@ export interface Diagnostic extends Location {
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'inferred-integer' | 'other';
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -185,7 +185,7 @@ export type Expr = { loc: Location } & (
       floating?: boolean;
       intrinsic?: string;
     }
-  // `message` explains that a variable was inferred as an integer, or why a value can be null.
+  // `message` names the place that needs an integer, or explains why a value can be null.
   // A 'bigint' is an integer without a limit, for layouts in contracts.
   // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string }
@@ -424,6 +424,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
       update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
+      /** The candidates about an array that the loop fills, which get fewer solver steps. */
+      filled?: Set<Expr>;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
@@ -581,6 +583,8 @@ export interface Fn {
   expanded?: boolean;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
+  /** Whether the object that a method returns can be null. */
+  nullable?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
@@ -612,6 +616,13 @@ export interface Report {
   mayThrow?: string[];
   /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
+  /** With `contractsOnly`, how many functions have no contract, are not needed by one that has, and were not checked. */
+  withoutContract?: number;
+  /** Where code without a contract calls or names a function with a precondition. Nothing checks that it holds there. */
+  uncheckedCalls?: (Location & {
+    /** The name that the code uses. */
+    name: string;
+  })[];
   /** Files with contracts that were not checked because only their types are imported. They count in `unchecked`. */
   typesOnly?: {
     /** Path of the file. */

@@ -37,6 +37,12 @@ export const innerTypes = (node: ts.Node): ts.Node[] => {
 /** The position of `@ts-nocheck`, which switches off every check of a file, or -1. */
 export const uncheckedFile = (source: ts.SourceFile) => source.text.search(/@ts-nocheck/i);
 
+/**
+ * The type errors of a file that a run accepts because it checks only some functions. Each one counts like an error that
+ * a comment on the line before it hides: no proof may depend on that code.
+ */
+export const acceptedErrors = new WeakMap<ts.SourceFile, readonly { start: number; problem: Diagnostic }[]>();
+
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
   const { line, character } = source.getLineAndCharacterOfPosition(pos);
   const message = 'TypeScript diagnostic suppressions are unsupported' + where;
@@ -46,23 +52,29 @@ function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic
 export const fileSuppression = (source: ts.SourceFile) => suppression(source, uncheckedFile(source));
 
 const advice = '. Fix the error and remove this comment';
+const accepted = (source: ts.SourceFile, pos: number) =>
+  acceptedErrors.get(source)?.find(({ start }) => start === pos)?.problem;
 const within =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) =>
-    suppression(source, pos, ` in ${name}${advice}`);
+    accepted(source, pos) ?? suppression(source, pos, ` in ${name}${advice}`);
 const usedBy =
   (source: ts.SourceFile, pos: number): Distrust =>
-  (name) =>
-    suppression(source, pos, ` in code that ${name} uses${advice}`);
+  (name) => {
+    const problem = accepted(source, pos);
+    if (problem) return { ...problem, message: `${name} uses code with a type error. ${problem.message}` };
+    return suppression(source, pos, ` in code that ${name} uses${advice}`);
+  };
 
 // TypeScript's own list of the comments that hide an error on the next line of code.
 const directives = (source: ts.SourceFile) =>
   (source as ts.SourceFile & { commentDirectives?: { range: ts.TextRange }[] }).commentDirectives ?? [];
 
 /** Whether a file contains a comment that hides a type error. */
-export const suppresses = (source: ts.SourceFile) => directives(source).length > 0 || uncheckedFile(source) >= 0;
+export const suppresses = (source: ts.SourceFile) =>
+  directives(source).length > 0 || uncheckedFile(source) >= 0 || acceptedErrors.has(source);
 
-// The lines on which TypeScript hides errors, with the position of the comment.
+// The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error.
 function suppressedLines(source: ts.SourceFile): Map<number, number> {
   const lines = new Map<number, number>();
   const starts = source.getLineStarts();
@@ -70,6 +82,10 @@ function suppressedLines(source: ts.SourceFile): Map<number, number> {
     let line = source.getLineAndCharacterOfPosition(range.end).line;
     do lines.set(++line, range.pos);
     while (line < starts.length && /^\s*(?:\/\/.*)?$/.test(source.text.slice(starts[line], starts[line + 1]).trim()));
+  }
+  for (const { start } of acceptedErrors.get(source) ?? []) {
+    const { line } = source.getLineAndCharacterOfPosition(start);
+    if (!lines.has(line)) lines.set(line, start);
   }
   return lines;
 }
