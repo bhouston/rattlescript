@@ -477,7 +477,12 @@ export function reduce(
   const result = typedResult(lowering, arrow, value);
   const range = numericAnnotationName(scalarAnnotation(typeOf(first!)), checker);
   // An accumulator that starts at an integer can still get any number.
-  if (init.sort === 'number' && numeric(result.sort) && result.sort !== init.sort && (!range || range === 'float64'))
+  if (
+    init.sort === 'number' &&
+    numeric(result.sort) &&
+    (result.sort !== init.sort || lowering.numbers.folds) &&
+    (!range || range === 'float64')
+  )
     return reduce(lowering, node, scope, mode, name, sort, records, true);
   const next = convert(result, init.sort, arrow.body);
   const checked = check({ sort: init.sort, expr: next });

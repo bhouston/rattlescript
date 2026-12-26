@@ -819,7 +819,7 @@ Plain `number` includes NaN. A hint under the counterexample says when only NaN,
 
 ### `Unsafe integer arithmetic`
 
-`a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`.
+`a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`. A local without a type, such as `let total = 0`, is [checked as a `float64`](numbers.md#select-a-default-for-each-function) then, unless the code needs an integer of it, for example as an index or a result of type `int`.
 
 ### `Unsupported loop`
 

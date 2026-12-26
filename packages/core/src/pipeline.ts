@@ -440,6 +440,7 @@ async function checkGroup(
     tape,
     policy: config.requirePostconditions ? policy : undefined,
     unsupported,
+    wider: lowered.wider,
   });
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);

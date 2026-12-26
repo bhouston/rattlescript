@@ -1366,6 +1366,7 @@ class Execution {
     if (sort === 'number') {
       this.queries.push({
         loc,
+        kind: 'overflow',
         message: 'Unsafe integer arithmetic',
         formula: path.and(safe(z).not()),
       });
@@ -3913,6 +3914,7 @@ async function solveAlone(
     policy,
     tape,
     unsupported,
+    wider,
   }: {
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
@@ -3920,6 +3922,8 @@ async function solveAlone(
     review?: ReviewCase[];
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
+    /** The same functions with fewer integers. */
+    wider?: Map<Fn, () => Fn | undefined>;
   } = {},
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
@@ -4069,12 +4073,22 @@ async function solveAlone(
         }
       }
       const goals = new Map<string, ProofGoal[]>();
-      const check = async () => {
+      const check = async (widened = new Set<string>()): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
           if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
           let items: ProofGoal[] | undefined;
           const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
+          // An integer that can leave the safe range is a float64. Its callers use that version too. A linear
+          // certificate covers no float64.
+          const wide =
+            diagnostic?.kind === 'overflow' && !tape && !certify && !widened.has(fn.name) && wider?.get(fn)?.();
+          if (wide) {
+            widened.add(fn.name);
+            Object.assign(fn, wide);
+            goals.clear();
+            return check(widened);
+          }
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
         }
@@ -4083,6 +4097,8 @@ async function solveAlone(
       const { diagnostic, proof } = pass
         ? await pass.prove(members, inputs, check)
         : { diagnostic: await check(), proof: undefined };
+      // A reused proof can be one of another version.
+      for (const fn of members) if (proof?.widened.has(fn.name)) Object.assign(fn, wider?.get(fn)?.());
       if (diagnostic) {
         report.diagnostics.push(await simplest(diagnostic));
         continue;

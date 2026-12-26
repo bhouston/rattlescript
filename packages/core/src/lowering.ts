@@ -283,6 +283,8 @@ export interface Numbers {
   names: Map<ts.VariableDeclaration, string>;
   /** The integers that get a value of another numeric type. */
   widened: Set<ts.VariableDeclaration>;
+  /** Whether the accumulator of a `reduce` that starts at an integer holds any number. */
+  folds: boolean;
 }
 
 /**
@@ -315,7 +317,7 @@ export class Lowering {
   readonly unreachable = new Map<ts.Node, ts.Statement>();
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
-  numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set() };
+  numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set(), folds: false };
   /** The locals that start as undefined because their declaration gives them no value. */
   readonly unset = new Set<string>();
   /** The arrays without a name that a statement reads, which its first statements make. See `unnamed`. */

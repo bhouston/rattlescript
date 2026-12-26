@@ -6,6 +6,8 @@ import type { Fn, ProofDiagnostic } from './ir.js';
 export interface Proof {
   members: Fn[];
   dependencies: Proof[];
+  /** The members that were proved with fewer integers. See `inferNumbers`. */
+  widened: Set<string>;
 }
 
 export class ProofPass {
@@ -16,7 +18,11 @@ export class ProofPass {
 
   constructor(private previous?: Map<string, Proof>) {}
 
-  async prove(members: Fn[], dependencies: Proof[], check: () => Promise<ProofDiagnostic | undefined>) {
+  async prove(
+    members: Fn[],
+    dependencies: Proof[],
+    check: (widened: Set<string>) => Promise<ProofDiagnostic | undefined>,
+  ) {
     const key = JSON.stringify(members.map((fn) => [fn.loc.file, fn.name]));
     const old = this.previous?.get(key);
     // A library contract and a body that its callers run are compared like a proof, but have none.
@@ -35,9 +41,12 @@ export class ProofPass {
     }
 
     this.checked += count;
-    const diagnostic = await check();
+    // The check can change a member.
+    const input = members.map((fn) => ({ ...fn }));
+    const widened = new Set<string>();
+    const diagnostic = await check(widened);
     if (diagnostic !== undefined) return { diagnostic };
-    const proof = { members, dependencies };
+    const proof = { members: input, dependencies, widened };
     this.next.set(key, proof);
     return { proof };
   }

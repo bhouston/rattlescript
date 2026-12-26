@@ -179,6 +179,7 @@ import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
 import { basename, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
 import { hasContractTag, readParts, trustedBody, unreadCode } from './contract-expression.js';
@@ -951,18 +952,40 @@ function neededIntegers(body: Stmt[]): Map<string, Location> {
  * Lower a function. A number is a float64, also in a local that starts at an integer. The checker keeps such a local as
  * an integer only if each value that it gets has an integer type, or if code needs an integer of it. This only lowers
  * the function again, once for each group of locals that turn out to be of the other kind.
+ *
+ * Returns the same function where only the locals that code needs as an integer are one, for a proof that finds that
+ * an integer can leave the safe range. It is undefined if that changes nothing.
  */
-function inferNumbers(signature: Signature, environment: Environment) {
+function inferNumbers(signature: Signature, environment: Environment): () => Fn | undefined {
+  const start = copyBody(signature.fn);
+  const numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set(), folds: false };
+  lowerNumbers(signature, environment, numbers);
+  const { floats, whole, names } = numbers;
+  const integers = [...names.keys()].filter((d) => !floats.has(d) && !whole.has(d));
+  return () => {
+    const fn = copyBody(start);
+    const wide = { ...numbers, floats: new Set([...floats, ...integers]), whole: new Map(whole), folds: true };
+    try {
+      lowerNumbers({ ...signature, fn }, environment, wide);
+    } catch (e) {
+      if (!(e instanceof Unsupported)) throw e;
+      return undefined;
+    }
+    return isDeepStrictEqual(fn.body, signature.fn.body) ? undefined : fn;
+  };
+}
+
+const copyBody = ({ params, requires, ensures, body, ...rest }: Fn): Fn => ({
+  ...rest,
+  params: params.map((p) => ({ ...p })),
+  requires: [...requires],
+  ensures: [...ensures],
+  body: [...body],
+});
+
+function lowerNumbers(signature: Signature, environment: Environment, numbers: Numbers) {
   const { fn, preconditions } = signature;
-  const copy = ({ params, requires, ensures, body, ...rest }: Fn): Fn => ({
-    ...rest,
-    params: params.map((p) => ({ ...p })),
-    requires: [...requires],
-    ensures: [...ensures],
-    body: [...body],
-  });
-  const start = copy(fn);
-  const numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set() };
+  const start = copyBody(fn);
   const { floats, whole, names, widened } = numbers;
   const keep = (d: ts.VariableDeclaration, loc: Location, loop?: boolean) => {
     whole.set(d, { loc, ...(loop && { loop }) });
@@ -999,7 +1022,7 @@ function inferNumbers(signature: Signature, environment: Environment) {
       for (const d of found) keep(d, location(at!), loop);
     }
     for (const key of Object.keys(fn)) delete fn[key as keyof Fn];
-    Object.assign(fn, copy(start));
+    Object.assign(fn, copyBody(start));
     signature.preconditions = preconditions;
   }
 }
@@ -1272,6 +1295,8 @@ export function lower(
   functions: Fn[];
   diagnostics: Diagnostic[];
   signatures: Map<string, Signature>;
+  /** The same functions with fewer integers. See `inferNumbers`. */
+  wider: Map<Fn, () => Fn | undefined>;
   unsupported: Set<string>;
   /** Library types that the rejected code uses. */
   unmodeled: Set<string>;
@@ -1905,6 +1930,7 @@ export function lower(
       sources.filter(isNative).forEach(checkUse);
     });
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
+  const wider = new Map<Fn, () => Fn | undefined>();
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.
     if (unsupported.has(entry.fn.name)) continue;
@@ -1925,7 +1951,7 @@ export function lower(
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker);
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
-      inferNumbers(entry, environment);
+      wider.set(entry.fn, inferNumbers(entry, environment));
     }, externals.get(entry.declaration));
   }
   // A lowered function changes nothing outside itself. Any other code can replace a built-in object or method.
@@ -2101,6 +2127,7 @@ export function lower(
       ? []
       : [...signatures.values()].flatMap(({ fn, uncallable }) => (uncallable || unsupported.has(fn.name) ? [] : [fn])),
     diagnostics,
+    wider,
     unsupported,
     unmodeled,
     fatal,
