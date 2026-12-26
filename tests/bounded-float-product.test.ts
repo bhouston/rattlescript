@@ -151,3 +151,19 @@ test('quantified callbacks do not prove a false bound outside the guarded domain
     ),
   ]);
 }, 30_000);
+
+test('a product with a conditional of literals is one of two constants', async () => {
+  const names = async (claim: string) =>
+    (
+      await check(`/** @ensures ${claim} */
+export function limit(value: number): number {
+  const sign = value < 0 ? -1 : value > 0 ? 1 : 0;
+  return sign * 1.7976931348623157e308;
+}`)
+    ).verified;
+  expect(await names('Number.isFinite(result)')).toEqual(['limit']);
+  expect(await names('Object.is(result, 0) || Math.abs(result) === Number.MAX_VALUE')).toEqual(['limit']);
+  expect(await names('result > 0')).toEqual([]);
+  // NaN gives 0, never -0.
+  expect(await names('Object.is(result, -0) || result !== 0')).toEqual([]);
+}, 60_000);
