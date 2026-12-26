@@ -75,6 +75,62 @@ function called(value: ts.Expression, checker: ts.TypeChecker) {
   }
 }
 
+const primitive =
+  ts.TypeFlags.NumberLike |
+  ts.TypeFlags.StringLike |
+  ts.TypeFlags.BooleanLike |
+  ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.ESSymbolLike;
+
+/**
+ * Whether a type has a primitive in it that TypeScript accepts for an object of a class. It does so if the primitive has
+ * every member of the class, as a number has those of `class Box {}` and of `Object`.
+ */
+function standsForObject(value: ts.Type, target: ts.Type, checker: ts.TypeChecker) {
+  const parts = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+  const isObject = ({ symbol }: ts.Type) => symbol?.name === 'Object' || !!symbol?.declarations?.some(ts.isClassLike);
+  return (
+    parts(target).some(isObject) &&
+    parts(value).some(
+      (part) =>
+        part.flags & primitive &&
+        parts(target).every((type) => isObject(type) || !checker.isTypeAssignableTo(part, type)),
+    )
+  );
+}
+
+/** The type of a value with such a primitive, among an expression and the values that can give it its result. */
+function plainValue(
+  value: ts.Expression,
+  target: ts.Type,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Node>(),
+): ts.Type | undefined {
+  if (seen.has(value)) return;
+  seen.add(value);
+  const type = checker.getTypeAtLocation(value);
+  if (standsForObject(type, target, checker)) return type;
+  const among = (...values: ts.Expression[]) => {
+    for (const inner of values) {
+      const found = plainValue(inner, target, checker, seen);
+      if (found) return found;
+    }
+  };
+  // A cast is trusted.
+  if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return among(value.expression);
+  // The type of `test ? NaN : new Box()` is only Box.
+  if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
+  if (ts.isBinaryExpression(value) && passing.has(value.operatorToken.getText()))
+    return value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      ? among(value.left, value.right)
+      : among(value.right);
+  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer) return;
+  // A check can exclude some of the values that the variable gets, and the type any is trusted.
+  if (!(type.flags & ts.TypeFlags.Any) && checker.getTypeAtLocation(variable) === type)
+    return among(variable.initializer);
+}
+
 /** The type of a value that a function returns although its declared type says something else. */
 function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts.Node>): string | undefined {
   const { fn, declared } = called(value, checker) ?? {};
@@ -88,7 +144,10 @@ function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts
   if (target.flags & ts.TypeFlags.Void) return;
   const wrong = (result: ts.Expression | undefined) => {
     const type = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
-    if (!checker.isTypeAssignableTo(type, target)) return checker.typeToString(type);
+    if (!checker.isTypeAssignableTo(type, target) || standsForObject(type, target, checker))
+      return checker.typeToString(type);
+    const plain = result && plainValue(result, target, checker);
+    if (plain) return checker.typeToString(plain);
     for (const inner of result ? results(result, checker) : []) {
       const found = wrongResult(inner, checker, seen);
       if (found) return found;
@@ -190,6 +249,13 @@ function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | und
 export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
   const found: HiddenMisfit[] = [];
   const store = (node: ts.Node, value: ts.Expression, target: ts.Type) => {
+    const plain = plainValue(value, target, checker);
+    if (plain)
+      found.push({
+        store: node,
+        message: `a value of type ${checker.typeToString(plain)} is no object of type ${checker.typeToString(target)}`,
+        nullable: false,
+      });
     for (const result of results(value, checker)) {
       const type = wrongResult(result, checker, new Set());
       if (type)
