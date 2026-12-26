@@ -67,6 +67,8 @@ interface LoadRequest {
   trackFields?: boolean;
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
+  /** Runs before the search for code that no proof may rely on. */
+  acceptErrors?: (program: ts.Program, files: string[]) => void;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -281,6 +283,8 @@ function rewriteProgram(
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Rejection>();
+  /** Those of them with a position in the original source, which can be another file. */
+  const placed = new Set<Diagnostic>();
   // Hidden type errors, by their position in the original file.
   const suppressions = new Map<string, Diagnostic[]>();
   const rejectedSources = new Map<string, ts.SourceFile>();
@@ -342,7 +346,12 @@ function rewriteProgram(
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
         const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];
-        if (!annotated || 'message' in annotated) annotated = problems.shift() ?? annotated;
+        const [first] = problems;
+        if (first && (!annotated || 'message' in annotated)) {
+          annotated = first;
+          placed.add(first);
+          problems.shift();
+        }
         suppressions.set(path, problems);
       }
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
@@ -385,6 +394,7 @@ function rewriteProgram(
     classFiles,
     annotations,
     annotationErrors,
+    placed,
     suppressions,
     rejectedSources,
     unmodeled: methodSources.unmodeled,
@@ -401,6 +411,7 @@ function inspectProgram(
   taken: ts.Identifier[],
   projected: boolean,
   indexed: ts.TypeChecker | undefined,
+  acceptErrors: () => void,
 ) {
   const overloads = new Set<ts.Declaration>();
   const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
@@ -425,6 +436,7 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
+  if (!problems.length) acceptErrors();
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
   const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
   const fields = new Set(walked?.early.values());
@@ -553,6 +565,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
+    () => request.acceptErrors?.(program, files),
   );
   if (problems.length) return { rejected: [...diagnostics, ...problems] };
   const contracts = loadContracts(packSources, packs);

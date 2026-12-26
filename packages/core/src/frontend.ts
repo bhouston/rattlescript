@@ -1,7 +1,7 @@
 import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
-import { boundNames, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
+import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   elementShape,
   fieldArrays,
@@ -19,8 +19,8 @@ import {
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
-import { contractClass, inert } from './methods.js';
+import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
+import { contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import { changes, freshTag, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
 import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
@@ -204,10 +204,13 @@ export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
 
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
-  if (ts.isClassDeclaration(node))
-    return native
-      ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
+  if (ts.isClassDeclaration(node)) {
+    if (native) return 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file';
+    const part = hasContractTag(node) && uncheckedPart(node);
+    return part
+      ? `Unsupported top-level class. Its contracts are not checked, because it ${part}. Remove that, or move the contracts to functions`
       : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them';
+  }
   if (addsToPrototype(node)) return oldClassUnsupported;
   if (commonJs(node)) return commonJsUnsupported;
   const kind = (): string => {
@@ -1294,6 +1297,8 @@ export function lower(
   statementsOnly = false,
   // Files outside the check that run when it does, because an import that only names types loads them.
   loaded: readonly ts.SourceFile[] = [],
+  // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
+  contractsOnly = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -1301,11 +1306,16 @@ export function lower(
   unsupported: Set<string>;
   /** Library types that the rejected code uses. */
   unmodeled: Set<string>;
-  fatal: boolean;
+  /** The first problem that makes every module of the group unusable. */
+  fatal?: Diagnostic;
   /** Components without a contract. */
   skipped: number;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
+  /** With `contractsOnly`, how many functions were left out. */
+  withoutContract: number;
+  /** Where code that was left out names a function or method with a precondition. */
+  uncheckedCalls: (Location & { name: string })[];
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
@@ -1317,8 +1327,20 @@ export function lower(
   const unmodeled = new Set<string>();
   // The names of the functions with `@trusted`.
   const assumed = new Set<string>();
-  let fatal = false;
+  let fatal: Diagnostic | undefined;
   let owner: string | undefined;
+  // A numeric type of this package states a range, so a function with one in its signature has a contract too.
+  const namesRange = (node: ts.Node): boolean =>
+    (ts.isTypeNode(node) && !!numericAnnotationName(node, checker)) || !!ts.forEachChild(node, namesRange);
+  const states = (node: ts.Node) =>
+    contracted(node, checker) ||
+    hasContractTag(topLevel(node)) ||
+    ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
+      [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
+        (type) => type && namesRange(type),
+      ));
+  /** Whether a statement or function is left out, unless a function with a contract uses it. */
+  const optional = (node: ts.Node) => contractsOnly && !isNative(node.getSourceFile()) && !states(node);
   function attempt(action: () => void, external?: LibraryImport) {
     owner = undefined;
     try {
@@ -1335,7 +1357,7 @@ export function lower(
           };
       // Code such as `eval` stops the check of its function and then that of the file.
       if (!diagnostics.some((d) => JSON.stringify(d) === JSON.stringify(found))) diagnostics.push(found);
-      if (owner === undefined) fatal = true;
+      if (owner === undefined) fatal ??= found;
       else if (owner) unsupported.add(owner);
     }
   }
@@ -1350,6 +1372,7 @@ export function lower(
     const form =
       (/\.c[jt]s$/.test(file.fileName) ? commonJs(file) : undefined) ??
       commonJsModuleIndicator ??
+      (contractsOnly ? replacedExports(file, checker) : undefined) ??
       file.statements.find((s) => ts.isImportEqualsDeclaration(s) || (ts.isExportAssignment(s) && s.isExportEquals));
     if (form) attempt(() => fail(form, commonJsUnsupported));
   }
@@ -1380,8 +1403,9 @@ export function lower(
           distrust &&
           node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d) && !tableOf(d));
         if (unsafe) {
-          diagnostics.push(distrust(unsafe.name.getText(), unsafe.name));
-          fatal = true;
+          const problem = distrust(unsafe.name.getText(), unsafe.name);
+          diagnostics.push(problem);
+          fatal ??= problem;
         }
       }
   // Imported functions, collected from the sources and then read like their functions.
@@ -1478,6 +1502,31 @@ export function lower(
         : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
+  // With `contractsOnly`, the functions with a contract and all that they name, directly or not. The others are code that
+  // this check does not read, like one that it cannot, so no proof can depend on them.
+  const wanted = new Set<string>();
+  const isLeftOut = (name: string) => contractsOnly && !wanted.has(name);
+  if (contractsOnly) {
+    const bodies = new Map<string, ts.Node[]>();
+    const parts = (node: ts.Node) =>
+      ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) ? readParts(node) : [node];
+    for (const item of sources.flatMap((file) => [...declarations(file)])) {
+      const node = ts.isVariableDeclaration(item) ? item.initializer! : item;
+      const name = names.get(item as ts.Declaration);
+      if (name) bodies.set(name, [...(bodies.get(name) ?? []), ...parts(node)]);
+      if (name && !optional(node)) wanted.add(name);
+    }
+    const visit = (node: ts.Node): void => {
+      ts.forEachChild(node, visit);
+      if (!ts.isIdentifier(node)) return;
+      const symbol = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
+      const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+      for (const d of target?.declarations ?? []) if (names.has(d)) wanted.add(names.get(d)!);
+    };
+    for (const name of wanted) bodies.get(name)?.forEach(visit);
+  }
   const used = (file: ts.SourceFile) =>
     sources.includes(file)
       ? declarations(file)
@@ -1490,6 +1539,10 @@ export function lower(
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
         if (inertArrowBinding(item) || (ts.isFunctionDeclaration(node) && node.name))
           owner = names.get(functionBinding(node as CheckedFunction));
+        if (!external && owner && isLeftOut(owner)) {
+          unsupported.add(owner);
+          return;
+        }
         const component =
           ts.isFunctionDeclaration(node) ||
           ts.isArrowFunction(node) ||
@@ -1508,7 +1561,11 @@ export function lower(
         const relative = ts.isImportDeclaration(node) && relativePath(moduleSpecifier(node)?.text ?? '');
         if (
           distrust &&
-          (owner !== undefined || relative || ts.isExportDeclaration(node) || ts.isExportAssignment(node))
+          (owner !== undefined ||
+            relative ||
+            ts.isExportDeclaration(node) ||
+            // A name there runs no code, and what uses it leads to its declaration.
+            (ts.isExportAssignment(node) && !(contractsOnly && ts.isIdentifier(node.expression))))
         ) {
           const name = ts.isVariableDeclaration(item) ? item.name : ts.isFunctionDeclaration(node) && node.name;
           const problem = distrust(name ? name.getText() : 'this statement', name || node);
@@ -1516,7 +1573,7 @@ export function lower(
           else {
             // Each overload is a declaration of the same function.
             if (owner === undefined || !unsupported.has(owner)) diagnostics.push(problem);
-            if (owner === undefined) fatal = true;
+            if (owner === undefined) fatal ??= problem;
             else unsupported.add(owner);
             return;
           }
@@ -1578,15 +1635,22 @@ export function lower(
             // There is nothing to add a contract to.
             if (
               ts.isClassDeclaration(node) &&
+              !hasContractTag(node) &&
               !node.members.some((m) => ts.isMethodDeclaration(m) || ts.isAccessor(m))
             ) {
-              skipped++;
+              if (!contractsOnly) skipped++;
               return;
             }
+            if (optional(node)) return;
           }
         }
         // The signature of the implementation is the one that is checked.
         if (!isNative(file) && implementation(node)) return;
+        if (ts.isFunctionDeclaration(node) && !node.name && optional(node)) {
+          unread.add(file);
+          skipped++;
+          return;
+        }
         if (
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
@@ -2130,9 +2194,51 @@ export function lower(
       if (member) fail(member, `${member.getText()} may be replaced: code that is not checked writes to this name`);
     });
   }
+  const rest = contractsOnly ? leftOut() : { withoutContract: 0, uncheckedCalls: [] };
+  // What no function with a contract needs: how many functions, and the places that name one with a precondition.
+  function leftOut() {
+    const out = new Set<string>();
+    for (const [d, name] of names) if (sources.includes(d.getSourceFile()) && isLeftOut(name)) out.add(name);
+    const methods = sources
+      .flatMap((file) => file.statements.filter((s) => ts.isClassDeclaration(s) && !contractClass(s)))
+      .flatMap((cls) =>
+        (cls as ts.ClassDeclaration).members.filter(
+          (m) => (ts.isMethodDeclaration(m) || ts.isAccessor(m)) && !hasContractTag(m),
+        ),
+      );
+    const withoutContract = out.size + skipped + methods.length;
+    const strict = new Set<string>();
+    // TypeScript checks any other requirement of a parameter type, such as 'on' | 'off'.
+    const limits = ({ refinement: type }: Param) => !!type && !!knownNumericType(type.replace('[]', ''));
+    for (const { fn, preconditions } of signatures.values())
+      if ((preconditions || fn.params.some(limits)) && !fn.trusted && !unsupported.has(fn.name)) strict.add(fn.name);
+    const members = new Set<ts.Node>(
+      checkedClasses.flatMap((cls) =>
+        cls.members.filter((m) => ts.getJSDocTags(m).some(({ tagName }) => tagName.text === 'requires')),
+      ),
+    );
+    const uncheckedCalls: (Location & { name: string })[] = [];
+    const visit = (node: ts.Node): void => {
+      const name = names.get(node as ts.Declaration);
+      if (contractClass(node) || (name && !isLeftOut(name))) return;
+      if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+      ts.forEachChild(node, visit);
+      const made =
+        ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword);
+      if (made && members.has(checker.getResolvedSignature(node)?.declaration as ts.Node))
+        uncheckedCalls.push({ ...location(node), name: node.expression.getText() });
+      if (!ts.isIdentifier(node)) return;
+      const d = resolveSymbol(node, checker)?.valueDeclaration;
+      const called = d && (members.has(d) || strict.has(names.get(d) ?? ''));
+      if (called) uncheckedCalls.push({ ...location(node), name: node.text });
+    };
+    if (strict.size || members.size) sources.forEach((file) => ts.forEachChild(file, visit));
+    return { withoutContract, uncheckedCalls };
+  }
   // A file that others import types from has done its part.
   const [first] = sources;
-  if (first && !types.includes(first) && !signatures.size && !diagnostics.length && !classes && !statementsOnly)
+  const empty = !signatures.size && !diagnostics.length && !classes && !statementsOnly && !contractsOnly;
+  if (first && !types.includes(first) && empty)
     diagnostics.push({ ...location(first), message: 'No functions to verify' });
   return {
     signatures,
@@ -2143,7 +2249,8 @@ export function lower(
     unsupported,
     unmodeled,
     fatal,
-    skipped: components.length + skipped,
+    skipped: contractsOnly ? 0 : components.length + skipped,
     patchedClasses,
+    ...rest,
   };
 }

@@ -5,6 +5,7 @@
 ```sh
 rts check                      # check the project of the nearest tsconfig.json
 rts check --project packages/a # check another project, by file or folder
+rts check --all                # also check the functions without a contract
 rts check src/price.ts         # check one file with the options of its project
 rts build                      # compile the .rts files of the project
 ```
@@ -15,14 +16,31 @@ Comments, `extends` and error messages work as in TypeScript.
 
 **Without files,** `rts check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
 
-Only files with contracts of their own are checked. A file that only calls functions with contracts is left out too, unless you name it. The report counts the rest:
+In these files, RattleScript checks the functions, methods, lemmas and specifications with a contract, and everything that their proofs use: the functions that they call, directly or through others, and constants, classes and getters. A function that a proof uses is checked even if it has no contract. The report counts the rest:
 
 ```text
 2 verified, 0 diagnostics
+279 functions have no contract and were not checked (--all checks them too)
 Not checked: 14 other project files
 ```
 
-With `--json`, `skippedFiles` lists them. A file that is not checked is never reported as verified. If no file in the project has a contract, the command fails with exit code 2.
+Only files with contracts of their own are read. A file that only calls functions with contracts is left out too, unless you name it. If no file in the project has a contract, the command fails with exit code 2. With `--json`, `withoutContract` is the number of functions and `skippedFiles` lists the files. What is not checked is never reported as verified.
+
+A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files then gets an error that names the problem and its place.
+
+A parameter or result with a [numeric type](numbers.md) of `@rattlescript/core`, such as `uint8`, counts as a contract. Every declaration of a `.rts` file is checked.
+
+An unsupported form or a type error in a function that no proof uses does not fail the command. The code of such a function still counts where it can make a proof wrong:
+
+- If it [changes a built-in, a method or another function](supported.md#code-that-is-not-checked), the functions that rely on it are errors.
+- If it contains a type error, that error counts like [one that a comment hides](#suppressed-type-errors): functions and classes that depend on it are errors.
+- If it can break an `@invariant`, the methods that use that invariant are errors. This is code that writes a field that the invariant reads, such as `k`, `n` or `max` in `this.k.n <= this.max`, on an object that can have this place by its type. A method without a contract counts too, unless its own class has an invariant. An object of type `any` or of an interface with these members can be any object, and one of a class type is an object of that class or a subclass. A calculated key of type `string` can be any name, and `Object.assign` can copy any field from an `object` or a `Record`.
+- If it writes a field with a type such as `uint8` of a class, the methods that read the field are errors.
+- If it uses a function with a `@requires`, nothing checks that the condition holds there. The report counts these places and names the first, and `uncheckedCalls` lists them with `--json`. Use `--all` to check them.
+
+RattleScript does not find every such change, and can then report a contract as verified although it is false. It assumes that code that is not checked has no [change of a built-in or a method that does not name its target](verification.md#changes-to-built-ins-prototypes-and-methods), such as `Math` under another name or a calculated key on a prototype or on `globalThis`, and no [hidden write to a field](verification.md#hidden-writes-to-a-field), such as a calculated key on a value of type `any`.
+
+`--all` checks every function of these files, as when you name them. `--require-postconditions` implies `--all`.
 
 Files that import each other are checked together. Names follow the scoping rules of TypeScript, so each file can have its own `clamp`, constants and types, and a call means the function that TypeScript resolves it to. When a function name appears more than once in a run, reports add the end of the path, as in `clamp (volume.ts)`. Two functions with the same name in one file are reported as `Duplicate function`.
 

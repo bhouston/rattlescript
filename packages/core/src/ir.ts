@@ -424,6 +424,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
       update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
+      /** The candidates about an array that the loop fills, which get fewer solver steps. */
+      filled?: Set<Expr>;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
@@ -612,6 +614,13 @@ export interface Report {
   mayThrow?: string[];
   /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
+  /** With `contractsOnly`, how many functions have no contract, are not needed by one that has, and were not checked. */
+  withoutContract?: number;
+  /** Where code without a contract calls or names a function with a precondition. Nothing checks that it holds there. */
+  uncheckedCalls?: (Location & {
+    /** The name that the code uses. */
+    name: string;
+  })[];
   /** Files with contracts that were not checked because only their types are imported. They count in `unchecked`. */
   typesOnly?: {
     /** Path of the file. */
