@@ -347,8 +347,23 @@ test('a type beside Date counts only if it adds nothing but symbols of the proje
   const keys = `export declare const k: 'getTime';
 export type Mapped = Date & Record<'getTime', () => number>;
 export interface Found extends Date {}
-export interface Lost extends Date, Missing {}`;
-  const time = (types: string) => `import type { Found, k, Lost, Mapped } from './keys.js';
+export interface Lost extends Date, Missing {}
+import type { Clock, missing } from 'not-installed';
+export interface Zoned extends Clock {}
+export interface Deep extends Zoned {}
+export interface Generic<T> extends Clock<T> {}
+export interface Keyed extends Clock { readonly [own]: string }
+export declare const own: unique symbol;
+export interface Loop extends Other {}
+interface Other extends Loop, Clock {}
+export declare class Class extends Clock {}
+export interface Hidden { [missing]: () => number }
+export interface HiddenDate extends Date { [missing]: () => number }
+export interface Empty {}
+export interface DeepEmpty extends Empty {}
+export interface Marked<T> extends DeepEmpty { readonly [own]: string }`;
+  const time = (types: string) => `import type * as keys from './keys.js';
+import type { Found, k, Lost, Mapped } from './keys.js';
 declare const key: unique symbol;
 declare enum E { time = 'getTime' }
 class Day extends Date { static readonly time = 'getTime'; override getTime(): number { return 1; } }
@@ -367,6 +382,8 @@ export function g(d: A): number { return d.getTime(); }`;
     'interface B<T> extends Date {} type A = B<string>;',
     `interface B extends Date ${own} interface A extends B, Date {}`,
     `interface B ${own} interface A extends Date, B {}`,
+    'type A = Date & keys.DeepEmpty;',
+    'interface A extends Date, keys.Marked<string> {}',
   ])
     expect(await proved(types), types).toEqual(['g']);
   // The object can be a Day, whose time value is not what getTime gives.
@@ -391,12 +408,18 @@ export function g(d: A): number { return d.getTime(); }`;
     '(() => void)',
     '(new () => object)',
   ];
+  // TypeScript leaves out what a declaration file has by a name that it cannot find, and reports no error.
+  const lost = ['Zoned', 'Deep', 'Generic<string>', 'Keyed', 'Loop', 'Class', 'Hidden'].map((name) => `keys.${name}`);
+  lost.push('Partial<keys.Zoned>');
   for (const types of [
     ...parts.map((part) => `type A = Date & ${part};`),
     ...parts.slice(0, 9).map((part) => `interface A extends Date, ${part} {}`),
     ...parts.slice(10, -2).map((part) => `interface A extends Date ${part}`),
     'type A = Mapped;',
     'type A = Lost;',
+    'type A = keys.HiddenDate;',
+    ...lost.map((part) => `type A = Date & ${part};`),
+    ...lost.map((part) => `interface A extends Date, ${part} {}`),
     'type B = Date & Own; interface A extends B {}',
     'type A = Date | (Date & Own);',
     "type C<T> = T extends string ? Date & Own : Date; type A = C<'x'>;",
