@@ -72,15 +72,19 @@ If the solver gives up and the preconditions say that a number is whole, the rep
 To find the numbers that have no numeric type yet, run `rts check --warn-number-types`:
 
 ```text
-a.ts:3:24  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
+pages.ts:4:23  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
 1 declaration without a numeric type
 ```
 
-Look at what the number stands for, and take its type from the table above. A count is whole and never negative:
+Look at what the number stands for, and take its type from the table above. A count is whole and never negative, so `count: number` becomes:
 
 ```ts
-export function pages(count: number): int // before
-export function pages(count: NonNegativeInteger): int // after
+import type { int, NonNegativeInteger } from '@rattlescript/core';
+
+/** @ensures result >= 0 */
+export function pages(count: NonNegativeInteger): int {
+  return Math.ceil(count / 10);
+}
 ```
 
 In short: `int` for a whole number, `uint32` for a mask or a hash, `float32` for a value from a `Float32Array`, and `float64` if every number is fine, also a fraction or NaN.
