@@ -34,7 +34,7 @@ async function check(files: Record<string, string>, contractsOnly = true) {
 const contains = (text: string) => expect.stringContaining(text);
 const one = '/** @ensures result === 1 */\nexport function one(): number { return 1; }\n';
 // Not supported, so a check of it reports a problem.
-const broken = 'export async function broken(): Promise<void> { await null; }\n';
+const broken = 'export function* broken(): Generator<number> { yield 1; }\n';
 
 test('a function without a contract is checked only if one with a contract uses it', async () => {
   const helper = 'const twice = (x: bigint): bigint => half(x) * 4n;\n';
@@ -64,7 +64,7 @@ test('nothing is reported for the code that no contract needs', async () => {
   };
   expect(await check(files)).toEqual({ verified: ['one'], problems: [], without: 6, calls: undefined });
   const all = await check({ 'a.ts': one + broken }, false);
-  expect(all).toEqual({ verified: ['one'], problems: [contains('async function')], without: undefined });
+  expect(all).toEqual({ verified: ['one'], problems: [contains('generator function')], without: undefined });
 }, 60000);
 
 test('a file in which no function has a contract is fine beside others, but not alone', async () => {
@@ -669,7 +669,7 @@ test('rts check leaves functions without a contract out of a project, unless --a
   expect(run()).toMatchObject({ status: 0, stdout: contains(line), stderr: '' });
   expect(JSON.parse(run('--json').stdout)).toMatchObject({ verified: ['one'], withoutContract: 1 });
   for (const args of [['--all'], ['a.ts'], ['--require-postconditions']])
-    expect(run(...args)).toMatchObject({ status: 1, stderr: contains('async function') });
+    expect(run(...args)).toMatchObject({ status: 1, stderr: contains('generator function') });
   writeFileSync(join(cwd, 'a.ts'), broken);
   expect(run()).toMatchObject({ status: 2, stdout: '', stderr: contains('No file with contracts') });
 }, 60000);
