@@ -72,7 +72,7 @@ describe.each(forms)('checked code in %s', (_, ext, isolated, code) => {
 test.each([
   ['constructor(private a: number) {}', 'Parameter properties are unsupported in checked classes'],
   ['constructor(readonly a?: number) {}', 'Parameter properties are unsupported in checked classes'],
-  ['constructor(a?: number) {}', 'Optional members are unsupported in checked classes'],
+  ['a?: number;', 'Optional members are unsupported in checked classes'],
 ])('a class with %s', async (constructor, message) => {
   const { verified, messages } = await check(
     `export class C { ${constructor}\n/** @ensures true */\nm(): number { return 1; } }`,
