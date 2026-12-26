@@ -620,7 +620,6 @@ function lowerWith(
     if (ts.isAccessor(root) && object.object!.path !== 'this' && !cls.record && !methods.dataField(cls, key))
       fail(node, 'Expected a class without a base class that declares ' + key);
     if (cls.record && !cls.record.has(key)) fail(node, 'Undeclared numeric record field ' + key);
-    if (cls.record?.get(key) === 'float64') return numericType('float64', node);
     // No caller has to show that the object of an omitted argument has the field.
     if (newDefaults.some((type) => methods.sameType(type, cls)) && !methods.givesField(cls, key))
       fail(node, `The default new ${cls.name}() has no field ${key}`);

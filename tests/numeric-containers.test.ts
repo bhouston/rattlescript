@@ -119,26 +119,12 @@ test('a method can still read an array of a numeric type at any index', async ()
 const field = (type: string, body: string, ensures: string) => `export class C {
   constructor() {
     /** @type {${type}} */
-    this.p = ${type.startsWith('{') ? '{ x: 1, y: 2 }' : '[1]'};
+    this.p = [1];
   }
-  /** @requires ${type.startsWith('{') ? 'true' : 'this.p.length === 1'}
+  /** @requires this.p.length === 1
    * @ensures ${ensures} */
   set() { ${body} }
 }`;
-
-test('a field with an inline object type can hold float64', async () => {
-  for (const type of ['number', 'float64']) {
-    const code = (ensures: string) => field(`{x: ${type}, y: number}`, 'this.p.x = 0.5;', ensures);
-    expect(await check(code('this.p.x === 0.5 && Object.is(this.p.y, old(this.p.y))'))).toEqual({
-      verified: ['C.set'],
-      messages: [],
-    });
-    // Both can hold any number.
-    expect((await check(code('Number.isInteger(this.p.y)'))).verified).toEqual([]);
-  }
-  // Other code could store a value that does not fit, which nothing checks.
-  expect((await check(field('{x: uint32, y: number}', 'this.p.x = 2;', 'true'))).verified).toEqual([]);
-});
 
 test('an array in a field can hold float64', async () => {
   for (const type of ['number', 'float64'])
@@ -151,23 +137,16 @@ test('an array in a field can hold float64', async () => {
 
 test('float64 stays a float where a plain number is an integer', async () => {
   const options: Options = { isolated: true, numericMode: 'safe-integer' };
-  for (const [type, verified] of [
-    ['number', ['C.set']],
-    ['float64', []],
-  ] as const)
-    expect(
-      (await check(field(`{x: ${type}, y: number}`, 'this.p.y = 1;', 'Number.isInteger(this.p.x)'), options)).verified,
-    ).toEqual(verified);
+  expect((await check(put('number', 'a[0] = 1;', 'Number.isInteger(a[1])'), options)).verified).toEqual(['C.put']);
   expect((await check(put('float64', 'a[0] = 1;', 'Number.isInteger(a[1])'), options)).verified).toEqual([]);
 });
 
 test('TypeScript classes accept the same types', async () => {
-  const code = (value: string) => `import type { float64, uint32 } from '@rattlescript/core';
+  const code = (value: string) => `import type { uint32 } from '@rattlescript/core';
 export class C {
-  p: { x: float64 } = { x: 1 };
   /** @requires a.length === 2
-   * @ensures a[0] === ${value} && this.p.x === 0.5 */
-  put(a: Array<uint32>): void { a[0] = ${value}; this.p.x = 0.5; }
+   * @ensures a[0] === ${value} */
+  put(a: Array<uint32>): void { a[0] = ${value}; }
 }`;
   expect(await check(code('7'), {}, 'ts')).toEqual({ verified: ['C.put'], messages: [] });
   expect((await check(code('-7'), {}, 'ts')).verified).toEqual([]);
