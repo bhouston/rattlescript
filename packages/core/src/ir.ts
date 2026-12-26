@@ -128,7 +128,7 @@ export interface Diagnostic extends Location {
   counterexample?: Record<string, string>;
   /** Names in `counterexample` that this failure does not depend on. It happens for every value of these inputs. */
   irrelevant?: string[];
-  /** What to change when only unusual floating-point values fail. */
+  /** What to change when only unusual floating-point values fail, or a narrower type that helps. */
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
@@ -188,7 +188,8 @@ export type Expr = { loc: Location } & (
   // `message` names the place that needs an integer, or explains why a value can be null.
   // A 'bigint' is an integer without a limit, for layouts in contracts.
   // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
-  | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string }
+  // `hint` names a type that makes the conversion unnecessary.
+  | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
@@ -259,7 +260,8 @@ export type Expr = { loc: Location } & (
       upper?: Expr;
     }
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
-  | { kind: 'apply'; name: string; sort: Sort; args: Expr[] }
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
+  | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
@@ -539,10 +541,14 @@ export interface FunctionType {
   params: (Sort | ArraySort)[];
   sort: Sort;
   void?: true;
+  /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
+  promise?: true;
 }
 
 export interface Fn {
   effectKey?: string;
+  /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
+  constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
@@ -630,6 +636,8 @@ export interface Report {
     /** Number of functions and class members with a contract. */
     contracts: number;
   }[];
+  /** With `warnNumberTypes`, the numbers without a numeric type. They change neither `verified` nor `diagnostics`. */
+  warnings?: Diagnostic[];
 }
 export interface ProofReport extends Report {
   diagnostics: ProofDiagnostic[];

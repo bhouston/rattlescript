@@ -8,7 +8,7 @@ import { libraryTypes, type Libraries } from './library.js';
 import { hiddenMisfits } from './undone-checks.js';
 import { locate } from './unsupported.js';
 import type { UnsetField } from './early-reads.js';
-import type { WrongStore } from './wrong-stores.js';
+import type { SeenAs, WrongStore } from './wrong-stores.js';
 
 const core = '@rattlescript/core';
 
@@ -136,6 +136,8 @@ export class MethodSources {
     readonly generated?: ClassInputs['generated'],
     /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
     readonly wrongStore?: WrongStore,
+    /** The other classes whose type the code gives to an object of a class, both by their `classPlace`. */
+    readonly seenAs?: SeenAs,
     /** Why a field of a class can have no value in a new object. */
     readonly unsetField?: UnsetField,
     /** The paths of the files of the run, which can lead to more files by their imports. */

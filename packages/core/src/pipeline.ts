@@ -15,6 +15,8 @@ import {
   typescriptFile,
 } from './extensions.js';
 import { contracted, lower } from './frontend.js';
+import { numberWarnings } from './number-warnings.js';
+import { sourceProgram } from './class-types.js';
 import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
@@ -38,7 +40,7 @@ import {
   type Untrusted,
 } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
-import { wrongStores } from './wrong-stores.js';
+import { seenAs, wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -854,9 +856,10 @@ function classInputs(
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
+  const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(
     program,
-    [...running].flatMap((file) => program.getSourceFile(file) ?? []),
+    sources,
     written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
     contractsOnly,
@@ -869,6 +872,7 @@ function classInputs(
       globals,
       distrusted,
       wrongStore,
+      seenAs: seenAs(sources, checker),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       running: [...running, ...generated.keys()],
     } satisfies ClassInputs,
@@ -1032,6 +1036,22 @@ function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked
   });
 }
 
+// Read the files as they were written, because a check reads a rewritten form of them.
+function warnNumbers({ program, options, sourceHost, native, parsedSource }: LoadedProgram, files: string[]) {
+  const written = sourceProgram(files, options, sourceHost);
+  return [program, written]
+    .flatMap((from) =>
+      numberWarnings(
+        files
+          .filter((file) => native.has(file) === (from === program))
+          .flatMap((file) => from.getSourceFile(file) ?? []),
+        from.getTypeChecker(),
+        isImplementation(from),
+      ),
+    )
+    .map((d) => (native.has(resolve(d.file)) ? parsedSource(d.file)!.original(d) : { ...d, file: resolve(d.file) }));
+}
+
 function validate(paths: string[], build: boolean, config: Options) {
   for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
     const limit = config[name];
@@ -1107,6 +1127,7 @@ export async function analyze(
     for (const type of methods.unmodeled) unmodeled.add(type);
     for (const file of methods.checked?.loaded.used ?? []) if (!selected.classes.generated.has(file)) used.add(file);
   }
+  const warnings = config.warnNumberTypes && warnNumbers(loaded, files);
   // An isolated check reports only on its own files, also for an import that runs.
   const typesOnly = config.isolated ? [] : unreadContracts(checked, used);
   for (const { contracts } of typesOnly) total += contracts;
@@ -1130,6 +1151,7 @@ export async function analyze(
     ...(withoutContract && { withoutContract }),
     ...(uncheckedCalls.length && { uncheckedCalls }),
     ...(typesOnly.length && { typesOnly }),
+    ...(warnings && { warnings }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };
 }

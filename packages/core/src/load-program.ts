@@ -41,7 +41,7 @@ import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
 import type { Settings } from './settings.js';
-import type { WrongStore } from './wrong-stores.js';
+import type { SeenAs, WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -54,6 +54,8 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
+  /** The other classes whose type the code of that run gives to an object of a class. */
+  seenAs: SeenAs;
   /** The fields that `new` can leave without a value in that run. */
   unsetField: UnsetField;
   /** Every file that runs, and the generated ones. */
@@ -273,6 +275,7 @@ function rewriteProgram(
     () => (libs ??= loadContracts(readPacks(), packs).libs),
     classes?.generated,
     classes?.wrongStore,
+    classes?.seenAs,
     classes?.unsetField ?? unsetField,
     classes?.running ?? inputs.files,
   );

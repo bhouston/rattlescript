@@ -21,6 +21,8 @@ export interface Finding {
   message: string;
   /** Whether the solver found values that break the code. */
   model: boolean;
+  /** Whether it is only advice, which `warnNumberTypes` asks for. */
+  warning?: boolean;
 }
 
 /** The answer to a request. A cancelled request has neither findings nor an error. */
@@ -50,6 +52,7 @@ const settings = new Set([
   'requireCertificates',
   'inlineCalls',
   'failFast',
+  'warnNumberTypes',
 ]);
 
 function optionsOf(config: Record<string, unknown>): Options {
@@ -85,7 +88,7 @@ async function check({ file, config, open: texts }: Exclude<Request, 'cancel'>):
   const { files, compilerOptions } = loadProject([file]);
   let session = sessions.get(file);
   if (!session) sessions.set(file, (session = createVerificationSession()));
-  const { diagnostics } = await session.verify(files, {
+  const { diagnostics, warnings = [] } = await session.verify(files, {
     ...options,
     compilerOptions,
     onQuery: () => {
@@ -95,11 +98,12 @@ async function check({ file, config, open: texts }: Exclude<Request, 'cancel'>):
   });
   const own = (d: Diagnostic) => resolve(d.file) === resolve(file);
   return {
-    findings: diagnostics.filter(own).map((d) => ({
+    findings: [...diagnostics, ...warnings].filter(own).map((d) => ({
       line: d.line,
       column: d.column,
       message: describe(d),
       model: !!d.counterexample,
+      warning: warnings.includes(d),
     })),
     elsewhere: diagnostics.filter((d) => !own(d)).map((d) => `${d.file}:${d.line}:${d.column}  ${describe(d)}`),
   };

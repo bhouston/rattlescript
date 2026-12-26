@@ -138,6 +138,8 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     if (!declaration) return { reason: 'unsupported-declaration' };
     const flags = ts.getCombinedModifierFlags(declaration);
     if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
+    // The result is a promise, and the test reads the value at once.
+    if (flags & ts.ModifierFlags.Async) return { reason: 'unsupported-declaration' };
     if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {

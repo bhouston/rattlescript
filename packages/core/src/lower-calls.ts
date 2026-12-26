@@ -48,8 +48,10 @@ import {
   type Signature,
   type Use,
 } from './lowering.js';
+import { checkFieldConstraints } from './generic-fields.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { isAsync, refuseUnawaited } from './lower-await.js';
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
 // captures, exceptions, calls or writes. The solver still has to prove growth.
@@ -409,6 +411,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     return (
       aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')
     );
+  if (isAsync(target.declaration)) refuseUnawaited(lowering, node);
   if (target.uncallable)
     fail(
       node,
@@ -429,7 +432,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
-  if (target.fn.functions) fail(node, 'Calls to functions with a function parameter are unsupported');
+  if (target.fn.functions)
+    fail(
+      node,
+      `Calls to functions with a ${isAsync(target.declaration) ? 'promise' : 'function'} parameter are unsupported`,
+    );
   if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
@@ -534,6 +541,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     lowering.expected(value, scope, mode, 'bigint');
   }
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  if (types) checkFieldConstraints(node, types, { ...target, name: declaredName(target.fn.name) }, lowering, checker);
   const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);

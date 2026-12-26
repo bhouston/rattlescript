@@ -462,7 +462,7 @@ test('const arrows check concise returns, leading contracts and calls through th
 test('async arrows are unsupported', async () => {
   const report = await check('export const f = async (n: number) => n;');
   expect(report.verified).toEqual([]);
-  expect(report.messages[0]).toContain('Checked functions must be synchronous');
+  expect(report.messages[0]).toContain('an async arrow function. Declare it as async function with a name');
 });
 
 test('a concise arrow checks the return expression for overflow', async () => {

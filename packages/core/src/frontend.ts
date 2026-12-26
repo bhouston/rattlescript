@@ -2,6 +2,7 @@ import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
+import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   elementShape,
@@ -19,6 +20,7 @@ import {
 } from './records.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
+import { genericField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { contractClass, inert, uncheckedPart } from './methods.js';
@@ -192,6 +194,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
+import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './lower-await.js';
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
@@ -202,6 +205,19 @@ import type { TrustedDeclaration } from './assumptions.js';
 export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
   (ts.isCallExpression(node) && !!marker(checker, node)) ||
   !!ts.forEachChild(node, (child) => contracted(child, checker));
+
+// A numeric type of this package states a range, so a function with one in its signature has a contract too.
+const namesRange = (node: ts.Node, checker: ts.TypeChecker): boolean =>
+  (ts.isTypeNode(node) && !!numericAnnotationName(node, checker)) ||
+  !!ts.forEachChild(node, (child) => namesRange(child, checker));
+/** Whether a statement or function has a contract of its own. */
+export const statesContract = (node: ts.Node, checker: ts.TypeChecker) =>
+  contracted(node, checker) ||
+  hasContractTag(topLevel(node)) ||
+  ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
+    [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
+      (type) => type && namesRange(type, checker),
+    ));
 
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
@@ -218,7 +234,7 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
       if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
-        return 'an async function. Checked functions must be synchronous, so move the calculation to one';
+        return 'an async function in a .rts file. Declare it in a .ts or .js file';
       return node.name
         ? 'a function without a body. ' +
             (native
@@ -226,13 +242,14 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
               : 'Expected its implementation')
         : 'a function without a name. Expected a named function';
     }
-    if (ts.isArrowFunction(node))
-      return 'an async function. Checked functions must be synchronous, so move the calculation to one';
+    if (ts.isArrowFunction(node)) return 'an async arrow function. Declare it as async function with a name';
     if (ts.isModuleDeclaration(node)) return 'a namespace. Declare its functions at the top level of a file';
     if (ts.isEnumDeclaration(node)) return 'an enum. Declare a constant for each value';
     if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
       return 'a type that is neither a record nor an alias of an array, bigint, number, boolean or string';
     if (ts.isExportAssignment(node)) return 'the export of an expression. Export a named function or constant';
+    if (ts.isExpressionStatement(node) && ts.isAwaitExpression(node.expression))
+      return 'await at the top level. It runs when the module loads and is not checked. Move it to another file';
     return `${ts.SyntaxKind[node.kind]}. It runs when the module loads and is not checked. Move it to another file`;
   };
   return `Unsupported top-level statement: ${kind()}`;
@@ -398,7 +415,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const updated = lowering.updates.get(node);
   if (updated) return updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
-  const own = methods?.expression(lowering, node, scope, mode);
+  const own = methods?.expression(lowering, node, scope, mode) ?? awaited(lowering, node, scope, mode, use);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -551,6 +568,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
+  const ofParameter = genericField(lowering, node, scope, mode);
+  if (ofParameter) return ofParameter;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
   const field = recordValue(lowering, node, scope, mode);
@@ -901,6 +920,11 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  // The value of `await e;` is dropped, like that of a call.
+  if (update && ts.isAwaitExpression(update)) {
+    const { expr } = lowering.expression(update, scope, executable, { statement: true });
+    return [{ loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr }];
+  }
   let assigned: Stmt[] | undefined;
   const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
   const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
@@ -954,6 +978,19 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         (late ? '. Put requires, ensures and decreases first.' : ''),
   );
 }
+
+/** The parameters whose type is a plain `number` that can hold any number. */
+const plainNumbers = ({ fn, declaration }: Signature, checker: ts.TypeChecker) =>
+  new Set(
+    declaration.parameters.flatMap((parameter) => {
+      if (!ts.isIdentifier(parameter.name)) return [];
+      const name = parameter.name.text;
+      const input = fn.params.find((p) => p.name === name);
+      const annotation = parameter.type ?? ts.getJSDocType(parameter);
+      return input?.sort === 'float64' && !numericAnnotationName(annotation, checker) ? name : [];
+    }),
+  );
+const bodyExpressions = (body: Stmt[]) => [...statements(body)].flatMap((s) => expressions(s));
 
 /** The locals and parameters that code needs as an integer, for an index, a 32-bit operator or another conversion. */
 function neededIntegers(body: Stmt[]): Map<string, Location> {
@@ -1059,7 +1096,12 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     const more = [...widened].filter((d) => !whole.has(d));
     const uses = more.length ? undefined : neededIntegers(signature.fn.body);
     const found = [...floats].filter((d) => uses?.has(names.get(d)!));
-    if (!more.length && !found.length) return false;
+    if (!more.length && !found.length) {
+      const { requires, ensures, body } = signature.fn;
+      const exprs = [...requires, ...ensures.map(({ expr }) => expr), ...bodyExpressions(body)];
+      suggestIntegers(exprs, plainNumbers(signature, environment.checker));
+      return false;
+    }
     for (const d of more) floats.add(d);
     for (const d of found) keep(d, uses!.get(names.get(d)!)!);
   } catch (e) {
@@ -1106,9 +1148,9 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   }
   const resultName = '#return';
   const guarantee = lowering.obligation(
-    declaration.type ?? ts.getJSDocReturnType(declaration),
+    resultAnnotation(declaration),
     resultName,
-    declaration.type ?? declaration,
+    resultAnnotation(declaration) ?? declaration,
     fn.arrayResult ?? fn.sort,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
@@ -1378,18 +1420,9 @@ export function lower(
   const assumed = new Set<string>();
   let fatal: Diagnostic | undefined;
   let owner: string | undefined;
-  // A numeric type of this package states a range, so a function with one in its signature has a contract too.
-  const namesRange = (node: ts.Node): boolean =>
-    (ts.isTypeNode(node) && !!numericAnnotationName(node, checker)) || !!ts.forEachChild(node, namesRange);
-  const states = (node: ts.Node) =>
-    contracted(node, checker) ||
-    hasContractTag(topLevel(node)) ||
-    ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
-      [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
-        (type) => type && namesRange(type),
-      ));
   /** Whether a statement or function is left out, unless a function with a contract uses it. */
-  const optional = (node: ts.Node) => contractsOnly && !isNative(node.getSourceFile()) && !states(node);
+  const optional = (node: ts.Node) =>
+    contractsOnly && !isNative(node.getSourceFile()) && !statesContract(node, checker);
   function attempt(action: () => void, external?: LibraryImport) {
     owner = undefined;
     try {
@@ -1707,7 +1740,10 @@ export function lower(
           node.asteriskToken ||
           (!external &&
             node.modifiers?.some(
-              (m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword,
+              (m) =>
+                m.kind !== ts.SyntaxKind.ExportKeyword &&
+                m.kind !== ts.SyntaxKind.DefaultKeyword &&
+                !(m.kind === ts.SyntaxKind.AsyncKeyword && ts.isFunctionDeclaration(node) && !isNative(file)),
             ))
         ) {
           return fail(node, unsupportedStatement(node, isNative(file)));
@@ -1719,6 +1755,10 @@ export function lower(
         if (trusts) {
           assumed.add(name);
           checkTrusted(node, checker, library);
+        }
+        if (isAsync(node)) {
+          if (trusts) fail(node, '@trusted is unsupported on an async function');
+          checkAsync(node, checker);
         }
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
@@ -1827,7 +1867,9 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
-          const called = trusted ? undefined : functionType(param, checker, general);
+          const called = trusted
+            ? undefined
+            : (promiseType(param, checker, general) ?? functionType(param, checker, general));
           if (called) {
             firstOrder(param, 'Function parameters');
             functions[id] = called;
@@ -1923,7 +1965,8 @@ export function lower(
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
-        const result = checker.getReturnTypeOfSignature(signature);
+        const declared = checker.getReturnTypeOfSignature(signature);
+        const result = (isAsync(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (
@@ -1936,7 +1979,7 @@ export function lower(
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
         const fields = uncallable ? undefined : recordFields(node.type, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
-        const written = node.type ?? ts.getJSDocReturnType(node);
+        const written = resultAnnotation(node);
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
@@ -1964,14 +2007,7 @@ export function lower(
             ? 'number'
             : returnsVoid || fields
               ? 'boolean'
-              : scalarSort(
-                  result,
-                  node,
-                  node.type ?? ts.getJSDocReturnType(node),
-                  checker,
-                  numericPolicy,
-                  !external && !proofOnly(node),
-                );
+              : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         signatures.set(name, {
