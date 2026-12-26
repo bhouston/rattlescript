@@ -10,8 +10,11 @@ import { location } from './unsupported.js';
 // wrong. So can an overload that a project adds to a built-in method. A proof relies on types, so nothing that depends on such code can be
 // checked. Dependencies are followed between top-level statements, by symbol.
 
-/** Why a top-level statement cannot be relied on. `name` is the declaration to report. */
-export type Distrust = (name: string) => Diagnostic;
+/** Why a top-level statement cannot be relied on. `name` is the declaration to report, and `at` its place. */
+export type Distrust = ((name: string, at: ts.Node) => Diagnostic) & {
+  /** Any other problem of the function is reported instead, because it says more. */
+  last?: true;
+};
 export type Untrusted = ReadonlyMap<ts.Node, Distrust>;
 
 /** The top-level statement that contains a node. */
@@ -25,7 +28,7 @@ export function topLevel(givenNode: ts.Node): ts.Node {
 const innerType = (node: ts.Node): node is ts.InterfaceDeclaration | ts.TypeAliasDeclaration =>
   (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) && ts.isModuleBlock(node.parent);
 
-const innerTypes = (node: ts.Node): ts.Node[] => {
+export const innerTypes = (node: ts.Node): ts.Node[] => {
   if (ts.isModuleDeclaration(node)) return node.body ? innerTypes(node.body) : [];
   if (!ts.isModuleBlock(node)) return innerType(node) ? [node] : [];
   return node.statements.flatMap(innerTypes);
@@ -146,7 +149,7 @@ export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.No
   const origin = new Map<string, number>();
   const add = (node: ts.Node, name: string, pos: number, distrust: Distrust) => {
     if (found.has(name)) return;
-    found.set(name, { node, problem: distrust(name) });
+    found.set(name, { node, problem: distrust(name, node) });
     origin.set(name, pos);
   };
   for (const { node, name } of named) {
@@ -213,17 +216,19 @@ export function visitAll(node: ts.Node, visit: (node: ts.Node) => void, unread: 
 }
 
 /**
- * `N` in the type `N.T` or `N.M.T`. The name `T` leads to all that the type means, if the given files declare it. Nothing
- * follows the names in a package, and a file can add members to the base of an interface there.
+ * `N` in the type `N.T` or `N.M.T`. The name `T` leads to all that the type means, except in a file of the platform,
+ * which nothing follows.
  */
-function qualifiesType(node: ts.Node, checker: ts.TypeChecker, files: ReadonlySet<ts.SourceFile>): boolean {
+function qualifiesType(node: ts.Node, checker: ts.TypeChecker): boolean {
   const { parent } = node;
   if (!ts.isQualifiedName(parent) && !ts.isPropertyAccessExpression(parent)) return false;
   const name = ts.isQualifiedName(parent) ? parent.right : parent.name;
   return (
     (name !== node &&
-      !!checker.getSymbolAtLocation(name)?.declarations?.every((d) => innerType(d) && files.has(d.getSourceFile()))) ||
-    qualifiesType(parent, checker, files)
+      !!checker
+        .getSymbolAtLocation(name)
+        ?.declarations?.every((d) => innerType(d) && !platformFile(d.getSourceFile()))) ||
+    qualifiesType(parent, checker)
   );
 }
 
@@ -408,6 +413,35 @@ function usesOverload(
   });
 }
 
+/** Errors that the contract of a function in a declaration file causes. It stands in a body, which is not allowed there. */
+export const contractErrors = [1183, 2394, 2463, 2667, 18048];
+
+// Two declarations that can contradict each other, of which TypeScript uses the first one, and an interface that is its
+// own base.
+const conflicts = [2300, 2323, 2403, 2451, 2528, 2687, 2717, 2310, 6200];
+
+/** Whether all declarations of a module, such as `*.frag` in two files, give the default export the same type. */
+function sameDefault(module: ts.Statement, start: number, checker: ts.TypeChecker): boolean {
+  if (!ts.isModuleDeclaration(module)) return false;
+  const all = (checker.getSymbolAtLocation(module.name)?.declarations ?? []).flatMap((d) =>
+    ts.isModuleDeclaration(d) && d.body && ts.isModuleBlock(d.body)
+      ? d.body.statements.filter(ts.isExportAssignment)
+      : [],
+  );
+  const [first, ...others] = all.map((d) => checker.getTypeAtLocation(d.expression));
+  return all.some((d) => d.pos <= start && start < d.end) && others.every((type) => type === first);
+}
+
+/** Why the types of a statement are not known: a declaration file has an error there, which nothing else reports. */
+const unknownType = (reason: () => string): Distrust =>
+  Object.assign(
+    (name: string, at: ts.Node) => ({
+      ...location(at),
+      message: `The types that ${name} uses are not known: ${reason()}`,
+    }),
+    { last: true as const },
+  );
+
 /** Each type that a statement gives to other code, as text: of its names, of the members of a class and of `typeof x`. */
 function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node, type: string][] {
   const found: [ts.Node, string][] = [];
@@ -535,51 +569,120 @@ export function untrustedStatements(
         },
         unreadCode(statement),
       );
-  if (!found.size && !classes.size) return new Map();
   const users = new Map<Part, Set<Part>>();
-  const followed = new Set(files);
-  for (const source of files)
-    for (const user of [...source.statements.flatMap((s) => [s, ...innerTypes(s)]), source.endOfFileToken]) {
-      // Each imported or exported name leads to its own declaration.
-      if (ts.isImportDeclaration(user) || ts.isExportDeclaration(user)) continue;
-      const code = privateCode(user, checker);
-      const own = partsOf(user);
-      // The class checker follows types to the code of other classes, also from contracts, which are still comments here.
-      const follows = ts.isClassDeclaration(user) && hasContractTag(user);
-      visitAll(
-        user,
-        (node) => {
-          if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return;
-          const inTypes = !code.some((c) => c.pos <= node.pos && node.end <= c.end);
-          // A value has its declared type by assumption, so naming the type does not run the code behind it.
-          const typeName = ts.isPartOfTypeNode(node) || inTypeQuery(node);
-          const use = (statement: ts.Node, onlyType = typeName) => {
-            if (statement === user) return;
-            const { types, reach } = partsOf(statement);
-            const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
-            edge(reach, own.reach);
-            edge(follows ? reach : onlyType ? types : statement, user);
-            if (!inTypes) return;
-            edge(types, own.types);
-            if (!onlyType) edge(statement, own.types);
-          };
-          // The type comes from a statement of this file that can have an error, or call code that has one.
-          if (narrowed(node, user, checker))
-            for (const statement of source.statements) if (runs(statement)) use(statement, false);
-          const symbol = symbolOf(node);
-          const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
-          for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
-            if (ts.isModuleDeclaration(d) && qualifiesType(node, checker, followed)) continue;
-            if (!ts.isSourceFile(d)) use(ts.findAncestor(d, innerType) ?? topLevel(d));
-            else if (!namesMember(node)) for (const statement of d.statements) use(statement);
-          }
-        },
-        unreadCode(user),
+  const unknown = new Map<ts.Node, Distrust>();
+  // The statements with an error, for each declaration file that something here leads to.
+  const read = new Set<ts.SourceFile>();
+  const readErrors = (source: ts.SourceFile) => {
+    if (!source.isDeclarationFile || read.has(source)) return;
+    read.add(source);
+    const external = program.isSourceFileFromExternalLibrary(source);
+    const distrust = (error: ts.Diagnostic, statements: Iterable<ts.Node>) => {
+      const reason = () => {
+        const { line } = source.getLineAndCharacterOfPosition(error.start!);
+        const text = ts.flattenDiagnosticMessageText(error.messageText, ' ');
+        return `${relative(process.cwd(), source.fileName)}:${line + 1} TS${error.code} ${text}`;
+      };
+      for (const s of statements) if (!unknown.has(s)) unknown.set(s, unknownType(reason));
+    };
+    // TypeScript can report a syntax error after the statement that it breaks.
+    const [syntax] = program.getSyntacticDiagnostics(source);
+    if (syntax)
+      distrust(
+        syntax,
+        source.statements.flatMap((s) => [s, ...innerTypes(s)]),
       );
+    for (const error of program.getSemanticDiagnostics(source)) {
+      const { code, start = 0, relatedInformation = [] } = error;
+      const around = (s: ts.Node) => s.getStart() <= start && start < s.end;
+      const statement = source.statements.find(around);
+      if (!statement || contractErrors.includes(code)) continue;
+      // Only a contract stands in a body here. `libraryImports` reports its errors.
+      const inBody = (node: ts.Node): boolean => around(node) && (ts.isBlock(node) || !!ts.forEachChild(node, inBody));
+      if (inBody(statement)) continue;
+      // No type is missing here. The declarations of packages and of the platform are trusted, also if they differ, as `@webgpu/types` and the
+      // DOM library do. One of the project can be the wrong one.
+      if (
+        conflicts.includes(code) &&
+        (external
+          ? !relatedInformation.some(({ file }) => file && files.includes(file))
+          : sameDefault(statement, start, checker))
+      )
+        continue;
+      // One error stands for all conflicts of a file with many.
+      distrust(error, code === 6200 ? source.statements : [innerTypes(statement).find(around) ?? statement]);
     }
+  };
+  const queue = files.flatMap((source) => [
+    ...source.statements.filter((s) => !ts.isExportDeclaration(s)).flatMap((s) => [s, ...innerTypes(s)]),
+    source.endOfFileToken,
+  ]);
+  // A package, and an export of other names, is followed only where a name leads to it.
+  const queued = new Set<ts.Node>(queue);
+  for (const user of queue) {
+    readErrors(user.getSourceFile());
+    // Each imported name leads to its own declaration.
+    if (ts.isImportDeclaration(user)) continue;
+    // Only code that uses the whole module depends on what it exports from others. The export itself does nothing wrong.
+    const exports = ts.isExportDeclaration(user);
+    const code = privateCode(user, checker);
+    const own = partsOf(user);
+    // The class checker follows types to the code of other classes, also from contracts, which are still comments here.
+    const follows = ts.isClassDeclaration(user) && hasContractTag(user);
+    visitAll(
+      user,
+      (node) => {
+        if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return;
+        // TypeScript reports no error for an unused name of an `@import` tag, unless something asks for it.
+        if (node.flags & ts.NodeFlags.JSDoc && ts.findAncestor(node, ts.isJSDocImportTag)) return;
+        if (exports && user.exportClause && node === user.moduleSpecifier && !ts.isNamespaceExport(user.exportClause))
+          return;
+        const inTypes = !code.some((c) => c.pos <= node.pos && node.end <= c.end);
+        // A value has its declared type by assumption, so naming the type does not run the code behind it.
+        const typeName = ts.isPartOfTypeNode(node) || inTypeQuery(node);
+        const use = (statement: ts.Node, onlyType = typeName) => {
+          if (statement === user) return;
+          if (!queued.has(statement) && !platformFile(statement.getSourceFile())) {
+            queued.add(statement);
+            queue.push(statement);
+          }
+          const { types, reach } = partsOf(statement);
+          const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
+          edge(reach, own.reach);
+          if (!exports) edge(follows ? reach : onlyType ? types : statement, user);
+          if (!inTypes) return;
+          edge(types, own.types);
+          if (!onlyType) edge(statement, own.types);
+        };
+        // The type comes from a statement of this file that can have an error, or call code that has one.
+        if (narrowed(node, user, checker))
+          for (const statement of user.getSourceFile().statements) if (runs(statement)) use(statement, false);
+        const symbol = symbolOf(node);
+        const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
+        // A module that is not found gives no error where its names are used through another file.
+        if (target && (checker as ts.TypeChecker & { isUnknownSymbol(s: ts.Symbol): boolean }).isUnknownSymbol(target))
+          unknown.set(
+            user,
+            unknownType(() => `${node.text} cannot be found`),
+          );
+        for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
+          if (ts.isModuleDeclaration(d) && qualifiesType(node, checker)) continue;
+          if (!ts.isSourceFile(d)) use(ts.findAncestor(d, innerType) ?? topLevel(d));
+          else if (!namesMember(node)) for (const s of d.statements) use(s, typeName || ts.isExportDeclaration(s));
+        }
+      },
+      unreadCode(user),
+    );
+  }
   const spread = () => {
     for (const { part, indirect } of pending) for (const user of users.get(part) ?? []) mark(user, indirect, indirect);
   };
+  spread();
+  for (const [node, distrust] of unknown) {
+    const { types, reach } = partsOf(node);
+    for (const part of ts.isExportDeclaration(node) ? [types, reach] : [node, types, reach])
+      mark(part, distrust, distrust);
+  }
   spread();
   // The problem of a class comes second, because a hidden error can also be in the types of other files.
   for (const [cls, problem] of classes) {

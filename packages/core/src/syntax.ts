@@ -197,12 +197,16 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         record = true;
       }
     }
-    // A readonly array result such as `: readonly bigint[]` or `: readonly (bigint | null)[]`.
-    if (!assertion && !loop && !record && resultType === ']' && tokens[i - 2]?.text === '[') {
-      let start = i - 3;
-      if (tokens[start]?.text === ')') while (start > 0 && tokens[start]!.text !== '(') start--;
-      if (tokens[start - 1]?.text === 'readonly' && tokens[start - 2]?.text === ':') {
-        resultType = input.slice(tokens[start - 1]!.start, tokens[i - 1].end);
+    // An array result such as `: bigint[]`, `: readonly (bigint | null)[]` or `: Array<bigint>`.
+    const generic = resultType === '>';
+    if (!assertion && !loop && !record && (generic || (resultType === ']' && tokens[i - 2]?.text === '['))) {
+      let start = generic ? i - 1 : i - 3;
+      const opener = generic ? '<' : tokens[start]?.text === ')' ? '(' : undefined;
+      if (opener) while (start > 0 && tokens[start]!.text !== opener) start--;
+      if (generic) start--;
+      if (!generic && tokens[start - 1]?.text === 'readonly') start--;
+      if (tokens[start - 1]?.text === ':') {
+        resultType = input.slice(tokens[start]!.start, tokens[i - 1].end);
         record = true;
       }
     }

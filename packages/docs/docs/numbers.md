@@ -1,5 +1,64 @@
 # Numeric modes
 
+## Narrow your numbers
+
+A plain `number` can also be a fraction, NaN or an infinity, and the checker considers all of them. Give each number the narrowest type that is true for it. Your contracts get shorter and more code verifies. For example, `a % b` needs integers.
+
+| Value                                               | Type                                                                               |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| An index, count, length or position                 | `int`, or `NonNegativeInteger` if it is never negative                             |
+| A byte, such as a color channel                     | `uint8`                                                                            |
+| A mask, hash or other unsigned 32-bit value         | `uint32`                                                                           |
+| An amount in cents, or a time in whole milliseconds | `int`, or `bigint` if a calculation can go beyond `Number.MAX_SAFE_INTEGER`        |
+| A weight or an opacity from 0 to 1                  | `NormalizedFloat`                                                                  |
+| A measurement that is never NaN or infinite         | `FiniteNumber`                                                                     |
+| A value from a `Float32Array` or for a GPU          | `float32`                                                                          |
+| Any other number                                    | `float64`, which means the same as a plain `number` but says that it is on purpose |
+
+In TypeScript, import the types. They are only names for `number`, so TypeScript itself treats them alike:
+
+```ts
+import type { uint8 } from '@rattlescript/core';
+
+export function average(a: uint8, b: uint8): uint8 {
+  return Math.floor((a + b) / 2);
+}
+```
+
+In JSDoc, use the names directly:
+
+```js
+/**
+ * @param {uint8} a
+ * @param {uint8} b
+ * @returns {uint8}
+ */
+export function average(a, b) {
+  return Math.floor((a + b) / 2);
+}
+```
+
+Both check that the result is a byte, without a contract. With `number`, you have to write the same facts yourself:
+
+```ts
+/**
+ * @requires Number.isInteger(a) && 0 <= a && a <= 255
+ * @requires Number.isInteger(b) && 0 <= b && b <= 255
+ * @ensures Number.isInteger(result) && 0 <= result && result <= 255
+ */
+export function average(a: number, b: number): number {
+  return Math.floor((a + b) / 2);
+}
+```
+
+A narrow type is a promise that callers have to keep:
+
+- A call in checked code must show that each argument fits. Pass a value of the same type, or test it first, as in `if (Number.isSafeInteger(x))`.
+- Code that is not checked can still pass any number, because the types do nothing at run time. Test input from users, files and the network.
+- Integer arithmetic must stay in the safe range, so `x + 1` for an `int` needs a limit on `x`.
+
+[All numeric types](#numeric-types-in-javascript) lists the exact ranges.
+
 ## Mix integers and floats
 
 Use `int` for an index and `float64` for data that can include fractions, NaN or infinities. You can use both in one function without a CLI flag. This example reads a sample and rounds the scaled result once.

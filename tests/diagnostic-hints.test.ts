@@ -26,7 +26,7 @@ test.each([
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
   [
-    fn('number', 'number[]', 'result.length === 1', 'return [x];'),
+    fn('number', 'number[][]', 'result.length === 1', 'return [[x]];'),
     'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
   ],
   [
@@ -168,14 +168,14 @@ export function f(x: number): { readonly start: number; readonly end: number } {
   expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
 });
 
-test('suggests the time value for a new Date as a result', async () => {
+test('suggests the time value for a new Date in another value', async () => {
   expect(
     await messages(fixture(fn('Date', 'number', 'result !== result || result <= 6', 'return x.getDay();'))),
   ).toEqual([]);
   expect(
     await messages(fixture(fn('Date', 'number', 'result !== result || result <= 5', 'return x.getDay();'))),
   ).toEqual([expect.stringMatching(/^Postcondition failed/)]);
-  expect(await messages(fixture(fn('number', 'Date', 'true', 'return new Date(x);')))).toEqual([
+  expect(await messages(fixture(fn('number', 'number', 'true', 'return new Date(x) === null ? 1 : 0;')))).toEqual([
     expect.stringMatching(/^new Date\(x\) is supported only as/),
   ]);
 });
