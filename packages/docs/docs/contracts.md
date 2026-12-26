@@ -133,6 +133,101 @@ Cannot use boxes from 'acme': the contracts of acme are not approved
 
 Approve the package that contains the declaration. If `acme` exports a function of `acme-core`, that is `acme-core`, and the message names it. A package that is itself called `es`, `dom` or `node` can be approved only by the path of its declaration file.
 
+## Zod schemas
+
+A [Zod](https://zod.dev) schema states rules for a value. RattleScript reads them from the source of the schema, for Zod 3 and Zod 4, so the rules need no second copy in a contract.
+
+```ts
+import { z } from 'zod';
+
+const Order = z.object({ total: z.number().positive(), quantity: z.number().int().min(1) });
+type Order = z.infer<typeof Order>;
+
+/** @ensures !(result < 0) */
+export function unitPrice(input: unknown): number {
+  const order = Order.parse(input);
+  return order.total / order.quantity;
+}
+
+/** @ensures Number.isInteger(result) && result >= 1 */
+export function quantity(order: Order): number {
+  return order.quantity;
+}
+```
+
+There are two ways to use a schema:
+
+- **`const order = Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field of `order` meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails.
+- **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
+
+The schema is a top-level `const` of the checked file or of a file that it imports. A field can name another such schema.
+
+### Rules that give facts
+
+A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where they differ, the fact is what both guarantee.
+
+| Schema                                                                                   | Fact about the value `x`                                                                                         |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `z.number()`                                                                             | `x` is not NaN. Zod 3 accepts `Infinity` and `-Infinity`, so add `.finite()` to exclude them.                    |
+| `.int()`                                                                                 | `Number.isInteger(x)`. Zod 3 accepts integers beyond the safe range, so add `.safe()` or bounds to exclude them. |
+| `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`                         | `x > 0`, `x >= 0`, `x < 0`, `x <= 0`. As in Zod, `.nonnegative()` and `.nonpositive()` admit `-0`.               |
+| `.min(n)`, `.gte(n)`, `.max(n)`, `.lte(n)`, `.gt(n)`, `.lt(n)` on a number or a `bigint` | The comparison with `n`, which must be a literal such as `2`, `-0.5` or `10n`.                                   |
+| `.finite()`                                                                              | `Number.isFinite(x)`.                                                                                            |
+| `.safe()`                                                                                | `x` is between `Number.MIN_SAFE_INTEGER` and `Number.MAX_SAFE_INTEGER`. Zod 3 accepts fractions there.           |
+| `z.bigint()` with `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`       | The comparison with `0n`.                                                                                        |
+| `z.string()` with `.min(n)`, `.nonempty()`                                               | `x.length >= n`, or `x.length >= 1`.                                                                             |
+| `z.string()` with `.max(n)`                                                              | `x.length <= 2 * n`. Zod 4 counts code points, and `'😀😀'.length` is 4.                                         |
+| `z.string()` with `.length(n)`                                                           | `n <= x.length && x.length <= 2 * n`, for the same reason.                                                       |
+| `z.boolean()`                                                                            | None beyond the type.                                                                                            |
+| `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                       |
+| `z.object({ ... })` inside an object                                                     | The facts of its fields, as in `order.address.zip`.                                                              |
+
+A message after the value keeps the fact, as in `.min(1, 'Too small')` and `.min(1, { message: 'Too small' })`.
+
+These rules are accepted and give no fact. The value keeps its type:
+
+- `.multipleOf(n)` and `.step(n)`, which round in their own way.
+- `.refine(...)` and `.superRefine(...)` on a number, string, boolean or `bigint`.
+- `.regex(...)`, `.startsWith(...)`, `.endsWith(...)` and `.includes(...)`.
+- `.describe(...)` and `.meta(...)`.
+- A rule whose limit is not a literal, as in `.min(limit)`, or that has other options.
+
+### What is rejected
+
+Everything else in a schema is an error where a function uses the schema, and the message names the part:
+
+```text
+The schema method .default() is unsupported. It can change the value or its type after the rules before it were checked
+```
+
+This includes `.optional()`, `.nullable()`, `.default()`, `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.coerce`, `z.array`, `z.union`, `z.enum`, `z.date` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
+
+- `.refine(...)` on an object is rejected, because its function gets the object and can change a field after the rules were checked.
+- `z.literal(0)` is rejected, because Zod accepts `-0` for it.
+- Store the result of `parse` in a `const` with one name. `safeParse`, `parseAsync`, a pattern such as `const { quantity } = Order.parse(input)` and `Order.parse(input).quantity` are unsupported.
+- A parameter of the type of a schema cannot be optional, destructured or an array, and a function cannot return one.
+- A number of a schema is a `float64`. A function in [safe-integer mode](numbers.md) cannot use one.
+- Class methods and `--isolated` checks do not read schemas.
+
+### What is trusted
+
+For `parse`, RattleScript trusts that the installed library enforces its rules. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version:
+
+```json
+{
+  "name": "Order.parse (order.ts)",
+  "package": "zod@4.1.0",
+  "file": "/project/order.ts",
+  "line": 3,
+  "column": 7,
+  "declaration": "const Order = z.object({ total: z.number().positive(), quantity: z.number().int().min(1) });"
+}
+```
+
+A parameter needs no such trust, because each checked caller proves the rules. Like any precondition, they are an assumption about callers that are not checked.
+
+RattleScript reads the schema as it is written. Code that changes a schema object after it is made, or that replaces `parse`, invalidates the proofs that use it.
+
 ## Trust a function of your own
 
 Some functions cannot be proved, but the functions that call them need their contract. Write `@trusted` in the JSDoc comment of such a function. RattleScript then assumes its contract at each call and does not read its body.

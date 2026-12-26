@@ -189,6 +189,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
+import { namesType, parsesWith, schemaRequires, schemaShape, schemaTypeName } from './zod-schemas.js';
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
@@ -958,6 +959,15 @@ export function lowerBody(signature: Signature, environment: Environment) {
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)])
       lowering.introduce(id, params);
   lowering.refine(fn.params);
+  // The rules of a schema are requirements like those of a numeric type.
+  if (!fn.trusted)
+    for (const parameter of declaration.parameters)
+      if (!isDestructured(parameter)) {
+        const type = parameter.type ?? ts.getJSDocType(parameter);
+        const rules = schemaRequires(type, parameterName(parameter, true).text, checker);
+        signature.preconditions += rules.length;
+        fn.requires.push(...rules);
+      }
   for (const parameter of declaration.parameters) {
     // The types of its fields are requirements of `refine`.
     if (isDestructured(parameter)) continue;
@@ -1343,7 +1353,8 @@ export function lower(
         : symbol?.valueDeclaration;
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
-        if (!ts.findAncestor(node, ts.isTypeNode)) fail(node, moduleValue(node.text, d, false, checker, constants));
+        if (!ts.findAncestor(node, ts.isTypeNode) && !parsesWith(node, checker) && !namesType(node))
+          fail(node, moduleValue(node.text, d, false, checker, constants));
       return;
     }
     if (use.module?.text === '@rattlescript/core')
@@ -1357,7 +1368,7 @@ export function lower(
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
       const from = use as LibraryUse;
       try {
-        if (type) declaration = library.declaration(from);
+        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from);
         else {
           const found = library.contract(from);
           const { trusted } = found;
@@ -1388,7 +1399,7 @@ export function lower(
     const name = declaration && names.get(declaration);
     if (!name)
       // `typeof limit` as a type only reads the type.
-      return declaration && (constants.has(declaration) || inTypeQuery(node))
+      return declaration && (constants.has(declaration) || inTypeQuery(node) || parsesWith(node, checker))
         ? undefined
         : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
@@ -1660,7 +1671,8 @@ export function lower(
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
-                : (taggedShape(type, checker, numericPolicy) ??
+                : (schemaShape(type, checker, numericPolicy) ??
+                  taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
           const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
           // The checker does not know the type of a library object.
