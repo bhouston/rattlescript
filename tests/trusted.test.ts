@@ -126,8 +126,8 @@ export function nine(d: Date): 9 { return toDate<Date, Nine>(d).getDay(); }
 });
 
 test('a function that only passes a parameter on to a trusted function does not read it', async () => {
-  const unread = (name: string, f: string) =>
-    `16 No check reads ${name} of ${f}. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
+  const given =
+    '16 context of toDate can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in';
   const field = '16 Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record';
   const cases: [string, string[]][] = [
     ['+toDate(d, options?.in)', []],
@@ -135,8 +135,8 @@ test('a function that only passes a parameter on to a trusted function does not 
     ['+toDate(d, options?.in) + (options?.week ?? 1)', []],
     ['+pass(d, context)', []],
     ['+same(d)', []],
-    ['+same(d, options)', [unread('options', 'same')]],
-    ['+toDate(d, (x) => new Date(x))', [unread('context', 'toDate')]],
+    ['+same(d, options)', []],
+    ['+toDate(d, (x) => new Date(x))', [given]],
     ['options?.in ? +toDate(d) : 1', [field]],
     ['context ? +toDate(d) : 1', ['15 Expected bigint, number, boolean or string beside undefined, found Context']],
   ];
@@ -152,6 +152,121 @@ export const use = (d: Date, options?: Options, context?: Context<Date>): number
   // The contract would need a value of it.
   const mention = generic.replace('@ensures result === d', '@ensures options === undefined');
   expect((await check(mention)).problems).toEqual([expect.stringMatching(/^4 Cannot trust same: /)]);
+});
+
+test('a trusted function takes any argument for a parameter that its contract does not name', async () => {
+  const from = `/** @trusted
+ * @ensures true */
+export function from<D extends Date, R extends Date = D>(date: DateArg<D> | Context<R> | undefined, x: DateArg<Date> & {}): R {
+  return (typeof date === 'function' ? date(x) : new Date(x)) as R;
+}
+/** @ensures true */
+export function now<R extends Date>(date: DateArg<Date> | Context<R> | undefined): Date { return from(date, 5); }
+interface Box { n: number; list: number[]; cb(): void }
+/** @trusted
+ * @ensures typeof result === 'number' */
+export function size(box: Box, other: unknown): number { return box.list.length; }
+`;
+  const cases: [string, string, string[]][] = [
+    ['true', 'return +from(options?.in || d, 0);', []],
+    ['true', 'return +from(options?.in ?? d, d);', []],
+    ['true', 'return +from(options ? options.in : undefined, 0);', []],
+    ['true', 'return +now(options?.in || d);', []],
+    ['true', 'return +now(context) + +now(3) + +now("x");', []],
+    ['true', 'return +same(d, { in: options?.in });', []],
+    ['true', 'return size(box, box) + size(box, d) + size(box, x > 1);', []],
+    // Nothing is known of the result.
+    ['result === 0', 'return +from(options?.in || d, 0);', ['Postcondition failed']],
+    ['result === 0', 'return size(box, 0);', ['Postcondition failed']],
+    // What the caller knows of its parameters stays, because a trusted function changes no argument.
+    ['Object.is(result, +d)', 'const a = +d; const n = size(box, d); return n > 0 ? +d : a;', []],
+    ['Object.is(result, +d)', 'const a = +d; const n = size(box, d); return n > 0 ? n : a;', ['Postcondition failed']],
+    // An argument is still checked.
+    ['true', 'return size(box, 1 / next(-1));', ['Precondition failed calling next']],
+  ];
+  for (const [ensures, body, problems] of cases) {
+    const use = `/** @ensures ${ensures} */
+export function use(d: Date, x: number, box: Box, options?: Options, context?: Context<Date>): number { ${body} }
+`;
+    const found = (await check(generic + from + next + use)).problems;
+    expect(
+      found.map((p) => p.replace(/^\d+ /, '')),
+      body,
+    ).toEqual(problems);
+  }
+  // A function or an object of the caller itself could be changed later, or could change something.
+  const date = /^The Date own that this function makes can be used only through its methods/;
+  const closure = /can be a function, and this one could change something/;
+  const refused: [string, RegExp][] = [
+    ['const own = new Date(x); const r = from(own, 0); own.setTime(3); return +r;', date],
+    ['const own = new Date(x); return size(box, { a: own });', date],
+    ['const own = [1]; const n = size(box, own); own.push(2); return n;', /^Arrays support only/],
+    [
+      'const own = new Map<string, number>(); const n = size(box, own); own.set("a", 2); return n;',
+      /It cannot be aliased$/,
+    ],
+    ['let n = 0; const r = from(() => { n = 1; return d; }, 0); return n + +r;', closure],
+    ['let n = 0; const r = size(box, () => { n = 1; }); return n + r;', closure],
+    ['return size(box, next);', /^Unknown or unsupported variable/],
+  ];
+  for (const [body, problem] of refused) {
+    const use = `/** @ensures true */
+export function use(d: Date, x: number, box: Box): number { ${body} }
+`;
+    const { verified, problems } = await check(generic + from + next + use);
+    expect(verified, body).not.toContain('use');
+    expect(
+      problems.map((p) => p.replace(/^\d+ /, '')),
+      body,
+    ).toEqual([expect.stringMatching(problem)]);
+  }
+  // The contract names it.
+  const named = `/** @trusted
+ * @ensures o.a === result */
+export function f(o: { a: number }): number { return o.a; }
+`;
+  expect((await check(named)).problems).toEqual([
+    '3 Cannot trust f: it can change the field o.a. Only readonly fields are supported',
+  ]);
+  // A type such as uint8 is proved at the call, because TypeScript accepts any number for it.
+  const small = `import type { uint8 } from '@rattlescript/core';
+/** @trusted
+ * @ensures result >= 0 && result <= 255 */
+export function f(o: { readonly a: uint8 }): number { return o.a; }
+/** @ensures true */
+export function g(): number { return f({ a: 300 }); }
+`;
+  expect((await check(small)).verified).toEqual([]);
+  expect((await check(small.replace('300', '30'))).verified).toEqual(['g']);
+});
+
+test('a value of any type can be passed on to a trusted function in JavaScript', async () => {
+  const js = (result: string) => `/** @trusted
+ * @param {unknown} object
+ * @param {Object} other
+ * @param {Function} equal
+ * @returns {boolean}
+ * @ensures typeof result === 'boolean' */
+export function deep(object, other, equal) { return equal(object, other); }
+/** @param {unknown} value
+ * @param {any} other
+ * @param {Function} equal
+ * @returns {boolean}
+ * @ensures ${result} */
+export function isEqual(value, other, equal) {
+  if (value === other) return true;
+  return deep(value, other, equal);
+}
+`;
+  for (const isolated of [false, true]) {
+    expect(await check({ 'a.js': js("typeof result === 'boolean'") }, { isolated })).toMatchObject({
+      verified: ['isEqual'],
+      problems: [],
+    });
+    expect((await check({ 'a.js': js('result === (value === other)') }, { isolated })).problems).toEqual([
+      expect.stringMatching(/Postcondition failed$/),
+    ]);
+  }
 });
 
 test('the order of two functions does not change whether a parameter is read', async () => {
@@ -294,7 +409,6 @@ test('the tag needs a contract, a result type and a function that supports it', 
 test('the declared types follow the rules for the function of a package', async () => {
   const cases: [string, string][] = [
     ['(xs: number[]): number', 'it can change the array xs. Only readonly array parameters are supported'],
-    ['(o: { a: number }): number', 'it can change the field o.a. Only readonly fields are supported'],
     ['<T>(x: T): number', 'only type parameters with a constraint such as D extends Date are supported'],
     [
       '<D extends Date | null>(x: D): number',
