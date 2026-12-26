@@ -62,11 +62,11 @@ export const madeDate = (operand: Expr): Typed => ({
 });
 
 /** Reject a result of a function with `@fresh` that can be an object which something else holds. */
-export function refuseShared(lowering: Lowering, node: ts.Expression, scope: Scope): void {
-  if (ts.isParenthesizedExpression(node)) return refuseShared(lowering, node.expression, scope);
+export function refuseSharedDate(lowering: Lowering, node: ts.Expression, scope: Scope): void {
+  if (ts.isParenthesizedExpression(node)) return refuseSharedDate(lowering, node.expression, scope);
   if (ts.isConditionalExpression(node)) {
-    refuseShared(lowering, node.whenTrue, scope);
-    return refuseShared(lowering, node.whenFalse, scope);
+    refuseSharedDate(lowering, node.whenTrue, scope);
+    return refuseSharedDate(lowering, node.whenFalse, scope);
   }
   if (node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope)) return;
   if (isDateCall(node, lowering.checker) || (ts.isIdentifier(node) && lowering.dates.has(lowering.irName(node))))

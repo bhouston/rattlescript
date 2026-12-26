@@ -112,7 +112,7 @@ import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
-import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
+import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseSharedDate } from './lower-dates.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import {
@@ -725,7 +725,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     const fields = recordValues(value, fn.fields, (e, sort) => lowering.expected(e, scope, executable, sort), fail);
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
-  if (fn.fresh) refuseShared(lowering, value, scope);
+  if (fn.fresh) refuseSharedDate(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
 
