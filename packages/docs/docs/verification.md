@@ -58,6 +58,17 @@ A new name on a prototype changes no method, so `Vector.prototype.isVector = tru
 
 The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. Name the file of a subclass together with that of the class. `--isolated` does not compare the files that you name.
 
+### Hidden writes to a field
+
+An `@invariant` and a field with a type such as `uint8` hold only if no other code gives the field a wrong value. `rts check` without files looks for such writes in the [code that it does not check](tsconfig.md#which-files-are-checked), and the methods that rely on the field are then errors. It finds a write by its type, and assumes that there is none of these:
+
+- **A calculated key on a value of type `any`,** as in `(counter as any)[key] = -1`, also in a `for...in` loop.
+- **A calculated key on a dictionary,** as in `counts[key] = -1` with `counts: Record<string, number>`. TypeScript accepts no class instance there without a cast. If the code has such a cast or a type error that hides one, or the values have type `any`, RattleScript counts the write.
+- **A source with members that its type does not list,** as in `Object.assign(counter, size)` with `const size: { width: number } = { width: 1, ...more }`.
+- **A function such as `Object.assign` whose type does not tell what it is,** as in `const f: any = Object.assign`, `Object.assign.bind(null, counter)`, `Reflect.apply(Object.assign, null, args)` and `run(Object.assign)`. Other names, such as `const { assign } = Object`, are found.
+- **An object that gets another type through `any`, `unknown` or `object`,** as in `const other: Other = JSON.parse(text, () => counter)`, and a method of another class that runs on it, as in `Other.prototype.reset.call(counter)`.
+- **A write in code that is not read,** such as a project file without contracts that no file with a contract imports.
+
 ## How RattleScript checks its own arithmetic
 
 Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
