@@ -366,3 +366,44 @@ test('a .rts file rejects a callback comment', async () => {
   );
   expect(problems[0]).toContain('JSDoc contract tags are not checked in .rts files');
 });
+
+test('a clause keeps the outer meaning of a name that a local of the callback hides', async () => {
+  const hidden = (body: string) =>
+    total('js', `/** @invariant sum >= floor */ (sum, c) => { ${body} }`, 'result >= floor', ', floor');
+  // With the local, the step would keep `sum - 1n >= sum - 1n`.
+  const wrong = hidden('const floor = sum - 1n; return floor;');
+  expect((await check(wrong, 'js')).problems).toEqual(['7:38 Reduce invariant not preserved']);
+  expect((await load(wrong)).total([1n]) >= 0n).toBe(false);
+  const right = hidden('const floor = c; return sum + floor;');
+  expect(await check(right, 'js')).toMatchObject(good);
+  expect((await load(right)).total([1n]) >= 0n).toBe(true);
+});
+
+test('each of two comments in one statement belongs to its own callback', async () => {
+  const two = (first: string, second: string, ensures: string) =>
+    total(
+      'js',
+      `/** @invariant a >= ${first} */ (a, c) => a + c, 0n) + cents.reduce(/** @invariant b >= ${second} */ (b, c) => b + c`,
+      ensures,
+      ', -7n',
+    );
+  const wrong = two('0n', '-7n', 'result >= 0n');
+  expect((await check(wrong, 'js')).problems).toEqual(['5:13 Postcondition failed']);
+  expect((await load(wrong)).total([]) >= 0n).toBe(false);
+  const right = two('0n', '-7n', 'result >= -7n');
+  expect(await check(right, 'js')).toMatchObject(good);
+  expect((await load(right)).total([]) >= -7n).toBe(true);
+  // The invariant of the first callback does not hold for the second.
+  const swapped = two('-7n', '0n', 'result >= -7n');
+  const column = swapped.split('\n')[6]!.indexOf('b >= 0n') + 1;
+  expect((await check(swapped, 'js')).problems).toEqual([`7:${column} Reduce invariant failed on entry`]);
+});
+
+test('a function whose only clause is a callback comment is checked with contractsOnly', async () => {
+  const only = (invariant: string) =>
+    `export function total(cents: readonly bigint[]): bigint {\n  return cents.reduce(/** @invariant ${invariant} */ (sum, c) => (c > 0n ? sum + c : sum), 0n);\n}`;
+  expect(await check(only('sum >= 0n'), 'ts', { contractsOnly: true })).toMatchObject(good);
+  expect((await check(only('sum >= 1n'), 'ts', { contractsOnly: true })).problems).toEqual([
+    '2:38 Reduce invariant failed on entry',
+  ]);
+});
