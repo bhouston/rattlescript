@@ -41,7 +41,7 @@ const isDateCall = (node: ts.Expression, checker: ts.TypeChecker): node is ts.Ne
   ts.isNewExpression(node) && platformGlobal(node.expression, checker) && node.expression.text === 'Date';
 
 export const dateUse = (name: string) =>
-  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. It cannot be a result, an argument or part of another value. Use ${name}.getTime() there`;
+  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. It cannot be an argument or part of another value. Use ${name}.getTime() there`;
 
 /** Whether an expression is the result of the function, also as an arm of a conditional. */
 export function isResult({ declaration }: Lowering, node: ts.Expression): boolean {
@@ -69,7 +69,8 @@ export function refuseShared(lowering: Lowering, node: ts.Expression, scope: Sco
     return refuseShared(lowering, node.whenFalse, scope);
   }
   if (node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope)) return;
-  if (isDateCall(node, lowering.checker) || (ts.isIdentifier(node) && lowering.dates.has(lowering.irName(node)))) return;
+  if (isDateCall(node, lowering.checker) || (ts.isIdentifier(node) && lowering.dates.has(lowering.irName(node))))
+    return;
   if (ts.isCallExpression(node) && lowering.signatureOf(node.expression)?.fn.fresh) return;
   fail(
     node,
@@ -174,7 +175,7 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
     if (isResult(lowering, node)) return madeDate(time(node)!);
     fail(
       node,
-      'new Date(x) is supported only as the value of a const, or where its time value is used at once, as in +new Date(x), new Date(x).getTime() and new Date(x) < new Date(y)',
+      'new Date(x) is supported only as the value of a const, as a result, or where its time value is used at once, as in +new Date(x), new Date(x).getTime() and new Date(x) < new Date(y)',
     );
   }
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;

@@ -512,6 +512,8 @@ export function annotate(
       const member = project && ts.isClassElement(node.parent);
       for (const tag of node.tags ?? []) {
         const name = tag.tagName.text;
+        if (name === 'fresh' && ts.isClassElement(node.parent))
+          reject(tag.getStart(), '@fresh is supported only for a top-level function that returns a Date');
         const suggestion = intended(name, member ? [...knownTags, ...permissions] : knownTags);
         if (!suggestion || name === suggestion) continue;
         // TypeScript also parses inline mentions in prose as JSDoc tags.

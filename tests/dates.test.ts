@@ -110,7 +110,8 @@ test.each([
   expect((await check(f(params, body, bad, 'boolean'))).messages).toEqual(['Postcondition failed']);
 });
 
-const only = 'new Date(x) is supported only as the value of a const, or where its time value is used at once';
+const only =
+  'new Date(x) is supported only as the value of a const, as a result, or where its time value is used at once';
 const change = 'is supported only for a Date that the function makes itself, as in const d = new Date(x)';
 const use = 'The Date e that this function makes can be used only through its methods';
 const hint = 'Date is supported only in parameters and results of top-level functions';
@@ -319,8 +320,7 @@ export function time<D extends Date>(d: D): number { const e = f(d); return e ==
   expect((await check(bound)).messages).toEqual([]);
   for (const [params, body, message] of [
     ['x: unknown', 'return x as Date;', 'Return type invariant failed: Date'],
-    ['x: number', 'const e = new Date(x); return e;', use],
-    ['x: number', 'return new Date(x);', only],
+    ['x: number', 'const e = new Date(x); return [e][0]!;', use],
   ])
     expect((await check(f(params!, body!, 'true', 'Date'))).messages).toEqual([expect.stringContaining(message!)]);
   const changed = f('d: Date', 'return d;', 'true', 'Date') + '\nexport function g(d: Date) { f(d).setTime(0); }';
