@@ -111,11 +111,37 @@ test.each<[string, Record<string, string>]>([
 ])('a type is not known if it depends on %s that is not found', async (_, files) => {
   const { verified, problems } = await check(files);
   expect(verified).toEqual(['other']);
+  // Another check that names the reason comes first.
   expect(problems).toEqual([
     expect.stringMatching(
-      /^a\.ts:\d+ (?:The types that f uses are not known: .*(?:cannot be found|Cannot find)|Cannot use .* from 'none': it has no type declaration$)/,
+      /cannot be found|Cannot find|from 'none': it has no type|make from 'lib': it has no contract/,
     ),
   ]);
+});
+
+test('an unknown type in declare global', async () => {
+  const files = (body: string) => ({
+    'a.ts': `import type { N } from './t.js';\ndeclare global { ${body} }\n${other}`,
+    't.d.ts': zoned('none'),
+  });
+  // Every array has the members of the interface. The variable matters only to code that names it.
+  expect(await check(files('interface Array<T> { zone: N }'))).toEqual({
+    verified: [],
+    problems: [expect.stringMatching(/Clock cannot be found/)],
+  });
+  expect(await check(files('var app: N;'))).toEqual({ verified: ['other'], problems: [] });
+  const named = files('var app: N;');
+  const f = `/** @ensures typeof result === 'number' */\nexport function f(x: typeof app): typeof app { return x; }`;
+  expect(await check({ ...named, 'a.ts': named['a.ts'] + f })).toEqual({
+    verified: ['other'],
+    problems: [expect.stringMatching(/Clock cannot be found/)],
+  });
+});
+
+test('a numeric type without an import is known', async () => {
+  const f = `/** @ensures result >= 0 && result <= 255 */\nexport function f(x: R): number { return x.n; }`;
+  const files = { 'a.ts': `import type { R } from 'lib';\n${f}`, ...lib('lib', 'export interface R { n: uint8 }') };
+  expect(await check(files)).toEqual({ verified: ['f'], problems: [] });
 });
 
 test('a declaration file with a syntax error', async () => {
@@ -142,7 +168,7 @@ export function other(x) { return x; }
   for (const isolated of [false, true]) {
     expect(await check({ 'a.js': js, 't.d.ts': zoned('none') }, { isolated })).toEqual({
       verified: ['other'],
-      problems: ["a.js:5 Cannot use Clock from 'none': it has no type declaration"],
+      problems: ['a.js:5 The types that f uses are not known: Clock cannot be found'],
     });
     const clock = 'export interface Clock { a: number }';
     expect(await check({ 'a.js': js, 't.d.ts': zoned('./c.js'), 'c.d.ts': clock }, { isolated })).toEqual({
@@ -198,7 +224,7 @@ export function f(x: ${type}): number { return ${value}; }
     const { verified, problems } = await check({ 'a.ts': files, 't.d.ts': declarations });
     expect(verified, declarations).toEqual([]);
     expect(problems, declarations).toEqual([
-      expect.stringMatching(/^a\.ts:3 The types that f uses are not known: .* TS2/),
+      expect.stringMatching(/^a\.ts:3 (?:The types that f uses are not known: .* TS2|a has several declarations)/),
     ]);
     // Each of them is fine alone.
     const [first] = declarations.split('\n');

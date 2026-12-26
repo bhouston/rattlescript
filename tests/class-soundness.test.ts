@@ -4377,7 +4377,7 @@ test.each([
       expect.stringMatching(
         declared.includes("{ Point } from './index.js")
           ? /^Getter Point.x is not a single return/
-          : /^(?:Cannot resolve Point, so x may be an accessor|Cannot use Point from 'package': it has no type|The types that A uses are not known: Point cannot be found)/,
+          : /^(?:Cannot resolve Point, so x may be an accessor|The types that A uses are not known: Point cannot be found)/,
       ),
     );
   }

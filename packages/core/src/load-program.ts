@@ -25,7 +25,14 @@ import { annotate, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
-import { noReplacement, fileSuppression, uncheckedFile, untrustedNames, untrustedStatements } from './untrusted.js';
+import {
+  innerTypes,
+  noReplacement,
+  fileSuppression,
+  uncheckedFile,
+  untrustedNames,
+  untrustedStatements,
+} from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
 import { usedClasses } from './patches.js';
@@ -427,7 +434,9 @@ function inspectProgram(
     if (
       ts.isModuleDeclaration(node) &&
       (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
-      !node.getSourceFile().isDeclarationFile
+      !node.getSourceFile().isDeclarationFile &&
+      // Code that needs a variable or an alias names it. Only an interface can change a type without a name.
+      (!distrust.last || innerTypes(node).some((type) => ts.isInterfaceDeclaration(type) && untrusted.has(type)))
     ) {
       const problem = distrust(node.name.getText(), node);
       if (!fields.has(problem)) problems.push(problem);

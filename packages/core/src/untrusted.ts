@@ -2,9 +2,7 @@ import { relative } from 'node:path';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from './ir.js';
-import { importProblem } from './library-imports.js';
 import { platformFile } from './library.js';
-import { importUse } from './module-scope.js';
 import { hasContractTag, trustedBody, unreadCode } from './contract-expression.js';
 import { location } from './unsupported.js';
 
@@ -30,7 +28,7 @@ export function topLevel(givenNode: ts.Node): ts.Node {
 const innerType = (node: ts.Node): node is ts.InterfaceDeclaration | ts.TypeAliasDeclaration =>
   (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) && ts.isModuleBlock(node.parent);
 
-const innerTypes = (node: ts.Node): ts.Node[] => {
+export const innerTypes = (node: ts.Node): ts.Node[] => {
   if (ts.isModuleDeclaration(node)) return node.body ? innerTypes(node.body) : [];
   if (!ts.isModuleBlock(node)) return innerType(node) ? [node] : [];
   return node.statements.flatMap(innerTypes);
@@ -435,34 +433,14 @@ function sameDefault(module: ts.Statement, start: number, checker: ts.TypeChecke
 }
 
 /** Why the types of a statement are not known: a declaration file has an error there, which nothing else reports. */
-const unknownType = ({ messageText, code }: ts.Diagnostic, source: ts.SourceFile, line: number): Distrust =>
+const unknownType = (reason: () => string): Distrust =>
   Object.assign(
     (name: string, at: ts.Node) => ({
       ...location(at),
-      message: `The types that ${name} uses are not known: ${relative(process.cwd(), source.fileName)}:${line} TS${code} ${ts.flattenDiagnosticMessageText(messageText, ' ')}`,
+      message: `The types that ${name} uses are not known: ${reason()}`,
     }),
     { last: true as const },
   );
-
-/** Why the types of a statement are not known: a name in it leads nowhere. */
-function missing(node: ts.Node, sources: ts.SourceFile[], checker: ts.TypeChecker): Distrust {
-  // The import of `N` in `m.N` is that of `m`.
-  let first = node;
-  while (ts.isQualifiedName(first.parent) && first.parent.right === first) {
-    first = first.parent.left;
-    while (ts.isQualifiedName(first)) first = first.left;
-  }
-  const use = ts.isIdentifier(first) ? importUse(first, sources, checker) : undefined;
-  return Object.assign(
-    (name: string, at: ts.Node) => ({
-      ...location(at),
-      message: use?.module
-        ? importProblem({ ...use, module: use.module }, 'it has no type declaration')
-        : `The types that ${name} uses are not known: ${node.getText()} cannot be found`,
-    }),
-    { last: true as const },
-  );
-}
 
 /** Each type that a statement gives to other code, as text: of its names, of the members of a class and of `typeof x`. */
 function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node, type: string][] {
@@ -530,7 +508,6 @@ export function untrustedStatements(
     .filter(
       (file) => !platformFile(file) && !(file.isDeclarationFile && program.isSourceFileFromExternalLibrary(file)),
     );
-  const sources = [...program.getSourceFiles()];
   const symbolOf = (node: ts.Node) => symbolAt(node, checker);
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source))
@@ -601,8 +578,12 @@ export function untrustedStatements(
     read.add(source);
     const external = program.isSourceFileFromExternalLibrary(source);
     const distrust = (error: ts.Diagnostic, statements: Iterable<ts.Node>) => {
-      const { line } = source.getLineAndCharacterOfPosition(error.start!);
-      for (const s of statements) if (!unknown.has(s)) unknown.set(s, unknownType(error, source, line + 1));
+      const reason = () => {
+        const { line } = source.getLineAndCharacterOfPosition(error.start!);
+        const text = ts.flattenDiagnosticMessageText(error.messageText, ' ');
+        return `${relative(process.cwd(), source.fileName)}:${line + 1} TS${error.code} ${text}`;
+      };
+      for (const s of statements) if (!unknown.has(s)) unknown.set(s, unknownType(reason));
     };
     // TypeScript can report a syntax error after the statement that it breaks.
     const [syntax] = program.getSyntacticDiagnostics(source);
@@ -680,7 +661,10 @@ export function untrustedStatements(
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
         // A module that is not found gives no error where its names are used through another file.
         if (target && (checker as ts.TypeChecker & { isUnknownSymbol(s: ts.Symbol): boolean }).isUnknownSymbol(target))
-          unknown.set(user, missing(node, sources, checker));
+          unknown.set(
+            user,
+            unknownType(() => `${node.text} cannot be found`),
+          );
         for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
           if (ts.isModuleDeclaration(d) && qualifiesType(node, checker)) continue;
           if (!ts.isSourceFile(d)) use(ts.findAncestor(d, innerType) ?? topLevel(d));
