@@ -337,7 +337,8 @@ export function guess(
         }
         return undefined;
       });
-      if (!changed || mentions(weak, result)) continue;
+      // The local can have the name of the result.
+      if (!changed || (v !== result && mentions(weak, result))) continue;
       add(weak);
       // An early return can leave the opposite fact about the visited prefix.
       if (weak.kind === 'quantifier') add({ kind: 'unary', op: '!', operand: weak, loc });

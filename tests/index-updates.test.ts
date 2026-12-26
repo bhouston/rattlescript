@@ -180,3 +180,21 @@ test.each([
 ])('rejects %s', async (_, loop) => {
   expect((await check(filling(loop, 'true'))).verified).toEqual([]);
 });
+
+test('infers the invariant of a local with the name of the result', async () => {
+  const named = (ensures: string) =>
+    filling('for (const x of xs) if (x > 0) r.push(x);', ensures).replaceAll(/\br\b/g, 'result');
+  expect(await check(named(positive))).toEqual({ verified: ['fill'], messages: '' });
+  expect((await check(named('result.length === xs.length'))).verified).toEqual([]);
+  const all = (test: string) => `/** @param {readonly number[]} xs
+ * @returns {boolean}
+ * @ensures result === forall(0, xs.length, (k) => xs[k] > 0) */
+export function all(xs) {
+  let result = true;
+  for (let i = 0; i < xs.length; i++) if (${test}) result = false;
+  return result;
+}
+`;
+  expect(await check(all('!(xs[i] > 0)'))).toEqual({ verified: ['all'], messages: '' });
+  expect((await check(all('xs[i] < 0'))).verified).toEqual([]);
+});
