@@ -142,7 +142,7 @@ const globalObject = (given: ts.Expression): boolean => {
 };
 
 /** The value that a constant such as `assign` in `const assign = Object.assign` names, or the node itself. */
-function named(given: ts.Expression): ts.Expression {
+function constantValue(given: ts.Expression): ts.Expression {
   const node = unwrap(given);
   const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
   const constant = name && ts.isVariableDeclaration(name.parent) && isConstant(name.parent) && name.parent.initializer;
@@ -154,7 +154,7 @@ const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(node) & 
 /** The member of `Object` or `Reflect` that a node calls, also by the name of a constant that holds it. */
 export function reflected(node: ts.Node) {
   if (!ts.isCallExpression(node)) return;
-  const callee = named(node.expression);
+  const callee = constantValue(node.expression);
   const name = ts.isIdentifier(callee) ? bindingOf(callee) : undefined;
   if (name && ts.isBindingElement(name.parent) && isConstant(name.parent)) {
     // `const { assign } = Object`
@@ -167,7 +167,7 @@ export function reflected(node: ts.Node) {
 
 /** Whether an expression is `Object` or `Reflect`. */
 function reflects(expression: ts.Expression) {
-  const given = named(expression);
+  const given = constantValue(expression);
   const object = isAccess(given) && globalObject(given.expression) ? accessKey(given) : given;
   return !!object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string);
 }
