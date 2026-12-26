@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
-import { bindingOf, isFileVar, isGlobal } from './scopes.js';
+import { bindingOf, bindingsOf, isFileVar, isGlobal } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
@@ -164,6 +164,19 @@ function builtin(given: ts.Expression): ts.MemberName | ts.LiteralExpression | u
   if (!globalObject(node.expression)) return builtin(node.expression);
   const key = accessKey(node);
   return key && intrinsics.has(key.text) ? key : undefined;
+}
+
+/**
+ * Whether an assignment to a name changes a variable or a parameter of the file. An import does not count: the emitted
+ * JavaScript has no import of a type.
+ */
+function isOwnVariable(name: ts.Identifier) {
+  const isVariable = (found: ts.Identifier) => {
+    let node: ts.Node = found.parent;
+    while (ts.isBindingElement(node) || ts.isBindingName(node)) node = node.parent;
+    return ts.isVariableDeclaration(node) || ts.isParameter(node);
+  };
+  return !isGlobal(name) && bindingsOf(name).every(isVariable);
 }
 
 /** The last name of `Counter`, `m.Counter` or `Counter.prototype`, which may be that of a class. */
@@ -555,7 +568,8 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
   }
   function target(givenNode: ts.Expression, value?: Stored): void {
     const node = unwrap(givenNode);
-    refuse(builtin(node));
+    // A member of a local value still counts, as in `const Math = globalThis.Math; Math.max = f`.
+    if (!ts.isIdentifier(node) || !isOwnVariable(node)) refuse(builtin(node));
     if (ts.isIdentifier(node)) writes.bindings.add(node.text);
     else if (isAccess(node)) {
       const key = accessKey(node)?.text;

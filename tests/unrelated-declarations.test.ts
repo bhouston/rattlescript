@@ -514,6 +514,11 @@ ${includes}`,
     `interface Math { a: 1 }\n${run}`,
     `/** @ensures result === 1 */\nexport function g(Math: () => number): number { return Math(); }\n${run}`,
     `function implies() {}\n${run}`,
+    // An assignment changes the variable that is in scope.
+    `export const buf = (b: string[]) => { let escape: string; escape = '&amp;'; b[0] += escape; };\n${run}`,
+    `export function g(Math: number, { Date }: any) { Math++; [Date] = [1]; ({ Date } = { Date: 2 }); }\n${run}`,
+    `export function g() { for (var Math of [1]) { Math += 1; } for (Math of [2]); }\n${run}`,
+    `let Math = 1;\nexport function g() { Math = 2; }\n${run}`,
   ])('the names of a module are not globals: %s', async (code) => {
     expect((await all({ 'a.ts': beside(code), ...sources })).verified).toContain('abs');
   });
@@ -530,6 +535,13 @@ ${includes}`,
     'declare global { var Math: any; }\nMath = { abs: () => -7 };',
     'declare global { interface Window { a: 1 } var Math: any; }',
     'declare let Math: any;\nMath = { abs: () => -7 };',
+    'function f() { let Math; Math = 1; }\nMath = { abs: () => -7 };',
+    '{ let Math; }\nMath = { abs: () => -7 };',
+    'function f(x = (Math = { abs: () => -7 })) { var Math; }',
+    'function f(Math) { Math.abs = () => -7; }\nf(globalThis.Math);',
+    'const Math = globalThis.Math;\nMath.abs = () => -7;',
+    `import type { Math } from './m.js';\nMath = { abs: () => -7 };`,
+    `const enum Math { a }\nMath = { abs: () => -7 };`,
     `function isNaN() {}\nexport function evil(eval_: typeof eval) { eval('Math.abs = () => -7'); }`,
   ])('a module can still replace a global: %s', async (code) => {
     const { verified } = await all({ 'a.ts': beside(`${code}\n${run}`), ...sources });
@@ -543,6 +555,8 @@ ${includes}`,
     ['let Math = { abs: () => -7 };', []],
     ['class Math {}', []],
     ['function other() { let Math; }', ['abs']],
+    ['function other() { let Math; Math = 1; }', ['abs']],
+    ['var Math; function other() { Math = 1; }', []],
   ])('a script declares globals: %s', async (code, expected) => {
     const { verified } = await all({
       's.ts': `${code}\nconst o = { run() {} };\n`,
