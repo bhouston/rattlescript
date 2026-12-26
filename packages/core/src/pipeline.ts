@@ -19,6 +19,7 @@ import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTags, inClause, inReplacedParam } from './jsdoc.js';
+import { entryOnly, strayEntryValues } from './entry-value.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
@@ -278,6 +279,7 @@ function checkTypes(
         !(error.code === 8013 && inClause(source, error.start!)) &&
         !(typeName(error) && inReplacedParam(source, error.start!)),
     );
+    for (const use of strayEntryValues(source, checker)) diagnostics.push({ ...location(use), message: entryOnly });
     const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
     const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
     for (const [i, error] of errors.entries()) {

@@ -1,3 +1,4 @@
+import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import { registerClasses } from './class-fields.js';
 import ts from 'typescript';
@@ -80,7 +81,7 @@ export function diagnostic(error: ts.Diagnostic): Diagnostic {
     column: (position?.character ?? 0) + 1,
     message:
       error.code === 2304 && error.length === 3 && error.file?.text.startsWith('old', error.start)
-        ? 'old() is available only in @ensures of class methods'
+        ? entryOnly
         : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
   };
 }

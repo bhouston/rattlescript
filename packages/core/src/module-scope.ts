@@ -1,3 +1,4 @@
+import { isEntryDeclaration } from './entry-value.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { tableOf, tableProblem, type Table } from './constant-tables.js';
@@ -101,7 +102,13 @@ export function isModuleValue(d: ts.Declaration) {
     return ts.isSourceFile(d.parent);
   if (!ts.isVariableDeclaration(d) && !ts.isBindingElement(d)) return false;
   const statement = ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isFunctionLike(node));
-  return !!statement && !ts.isFunctionLike(statement) && ts.isSourceFile(statement.parent) && !inertArrowBinding(d);
+  return (
+    !!statement &&
+    !ts.isFunctionLike(statement) &&
+    ts.isSourceFile(statement.parent) &&
+    !inertArrowBinding(d) &&
+    !isEntryDeclaration(statement)
+  );
 }
 
 const globalObject = (id: ts.Expression, checker: ts.TypeChecker) =>

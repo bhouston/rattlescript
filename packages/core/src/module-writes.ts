@@ -1,3 +1,4 @@
+import { isEntryDeclaration } from './entry-value.js';
 import ts from 'typescript';
 import { bodyTags, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
@@ -222,6 +223,7 @@ const confused = (name: string) => `The name ${name} would be confused with the 
 /** A top-level function, variable or import that a contract would mistake for its own function. */
 function contractName(file: ts.SourceFile) {
   for (const node of file.statements) {
+    if (isEntryDeclaration(node)) continue;
     const declared: (ts.Node | undefined)[] = ts.isVariableStatement(node)
       ? node.declarationList.declarations.map((d) => d.name)
       : ts.isFunctionDeclaration(node)
@@ -310,6 +312,7 @@ export function ownFunction(file: ts.SourceFile, byName: boolean) {
   const calls = contractCalls(file, byName);
   if (!calls.length) return;
   function collect(names: Set<string>, node: ts.Node, nested = false) {
+    if (isEntryDeclaration(node)) return names;
     if (ts.isIdentifier(node) && (globalMember(node) || (!nested && bindingName(node) && !coreImport(node))))
       names.add(node.text);
     const scope = ts.isFunctionLike(node) || ts.isClassLike(node);

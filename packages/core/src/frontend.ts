@@ -151,6 +151,8 @@ import {
   moduleSpecifier,
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
+import { ObjectWrites } from './object-writes.js';
+import { isEntryDeclaration } from './entry-value.js';
 import {
   arraySort,
   arrayType,
@@ -1393,6 +1395,8 @@ export function lower(
         : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
+  // Isolated functions keep objects that they only read.
+  const writes = projected ? undefined : new ObjectWrites(sources, checker, names);
   const used = (file: ts.SourceFile) =>
     sources.includes(file)
       ? declarations(file)
@@ -1402,6 +1406,7 @@ export function lower(
       const external = externals.get(item);
       if (statementsOnly && (ts.isVariableDeclaration(item) || ts.isFunctionDeclaration(item))) continue;
       attempt(() => {
+        if (isEntryDeclaration(item)) return;
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
         if (inertArrowBinding(item) || (ts.isFunctionDeclaration(node) && node.name))
           owner = names.get(functionBinding(node as CheckedFunction));
@@ -1776,6 +1781,7 @@ export function lower(
                 );
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
+        const changing = !trusted && !uncallable && writes?.signature(node, name, numericPolicy);
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
@@ -1809,6 +1815,7 @@ export function lower(
             body: [],
           },
         });
+        if (changing) signatures.set(name, changing);
         if (!external && !uncallable) for (const part of readParts(node)) checkNames(part);
       }, external);
     }
@@ -1854,6 +1861,7 @@ export function lower(
       // Another file can import the refinement and give it a second name.
       sources.filter(isNative).forEach(checkUse);
     });
+  for (const body of writes?.bodies ?? []) signatures.set(body.fn.name, body);
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.

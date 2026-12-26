@@ -21,6 +21,7 @@ import {
 } from './contract-expression.js';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
+import { entryDeclaration } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -606,7 +607,11 @@ export function annotate(
     contractImports(
       (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +
-    " } from '@rattlescript/core';\n";
+    " } from '@rattlescript/core';\n" +
+    // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
+    (projected || !/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
+      ? ''
+      : entryDeclaration(file));
   let generated: ts.SourceFile | undefined;
   return {
     text,
