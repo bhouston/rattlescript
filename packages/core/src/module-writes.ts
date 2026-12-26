@@ -167,7 +167,9 @@ export function reflected(node: ts.Node) {
 
 /** Whether an expression is `Object` or `Reflect`. */
 function reflects(expression: ts.Expression) {
-  const given = constantValue(expression);
+  // A name counts by itself, as one of a local constant can be the built-in.
+  const own = unwrap(expression);
+  const given = ts.isIdentifier(own) && ['Object', 'Reflect'].includes(own.text) ? own : constantValue(own);
   const object = isAccess(given) && globalObject(given.expression) ? accessKey(given) : given;
   return !!object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string);
 }

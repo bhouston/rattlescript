@@ -328,21 +328,12 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     return (calls = found);
   };
 
-  /** Whether the values of `Record<K, string>` are none of the field. */
-  const misfits = ({ node }: FieldChange, owner: ts.Type, key: string) => {
-    const field = checker.getPropertyOfType(owner, key);
-    const type = field && checker.getTypeOfSymbol(field);
-    // `T` can be any type.
-    return !!type && partsOf(typeOf(node)).every((t) => !(t.flags & ts.TypeFlags.Instantiable) && !fits(t, type));
-  };
-
   /** A place that can give the field of an object of the type another value. */
   function storeOf({ owner, key }: Read, ignored: (change: FieldChange) => boolean = () => false): ts.Node | undefined {
     const direct = allChanges().find(
       (change) =>
         writes(change, key) &&
         !(owner && classOf(owner) && !ts.isClassLike(change.object) && literal(change.object)) &&
-        !(owner && openMapped(typeOf(change.object)) && misfits(change, owner, key)) &&
         // The name of the field is a stronger sign than a key of a `Record`, which mostly holds other names.
         (maySame(typeOf(change.object), owner) || (change.key === key && dictionary(typeOf(change.object)))) &&
         !ignored(change),

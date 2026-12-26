@@ -25,7 +25,8 @@ export function unwrap(given: ts.Expression): ts.Expression {
 
 const globalName = (node: ts.Expression) => (ts.isIdentifier(node) && isGlobal(node) ? node.text : undefined);
 const ofObject = (callee: ts.Expression) =>
-  ts.isPropertyAccessExpression(callee) && globalName(callee.expression) === 'Object';
+  (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+  globalName(callee.expression) === 'Object';
 
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
 export function tableOf({ initializer }: ts.VariableDeclaration): Table | string | undefined {

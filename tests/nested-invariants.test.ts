@@ -667,6 +667,7 @@ export function g(h: Holder, _k: number | string): any { return h; }
         ['const put = Object.assign;', 'put(h, { xs: l.a })'],
         ['const { set } = Reflect;', "set(h, 'xs', l.a)"],
         ['const R = Reflect;', "R.set(h, 'xs', l.a)"],
+        ['const lib = { O: globalThis.Object };', 'const Object = lib.O; Object.assign(h, { xs: l.a })'],
       ].map(([name, call]) => [name!, '', `${name}\nexport function f(h: Holder, l: List) { ${call}; }`]),
     ])('can be broken by a store in %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([false, false, false]);

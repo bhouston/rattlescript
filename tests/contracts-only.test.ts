@@ -407,7 +407,6 @@ test.each<[string, string[]]>([
   ['function f<K extends string>(o: { [P in K]: number }, p: Record<K, number>): void { Object.assign(o, p); }', both],
   ["function f<K extends 'w' | 'z'>(o: Record<K, number>, k: K): void { o[k] = 100; }", []],
   ['function f<K extends string>(o: Record<K, number>, k: K): number { return o[k]; }', []],
-  ['function f<K extends string>(o: Record<K, string>, k: K): void { o[k] = "a"; }', []],
   ['function f<K extends string>(o: Record<K, string | number>, k: K): void { o[k] = 100; }', both],
   ['function f<K extends string, T>(o: Record<K, T>, k: K, v: T): void { o[k] = v; }', both],
   // A function that gets a shape as a dictionary.

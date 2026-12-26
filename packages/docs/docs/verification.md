@@ -67,7 +67,7 @@ An `@invariant` and a field with a type such as `uint8` hold only if no other co
 - **An object that a function returns with more members in its type,** as in `merge<A, B>(a: A, b: B): A & B` that returns `a`, if `B` is a dictionary.
 - **An object of an interface or of a type such as `{ count: number }` that gets a narrower type,** through a type guard such as `isA(item: Item): item is AItem` or a cast, and then `item.count = -1`.
 - **A source with members that its type does not list,** as in `Object.assign(counter, size)` with `const size: { width: number } = { width: 1, ...more }`.
-- **A function such as `Object.assign` whose type does not tell what it is,** as in `const f: any = Object.assign`, `Object.assign.bind(null, counter)`, `Reflect.apply(Object.assign, null, args)` and `run(Object.assign)`. Other names, such as `const { assign } = Object`, are found.
+- **A function such as `Object.assign` whose type does not tell what it is,** as in `const f: any = Object.assign`, `Object.assign.bind(null, counter)`, `Reflect.apply(Object.assign, null, args)` and `run(Object.assign)`. A constant with a name of its own is found, as in `const { assign } = Object`, `const put = Object.assign` and `const R = Reflect`, but not a name in two steps, a `let`, a condition or a property of another object.
 - **An object that gets another type through `any`, `unknown`, `object` or `{}`,** as in `const other: Other = JSON.parse(text, () => counter)`, and a method of another class that runs on it, as in `Other.prototype.reset.call(counter)`.
 - **A write in code that is not read,** such as a project file without contracts that no file with a contract imports.
 
