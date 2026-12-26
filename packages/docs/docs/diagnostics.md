@@ -42,7 +42,7 @@ total.rts:2:11  Postcondition failed
   This failure needs an input that is NaN or infinite. NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs
 ```
 
-The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. JSON and API diagnostics carry it as `hint`.
+The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. A failure can also suggest a [narrower numeric type](numbers.md#narrow-your-numbers) there. JSON and API diagnostics carry this line as `hint`.
 
 The CLI leaves out inputs that cannot affect the failure. An input that a precondition, the failing path or an aliasing choice uses is always shown, and so are arrays, maps and sets. JSON and API diagnostics keep every input in `counterexample` and list the names that do not matter in `irrelevant`.
 

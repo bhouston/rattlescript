@@ -2,6 +2,7 @@ import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
+import { suggestIntegers } from './number-types.js';
 import { boundNames, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   elementShape,
@@ -952,6 +953,19 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   );
 }
 
+/** The parameters whose type is a plain `number` that can hold any number. */
+const plainNumbers = ({ fn, declaration }: Signature, checker: ts.TypeChecker) =>
+  new Set(
+    declaration.parameters.flatMap((parameter) => {
+      if (!ts.isIdentifier(parameter.name)) return [];
+      const name = parameter.name.text;
+      const input = fn.params.find((p) => p.name === name);
+      const annotation = parameter.type ?? ts.getJSDocType(parameter);
+      return input?.sort === 'float64' && !numericAnnotationName(annotation, checker) ? name : [];
+    }),
+  );
+const bodyExpressions = (body: Stmt[]) => [...statements(body)].flatMap((s) => expressions(s));
+
 /** The locals and parameters that code needs as an integer, for an index, a 32-bit operator or another conversion. */
 function neededIntegers(body: Stmt[]): Map<string, Location> {
   const uses = new Map<string, Location>();
@@ -1056,7 +1070,12 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     const more = [...widened].filter((d) => !whole.has(d));
     const uses = more.length ? undefined : neededIntegers(signature.fn.body);
     const found = [...floats].filter((d) => uses?.has(names.get(d)!));
-    if (!more.length && !found.length) return false;
+    if (!more.length && !found.length) {
+      const { requires, ensures, body } = signature.fn;
+      const exprs = [...requires, ...ensures.map(({ expr }) => expr), ...bodyExpressions(body)];
+      suggestIntegers(exprs, plainNumbers(signature, environment.checker));
+      return false;
+    }
     for (const d of more) floats.add(d);
     for (const d of found) keep(d, uses!.get(names.get(d)!)!);
   } catch (e) {

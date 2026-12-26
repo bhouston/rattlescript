@@ -57,6 +57,18 @@ A narrow type is a promise that callers have to keep:
 - Code that is not checked can still pass any number, because the types do nothing at run time. Test input from users, files and the network.
 - Integer arithmetic must stay in the safe range, so `x + 1` for an `int` needs a limit on `x`.
 
+If a parameter with the type `number` is the reason that a check fails, the report suggests a type:
+
+```text
+pick.ts:6:13  Conversion to int requires a safe integer
+  6 |   return xs[i]!;
+    |             ^
+  Solver model (may be abstract)  xs.length = 268435456, i = 1.0936683029334596e-303, xs[0] = NaN
+  Declare i as int if it is always whole
+```
+
+If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
+
 [All numeric types](#numeric-types-in-javascript) lists the exact ranges.
 
 ## Mix integers and floats

@@ -2038,6 +2038,7 @@ class Execution {
             this.queries.push({
               loc,
               message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
               formula: path.and(valid.and(safe(z)).not()),
             });
             return { sort: 'number', z, original: source.z, negativeZero };
@@ -2067,6 +2068,7 @@ class Execution {
             loc,
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
+            hint: e.hint,
             formula: path
               .and(guard ? guard.not() : this.ctx.Bool.val(true))
               .and(fp.classify('isSafeInteger', fp.floating(value)).not()),

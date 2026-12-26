@@ -3,6 +3,7 @@ import { commaUnsupported } from './unsupported-styles.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
+import { declareInt } from './number-types.js';
 
 const binaryOperators = {
   [ts.SyntaxKind.PlusToken]: '+',
@@ -432,7 +433,13 @@ export function binary(
   const byOne = a.sort !== 'number' && b.expr.kind === 'literal' && b.expr.value === 1;
   if (op === '%' && numeric(sort) && sort !== 'number' && !byOne) {
     const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
-    fail(node, `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`);
+    const floats = [[a, leftNode] as const, [b, rightNode] as const].filter(([value]) => value.sort === type);
+    const names = floats.every(([, at]) => ts.isIdentifier(at)) ? floats.map(([, at]) => at.getText()) : [];
+    fail(
+      node,
+      `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1` +
+        (names.length ? '. ' + declareInt([...new Set(names)]) : ''),
+    );
   }
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';
