@@ -1,0 +1,522 @@
+// Top-level functions that assign to a field of an object parameter, as in `a.value = 1n`. The caller sees such a
+// write, and two parameters can be the same object. So the function, each function that calls it and each function
+// that they pass an object to are lowered as a method is: an object parameter is a reference, and `heap.ts` holds the
+// fields in the engine. A call runs the body of the callee in the state of the caller, through a copy of the callee
+// that is `expanded`. Every other function keeps its record parameters, which are values that nothing changes.
+import ts from 'typescript';
+import type { Scope } from './loop-inference.js';
+import type { Expr, Fn, HeapField, Param, Shape, Sort, Stmt } from './ir.js';
+import { declaredName, elementSort, isArray, isCollection, sortParts } from './ir.js';
+import {
+  convert,
+  declaredFunction,
+  generated,
+  marker,
+  type Lowering,
+  type Mode,
+  type ObjectForms,
+  type Signature,
+} from './lowering.js';
+import { parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import { recordShape, refuseKey } from './records.js';
+import { numericRefinement } from './numeric-refinement.js';
+import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
+import { resolveSymbol } from './module-scope.js';
+import { trustedBody } from './contract-expression.js';
+import { isEntryCall } from './entry-value.js';
+import { isLemma, proofOnly } from './syntax.js';
+import { fail, location } from './unsupported.js';
+
+type Callable = ts.FunctionDeclaration & { name: ts.Identifier; body: ts.Block };
+
+/** What is known of a reference: the fields that its type declares. */
+type Reference = ObjectType & { shape: Shape };
+
+const isCallable = (node: ts.Node): node is Callable =>
+  ts.isFunctionDeclaration(node) && !!node.name && !!node.body && ts.isSourceFile(node.parent) && !trustedBody(node);
+
+const unwrap = (node: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? unwrap(node.expression) : node;
+
+/** The target of an assignment, `++` or `--`. */
+function written(node: ts.Node): ts.Expression | undefined {
+  if (ts.isBinaryExpression(node)) {
+    const { kind } = node.operatorToken;
+    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment
+      ? unwrap(node.left)
+      : undefined;
+  }
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+    return compoundOperator(node.operator) ? unwrap(node.operand) : undefined;
+}
+
+/** Whether an expression is a parameter of the function, a const for one, or an object in a field of one. */
+function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecker, depth = 0): boolean {
+  const at = unwrap(node);
+  if (ts.isPropertyAccessExpression(at)) return fromParameter(at.expression, fn, checker, depth);
+  if (!ts.isIdentifier(at) || depth > 20) return false;
+  const declaration = checker.getSymbolAtLocation(at)?.valueDeclaration;
+  if (!declaration) return false;
+  if (ts.isParameter(declaration))
+    return declaration.parent === fn && isObject(checker.getTypeAtLocation(declaration), checker);
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    !!declaration.initializer &&
+    fromParameter(declaration.initializer, fn, checker, depth + 1)
+  );
+}
+
+function some(node: ts.Node, test: (node: ts.Node) => boolean): boolean {
+  return test(node) || !!ts.forEachChild(node, (child) => some(child, test));
+}
+
+/** The function of the project that a call names. */
+function calleeOf(node: ts.Node, checker: ts.TypeChecker): Callable | undefined {
+  // ponytail: a function that is called through a namespace, as in `accounts.reset(a)`, is not found. Its caller
+  // is then rejected at the call. Resolve the property here to accept it.
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
+  const found = resolveSymbol(node.expression, checker)?.declarations?.filter(isCallable);
+  return found?.length === 1 ? found[0] : undefined;
+}
+
+/** Whether a value of the type is an object that a function could change through a field. */
+function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
+  return (
+    !!(type.flags & ts.TypeFlags.Object) &&
+    !checker.isArrayLikeType(type) &&
+    !type.getCallSignatures().length &&
+    !type.getConstructSignatures().length &&
+    type.getProperties().length > 0 &&
+    // A Date, a Map or another object of a library has a state that its fields do not show.
+    !type.getProperties().some((p) => p.declarations?.some((d) => d.getSourceFile().isDeclarationFile))
+  );
+}
+
+const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
+
+/**
+ * The top-level functions of the files that assign to a field of an object parameter, and those that call one. A
+ * function with `@trusted` is none, because nothing reads its body.
+ */
+export function objectChangers(files: readonly ts.SourceFile[], checker: ts.TypeChecker): Set<ts.Node> {
+  const key = files.map((file) => file.fileName).join('\n');
+  const known = changers.get(checker) ?? new Map<string, Set<ts.Node>>();
+  changers.set(checker, known);
+  const before = known.get(key);
+  if (before) return before;
+  const all = files.flatMap((file) => (file.isDeclarationFile ? [] : file.statements.filter(isCallable)));
+  const found = new Set<ts.Node>(
+    all.filter((fn) =>
+      some(fn.body, (node) => {
+        const target = written(node);
+        return !!target && ts.isPropertyAccessExpression(target) && fromParameter(target.expression, fn, checker);
+      }),
+    ),
+  );
+  for (let size = -1; size !== found.size;) {
+    size = found.size;
+    for (const fn of all)
+      if (!found.has(fn) && some(fn.body, (node) => found.has(calleeOf(node, checker)!))) found.add(fn);
+  }
+  known.set(key, found);
+  return found;
+}
+
+const scalars = new Set<Sort>(['number', 'float64', 'bigint', 'boolean', 'string']);
+const fieldTypes = 'number, int, float64, bigint, boolean, string or an object with such fields';
+const copyName = (name: string) => name + ' (body)';
+
+/** The functions of a module group that use objects which can change. */
+export class ObjectWrites {
+  private readonly changing: Set<ts.Node>;
+  /** The functions that a function of `changing` or of this set passes an object to, or that are in `changing`. */
+  private readonly called = new Set<ts.Node>();
+  /** The fields in use. */
+  private readonly heap: HeapField[] = [];
+  /** The type of each field name that a parameter of these functions declares. */
+  private readonly declared = new Map<string, Pick<Shape[number], 'refinement'> & { sort: Sort }>();
+  /** The copies that the calls run, to add to the signatures once every function has one. */
+  readonly bodies: Signature[] = [];
+  private temporaries = 0;
+
+  constructor(
+    files: readonly ts.SourceFile[],
+    private readonly checker: ts.TypeChecker,
+    private readonly names: Map<ts.Declaration, string>,
+  ) {
+    this.changing = objectChangers(files, checker);
+    const open = [...this.changing];
+    for (let fn = open.pop(); fn; fn = open.pop())
+      some((fn as Callable).body, (node) => {
+        const callee = calleeOf(node, checker);
+        if (!callee || this.called.has(callee) || !names.has(callee)) return false;
+        const takesObject = callee.parameters.some((p) => isObject(checker.getTypeAtLocation(p), checker));
+        if (!this.changing.has(callee) && !takesObject) return false;
+        this.called.add(callee);
+        open.push(callee);
+        return false;
+      });
+  }
+
+  /**
+   * The signature of a function that changes an object, or undefined for any other function. A function that
+   * these functions pass an object to gets a copy in `bodies`.
+   */
+  signature(node: ts.Node, name: string, policy: Policy): Signature | undefined {
+    if (!isCallable(node)) return;
+    if (this.called.has(node)) {
+      try {
+        this.bodies.push(this.declare(node, copyName(name), policy, true));
+      } catch {
+        // The function itself can still be checked. A call that needs the copy says that there is none.
+      }
+    }
+    return this.changing.has(node) ? this.declare(node, name, policy, false) : undefined;
+  }
+
+  private declare(node: Callable, name: string, policy: Policy, expanded: boolean): Signature {
+    const { checker } = this;
+    if (node.typeParameters) fail(node, 'A function that takes an object which can change cannot have type parameters');
+    if (proofOnly(node) || isLemma(node)) fail(node, 'A specification or lemma cannot change an object');
+    const known = new Map<string, ObjectType>();
+    const params = node.parameters.map((param): Param => {
+      if (!ts.isIdentifier(param.name) || param.initializer || param.questionToken || param.dotDotDotToken)
+        fail(param, 'A function that takes an object which can change supports only simple required parameters');
+      const id = param.name.text;
+      const type = checker.getTypeAtLocation(param);
+      if (isObject(type, checker)) {
+        const shape = this.shape(param, type, param.type ?? ts.getJSDocType(param), policy);
+        known.set(id, { shape, path: id } as Reference);
+        return { name: id, sort: 'object' };
+      }
+      let sort: Param['sort'];
+      try {
+        sort = parameterSort(param, checker, policy, true);
+      } catch {
+        sort = 'unknown';
+      }
+      if (isCollection(sort) || !scalars.has(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
+        fail(
+          param,
+          `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, or an object. Pass the values of ${id} that the function needs`,
+        );
+      return { name: id, sort };
+    });
+    const signature = checker.getSignatureFromDeclaration(node);
+    if (!signature) return fail(node, 'Missing function signature');
+    const result = checker.getReturnTypeOfSignature(signature);
+    const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
+    const annotation = node.type ?? ts.getJSDocReturnType(node);
+    let sort: Sort = 'boolean';
+    if (!returnsVoid) {
+      try {
+        sort = scalarSort(result, node, annotation, checker, policy, false);
+      } catch {
+        sort = 'unknown';
+      }
+      if (!scalars.has(sortParts(sort).base!))
+        fail(
+          annotation ?? node,
+          'A function that takes an object which can change returns a number, bigint, boolean, string or nothing',
+        );
+    }
+    const fn: Fn = {
+      heap: this.heap,
+      ...(expanded && { expanded }),
+      ...(returnsVoid && { void: true }),
+      lemma: false,
+      spec: false,
+      loc: location(node),
+      name,
+      params,
+      sort,
+      requires: [],
+      ensures: [],
+      body: [],
+    };
+    // A clause that the code calls itself has types of its own, which nothing compares with these.
+    for (const statement of node.body.statements) {
+      const call = ts.isExpressionStatement(statement) ? statement.expression : undefined;
+      if (call && ts.isCallExpression(call) && marker(checker, call) && !generated(call))
+        fail(call, 'Write the contract of a function that changes an object as JSDoc tags');
+    }
+    return {
+      declaration: node,
+      policy,
+      returnsVoid,
+      preconditions: 0,
+      objects: new Map(),
+      methods: this.forms(known),
+      fn,
+    };
+  }
+
+  /** The fields of an object parameter. */
+  private shape(at: ts.Node, type: ts.Type, annotation: ts.TypeNode | undefined, policy: Policy): Shape {
+    this.refuseClass(at, type);
+    const shape = recordShape(annotation, this.checker, policy);
+    if (!shape) return fail(at, `Expected an object type with fields that are ${fieldTypes}`);
+    this.oneType(at, shape);
+    return shape;
+  }
+
+  /**
+   * Refuses a field name with two types, also for a field that no function reads. TypeScript lets an object with an
+   * `int` field be passed or stored where the field is a `number`, and a write there would break the first type.
+   */
+  private oneType(at: ts.Node, shape: Shape) {
+    for (const { name, sort, ...rest } of shape) {
+      const nested = typeof sort === 'string' ? undefined : sort;
+      const type = { sort: nested ? 'object' : (sort as Sort), ...rest };
+      const text = (of: typeof type) =>
+        (of.sort === 'object'
+          ? 'an object'
+          : (of.refinement ?? { number: 'int', float64: 'number' }[of.sort as string] ?? of.sort)) +
+        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement')
+          ? ' in an optional field or a union'
+          : '');
+      const declared = this.declared.get(name);
+      if (!declared) this.declared.set(name, type);
+      else if (JSON.stringify(declared) !== JSON.stringify(type))
+        fail(
+          at,
+          `The field ${name} is ${text(type)} here and ${text(declared)} in another object that can change. Two such objects can be the same one, so give the fields one type or different names`,
+        );
+      if (nested) this.oneType(at, nested);
+    }
+  }
+
+  /** A write would have to keep the invariants of the class, which only its methods are checked for. */
+  private refuseClass(at: ts.Node, type: ts.Type) {
+    if (type.symbol && type.symbol.flags & ts.SymbolFlags.Class)
+      fail(
+        at,
+        `${type.symbol.name} is a class, and only its methods can change an instance. Move the code that changes it to a method of the class`,
+      );
+  }
+
+  /** The type of a field, which the functions then use. */
+  private field(shape: Shape, key: string, node: ts.Node): { sort: Sort; refinement?: string; shape?: Shape } {
+    const found = shape.find(({ name }) => name === key);
+    if (!found) {
+      refuseKey(node, shape, key);
+      return fail(node, `${key} is not a data field with a type that a checked function can read`);
+    }
+    if (found.optional || found.indexed || found.tag || found.when || found.cases)
+      fail(
+        node,
+        `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
+      );
+    const nested = typeof found.sort === 'string' ? undefined : found.sort;
+    const sort = nested ? 'object' : (found.sort as Sort);
+    if (!nested && !scalars.has(sort))
+      fail(node, `The field ${key} is unsupported in an object that can change. Its type must be ${fieldTypes}`);
+    // An array has a length that a write changes together with its elements.
+    if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
+    const refinement = nested ? undefined : found.refinement;
+    if (!this.heap.some(({ name }) => name === key))
+      this.heap.push({ name: key, sort, ...(refinement && { refinement }) });
+    return { sort, ...(refinement && { refinement }), ...(nested && { shape: nested }) };
+  }
+
+  private forms(known: Map<string, ObjectType>): ObjectForms {
+    const { checker } = this;
+    const shapeOf = (value: Typed) => (value.object as Reference | undefined)?.shape;
+
+    const entryOf = (node: ts.Expression) =>
+      isEntryCall(node, checker) ? (node as ts.CallExpression).arguments[0] : undefined;
+
+    const refers = (lowering: Lowering, given: ts.Expression, scope: Scope): boolean => {
+      const node = unwrap(given);
+      if (ts.isIdentifier(node)) return scope.get(lowering.irName(node)) === 'object';
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+        return refers(lowering, node.expression, scope);
+      const entry = entryOf(node);
+      return !!entry && refers(lowering, entry, scope);
+    };
+
+    /** Whether an expression is an object that can change, and not a value that is read from one. */
+    const isReference = (lowering: Lowering, node: ts.Expression, scope: Scope) =>
+      refers(lowering, node, scope) && isObject(checker.getTypeAtLocation(node), checker);
+
+    const object = (lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) => {
+      const value = lowering.expression(node, scope, mode);
+      const shape = shapeOf(value);
+      if (value.sort !== 'object' || !shape)
+        return fail(node, 'Expected an object parameter, a const for one or an object in a field of one');
+      return { value, shape };
+    };
+
+    const read = (lowering: Lowering, node: ts.PropertyAccessExpression, scope: Scope, mode: Mode): Typed => {
+      if (node.questionDotToken) fail(node, 'Optional access is unsupported for an object that can change');
+      if (mode.quantified || mode.inCallback)
+        fail(
+          node,
+          'A field of an object that can change is unsupported in a quantifier or a callback. Read it into a const first',
+        );
+      const { value, shape } = object(lowering, node.expression, scope, mode);
+      const key = node.name.text;
+      const field = this.field(shape, key, node);
+      if (field.shape) this.refuseClass(node, checker.getTypeAtLocation(node));
+      return {
+        sort: field.sort,
+        expr: {
+          kind: 'field',
+          loc: location(node),
+          object: value.expr,
+          field: key,
+          ...(mode.entry && { entry: true }),
+        },
+        ...(field.shape && { object: { shape: field.shape, path: value.object?.path + '.' + key } as Reference }),
+      };
+    };
+
+    const call = (
+      lowering: Lowering,
+      node: ts.CallExpression,
+      scope: Scope,
+      mode: Mode,
+      statement = false,
+    ): Typed | undefined => {
+      const passed = node.arguments.filter((arg) => isReference(lowering, arg, scope));
+      const callee = calleeOf(node, checker);
+      if (!this.changing.has(callee!) && !passed.length) return;
+      const source = callee && declaredFunction(resolveSymbol(node.expression, checker), this.names);
+      const cannotPass = (arg: ts.Expression) =>
+        `${arg.getText()} is an object that this function or its callers can change, and ${node.expression.getText()} is not a checked function of this project that could take it. Pass the values of its fields`;
+      if (!callee || !source) return fail(passed[0] ?? node, cannotPass(passed[0] ?? node.expression));
+      if (lowering.proofContext(mode) || mode.loopTest || mode.quantified || mode.inCallback)
+        fail(
+          node,
+          `${callee.name.text} takes an object that can change, so it cannot be called in a contract, an assertion, a loop test or a callback. Read the fields there`,
+        );
+      const target = lowering.signatures.get(copyName(source));
+      if (!target) return fail(node, `Unverified callee ${declaredName(source)}`);
+      if (target.returnsVoid && !statement) fail(node, 'Void functions cannot be used as values');
+      if (node.arguments.length !== target.fn.params.length || node.questionDotToken)
+        fail(node, 'Wrong argument count');
+      const args = node.arguments.map((arg, i): Expr => {
+        const { sort } = target.fn.params[i]!;
+        if (sort === 'object') {
+          if (!passed.includes(arg))
+            fail(
+              arg,
+              `${callee.name.text} can change this object, or another function changes an object that it reads. Pass an object parameter, a const for one or an object in a field of one`,
+            );
+          return object(lowering, arg, scope, mode).value.expr;
+        }
+        if (passed.includes(arg)) fail(arg, cannotPass(arg));
+        if (isArray(sort)) {
+          if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
+            fail(arg, `Expected the name of a ${sort} array`);
+          if (lowering.mutable.has(lowering.irName(arg)))
+            fail(arg, 'A mutable local array cannot be passed to a function that takes an object which can change');
+          return { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
+        }
+        return lowering.expected(arg, scope, mode, sort as Sort);
+      });
+      return { sort: target.fn.sort, expr: { kind: 'call', loc: location(node), name: target.fn.name, args } };
+    };
+
+    /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
+    const store = (lowering: Lowering, update: ts.Expression, scope: Scope): Stmt[] | undefined => {
+      const target = written(update);
+      if (!target) return;
+      if (ts.isIdentifier(target) && scope.get(lowering.irName(target)) === 'object')
+        fail(target, `${target.text} names an object that can change, so it cannot be assigned. Declare a const`);
+      if (!ts.isPropertyAccessExpression(target)) {
+        if (ts.isElementAccessExpression(target) && refers(lowering, target.expression, scope))
+          fail(target, 'Write a field of an object that can change by its name, as in a.x = 1');
+        return;
+      }
+      if (!refers(lowering, target.expression, scope)) return;
+      const loc = location(update);
+      const { value: owner, shape } = object(lowering, target.expression, scope, {});
+      const key = target.name.text;
+      const field = this.field(shape, key, target);
+      let stored: Typed;
+      if (ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        if (field.shape) stored = object(lowering, update.right, scope, {}).value;
+        else stored = { sort: field.sort, expr: lowering.expected(update.right, scope, {}, field.sort) };
+      } else {
+        if (field.shape) fail(update, 'Expected a number, bigint or string');
+        // Exactly the lowering of `a.x = a.x op e`, so every obligation of the long form applies.
+        const assignment = ts.isBinaryExpression(update) ? update : undefined;
+        const step = assignment ? undefined : (update as ts.PrefixUnaryExpression | ts.PostfixUnaryExpression);
+        const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
+        if (!op) return fail(update, 'Unsupported assignment to a field');
+        const { float64, mixed } = lowering;
+        const one: Typed =
+          field.sort === 'bigint'
+            ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
+            : {
+                sort: float64 && !mixed ? 'float64' : 'number',
+                expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
+              };
+        const right = assignment ? assignment.right : target;
+        const value = binary(
+          update,
+          loc,
+          op,
+          target,
+          read(lowering, target, scope, {}),
+          right,
+          assignment ? lowering.expression(right, scope, {}) : one,
+          float64,
+          mixed,
+          fail,
+        );
+        // `+` joins a string, but `++` makes a number of it.
+        if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
+        stored = { sort: field.sort, expr: convert(value, field.sort, update) };
+      }
+      // JavaScript finds the object before it evaluates the value, and a call in the value can change a field.
+      const id = this.temporaries++;
+      const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
+      const domain = field.refinement && numericRefinement(field.refinement, '#stored' + id, loc, false, field.sort);
+      return [
+        { kind: 'const', name: '#owner' + id, expr: owner.expr, loc },
+        { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
+        ...(domain ? [{ kind: 'assert', expr: domain, refinement: field.refinement!, loc } as Stmt] : []),
+        { kind: 'write', object: name('#owner'), field: key, value: name('#stored'), loc },
+      ];
+    };
+
+    return {
+      known,
+      nullable: true,
+      refers,
+      expression: (lowering, node, scope, mode) => {
+        const entry = entryOf(node);
+        if (entry) {
+          if (!mode.post) fail(node, 'old() is available only in @ensures');
+          return lowering.expression(entry, scope, { ...mode, entry: true });
+        }
+        if (ts.isCallExpression(node)) return call(lowering, node, scope, mode);
+        const target = written(node);
+        if (target && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)))
+          if (refers(lowering, target.expression, scope))
+            fail(node, 'Write to a field of an object that can change in a statement of its own');
+        if (ts.isDeleteExpression(node) && refers(lowering, node.expression, scope))
+          fail(node, 'delete is unsupported. Assign a value to the field');
+        if (ts.isPropertyAccessExpression(node) && refers(lowering, node.expression, scope))
+          return read(lowering, node, scope, mode);
+        if (ts.isElementAccessExpression(node) && refers(lowering, node.expression, scope))
+          fail(node, 'Read a field of an object that can change by its name, as in a.x');
+      },
+      statement: (lowering, node, scope) => {
+        if (ts.isVariableStatement(node) && !(node.declarationList.flags & ts.NodeFlags.Const))
+          for (const { initializer } of node.declarationList.declarations)
+            if (initializer && isReference(lowering, initializer, scope))
+              fail(initializer, 'A name for an object that can change must be const');
+        if (!ts.isExpressionStatement(node)) return;
+        const effect = unwrap(node.expression);
+        const stored = store(lowering, effect, scope);
+        if (stored) return stored;
+        const called = ts.isCallExpression(effect) && !entryOf(effect) && call(lowering, effect, scope, {}, true);
+        if (called)
+          return [{ kind: 'const', name: '#call' + this.temporaries++, expr: called.expr, loc: location(node) }];
+      },
+    };
+  }
+}
