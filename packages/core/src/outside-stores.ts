@@ -156,12 +156,24 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     if (given) return given;
     const named: Conversions = new Map();
     const shapes: Conversions = new Map();
-    const add = (value: ts.Expression, to: ts.Type | undefined, found = named) => {
-      const from = typeOf(value);
+    const convert = (from: ts.Type, to: ts.Type | undefined, found: Conversions) => {
       if (!to || from === to || !known(from) || !known(to)) return;
       const types = found.get(from);
       if (types) types.add(to);
       else found.set(from, new Set([to]));
+    };
+    const add = (value: ts.Expression, to: ts.Type | undefined, found = named) => convert(typeOf(value), to, found);
+    /** `list.forEach(low)` gives `low` objects of the type that the list has, whatever its own parameter says. */
+    const callback = (own: ts.Type, expected: ts.Type) => {
+      const taken = own.getCallSignatures().flatMap(({ parameters }) => [parameters]);
+      if (!taken.length) return;
+      for (const { parameters } of partsOf(expected).flatMap((type) => type.getCallSignatures()))
+        for (const [i, parameter] of parameters.entries())
+          for (const { [i]: other } of taken) {
+            const to = other && checker.getTypeOfSymbol(other);
+            const from = to && narrow(to) && constraint(checker.getTypeOfSymbol(parameter));
+            if (from && shaped(from)) convert(from, to, shapes);
+          }
     };
     for (const file of files) {
       for (const { node, classes } of classStandIns(file, checker))
@@ -177,6 +189,7 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
           add(node, checker.getContextualType(node));
         const to = passes(node) && !literal(node) && checker.getContextualType(node);
         if (to && narrow(to) && shaped(typeOf(node))) add(node, to, shapes);
+        if (to) callback(typeOf(node), to);
         ts.forEachChild(node, visit);
       };
       ts.forEachChild(file, visit);
@@ -315,12 +328,21 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     return (calls = found);
   };
 
+  /** Whether the values of `Record<K, string>` are none of the field. */
+  const misfits = ({ node }: FieldChange, owner: ts.Type, key: string) => {
+    const field = checker.getPropertyOfType(owner, key);
+    const type = field && checker.getTypeOfSymbol(field);
+    // `T` can be any type.
+    return !!type && partsOf(typeOf(node)).every((t) => !(t.flags & ts.TypeFlags.Instantiable) && !fits(t, type));
+  };
+
   /** A place that can give the field of an object of the type another value. */
   function storeOf({ owner, key }: Read, ignored: (change: FieldChange) => boolean = () => false): ts.Node | undefined {
     const direct = allChanges().find(
       (change) =>
         writes(change, key) &&
         !(owner && classOf(owner) && !ts.isClassLike(change.object) && literal(change.object)) &&
+        !(owner && openMapped(typeOf(change.object)) && misfits(change, owner, key)) &&
         // The name of the field is a stronger sign than a key of a `Record`, which mostly holds other names.
         (maySame(typeOf(change.object), owner) || (change.key === key && dictionary(typeOf(change.object)))) &&
         !ignored(change),
