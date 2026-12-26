@@ -410,6 +410,29 @@ test.each<[string, string[]]>([
   ['function f<K extends string>(o: { [P in K]: number }, p: Record<K, number>): void { Object.assign(o, p); }', both],
   ["function f<K extends 'w' | 'z'>(o: Record<K, number>, k: K): void { o[k] = 100; }", []],
   ['function f<K extends string>(o: Record<K, number>, k: K): number { return o[k]; }', []],
+  ['function f<K extends string>(o: Record<K, string | number>, k: K): void { o[k] = 100; }', both],
+  ['function f<K extends string, T>(o: Record<K, T>, k: K, v: T): void { o[k] = v; }', both],
+  // A function that gets a shape as a dictionary.
+  [
+    'const low = (o: Record<string, number>): void => set(o, "n");\nexport function f(l: { n: number }[]): void { l.forEach(low); }\n' +
+      set,
+    both,
+  ],
+  [
+    'const low = (_i: number, o: Record<string, number>): void => set(o, "n");\nexport function f(g: (h: (i: number, o: { n: number }) => void) => void): void { g(low); }\n' +
+      set,
+    both,
+  ],
+  [
+    'const low = (o: Record<string, number>): void => set(o, "n");\nexport function f(l: { z: number }[]): void { l.forEach(low); }\n' +
+      set,
+    [],
+  ],
+  [
+    'const low = (o: Record<string, unknown>): void => void o;\nexport function f(l: { n: number }[]): void { l.forEach(low); }\n' +
+      set,
+    [],
+  ],
   // A class with the same members.
   ['class Same { n = 0; w = 0; get size(): number { return 1; } up(): void { this.n++; } }', []],
   ['class Same { n = 0; up(): void { this.n++; } }\nexport function f(o: Leaf): Same { return o; }', both],
