@@ -185,6 +185,8 @@ export interface ObjectForms {
   /** The parameters and locals that are references, by IR name. */
   known: Map<string, ObjectType>;
   result?: ObjectType;
+  /** Whether a parameter can be undefined. */
+  nullable: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
@@ -392,7 +394,7 @@ export class Lowering {
     } = signature);
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
-    this.nullable = !this.methods;
+    this.nullable = this.methods?.nullable ?? true;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
@@ -606,6 +608,8 @@ export class Lowering {
     const value = this.lowerExpression(this, node, scope, mode, use);
     if (value.sort === 'unknown') value.kinds = allKinds(this.checker.getTypeAtLocation(node));
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
+    // The checker does not know the default of a parameter in another file, or a getter there.
+    if (node.getSourceFile() !== this.declaration.getSourceFile()) return value;
     const proved = (at: ts.Node) => this.provesValue(at);
     const type = this.checker.getTypeAtLocation(node);
     const { flags } = type;
