@@ -1731,8 +1731,7 @@ export class Methods {
   private numeric(type: Member, members?: 'every' | 'some', seen?: readonly ts.Node[]): boolean {
     const some = members === 'some';
     const kind = this.kindOf(type);
-    if (kind)
-      return (typeof type !== 'string' && kind === 'number') || (some && (kind === 'null' || kind === 'undefined'));
+    if (kind) return kind === 'number' || (some && (kind === 'null' || kind === 'undefined'));
     if (typeof type === 'string') return false;
     if (some && ts.isIntersectionTypeNode(type)) return type.types.some((t) => this.numeric(t, members, seen));
     if (!ts.isTypeReferenceNode(type)) return some && !objectTypes.has(type.kind);
