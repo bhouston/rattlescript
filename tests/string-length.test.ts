@@ -280,10 +280,14 @@ describe('a string that is too long', () => {
       function many(s: string): string { return some(some(some(some(s)))); }
       /** @ensures false */
       export function nested(): number { return many(many('ab')).length; }
+      /** @trusted\n * @requires n >= 0\n * @ensures result.length === n */
+      function dashes(n: int): string { return Array(n + 1).join('-'); }
+      /** @requires x >= 1 && x <= 2 && y >= 1 && y <= 2\n * @ensures false */
+      export function trusted(x: number, y: number): number { return dashes(x + y >= 2 ? 2 ** 40 : 5).length; }
       /** @ensures result.length === 32 */
       export function right(): string { return some('ab'); }`);
     expect(verified).toEqual(['pad', 'some', 'many', 'right']);
-    expect(messages).toEqual([never, never]);
+    expect(messages).toEqual([never, never, never]);
   });
   test('does not matter where an assertion calls a function on numbers', async () => {
     const { verified, messages } = await check(

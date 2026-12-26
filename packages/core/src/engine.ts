@@ -4015,14 +4015,22 @@ function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body)
 
 /**
  * What makes longer strings in each function. A sum in a function with any text counts, unless an operand is known to be
- * no text.
+ * no text. These forms do not count:
+ * - `slice`, `substring`, `charAt`, `at`, `trim` and `split`: no result is longer than the text that it comes from.
+ *   A change of case can make a text three times as long, so it counts as two sums.
+ * - The text of a number or a bigint: a safe integer has at most 17 characters, and no bigint of 2^32 digits exists.
+ * - Elements, fields and results of functions that are not checked: the strings exist, so they are not too long. A
+ *   precondition or an invariant can still ask for a long one, which `invoke` looks at.
+ * - Methods of the contract packs: they return no text that is longer than their inputs by more than a few characters.
+ * - `map` and other callbacks: each call starts from an element, so its sums count once. `reduce` goes on with its last
+ *   result, so it counts as a loop.
  */
 function lengthening(functions: Fn[]) {
   const isText = (sort: unknown) => /string|unknown/.test(JSON.stringify(sort) ?? '');
   const returnsText = new Set(
     functions.flatMap((fn) => (isText([fn.sort, fn.arrayResult, fn.fields, fn.recordResult]) ? fn.name : [])),
   );
-  const parts = ({ name, params, body }: Fn) => {
+  const parts = ({ name, params, body, trusted, ensures }: Fn) => {
     // The first values of each name. Only null and undefined can make way for a value of another type.
     const values = new Map<string, Expr[]>();
     const define = (local: string, value: Expr) => values.set(local, [...(values.get(local) ?? []), value]);
@@ -4066,7 +4074,10 @@ function lengthening(functions: Fn[]) {
       sums:
         (text ? count((e) => e.kind === 'binary' && e.op === '+' && !noText(e)) : 0) +
         2 * count((e) => e.kind === 'string' && /^to.*Case/.test(e.method)),
-      grows: count((e) => e.kind === 'string' && /^(?:replace|pad|repeat)/.test(e.method)) > 0,
+      // The body of a trusted function is not read.
+      grows:
+        (trusted && ensures.length > 0) ||
+        count((e) => e.kind === 'string' && /^(?:replace|pad|repeat)/.test(e.method)) > 0,
       loops: loops || all.some((e) => e.kind === 'reduce'),
       calls: all.flatMap((e) => (e.kind === 'call' ? [e.name, ...(e.callback ? [e.callback.name] : [])] : [])),
     };
