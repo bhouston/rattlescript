@@ -139,14 +139,6 @@ describe('an invariant that reads a field of another object', () => {
     expect(diagnostics.map(({ message }) => message)).toContain(broken);
   });
 
-  test.each<[string, string]>([
-    ['a class with the same members', 'export class Same { constructor() { this.n = 0; this.other = 0; } }'],
-    ['a class with fewer members', 'export class Same { constructor() { this.n = 0; } }'],
-  ])('can be broken through a parameter of %s', async (_, same) => {
-    const { verified } = await check(inner() + outer() + same + user({ params: { b: 'Same' }, body: 'b.n = 100;' }));
-    expect(verified).not.toContain('User.m');
-  });
-
   test('can be broken through an interface with an optional member', async () => {
     const code = `export interface Like { n: number; z?: number }
 export class Inner { n: number; y: number; constructor() { this.n = 0; this.y = 0; } }
@@ -187,6 +179,19 @@ export class User {
     expect((await checkFiles(files, ['user.js'])).verified).toContain('User.m');
   });
 
+  test.each([true, false])('looks for the class in a file that only JSDoc imports, isolated: %s', async (isolated) => {
+    const verified = async (value: number) => {
+      const writer = user({ params: b, body: `b.n = ${value};` });
+      const files = {
+        'outer.js': inner() + outer(),
+        'user.js': `/** @import { Inner } from './outer.js' */\n${writer}`,
+      };
+      return (await checkFiles(files, ['user.js'], isolated)).verified;
+    };
+    expect(await verified(100)).not.toContain('User.m');
+    expect(await verified(5)).toContain('User.m');
+  });
+
   const nested = `export class Middle {
   constructor() {
     /** @type {Inner} */
@@ -223,6 +228,14 @@ export class Outer {
       'User.m',
     ],
     ['the object is new', inner() + outer() + user({ body: 'const b = new Inner(); b.n = 100;' }), 'User.m'],
+    [
+      'the class of the object only has the same members',
+      inner() +
+        outer() +
+        'export class Same { constructor() { this.n = 0; this.other = 0; } }' +
+        user({ params: { b: 'Same' }, body: 'b.n = 100;' }),
+      'User.m',
+    ],
     [
       'the class of the object is unrelated',
       inner() + outer() + user({ body: 'this.n = 100;' }, 'Other', 'this.n = 0;'),

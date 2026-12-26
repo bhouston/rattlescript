@@ -36,6 +36,7 @@ import {
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { extensionOf, importedScript, javascriptFile, relativePath, sourceCandidates } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
+import { visitAll } from './untrusted.js';
 import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
 import { dirname, resolve } from 'node:path';
@@ -299,11 +300,10 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
 /** Every relative path that a file writes, since `import`, `require` and functions made from it can load each of them. */
 function relativeNames(file: ts.SourceFile) {
   const names = new Set<string>();
-  const visit = (node: ts.Node): void => {
+  // JSDoc can import a class too.
+  visitAll(file, (node) => {
     if (ts.isStringLiteralLike(node) && relativePath(node.text)) names.add(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
+  });
   return names;
 }
 
@@ -966,35 +966,10 @@ export class Methods {
       .filter((cls) => cls.name && classInvariants(cls).length);
   }
 
-  /**
-   * Whether an object of one class may be one of the other. An unknown class may be any. TypeScript also accepts an
-   * object for a class that is not a base class of its own, if it has the members.
-   */
+  /** Whether an object of one type may be one of the other. An interface or an unknown class may stand for any. */
   mayBeSame(a: ClassRef | undefined, b: ClassRef | undefined) {
-    const [x, y] = [a, b].map((ref) => ref && this.classDeclaration(ref));
-    if (!x || !y || this.related(x, y) || this.related(y, x)) return true;
-    const [xs, ys] = [this.memberNames(x), this.memberNames(y)];
-    // TypeScript does not miss an optional member.
-    const fits = (from: Map<string, boolean>, to: Map<string, boolean>) =>
-      [...to].every(([name, optional]) => optional || from.has(name));
-    return fits(xs, ys) || fits(ys, xs);
-  }
-
-  /** The members of the objects of a class, by name, and whether TypeScript may accept an object without each. */
-  private memberNames(cls: ts.ClassDeclaration) {
-    const names = new Map<string, boolean>();
-    const visit = (node: ts.Node): void => {
-      if (ts.isClassElement(node) && !isStaticMember(node) && !ts.isConstructorDeclaration(node))
-        names.set(
-          (node.name && memberKey(node.name)) ?? node.getText(),
-          ts.isPropertyDeclaration(node) && (!!node.questionToken || /\bundefined\b/.test(node.getFullText())),
-        );
-      if (assigns(node) && ts.isPropertyAccessExpression(node.left) && isOwnField(node.left, node.left.name.text))
-        names.set(node.left.name.text, names.get(node.left.name.text) ?? false);
-      ts.forEachChild(node, visit);
-    };
-    for (const c of this.chain(cls)) ts.forEachChild(c, visit);
-    return names;
+    const [x, y] = [a, b].map((ref) => ref && this.kindOfName(ref));
+    return !x || !y || typeof x === 'string' || typeof y === 'string' || this.related(x, y) || this.related(y, x);
   }
 
   /** The fields that a read of `key` may read: the field itself, or those that a getter of that name reads. */
