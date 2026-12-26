@@ -4,7 +4,15 @@ import { canRunFirst } from './evaluation-order.js';
 import { elementSort, expressions, identities, nullable, sortParts, statements } from './ir.js';
 import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { arrayValue, iterate, noteArrays, refuseShared, sliced, type Naming, type Source } from './lower-arrays.js';
+import {
+  arrayValue,
+  iterate,
+  noteArrays,
+  refuseSharedArray,
+  sliced,
+  type Naming,
+  type Source,
+} from './lower-arrays.js';
 import {
   bindPath,
   checkFields,
@@ -379,7 +387,8 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
   if (array) {
     noteArrays(lowering, made);
     // The value of a call has only one name, and other arrays have one for each field.
-    if (![path.name, firstField(path).name].some((own) => lowering.newArrays.has(own))) refuseShared(lowering, node);
+    if (![path.name, firstField(path).name].some((own) => lowering.newArrays.has(own)))
+      refuseSharedArray(lowering, node);
   } else {
     const at: Expr = { kind: 'var', name: '#index' + node.pos, loc };
     const element = { ...path, index: at };

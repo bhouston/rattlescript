@@ -705,7 +705,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
 }
 
 /** Refuse to return an array that is not new, if the result type lets a caller change it. */
-export function refuseShared({ fn }: Lowering, node: ts.Expression) {
+export function refuseSharedArray({ fn }: Lowering, node: ts.Expression) {
   if (fn.newArray)
     fail(
       node,
