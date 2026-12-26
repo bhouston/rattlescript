@@ -266,10 +266,53 @@ test.each([
     '(sum, c) => sum + [c].reduce(/** @invariant a >= 0n */ (a, b) => a + b, 0n)',
     '7:56 ' + place,
   ],
+  [
+    'an expression that does not parse',
+    '/** @invariant sum >= */ (sum, c) => sum + c',
+    'Expected one expression after @invariant',
+  ],
+  [
+    'an unbalanced expression',
+    '/** @invariant (sum >= 0n */ (sum, c) => sum + c',
+    'Expected one expression after @invariant',
+  ],
+  [
+    'two expressions',
+    '/** @invariant sum >= 0n, true */ (sum, c) => sum + c',
+    'Expected one expression after @invariant',
+  ],
+  [
+    'a misspelled tag in capitals',
+    '/** @Invariant sum >= 0n */ (sum, c) => sum + c',
+    'Unknown contract tag @Invariant. Did you mean @invariant?',
+  ],
+  [
+    'a tag with a missing letter',
+    '/** @invariat sum >= 0n */ (sum, c) => sum + c',
+    'Unknown contract tag @invariat. Did you mean @invariant?',
+  ],
+  ['a comment between the parameters', '(sum, /** @invariant sum >= 0n */ c) => sum + c', place],
+  ['a comment before the arrow', '(sum, c) /** @invariant sum >= 0n */ => sum + c', place],
+  ['a comment between the callback and the comma', '(sum, c) => sum + c /** @invariant sum >= 0n */', place],
+  [
+    'a comment before the name of the method',
+    '(sum, c) => sum + c, 0n) + cents./** @invariant sum >= 0n */ reduce((sum, c) => sum + c',
+    place,
+  ],
+  ['a callback that is a name', '/** @invariant sum >= 0n */ add', place],
+  ['an async callback', '/** @invariant sum >= 0n */ async (sum, c) => sum + c', ''],
+  ['a callback with a type parameter', '/** @invariant sum >= 0n */ <T,>(sum: bigint, c: bigint) => sum + c', ''],
+  [
+    'a callback without an initial value',
+    '/** @invariant sum >= 0n */ (sum, c) => sum + c',
+    'Expected reduce((acc, x) => e, init) with an explicit initial value',
+    '',
+  ],
 ] as const)('a callback comment is rejected with %s', async (_name, callback, message, rest?: string) => {
   for (const ext of ['ts', 'js']) {
     const { verified, problems } = await check(total(ext, callback, 'result >= 0n', rest), ext);
     expect(verified).toEqual([]);
+    expect(problems.length).toBeGreaterThan(0);
     expect(problems.join('\n')).toContain(message);
   }
 });
