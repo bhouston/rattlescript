@@ -74,7 +74,6 @@ core/Timer.js#Timer.getDelta
 core/Timer.js#Timer.getElapsed
 core/Timer.js#Timer.getTimescale
 core/Timer.js#Timer.setTimescale
-core/Timer.js#Timer.update
 core/UniformsGroup.js#UniformsGroup.setName
 core/UniformsGroup.js#UniformsGroup.setUsage
 extras/core/Interpolations.js#CatmullRom
