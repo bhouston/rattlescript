@@ -141,6 +141,13 @@ function loop(
       ];
       candidates.unshift({ kind: 'binary', op: '!==', left: left!, right: right!, loc });
     }
+  // `r[i++] = e` fills an array if the counter is the length.
+  for (const s of allStatements(body))
+    if (s.kind === 'assign' && s.expr.kind === 'store' && s.expr.append && scope.has(s.name)) {
+      const { index: left, name, loc } = s.expr;
+      if (left.kind === 'var' && scope.has(left.name))
+        candidates.unshift({ kind: 'binary', op: '===', left, right: { kind: 'length', name, loc }, loc });
+    }
   // The value before a postfix update is a safe integer, so the test can compute it from the value after.
   if (update && ts.isPostfixUnaryExpression(update)) {
     const loc = location(update);

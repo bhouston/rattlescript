@@ -115,3 +115,68 @@ export function g() {
   expect(await check(code(2))).toEqual({ verified: ['g'], messages: '' });
   expect((await check(code(3))).verified).toEqual([]);
 });
+
+// A loop without invariants that fills the result.
+const filling = (loop: string, ensures: string) => `/** @param {readonly number[]} xs
+ * @returns {readonly number[]}
+ * @requires xs.length <= 1000
+ * @ensures ${ensures} */
+export function fill(xs) {
+  let k = 0;
+  /** @type {number[]} */
+  const r = [];
+  ${loop}
+  return r;
+}
+`;
+const each = (body: string) => `for (let i = 0; i < xs.length; i++) { ${body} }`;
+const positive = 'forall(0, result.length, (k) => result[k] > 0)';
+const same = 'result.length === xs.length && forall(0, xs.length, (k) => Object.is(result[k], xs[k]))';
+
+test.each([
+  ['a fixed length', 'while (k < 3) { r[k++] = 7; }', 'result.length === 3', 'result.length === 4'],
+  ['a copy', each('r[k++] = xs[i];'), same, 'result.length === xs.length + 1'],
+  ['a copy with for...of', 'for (const x of xs) r[k++] = x;', same, 'result.length < xs.length'],
+  [
+    'a filter',
+    each('if (xs[i] > 0) r[k++] = xs[i];'),
+    `result.length <= xs.length && ${positive}`,
+    'result.length === xs.length',
+  ],
+  ['a filter with push', 'for (const x of xs) if (x > 0) r.push(x);', positive, 'result.length === xs.length'],
+  [
+    'a loop that pushes two values',
+    'for (const x of xs) { r.push(x); if (x > 0) r.push(1); }',
+    'result.length <= 2 * xs.length',
+    'result.length <= xs.length',
+  ],
+  [
+    'a loop with other invariants',
+    `let i = 0;
+  /** @invariant 0 <= i && i <= xs.length && k <= i
+   * @decreases xs.length - i */
+  while (i < xs.length) {
+    if (xs[i] > 0) r[k++] = xs[i];
+    i++;
+  }`,
+    'result.length <= xs.length',
+    'result.length === xs.length',
+  ],
+])('infers the invariant of %s', async (_, loop, holds, fails) => {
+  const { fill } = await import(`data:text/javascript,${encodeURIComponent(filling(loop, holds))}`);
+  const forall = (from: number, to: number, test: (k: number) => boolean) =>
+    Array.from({ length: to - from }, (__, k) => from + k).every(test);
+  const xs = [5, -7, 11, 0];
+  const holdsFor = (ensures: string) =>
+    new Function('xs', 'result', 'forall', `return ${ensures}`)(xs, fill(xs), forall);
+  expect([holdsFor(holds), holdsFor(fails)]).toEqual([true, false]);
+  expect(await check(filling(loop, holds))).toEqual({ verified: ['fill'], messages: '' });
+  expect((await check(filling(loop, fails))).verified).toEqual([]);
+});
+
+test.each([
+  ['a counter that starts after the end', 'k = 1; while (k < 3) { r[k++] = 7; }'],
+  ['a counter that skips an index', 'while (k < 9) { r[k++] = 7; k++; }'],
+])('rejects %s', async (_, loop) => {
+  expect((await check(filling(loop, 'true'))).verified).toEqual([]);
+});

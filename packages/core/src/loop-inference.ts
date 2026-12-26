@@ -290,7 +290,7 @@ export function guess(
       for (const e of [c, ...quantified(c)]) parts.push({ result: post.result, expr: e });
   }
   // The index itself is a common result, as in a search that returns it.
-  const results = [...modified, index].filter((v) => scope.get(v) === fn.sort);
+  const results = [...modified, index].filter((v) => scope.get(v) === (fn.arrayResult ?? fn.sort));
   let fresh = 0;
   for (const { result, expr } of parts) {
     // A limit that the contract does not name can be a local with the length of an array.
@@ -299,6 +299,9 @@ export function guess(
       let changed = false;
       const weak = rewrite(expr, (e) => {
         if (e.kind === 'var' && e.name === result && v) return ((changed = true), ref(v));
+        // A loop that fills the result keeps what holds for all its elements.
+        if ((e.kind === 'length' || e.kind === 'index' || e.kind === 'iterate') && e.name === result && v)
+          return ((changed = true), { ...e, name: v });
         if (down)
           return e.kind === 'quantifier' && e.lower.kind === 'literal' && e.lower.value === 0
             ? ((changed = true), { ...e, lower: bin('+', i, num(1)) })
@@ -393,6 +396,15 @@ export function guess(
   for (const v of booleans) add(ref(v));
   for (const v of booleans) add({ kind: 'unary', op: '!', operand: ref(v), loc });
   fill([(v, s) => bin('<=', num(0, s), ref(v)), ...within(i), (v, s) => bin('===', ref(v), num(-1, s))]);
+  // An array that starts empty has at most the elements that each iteration pushes.
+  const pushed = new Map<string, number>();
+  for (const item of items)
+    if (item.kind === 'assign' && item.expr.kind === 'push')
+      pushed.set(item.name, (pushed.get(item.name) ?? 0) + item.expr.values.length);
+  if (sort === 'number')
+    for (const [name, count] of pushed)
+      if (scope.has(name) && !(limit.kind === 'length' && limit.name === name))
+        add(bin('<=', { kind: 'length', name, loc }, count === 1 ? i : bin('*', num(count), i)));
   bounds.forEach(add);
   // After the bounds, which keep the distance of a countdown in range.
   if (down) fill(within(down));
@@ -418,5 +430,5 @@ export function rewrite(e: Expr, f: (e: Expr) => Expr | undefined): Expr {
 }
 
 function mentions(e: Expr, name: string): boolean {
-  return (e.kind === 'var' && e.name === name) || children(e).some((c) => mentions(c, name));
+  return ('name' in e && e.name === name) || children(e).some((c) => mentions(c, name));
 }
