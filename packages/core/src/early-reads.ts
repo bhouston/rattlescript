@@ -6,7 +6,7 @@ import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
 import type { Diagnostic } from './ir.js';
 import { platformFile } from './library.js';
-import { isStaticMember } from './methods.js';
+import { classInvariants, isStaticMember } from './methods.js';
 import { memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { location } from './unsupported.js';
@@ -423,6 +423,13 @@ function walk(
   const running = new Set<ts.Node>();
   /** The body of the code that runs, if it certainly runs on the new object. */
   let body: ts.Node | undefined;
+  /** Whether a member that is checked runs. Its proof takes in the code of the members that it calls. */
+  let checked = false;
+  const invariant = chain.some((at) => ts.isClassDeclaration(at) && classInvariants(at).length > 0);
+  /** Whether a member has a contract, or has to keep the invariant of its class. */
+  const isChecked = (code: ts.Node) =>
+    hasContractTag(code) ||
+    (invariant && !ts.isConstructorDeclaration(code) && chain.includes(code.parent as ts.ClassLikeDeclaration));
   /** The members that are fields of the object, so not the methods of the class. */
   const replaced = new Set<string>();
   const deleted = new Set<string>();
@@ -451,9 +458,9 @@ function walk(
       return;
     }
     const key = typeof place === 'string' ? place : held.get(place)!;
-    // The contract of a method can say what the test gives.
+    // A proof takes the field as set, so that the code behind the test seems to be unreachable.
     const code = tested(node) && ts.findAncestor(node, ts.isClassElement);
-    if (!code || hasContractTag(code)) found ??= { node, key };
+    if (!code || checked || isChecked(code)) found ??= { node, key };
   };
   const readAll = (node: ts.Node) => fields.forEach((key) => read(node, key));
   /** The member with a name, and of an accessor pair the getter, unless that is skipped. */
@@ -587,6 +594,7 @@ function walk(
       ...args.map((a) => (typeof a === 'object' ? a.code.pos : a)),
       sure,
       guess,
+      checked,
     ].join();
     const before = done.get(code)?.get(id);
     if (before) {
@@ -595,7 +603,8 @@ function walk(
     }
     running.add(code);
     const start = copy(set);
-    const outer = [exits, breaks, body] as const;
+    const outer = [exits, breaks, body, checked] as const;
+    checked ||= isChecked(code);
     body = sure ? code.body : undefined;
     exits = [];
     breaks = [];
@@ -614,7 +623,7 @@ function walk(
       set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body] = outer;
+    [exits, breaks, body, checked] = outer;
     running.delete(code);
     done.set(code, (done.get(code) ?? new Map()).set(id, { fields: copy(set) }));
   }
