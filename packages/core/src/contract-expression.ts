@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { bindingName } from './jsdoc-numeric.js';
 import { limitEdits } from './numeric-limits.js';
+import { addsToPrototype, oldClassUnsupported } from './unsupported-styles.js';
 
 // `Int32.MAX_VALUE` and similar limits are replaced by name in a clause, so a
 // value with one of these names would be read as the limit.
@@ -178,6 +179,8 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   const [name] = /^\w+/.exec(source.text.slice(offset + 1))!;
   if (name === 'assert')
     return 'Expected @assert on its own line directly before a statement in a block of a checked function';
+  const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
+  if (statement && addsToPrototype(statement)) return oldClassUnsupported;
   if (!inBody(source, offset)) return message;
   return loopMarkers.includes(name)
     ? `Expected @${name} on its own line directly before a loop of a checked function`

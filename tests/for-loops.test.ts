@@ -294,7 +294,10 @@ test.each([
 });
 
 test.each([
-  ['for (const k in xs) {}', 'for...in is unsupported. Use for...of over a readonly array or a counted for loop'],
+  [
+    'for (const k in xs) {}',
+    'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array',
+  ],
   [
     'for (const x of [1, 2]) {}',
     'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',

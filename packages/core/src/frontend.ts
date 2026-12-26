@@ -125,6 +125,7 @@ import {
   takesNever,
 } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
+import { addsToPrototype, oldClassUnsupported, unsupportedStyle } from './unsupported-styles.js';
 import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
@@ -205,6 +206,8 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
     return native
       ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
       : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them';
+  if (addsToPrototype(node)) return oldClassUnsupported;
+  if (commonJs(node)) return commonJsUnsupported;
   const kind = (): string => {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
@@ -680,7 +683,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       ts.isConditionalExpression(strip(read)) && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(read));
     if (chosen || makesArray(lowering, read)) withoutName(read, mode);
   }
-  return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
+  return fail(node, unsupportedStyle(node, checker) ?? `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
 }
 
 function refuseOpaque(node: ts.Expression, sort: Param['sort'] | undefined) {
@@ -844,14 +847,18 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
-  if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
+  if (ts.isLabeledStatement(node))
+    fail(node, 'Labels are unsupported. Move the inner loop to a function of its own, and return from it');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
     if (!lowering.loops && !(jump === 'break' && lowering.switches)) fail(node, `Unsupported ${jump} outside a loop`);
     return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
-    fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');
+    fail(
+      node,
+      'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array',
+    );
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
@@ -933,7 +940,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const late = called && ['requires', 'ensures', 'decreases'].includes(called);
   return fail(
     node,
-    `Unsupported statement: ${ts.SyntaxKind[node.kind]}` + (late ? '. Put requires, ensures and decreases first.' : ''),
+    unsupportedStyle(node, checker) ??
+      `Unsupported statement: ${ts.SyntaxKind[node.kind]}` +
+        (late ? '. Put requires, ensures and decreases first.' : ''),
   );
 }
 

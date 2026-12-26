@@ -28,6 +28,15 @@ const enumeration = (name: string) =>
 const namespace = (name: string) =>
   `${name} is a namespace, which is unsupported in checked code. Declare its members at the top level of a file`;
 
+const direct = (name: string) => `${name} is unsupported on a function. Call the function directly, as in f(x)`;
+const prototypes = 'because the members of an object depend on its prototype. Declare a class';
+const reflect = 'Reflect is unsupported. Read, write or call the member by its name';
+const wrapper = (name: string) =>
+  `new ${name} is unsupported, because it makes an object. Use the plain value, or ${name}(x) to convert one`;
+const labels = 'Labels are unsupported. Move the inner loop to a function of its own, and return from it';
+const forIn =
+  'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array';
+
 const tags = '/** @param {number} x\n * @returns {number}\n * @ensures true */\n';
 const other = '/** @returns {number}\n * @ensures true */\nexport function other() { return 1; }\n';
 const forms: [name: string, ext: string, isolated: boolean, code: (before: string, body: string) => string][] = [
@@ -50,6 +59,37 @@ describe.each(forms)('checked code in %s', (_, ext, isolated, code) => {
     ['new Array', 'const xs = new Array(3); return x;', array],
     ['new Array with elements', 'return new Array(1, 2).length;', array],
     ['Array', 'const xs = Array(3); return x;', array],
+    ['a label', 'a: for (let i = 0; i < 2; i++) { break a; } return x;', labels],
+    ['for...in', 'const xs = [1]; for (const k in xs) {} return x;', forIn],
+    [
+      'the comma operator',
+      'let y = 1; let z = 1; (y = 2), (z = 3); return x;',
+      'The comma operator is unsupported. Write a statement for each expression',
+    ],
+    [
+      'delete',
+      'const xs = [1]; delete xs[0]; return x;',
+      'delete is unsupported. Make a new object without the field, or use a Map',
+    ],
+    ['call', 'return Math.min.call(Math, x, x);', direct('call')],
+    ['apply', 'return Math.min.apply(null, [x, x]);', direct('apply')],
+    ['bind', 'return Math.min.bind(null, x)();', 'bind is unsupported on a function. Write an arrow function'],
+    [
+      'Proxy',
+      'const p = new Proxy({}, {}); return x;',
+      'Proxy is unsupported, because every use of the object can run other code',
+    ],
+    ['Reflect', 'return Reflect.ownKeys(Math).length;', reflect],
+    ['Object.create', 'const o = Object.create(null); return x;', `Object.create is unsupported, ${prototypes}`],
+    [
+      'Object.setPrototypeOf',
+      'const xs = [1]; Object.setPrototypeOf(xs, null); return x;',
+      `Object.setPrototypeOf is unsupported, ${prototypes}`,
+    ],
+    ['__proto__', 'const o = { __proto__: null }; return x;', `__proto__ is unsupported, ${prototypes}`],
+    ['new Number', 'return new Number(x).valueOf();', wrapper('Number')],
+    ['new String', "const s = new String('a'); return x;", wrapper('String')],
+    ['new Boolean', 'const b = new Boolean(true); return x;', wrapper('Boolean')],
   ])('%s', async (_, body, message) => {
     const { verified, messages } = await check(code('', body), ext, isolated);
     expect(verified).toEqual([]);
@@ -162,4 +202,68 @@ export class C {
     expect(verified).toEqual([]);
     expect(messages).toContain(withStatement);
   });
+});
+
+const self = 'this is unsupported outside a class. Declare a class, or take the object as a parameter';
+const old = 'Methods that are added to a prototype are unsupported. Declare a class';
+test.each([
+  [
+    'this in a function',
+    'ts',
+    '/** @ensures true */\nexport function f(this: { x: number }): number { return this.x; }',
+    self,
+  ],
+  [
+    'this with a comment',
+    'js',
+    '/** @this {{x: number}}\n * @returns {number}\n * @ensures true */\nexport function f() { return this.x; }',
+    self,
+  ],
+  [
+    'a constructor function',
+    'js',
+    '/** @constructor\n * @param {number} x\n * @ensures true */\nexport function P(x) { this.x = x; }',
+    self,
+  ],
+  [
+    'a contract on a prototype method',
+    'js',
+    'export function P() {}\n/** @returns {number}\n * @ensures true */\nP.prototype.get = function () { return 1; };',
+    old,
+  ],
+  [
+    'module.exports',
+    'js',
+    `${tags}function f(x) { return x; }\nmodule.exports = { f };`,
+    'CommonJS require and module.exports are unsupported. Use import and export',
+  ],
+])('%s', async (_, ext, code, message) => {
+  const { verified, messages } = await check(code, ext);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+});
+
+test('a class can have methods with these names', async () => {
+  const { verified, messages } = await check(
+    `export class C {\n/** @ensures Object.is(result, x) */\ncall(x: number): number { return x; }\n/** @ensures result === 1 */\nm(): number { return this.call(1); }\n}`,
+  );
+  expect({ verified, messages }).toEqual({ verified: ['C.call', 'C.m'], messages: [] });
+});
+
+test('code that is not checked can use them', async () => {
+  const unchecked = `
+export function Old() { this.x = 1; }
+Old.prototype.get = function () { return this.x; };
+export const view = (o) => new Proxy(o, {});
+export function loose(o) {
+  a: for (const k in o) { delete o[k]; break a; }
+  return loose.call(Object.create(null), new Number(1));
+}
+`;
+  const { verified } = await check(
+    unchecked + tags.replace('true', 'Object.is(result, x)') + 'export function f(x) { return x; }',
+    'js',
+    true,
+  );
+  expect(verified).toEqual(['f']);
 });
