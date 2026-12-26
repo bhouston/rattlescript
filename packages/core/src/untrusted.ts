@@ -192,7 +192,7 @@ export function literalDeclaration(d: ts.VariableDeclaration): boolean {
   );
 }
 
-function visitAll(node: ts.Node, visit: (node: ts.Node) => void, unread: readonly ts.Node[] = []) {
+export function visitAll(node: ts.Node, visit: (node: ts.Node) => void, unread: readonly ts.Node[] = []) {
   if (unread.includes(node)) return;
   // No code depends on a link or on `@see`, and TypeScript reports an error if it resolves `{@link Type.member}`.
   if (ts.isJSDocLinkLike(node) || ts.isJSDocSeeTag(node)) return;

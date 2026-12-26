@@ -32,7 +32,28 @@ Top-level functions in the same module keep the ordinary checker and its feature
 
 For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. For a class with a constructor, RattleScript runs the constructor on an object without fields, for any arguments of the `@param` types, and checks each invariant at the end. It must establish the invariant for every argument that its `@requires` allows. RattleScript proves that `@requires` at each `new` in a checked method. If RattleScript cannot check a constructor, such as one that calls `super(...)`, it reports that and still checks the methods. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. This includes methods and accessors without a contract of their own. RattleScript reports each one that it cannot check, such as an `async` method. RattleScript does not check an instance created by other code, such as `Object.create`, or a field written from outside a checked method, such as in a `static` method or a function. Those remain obligations for the caller, as in isolated mode.
 
-An invariant can read a field of another object, as in `@invariant this.k.n <= 5`. A checked method that writes `n` must then keep the invariant for every object of the class whose `k` it may have, also if the method gets just the inner object. So `reset(k) { k.n = 100; }` is rejected, and a counterexample calls the object that the method does not know `another X`. State what the method needs in its `@requires`, as in `@requires v <= 5` for `k.n = v`. If every store in a field `k` is `= new K()` or `= null`, for a class `K` of the program, RattleScript knows that no two objects share it. Code such as `Object.assign` or `a[key] = v`, where `key` may be a string, can store in any field, so nothing is known then. RattleScript reads the files that you check and all files that they import. It does not see a class with an invariant or a store in another file, so check the files of a program together.
+A write can also break the invariant of an object that the method does not know, and RattleScript checks that no write does:
+
+- **An object of a subclass.** If `Limited extends Counter` has `@invariant this.count <= this.max`, a method with the parameter `counter: Counter` may get a `Limited` object. So `counter.count = 100` is rejected, also in a method of `Counter` itself.
+- **An object that holds the written one.** An invariant can read a field of a nested object, as in `@invariant this.k.n <= 5`. A method that gets just the nested object must keep the invariant too, so `reset(k) { k.n = 100; }` is rejected.
+
+The counterexample calls the unknown object `another X`. State what the method needs in its `@requires`, as in `@requires v <= 5` for `k.n = v`. RattleScript looks for the invariants in the files that you check and those that they import by a relative path, so check the files of a program together.
+
+**A box with two corners.** An invariant that compares two nested objects, or a nested object with a field, holds only as long as no checked method changes the nested ones:
+
+```js
+/** @invariant this.min.x <= this.max.x */
+class Box {
+  constructor() {
+    /** @type {Vector} */
+    this.min = new Vector();
+    /** @type {Vector} */
+    this.max = new Vector();
+  }
+}
+```
+
+A method that sets `x` of any `Vector` is rejected here, also `Box` methods that set `this.min.x`, because the vector may be a corner of another box too. Keep the numbers in the box itself, as in `@invariant this.minX <= this.maxX`, or leave the invariant out and state the order in the `@requires` of the methods that need it. A constant limit, as in `@invariant this.min.x >= 0`, works if each method keeps it for the vectors that it changes.
 
 `--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 
