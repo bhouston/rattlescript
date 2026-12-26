@@ -34,6 +34,7 @@ test.each([
   'const other = { m(Array) {}, set x(Map) {} };',
   'function other(Function, eval) {}',
   '(function () { var undefined; var Math = 1; class Inner { m(Array) {} } })();',
+  'function other(x, Map) { var Array; Array = x; [Map] = x; for (Array of x); }',
   // `undefined` in a type is a keyword.
   '/** @param {undefined|number} x */ function other(x, undefined) {}',
   '/** @param {Array<number>} xs */ function other(xs, Map) {}',
@@ -76,13 +77,13 @@ test.each([
   '(function () { var undefined; /** @ensures true */ function f() { return 1; } })();',
   'function outer() { return class Array { /** @ensures true */ m() { return 1; } }; }',
   'function outer() { try {} catch (Array) { class Q { /** @ensures true */ m() { return 1; } } } }',
-  // Writes to the global. The name of a local does not hide one in another scope, and a write to a local counts too.
+  // Writes to the global. The name of a local does not hide one in another scope, and a write to a member of a local counts too.
   'function other() { Array = 1; }',
   'function other(x) { { let Array = 1; } Array = x; }',
   'function other(x) { (function (Array) {})(); Array = x; }',
   'function other(x) { function inner() { var Array; } Array = x; }',
-  'function other(x) { var Array; Array = x; }',
   'function other(x, Array) { globalThis.Array = x; }',
+  'function other(x, Array) { Array.prototype.every = x; }',
   'function other(x) { { let Array; } Array.prototype.every = x; }',
   'function other(x) { { let Array; } Object.defineProperty(Array, "from", x); }',
   'function other(x) { { let Array; } [Array] = x; }',
