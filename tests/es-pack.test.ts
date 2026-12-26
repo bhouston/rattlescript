@@ -201,6 +201,7 @@ test('contracts hold for the host on boundary and random inputs', () => {
   const receivers: Record<string, unknown[]> = {
     Math: [Math],
     NumberConstructor: [Number],
+    DateConstructor: [Date],
     ArrayBuffer: [buffer, new ArrayBuffer(0)],
     SharedArrayBuffer: [new SharedArrayBuffer(8), new SharedArrayBuffer(0)],
     ArrayBufferView: [new DataView(buffer, 3), bytes],
