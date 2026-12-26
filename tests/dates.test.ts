@@ -110,10 +110,11 @@ test.each([
   expect((await check(f(params, body, bad, 'boolean'))).messages).toEqual(['Postcondition failed']);
 });
 
-const only = 'new Date(x) is supported only as the value of a const, or where its time value is used at once';
+const only =
+  'new Date(x) is supported only as the value of a const, as a result, or where its time value is used at once';
 const change = 'is supported only for a Date that the function makes itself, as in const d = new Date(x)';
 const use = 'The Date e that this function makes can be used only through its methods';
-const hint = 'Date is supported only in parameters of top-level functions';
+const hint = 'Date is supported only in parameters and results of top-level functions';
 test.each([
   ['d?: Date', 'return +d!;', 'd can be null or undefined'],
   ['d: Date', 'return valid(d);', 'Precondition failed calling valid'],
@@ -306,8 +307,136 @@ export function f${i}(x: Date): number { ${body(call)} }`;
   expect(messages).toEqual(cases.map(() => 'Postcondition failed'));
 });
 
-test('a Date is not a result', async () => {
-  expect((await check(f('d: Date', 'return d;', 'true', 'Date'))).messages).toEqual([expect.stringContaining(hint)]);
+test('a result can be a Date that the function gets', async () => {
+  const time = `/** @ensures Object.is(result, +d) */
+export function time(d: Date): number { return +f(d); }`;
+  const same = (ensures: string) => f('d: Date', 'return d;', ensures, 'Date') + '\n' + time;
+  expect((await check(same('result === d'))).messages).toEqual([]);
+  expect((await check(same('true'))).messages).toEqual(['Postcondition failed']);
+  const bound = `/** @ensures result === d || result === null && !d */
+export function f<D extends Date>(d: D | null): D | null { return d; }
+/** @ensures Object.is(result, +d) */
+export function time<D extends Date>(d: D): number { const e = f(d); return e === null ? 0 : +e; }`;
+  expect((await check(bound)).messages).toEqual([]);
+  for (const [params, body, message] of [
+    ['x: unknown', 'return x as Date;', 'Return type invariant failed: Date'],
+    ['x: number', 'const e = new Date(x); return [e][0]!;', use],
+  ])
+    expect((await check(f(params!, body!, 'true', 'Date'))).messages).toEqual([expect.stringContaining(message!)]);
+  const changed = f('d: Date', 'return d;', 'true', 'Date') + '\nexport function g(d: Date) { f(d).setTime(0); }';
+  expect((await check(changed)).messages).toEqual([expect.stringContaining(change)]);
+});
+
+test('a type parameter for dates is a Date of which nothing more is known', async () => {
+  const time = (bound: string, ensures: string) => `declare const key: unique symbol;
+interface Made extends Date { readonly [key]: string }
+interface Again extends Made {}
+declare class Day extends Date { override getTime(): number }
+interface Zoned extends Date { readonly zone: string }
+/** @ensures ${ensures} */
+export function f<D extends ${bound}>(d: (D & {}) | number): number { return typeof d === 'number' ? 1 : d.getTime(); }`;
+  for (const bound of ['Date', 'Date | Made', 'Again']) {
+    expect((await check(time(bound, "typeof d === 'number' || Object.is(result, +d)"))).messages).toEqual([]);
+    expect((await check(time(bound, 'result === result'))).messages).toEqual(['Postcondition failed']);
+  }
+  for (const bound of ['Day', 'Date | Day', 'Zoned', 'Date | null', 'Date | string', 'object'])
+    expect((await check(time(bound, 'true'))).verified).toEqual([]);
+});
+
+test('a type beside Date counts only if it adds nothing but symbols of the project', async () => {
+  const keys = `export declare const k: 'getTime';
+export type Mapped = Date & Record<'getTime', () => number>;
+export interface Found extends Date {}
+export interface Lost extends Date, Missing {}
+import type { Clock, missing } from 'not-installed';
+export interface Zoned extends Clock {}
+export interface Deep extends Zoned {}
+export interface Generic<T> extends Clock<T> {}
+export interface Keyed extends Clock { readonly [own]: string }
+export declare const own: unique symbol;
+export interface Loop extends Other {}
+interface Other extends Loop, Clock {}
+export declare class Class extends Clock {}
+export interface Hidden { [missing]: () => number }
+export interface HiddenDate extends Date { [missing]: () => number }
+export interface Empty {}
+export interface DeepEmpty extends Empty {}
+export interface Marked<T> extends DeepEmpty { readonly [own]: string }`;
+  const time = (types: string) => `import type * as keys from './keys.js';
+import type { Found, k, Lost, Mapped } from './keys.js';
+declare const key: unique symbol;
+declare enum E { time = 'getTime' }
+class Day extends Date { static readonly time = 'getTime'; override getTime(): number { return 1; } }
+interface Own { getTime: () => number }
+${types}
+/** @ensures Object.is(result, +d) */
+export function g(d: A): number { return d.getTime(); }`;
+  const proved = async (types: string) =>
+    (await verify([save({ 'keys.d.ts': keys, 'a.ts': time(types) })[1]!])).verified;
+  const own = '{ readonly [key]: string }';
+  for (const types of [
+    'type A = Date & {};',
+    'type A = Found;',
+    `type A = Date & ${own};`,
+    'interface A extends Date {}',
+    'interface B<T> extends Date {} type A = B<string>;',
+    `interface B extends Date ${own} interface A extends B, Date {}`,
+    `interface B ${own} interface A extends Date, B {}`,
+    'type A = Date & keys.DeepEmpty;',
+    'interface A extends Date, keys.Marked<string> {}',
+  ])
+    expect(await proved(types), types).toEqual(['g']);
+  // The object can be a Day, whose time value is not what getTime gives.
+  const parts = [
+    'Own',
+    'Day',
+    "Record<'getTime', () => number>",
+    'Record<string, any>',
+    "Pick<Own, 'getTime'>",
+    "Omit<Own, 'x'>",
+    'Partial<Own>',
+    'Readonly<Own>',
+    'Required<Own>',
+    "{ [P in 'getTime']: () => number }",
+    "{ ['getTime']: () => number }",
+    '{ [k]: () => number }',
+    '{ [E.time]: () => number }',
+    '{ [Day.time]: () => number }',
+    '{ [Symbol.toPrimitive]: (hint: string) => any }',
+    '{ [name: symbol]: any }',
+    '{ [name: `get${string}`]: any }',
+    '(() => void)',
+    '(new () => object)',
+  ];
+  // TypeScript leaves out what a declaration file has by a name that it cannot find, and reports no error.
+  const lost = ['Zoned', 'Deep', 'Generic<string>', 'Keyed', 'Loop', 'Class', 'Hidden'].map((name) => `keys.${name}`);
+  lost.push('Partial<keys.Zoned>');
+  for (const types of [
+    ...parts.map((part) => `type A = Date & ${part};`),
+    ...parts.slice(0, 9).map((part) => `interface A extends Date, ${part} {}`),
+    ...parts.slice(10, -2).map((part) => `interface A extends Date ${part}`),
+    'type A = Mapped;',
+    'type A = Lost;',
+    'type A = keys.HiddenDate;',
+    ...lost.map((part) => `type A = Date & ${part};`),
+    ...lost.map((part) => `interface A extends Date, ${part} {}`),
+    'type B = Date & Own; interface A extends B {}',
+    'type A = Date | (Date & Own);',
+    "type C<T> = T extends string ? Date & Own : Date; type A = C<'x'>;",
+    'interface A extends Day {}',
+    'interface B extends Day {} interface A extends B, Date {}',
+    'interface B<T> extends Date { getTime(): number } type A = B<string>;',
+    'interface A extends Date {} interface A { getTime(): number }',
+  ])
+    expect(await proved(types), types).toEqual([]);
+});
+
+test('an interface with a field is an object, also if it extends Date', async () => {
+  const field = (ensures: string) => `interface Zoned extends Date { readonly k: number }
+/** @ensures ${ensures} */
+export function f(d: Zoned): number { return d.k; }`;
+  expect(await check(field('Object.is(result, d.k)'))).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(field('result === d.k'))).messages).toEqual(['Postcondition failed']);
 });
 
 test('a value that is not the same each time is not in a contract or a callback', async () => {

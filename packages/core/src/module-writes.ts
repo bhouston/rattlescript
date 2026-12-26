@@ -296,6 +296,9 @@ export const pureParameters = (fn: ts.Node): string[] =>
     .filter(({ tagName }) => tagName.text === 'pure')
     .map(({ comment }) => (ts.getTextOfJSDocComment(comment) ?? '').trim().split(/\s/)[0]!);
 
+/** The tag that says that each call makes the object that it returns. */
+export const freshTag = (fn: ts.Node) => ts.getJSDocTags(fn).find(({ tagName }) => tagName.text === 'fresh');
+
 export const ownCall = (name: string) =>
   `Contracts cannot call ${name}, because the program declares or imports a value with that name`;
 

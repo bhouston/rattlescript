@@ -8,6 +8,7 @@ import {
   isAny,
   literalValues,
   nilOf,
+  hasDate,
   scalarUnion,
   primitive,
   refuseFalsy,
@@ -185,6 +186,8 @@ export interface ObjectForms {
   /** The parameters and locals that are references, by IR name. */
   known: Map<string, ObjectType>;
   result?: ObjectType;
+  /** Whether a parameter can be undefined. */
+  nullable: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
@@ -328,6 +331,8 @@ export class Lowering {
   readonly mutated = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
+  /** The IR names of the constants that hold an array which the function made. */
+  readonly newArrays = new Set<string>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
@@ -392,7 +397,7 @@ export class Lowering {
     } = signature);
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
-    this.nullable = !this.methods;
+    this.nullable = this.methods?.nullable ?? true;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
@@ -471,6 +476,7 @@ export class Lowering {
     scope.set('#' + name, 'boolean');
     // These describe a binding of the same name in a scope that has ended.
     this.mutable.delete(name);
+    this.newArrays.delete(name);
     this.collections.delete(name);
     this.dates.delete(name);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
@@ -507,7 +513,7 @@ export class Lowering {
     const given = this.checker.getTypeFromTypeNode(type);
     const value = array ? this.checker.getIndexTypeOfType(given, ts.IndexKind.Number) : given;
     // A type parameter such as T extends 0 | 1 has at most the values of its constraint.
-    const known = value && (this.checker.getBaseConstraintOfType(value) ?? value);
+    const known = value && (hasDate(value) ? value : (this.checker.getBaseConstraintOfType(value) ?? value));
     if (!known) return;
     // The annotation of an optional parameter leaves undefined out.
     const parameter = this.declaration.parameters.find((p) => (p.type ?? ts.getJSDocType(p)) === type);
@@ -606,6 +612,8 @@ export class Lowering {
     const value = this.lowerExpression(this, node, scope, mode, use);
     if (value.sort === 'unknown') value.kinds = allKinds(this.checker.getTypeAtLocation(node));
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
+    // The checker does not know the default of a parameter in another file, or a getter there.
+    if (node.getSourceFile() !== this.declaration.getSourceFile()) return value;
     const proved = (at: ts.Node) => this.provesValue(at);
     const type = this.checker.getTypeAtLocation(node);
     const { flags } = type;
