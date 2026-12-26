@@ -343,31 +343,69 @@ export function f<D extends ${bound}>(d: (D & {}) | number): number { return typ
     expect((await check(time(bound, 'true'))).verified).toEqual([]);
 });
 
-test('an interface is a Date only if nothing in it can replace a member of Date', async () => {
-  const time = (types: string) => `declare const key: unique symbol;
-class Day extends Date { override getTime(): number { return 1; } }
+test('a type beside Date counts only if it adds nothing but symbols of the project', async () => {
+  const keys = `export declare const k: 'getTime';
+export type Mapped = Date & Record<'getTime', () => number>;
+export interface Found extends Date {}
+export interface Lost extends Date, Missing {}`;
+  const time = (types: string) => `import type { Found, k, Lost, Mapped } from './keys.js';
+declare const key: unique symbol;
+declare enum E { time = 'getTime' }
+class Day extends Date { static readonly time = 'getTime'; override getTime(): number { return 1; } }
+interface Own { getTime: () => number }
 ${types}
 /** @ensures Object.is(result, +d) */
 export function g(d: A): number { return d.getTime(); }`;
+  const proved = async (types: string) =>
+    (await verify([save({ 'keys.d.ts': keys, 'a.ts': time(types) })[1]!])).verified;
+  const own = '{ readonly [key]: string }';
   for (const types of [
+    'type A = Date & {};',
+    'type A = Found;',
+    `type A = Date & ${own};`,
     'interface A extends Date {}',
-    'interface B extends Date { readonly [key]: string } interface A extends B, Date {}',
+    'interface B<T> extends Date {} type A = B<string>;',
+    `interface B extends Date ${own} interface A extends B, Date {}`,
+    `interface B ${own} interface A extends Date, B {}`,
   ])
-    expect((await check(time(types))).verified, types).toEqual(['g']);
+    expect(await proved(types), types).toEqual(['g']);
   // The object can be a Day, whose time value is not what getTime gives.
+  const parts = [
+    'Own',
+    'Day',
+    "Record<'getTime', () => number>",
+    'Record<string, any>',
+    "Pick<Own, 'getTime'>",
+    "Omit<Own, 'x'>",
+    'Partial<Own>',
+    'Readonly<Own>',
+    'Required<Own>',
+    "{ [P in 'getTime']: () => number }",
+    "{ ['getTime']: () => number }",
+    '{ [k]: () => number }',
+    '{ [E.time]: () => number }',
+    '{ [Day.time]: () => number }',
+    '{ [Symbol.toPrimitive]: (hint: string) => any }',
+    '{ [name: symbol]: any }',
+    '{ [name: `get${string}`]: any }',
+    '(() => void)',
+    '(new () => object)',
+  ];
   for (const types of [
+    ...parts.map((part) => `type A = Date & ${part};`),
+    ...parts.slice(0, 9).map((part) => `interface A extends Date, ${part} {}`),
+    ...parts.slice(10, -2).map((part) => `interface A extends Date ${part}`),
+    'type A = Mapped;',
+    'type A = Lost;',
+    'type B = Date & Own; interface A extends B {}',
+    'type A = Date | (Date & Own);',
+    "type C<T> = T extends string ? Date & Own : Date; type A = C<'x'>;",
     'interface A extends Day {}',
-    'interface A extends Day, Date {}',
     'interface B extends Day {} interface A extends B, Date {}',
-    'interface A extends Date { getTime: () => number }',
-    "interface A extends Date { ['getTime']: () => number }",
-    'interface A extends Date { [Symbol.toPrimitive](hint: string): any }',
-    "declare const k: 'getTime'; interface A extends Date { [k]: () => number }",
-    "declare const k: 'getTime'; interface B extends Date { [k]: () => number } interface A extends B, Date {}",
-    'interface A extends Date { [k: string]: any }',
+    'interface B<T> extends Date { getTime(): number } type A = B<string>;',
     'interface A extends Date {} interface A { getTime(): number }',
   ])
-    expect((await check(time(types))).verified, types).toEqual([]);
+    expect(await proved(types), types).toEqual([]);
 });
 
 test('an interface with a field is an object, also if it extends Date', async () => {
