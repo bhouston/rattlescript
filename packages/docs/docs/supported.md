@@ -42,7 +42,7 @@ In default mode, a file can hold code that RattleScript does not read. The funct
 | A [component](#jsx), a function expression, a class expression, a class without methods and accessors, or a function with a [parameter of type `never`](#a-check-that-every-case-is-handled) | Counted as not checked                                                                                                                                           |
 | An unsupported function, a class with methods, a namespace, or a statement that runs, such as `register(run)`                                                                                | Reported at the code, so the command fails                                                                                                                       |
 
-A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
+A contract on such code is always an error. To let checked functions call an unsupported function, [mark it with `@trusted`](contracts.md#trust-a-function-of-your-own). RattleScript then assumes its contract and lists it as trusted. In a `.rts` file, every declaration has to be supported.
 
 These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS, [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
@@ -150,7 +150,8 @@ export function negativeOrZero(xs: readonly int[]): int {
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. JavaScript code has no `!`, but a contract in a comment of a `.js` file can use it. What a type predicate such as `x is number` claims is checked in the same way. One that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - A contract is about the value that is really there, also where TypeScript has narrowed the type. A comparison with `===` or `!==`, `??` or a condition takes a missing value as JavaScript does. Any other use, such as `x >= 1`, also claims that `x` is there. If a loop assigns `let x: int | undefined = 1`, write `@invariant x >= 1` or `@invariant x !== undefined` to use `x` in the loop and after it. If `x` can be missing before the loop or after an iteration, the check fails.
 - A caller can omit an argument for an optional parameter. A default also replaces the argument `undefined`. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
-- Give a local that starts without a value a type, as in `let best: int | null = null`.
+- Give a local that starts as `null` a type, as in `let best: int | null = null`.
+- A local [without an initial value](#locals-without-an-initial-value) is `undefined` at first.
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](#values-as-conditions) takes a missing value as false.
 - `?.` is unsupported, and so is `as` for these values.
 
@@ -271,6 +272,7 @@ export function timeOf(date: Date | null): number {
 ```
 
 - **Time value.** `date.getTime()`, `date.valueOf()`, `+date` and `<`, `<=`, `>`, `>=` between two dates read it, in code and in contracts. It is `NaN` or a whole number of at most 8.64e15 in size, and two reads of one `Date` agree. `===` compares the objects, as in JavaScript.
+- **`Date.now()`** gives a whole number of at most 8.64e15 in size, which can be assigned to an `int`. Nothing else is assumed: the clock can be wrong or set back, so the result can be negative, and a later call can give a smaller number. Keep it in a local to use the same time twice. It is rejected in contracts.
 - **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`, or keep the `Date` in a [`const`](#change-a-date). A `new Date(x)` as an argument or as a result is unsupported.
 - **Strings.** The result of parsing a string is `NaN` or any time value. Two parses of the same string are unrelated, so no proof can use that they agree. Parse the string once and keep the number, or take a number or a `Date` as the parameter. `new Date(x)` for a string is unsupported in an array callback and in a `spec` function.
 - **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` are supported in executable code. Each result is in [its range](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#dates), and is `NaN` exactly if the time value is. Two calls are unrelated, so keep the result in a local. The local getters do not follow from the time value: a subclass such as `TZDate` of date-fns uses a time zone of its own, so it can give another day than a `Date` with the same time.
@@ -417,36 +419,36 @@ export function escapeChar(char: string): string {
 
 ## Statements and functions
 
-| Feature                             | Status      | Notes                                                                                                                                 |
-| ----------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](#values-as-conditions).                                                                               |
-| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                           |
-| `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                          |
-| `++` and `--` as values             | Partial     | Only [at the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`.     |
-| `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                  |
-| `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                              |
-| `switch`                            | Supported   | [Cases need constants](#switch). Class methods accept only [some forms](classes.md#check-class-methods-in-isolation).                 |
-| Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                           |
-| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).              |
-| `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                              |
-| `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                   |
-| `async`, `await` and generators     | Unsupported | Checked functions must be synchronous.                                                                                                |
-| Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                  |
-| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported. |
-| Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                |
-| Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                  |
-| Rest parameters                     | Unsupported | Use an array parameter.                                                                                                               |
-| Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions.                       |
-| Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                             |
-| `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                |
-| Module-level `let`                  | Unsupported | A function cannot use one. Module-level constants work in the default mode.                                                           |
-| `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.            |
-| A constant for a `Math` function    | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`.   |
-| Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                |
-| Other library calls                 | Unsupported | [`Date.now`](#dates), `parseInt`, `JSON.parse`, `console.log` and so on.                                                              |
-| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                        |
-| `%` on fractions                    | Partial     | Only [`x % 1`](numbers.md#integer-division), as in `x % 1 === 0`. `%` works on `int` and `bigint`.                                    |
-| Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).  |
+| Feature                             | Status      | Notes                                                                                                                                                                                                             |
+| ----------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `if`, `else`, ternary, early return | Supported   | A condition can be [any scalar](#values-as-conditions).                                                                                                                                                           |
+| `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                       |
+| `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                                                                                                      |
+| `++` and `--` as values             | Partial     | [At the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`, and [in an index](rts.md#update-a-counter-in-an-index), as in `result[count++] = x`. |
+| `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                                                                                              |
+| `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                                                                                                          |
+| `switch`                            | Supported   | [Cases need constants](#switch). Class methods accept only [some forms](classes.md#check-class-methods-in-isolation).                                                                                             |
+| Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                                                                                                       |
+| Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).                                                                                          |
+| `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                                                                                                          |
+| `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                                                                                               |
+| `async`, `await` and generators     | Unsupported | Checked functions must be synchronous.                                                                                                                                                                            |
+| Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                              |
+| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported.                                                                             |
+| Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                            |
+| Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                              |
+| Rest parameters                     | Unsupported | Use an array parameter.                                                                                                                                                                                           |
+| Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions.                                                                                                   |
+| Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                                                                                                         |
+| `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                                                                                            |
+| Module-level `let`                  | Unsupported | A function cannot use one. Module-level constants work in the default mode.                                                                                                                                       |
+| `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.                                                                                        |
+| A constant for a `Math` function    | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`.                                                                               |
+| Functions of a package              | Partial     | Those with [contracts in their type declarations](contracts.md#contracts-of-packages).                                                                                                                            |
+| Other library calls                 | Unsupported | [`Date.now`](#dates), `parseInt`, `JSON.parse`, `console.log` and so on.                                                                                                                                          |
+| `**`                                | Partial     | On [integer constants](#powers-of-constants), as in `10 ** 8`.                                                                                                                                                    |
+| `%` on fractions                    | Partial     | Only [`x % 1`](numbers.md#integer-division), as in `x % 1 === 0`. `%` works on `int` and `bigint`.                                                                                                                |
+| Bitwise operators                   | Partial     | [On numbers](numbers.md#32-bit-operators). On `bigint`, only [`<<` and `>>` by a literal](numbers.md#bigint-shifts-and-conversions).                                                                              |
 
 ### Overloads
 
@@ -512,6 +514,26 @@ export function limit(n: number): number {
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, also in a local without a declared type, but `xs || other` is rejected.
 - A [record parameter that can be missing](rts.md#pass-a-record-that-can-be-missing) works as a condition if no string, number or `false` fits its type. Other records, objects, values of a [type parameter](#type-parameters) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 
+### Locals without an initial value
+
+A function can declare a local first and give it a value later:
+
+```ts
+/** @ensures result >= 0 */
+export function positive(x: number): number {
+  let y;
+  if (x > 0) y = x;
+  else y = 0;
+  return y;
+}
+```
+
+- The local is `undefined` until its first assignment. Each use that needs a value proves that there is one, so this also covers `let y!: number`. If the value can be missing, the check reports `y can be undefined`.
+- Without a declared type, the values that the function assigns to the local decide its type. They must fit together, such as numbers and `null`. For others, declare the type, as in `let y: number | string`.
+- The value must be a scalar, such as a number, a string or a boolean. An array, an object or a `Date` needs a `const` with its value.
+- In a method, and in a function that reads the fields of an instance, the first assignment must be in the same block as the declaration, before any other use.
+- A `var` without a value cannot be in a loop, because it keeps the value of the previous round. Use `let` there, which starts as `undefined` in each round.
+
 ### Variables declared with `var`
 
 A `var` belongs to its whole function, and it is `undefined` until its declaration runs. RattleScript accepts one for which that makes no difference:
@@ -533,8 +555,8 @@ export function firstNegative(array) {
 }
 ```
 
-- **In a function,** each `var` needs an initializer and a name that no parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it.
-- **Several `var` declarations in a function can share a name,** as in two loops that both declare `var i`, if none is inside the block or loop of another. TypeScript requires the same type for all of them, but each can have its own numeric type, such as `int` or `uint8`. An array callback cannot use the name.
+- **In a function,** each `var` needs a name that no parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it. In a loop, it also needs an initializer.
+- **Several `var` declarations in a function can share a name,** as in two loops that both declare `var i`, if each has an initializer and none is inside the block or loop of another. TypeScript requires the same type for all of them, but each can have its own numeric type, such as `int` or `uint8`. An array callback cannot use the name.
 - **At the top level,** a `var` is a constant, needs a name of its own and needs the same kind of initializer. The JavaScript of the file must have an `import` or `export`, because any script can change the variables of another script. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`, because compilers leave out types and can leave out other imports. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
 - **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. RattleScript does not read the code of packages, so the file and the files it imports can import only `@rattlescript/core`, `node:` modules and relative paths to source files. They cannot contain JSX or use the name `require`. A `const` has neither limit, because reading it too early throws.
 - Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.

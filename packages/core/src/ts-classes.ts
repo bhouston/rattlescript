@@ -290,6 +290,7 @@ export function classesAsJavaScript(
   }
   for (const cls of classes) {
     modifiers(cls);
+    cls.heritageClauses?.forEach((clause) => remove(clause));
     for (const member of cls.members) {
       modifiers(member);
       typeSyntax(member);

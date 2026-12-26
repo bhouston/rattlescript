@@ -165,7 +165,7 @@ export function scalar(
   if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && compoundOperator(node.operator))
     fail(
       node,
-      `Unsupported ${ts.tokenToString(node.operator)} as a value, except at the start of a while condition. Update ${node.operand.getText()} in its own statement`,
+      `Unsupported ${ts.tokenToString(node.operator)} as a value, except at the start of a while condition or in an index. Update ${node.operand.getText()} in its own statement`,
     );
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
     return { sort: 'boolean', expr: { loc, kind: 'unary', op: '!', operand: condition(node.operand) } };

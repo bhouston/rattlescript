@@ -16,7 +16,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
-import type { Expr, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
+import type { Expr, Location, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
@@ -200,7 +200,7 @@ export interface Signature {
   returnsVoid: boolean;
   /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
   uncallable?: true;
-  // Set for a function of a package. Its declaration has a contract and no code.
+  // Set for a function of a package, whose declaration has a contract and no code, and for one with `@trusted`.
   trusted?: TrustedDeclaration;
   preconditions: number;
   declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;
@@ -218,6 +218,11 @@ export type CheckedSignature = Omit<Signature, 'declaration'>;
 export function convert(value: Typed, sort: Sort, node: ts.Node): Expr {
   return convertScalar(value, sort, node, fail);
 }
+
+export const nothing = (value: null | undefined, loc: Location): Typed => ({
+  sort: value === null ? 'null' : 'undefined',
+  expr: { kind: 'literal', loc, value },
+});
 
 /** The value with a sort that admits less. The engine has to prove that the value is one of the sort. */
 export function narrowTo(value: Typed, sort: Sort, message?: string): Typed {
@@ -307,6 +312,8 @@ export class Lowering {
   readonly unreachable = new Map<ts.Node, ts.Statement>();
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
+  /** The locals that start as undefined because their declaration gives them no value. */
+  readonly unset = new Set<string>();
   /** The arrays without a name that a statement reads, which its first statements make. See `unnamed`. */
   readonly parts = new Map<ts.Expression, { name: string; records?: RecordPath }>();
   /** The arm of an object argument such as `c ? a : b` that the call now being lowered passes. */
