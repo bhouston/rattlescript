@@ -42,7 +42,7 @@ total.rts:2:11  Postcondition failed
   This failure needs an input that is NaN or infinite. NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs
 ```
 
-The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. JSON and API diagnostics carry it as `hint`.
+The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. A failure can also suggest a [narrower numeric type](numbers.md#narrow-your-numbers) there. JSON and API diagnostics carry this line as `hint`.
 
 The CLI leaves out inputs that cannot affect the failure. An input that a precondition, the failing path or an aliasing choice uses is always shown, and so are arrays, maps and sets. JSON and API diagnostics keep every input in `counterexample` and list the names that do not matter in `irrelevant`.
 
@@ -117,6 +117,52 @@ The first command exits with 1 because verification failed. The generated test f
 Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar and short array inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
 
 Both the API and `--gen-tests --json` include a `generation` object with `generated` and `skipped` counts. Each entry in `generation.reasons` pairs the zero-based `diagnostic` index with a reason such as `abstract-model`, `not-named-export` or `unsupported-predicate`. A skipped case still counts as a verification failure.
+
+## Suggest a first contract
+
+`rts suggest` reads functions that have no contract and proposes preconditions. It checks each top-level function as it is and reports where a built-in check fails.
+
+```ts title="average.ts"
+export function average(total: bigint, count: bigint): bigint {
+  return total / count;
+}
+```
+
+```console
+$ rts suggest average.ts
+average.ts:2:10  average: Division by zero
+  2 |   return total / count;
+    |          ^
+  Counterexample  count = 0
+  Suggestion  @requires count !== 0n
+1 suggestions, 0 not checked
+```
+
+There are two kinds of suggestion.
+
+- **A failure** of a built-in check, such as a division by zero, an array index out of bounds or the precondition of a library function, with its counterexample. For a division, an array index and a conversion to an integer, the command proposes a precondition over the parameters. It adds the precondition to a copy of the file in memory and keeps it only if the checker then stops reporting the failure. Otherwise the report says `No simple precondition found`. That is also the report when a recursive call of the function cannot prove the precondition.
+- **A guard**: an `if` without `else` at the start of the body that only throws, such as `if (n < 0) throw new RangeError()`. The suggestion is the condition under which it does not throw, here `@requires n >= 0`. Several guards in a row each give one. A guard that returns a value gives none, because it handles valid input, and neither does a block that can return before it throws.
+
+For numbers, `n >= 0` is stricter than the guard `if (n < 0) throw`: the guard lets `NaN` pass. The suggestion says so in a note. A comparison of bigints has no note.
+
+The checker stops at the first failure in a function. After a precondition removes one failure, the command checks again with it and reports the next one, so the suggestions for a function are meant to be added together, in order.
+
+A suggestion describes what the code does, not what it should do, so it is a proposal for you to review. A precondition for a failure is checked: with it, the checker no longer reports that failure. A precondition from a guard is only read from the code. A guard can be the way a function handles input that callers are allowed to pass, and then the precondition is wrong. The command writes no file, and no proof ever uses a suggestion as a fact.
+
+The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
+
+It does not suggest postconditions or loop invariants. It skips functions that already have a contract, class methods and `.rts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `rts check`, and `--json` prints the report.
+
+The API is `suggestContracts(paths, options)`. Each suggestion has `kind` (`failure` or `guard`), the function `name`, the location, `message`, and `requires` when there is a precondition to propose.
+
+```js
+import { suggestContracts } from '@rattlescript/core';
+
+const { suggestions, unsupported } = await suggestContracts(['average.ts']);
+for (const { name, line, message, requires } of suggestions) {
+  console.log(name, line, message, requires ? '@requires ' + requires : '');
+}
+```
 
 ## Suggest independent properties
 

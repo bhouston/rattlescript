@@ -13,7 +13,7 @@ import {
 import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
-import type { ProofPass, Proof } from './incremental.js';
+import type { ProofPass, Proof, Wider } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
@@ -798,8 +798,8 @@ class Execution {
   }
 
   private notNull(value: ObjectTerm, message: string, loc: Location, path: Bool) {
-    // Only a field that can be null, or a null literal, leads to null.
-    if (this.heap!.fields.some((field) => field.nullable))
+    // Only a field or a result that can be null leads to null.
+    if ([...this.heap!.fields, ...this.functions].some(({ nullable }) => nullable))
       this.queries.push({ loc, message, formula: path.and(this.heap!.isNull(value)) });
   }
 
@@ -1445,6 +1445,7 @@ class Execution {
     if (sort === 'number') {
       this.queries.push({
         loc,
+        kind: 'overflow',
         message: 'Unsafe integer arithmetic',
         formula: path.and(safe(z).not()),
       });
@@ -2120,6 +2121,7 @@ class Execution {
             this.queries.push({
               loc,
               message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
               formula: path.and(valid.and(safe(z)).not()),
             });
             return { sort: 'number', z, original: source.z, negativeZero };
@@ -2149,6 +2151,7 @@ class Execution {
             loc,
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
+            hint: e.hint,
             formula: path
               .and(guard ? guard.not() : this.ctx.Bool.val(true))
               .and(fp.classify('isSafeInteger', fp.floating(value)).not()),
@@ -3683,9 +3686,11 @@ class Execution {
       }
     }
     if (!call) {
-      for (const exit of exits)
-        if (exit.result.sort === 'object')
-          this.refuse(this.heap!.isGlobal(exit.result), 'Cannot return a scratch object', loc, exit.path);
+      for (const { result, path, loc: at } of exits)
+        if (result.sort === 'object') {
+          this.refuse(this.heap!.isGlobal(result), 'Cannot return a scratch object', loc, path);
+          if (!fn.nullable) this.notNull(result, 'The result can be null', at, path);
+        }
       // An invariant can lead to more objects.
       for (const object of this.live)
         for (const leave of [...exits, ...thrown]) {
@@ -3927,7 +3932,7 @@ class Execution {
   }
 }
 
-const maxRounds = 8;
+const maxRounds = 40;
 
 function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
   for (const s of statements(body)) if (s.kind === 'while') visit(s);
@@ -4039,6 +4044,7 @@ async function solveAlone(
     policy,
     tape,
     unsupported,
+    wider,
   }: {
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
@@ -4046,6 +4052,8 @@ async function solveAlone(
     review?: ReviewCase[];
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
+    /** The same functions with fewer integers. */
+    wider?: Map<Fn, () => Wider | undefined>;
   } = {},
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
@@ -4145,7 +4153,8 @@ async function solveAlone(
       if (refuted?.size) {
         for (const [inv, loop] of refuted) {
           dropped.add(inv);
-          lines.add(loop.loc.line);
+          // A loop with invariants of its own needs a better one, and the diagnostic is about that one.
+          if (loop.inferred.invariant) lines.add(loop.loc.line);
         }
         continue;
       }
@@ -4201,12 +4210,42 @@ async function solveAlone(
         }
       }
       const goals = new Map<string, ProofGoal[]>();
-      const each = async () => {
+      const versions = (name: string) => {
+        const other = wider?.get(members.find((fn) => fn.name === name)!)?.();
+        return other?.map(([, version]) => version);
+      };
+      const first = new Map<Fn, ProofDiagnostic>();
+      const limitable = !certify && !members.some((fn) => fn.lemma || fn.spec);
+      const each = async (widened: Proof['widened']): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
           if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
           let items: ProofGoal[] | undefined;
           const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
+          // An integer that can leave the safe range is a float64. Its callers use that version too. A linear
+          // certificate covers no float64. The limit of a length comes first, because it can keep the integer.
+          const wide =
+            diagnostic?.kind === 'overflow' &&
+            !tape &&
+            !certify &&
+            !widened.has(fn.name) &&
+            !(limitable && !limits && readsLength) &&
+            wider?.get(fn)?.();
+          if (wide) {
+            first.set(fn, diagnostic);
+            widened.set(
+              fn.name,
+              wide.map(([, version]) => version),
+            );
+            for (const [old, version] of wide) Object.assign(old, version);
+            goals.clear();
+            return each(widened);
+          }
+          if (first.has(fn) && diagnostic?.message.startsWith(inconclusive())) {
+            // The answer about integers says more, but its context is gone.
+            simplify = undefined;
+            return first.get(fn);
+          }
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
         }
@@ -4215,29 +4254,33 @@ async function solveAlone(
       // needs it need it too.
       const names = members.map((fn) => fn.name);
       const needs = members.some((fn) => [...calls.get(fn)!.keys()].some((name) => limited.has(name)));
-      const check = async () => {
+      const check = async (widened: Proof['widened'] = new Map()) => {
         limits = needs ? new Set([...limited, ...names]) : undefined;
         readsLength = false;
-        const first = await each();
-        if (needs || !first || !readsLength || certify || members.some((fn) => fn.lemma || fn.spec)) return first;
+        const answer = await each(widened);
+        if (needs || !answer || !readsLength || !limitable) return answer;
         for (const fn of members)
           forEachLoop(fn.body, (loop) => loop.candidates?.forEach((guess) => dropped.delete(guess)));
         limits = new Set([...limited, ...names]);
         try {
-          const second = await each();
+          const second = await each(widened);
           if (!second?.message.startsWith(inconclusive())) return second;
         } catch (error) {
           if (!(error instanceof Unsupported)) throw error;
         }
         // The context of the first answer is gone.
         simplify = undefined;
-        return first;
+        return answer;
       };
       simplify = undefined;
       const { diagnostic, proof } = pass
-        ? await pass.prove(members, inputs, check)
+        ? await pass.prove(members, inputs, check, versions)
         : { diagnostic: await check(), proof: undefined };
       const needed = proof ? (proof.limited ??= !!limits) : !!limits;
+      // A reused proof can be one of another version.
+      for (const fn of members)
+        if (proof?.widened.has(fn.name))
+          for (const [old, version] of wider?.get(fn)?.() ?? []) Object.assign(old, version);
       if (diagnostic) {
         report.diagnostics.push(await simplest(diagnostic));
         continue;

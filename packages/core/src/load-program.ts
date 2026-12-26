@@ -283,6 +283,8 @@ function rewriteProgram(
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Rejection>();
+  /** Those of them with a position in the original source, which can be another file. */
+  const placed = new Set<Diagnostic>();
   // Hidden type errors, by their position in the original file.
   const suppressions = new Map<string, Diagnostic[]>();
   const rejectedSources = new Map<string, ts.SourceFile>();
@@ -344,7 +346,12 @@ function rewriteProgram(
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
         const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];
-        if (!annotated || 'message' in annotated) annotated = problems.shift() ?? annotated;
+        const [first] = problems;
+        if (first && (!annotated || 'message' in annotated)) {
+          annotated = first;
+          placed.add(first);
+          problems.shift();
+        }
         suppressions.set(path, problems);
       }
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
@@ -387,6 +394,7 @@ function rewriteProgram(
     classFiles,
     annotations,
     annotationErrors,
+    placed,
     suppressions,
     rejectedSources,
     unmodeled: methodSources.unmodeled,

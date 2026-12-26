@@ -116,6 +116,13 @@ test.each(twins)('a length plus 10 is a safe integer for $of', async ({ type, bo
   expect([node(right), node(wrong)]).toEqual([true, false]);
 });
 
+test('a local that starts with a length stays an integer', async () => {
+  const code = (claim: string) => `/** @ensures ${claim} */
+    export function f(s: string): number { let n = s.length; n += 10; return n; }`;
+  expect((await check(code('result === s.length + 10 && result < 2 ** 32 + 10'))).verified).toEqual(['f']);
+  expect((await check(code('result === s.length + 9'))).verified).toEqual([]);
+});
+
 test('wraps a text in color codes, as es-toolkit does', async () => {
   const code = (n: number) => `
     function wrapAnsi(open: string, close: string, text: string): string {
@@ -270,6 +277,31 @@ describe('a string that is too long', () => {
       const { verified, diagnostics } = await session.verify([path]);
       expect([verified, diagnostics.map((d) => d.message)]).toEqual([['limited'], [message]]);
     }
+  });
+  test('is found again in a session together with a number that leaves the integers', async () => {
+    const path = join(root, 'both.rts');
+    const code = (claim: string, body: string) => `function both(s: string): number
+  ensures s.length < 4294967296;
+  ensures result === 9007199254740992;
+{ let n = 9007199254740991; n += 1; n += 1; return s.length + 10 > 5 ? n : 0; }
+export function caller(s: string): number
+  ensures ${claim};
+{ ${body} }`;
+    const session = createVerificationSession();
+    const run = async (claim: string, body: string) => {
+      writeFileSync(path, code(claim, body));
+      const { verified, diagnostics, reused } = await session.verify([path]);
+      const fresh = await verify([path]);
+      expect({ verified, diagnostics }).toEqual({ verified: fresh.verified, diagnostics: fresh.diagnostics });
+      return [verified, reused, diagnostics.map((d) => d.message)];
+    };
+    expect(await run('s.length < 4294967296', 'return both(s);')).toEqual([['both', 'caller'], 0, []]);
+    expect(await run('result === 9007199254740992', 'return both(s);')).toEqual([['both', 'caller'], 1, []]);
+    expect(await run('true', 'const n = 1; assert both(s) >= 0; return n;')).toEqual([
+      ['both'],
+      1,
+      [expect.stringContaining('Only code that runs can call both')],
+    ]);
   });
   test('leaves no input if it is made of a number', async () => {
     const { verified, messages } = await check(`import type { int } from '@rattlescript/core';

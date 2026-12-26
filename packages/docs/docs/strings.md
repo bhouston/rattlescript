@@ -69,7 +69,7 @@ A top-level `const` with a string literal as its value counts as a literal.
 
 ### The longest string
 
-RattleScript assumes that a string has fewer than 2^32 characters, which is also the limit for the elements of an array. Real engines stop below 2^31. The limit holds for every string that the code has: parameters, fields, elements, `Map` values and the results of operations and calls. So `s.length + 10` is a safe integer:
+RattleScript assumes that a string has fewer than 2^32 characters, which is also the limit for the elements of an array. Real engines stop below 2^31. The limit holds for every string that the code has: parameters, fields, elements, `Map` values and the results of operations and calls. So `s.length + 10` is a safe integer, also in an array callback. A callback gets no other use from the limit, so `xs.every((x) => x.length < 2 ** 32)` cannot be proved. An example:
 
 ```ts
 /** @ensures result.length === text.length + 10 */
@@ -82,7 +82,7 @@ export function yellow(text: string): string {
 
 - The report does not say `May throw` for this, because nearly every function that makes a string would be named.
 - After code that reads `(s + s).length`, a proof can use that `s` has fewer than 2^31 characters. The limit is used only for strings whose length the code or a contract reads, and only if the proof fails without it.
-- A proof that uses the limit also needs an input for which the function returns. If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`. If only some inputs do, the postconditions say nothing about those.
+- A proof that uses the limit also needs an input for which, as far as the checker knows, the function returns. If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`. If only some inputs do, the postconditions say nothing about those.
 
 A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
 

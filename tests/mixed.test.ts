@@ -348,14 +348,14 @@ export function mod(a, b) { return a % ${divisor}; }`;
   );
   for (const divisor of ['-1', '4'])
     expect((await verify([fixture(source('int', 'int', divisor), 'js')])).diagnostics).toEqual([]);
-  for (const [left, right, expected] of [
-    ['float64', 'int', 'float64'],
-    ['int', 'float64', 'float64'],
-    ['float32', 'int', 'float32'],
+  for (const [left, right, expected, name] of [
+    ['float64', 'int', 'float64', 'a'],
+    ['int', 'float64', 'float64', 'b'],
+    ['float32', 'int', 'float32', 'a'],
   ]) {
     const report = await verify([fixture(source(left, right, 'b'), 'js')]);
     expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(
-      `Unsupported ${expected} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`,
+      `Unsupported ${expected} remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare ${name} as int if it is always whole`,
     );
   }
 });
