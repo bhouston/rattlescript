@@ -6,6 +6,7 @@ import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { unsupportedStyle } from './unsupported-styles.js';
 
 // Every field with a scalar type is an input of the function.
 export function libraryInputs(name: string, library: Library, mixed: boolean, at: ts.Node): Param[] {
@@ -190,7 +191,7 @@ export function methodCall(
   const spec = objects.get(bound)?.methods.get(method);
   if (!spec) {
     const type = checker.getTypeAtLocation(receiver).getSymbol()?.name ?? receiver.getText();
-    fail(node, `Unsupported library method ${type}.${method}`);
+    fail(node, unsupportedStyle(node, checker) ?? `Unsupported library method ${type}.${method}`);
   }
   if (!spec.encoding && (mode.inContract || mode.inAssertion || fn.spec))
     fail(node, 'Unmodeled library reads inside contracts are unsupported');

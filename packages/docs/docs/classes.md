@@ -42,6 +42,7 @@ A write can also break the invariant of an object that the method does not know,
 
 - **An object of a subclass.** If `Limited extends Counter` has `@invariant this.count <= this.max`, a method with the parameter `counter: Counter` may get a `Limited` object. So `counter.count = 100` is rejected, also in a method of `Counter` itself.
 - **An object that holds the written one.** An invariant can read a field of a nested object, as in `@invariant this.k.n <= 5`. A method that gets just the nested object must keep the invariant too, so `reset(k) { k.n = 100; }` is rejected.
+- **An array that two objects share.** An invariant can read an element or the length of an array, as in `@invariant this.xs[0] <= 5`. A method that changes an array parameter, or an array in a field of another class, must keep the invariant too. RattleScript knows that two fields hold different arrays if every store in both is a new array, such as `[]`, `[...xs]` or `Array.from(xs)`. A store such as `this.xs = xs` or `Object.assign(this, options)` can share one. To copy an array, write `[...xs]`. The result of a method such as `xs.slice()` counts as an array that can be shared, because a class of the program can have a method with that name.
 
 The counterexample calls the unknown object `another X`. State what the method needs in its `@requires`, as in `@requires v <= 5` for `k.n = v`. RattleScript looks for the invariants in the files that you check and those that they import by a relative path, so check the files of a program together.
 
@@ -59,7 +60,7 @@ class Box {
 }
 ```
 
-A method that sets `x` of any `Vector` is rejected here, also `Box` methods that set `this.min.x`, because the vector may be a corner of another box too. Keep the numbers in the box itself, as in `@invariant this.minX <= this.maxX`, or leave the invariant out and state the order in the `@requires` of the methods that need it. A constant limit, as in `@invariant this.min.x >= 0`, works if each method keeps it for the vectors that it changes.
+A method that sets `x` of any `Vector` is rejected here, also `Box` methods that set `this.min.x`, because the vector may be a corner of another box too. Keep the numbers in the box itself, as in `@invariant this.minX <= this.maxX`, store a new vector instead of changing the old one, as in `this.min = new Vector(x)`, or leave the invariant out and state the order in the `@requires` of the methods that need it. A constant limit, as in `@invariant this.min.x >= 0`, works if each method keeps it for the vectors that it changes.
 
 `--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 
@@ -69,7 +70,7 @@ A method or accessor that RattleScript cannot check is reported, and the others 
 
 The code of a rejected method still counts. If it may replace a method, the methods that use that one are rejected, and if it stores a value of another type in a field, as in `this.count = 'a'`, so are the methods that read the field. These problems reject the whole file: `eval`, code that may replace a built-in object such as `Math`, CommonJS, a contract tag on a function with a mistake or in a place where nothing reads it, a syntax error, a class that is assigned or declared again, and a rejected member of a class with an [invariant about an array of records](#check-interleaved-views-and-update-ranges).
 
-The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. Code that is not checked, such as a rejected method or one without a contract, may break this. RattleScript finds a store that TypeScript reports as a type error, with strict null checks, and rejects the methods that read the field. It looks at all code of the files that it checks, such as functions, top-level code and other classes, also where a comment such as `@ts-ignore` hides the error. With `--isolated`, it looks only in the checked file and the files that declare its classes:
+The other methods still assume that each field holds a value of its declared type and that the class `@invariant` holds. Code that is not checked, such as a rejected method or one without a contract, may break this. RattleScript finds a store that TypeScript reports as a type error, with strict null checks, and rejects the methods that read the field. The code has to show that the object is of that class: a store through a `@typedef` of the class, a type parameter or an element of an array is not found. It looks at all code of the files that it checks, such as functions, top-level code and other classes, also where a comment such as `@ts-ignore` hides the error. With `--isolated`, it looks only in the checked file and the files that declare its classes. For a field that holds a number, it also looks in the files that these import by a relative path, but there it finds only plain assignments, such as `b.n = 'abc'`, and no patterns, such as `[b.n] = ['abc']`:
 
 ```js
 class Point {}
@@ -555,7 +556,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 
 - A getter that does anything else, such as updating a counter or calling a method.
 - A comparison with `===` or `!==` of a value whose type has a name that can also mean a number, `null` or `undefined`, as with `@typedef {Inner | null} Data`. Write `Inner | null` at the parameter or field.
-- A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `Inner | null` or `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
+- A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
 - A method, getter or setter that the module replaces by name, as in `this.total = () => 2` in a constructor, `Cart.prototype.total = ...` and `Object.assign(Cart.prototype, methods)`. For a method, a write to a property of that name on any other object counts too. For a getter or a setter, only a definition with `Object.defineProperty` does. `this.total = this.total.bind(this)` is allowed.
 - A method, getter or field that a checked method uses and a subclass overrides, even with a member that has the same contract. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts as a subclass. A default check looks at the classes of every file that imports connect to the module. `--isolated` looks only in the checked file, the files that declare the class and its base classes, and the files that re-export them on the way.
@@ -590,7 +591,35 @@ A field holds `null` or `undefined` only if its declaration says so. Declare `/*
 
 `null` and `undefined` equal only themselves under `===` and `Object.is`. Neither equals the other or any number, so a contract that says `=== undefined` fails when the body stores `null`. A field declared `number|null` can also store a number. Compare it with `Object.is(this.rows, n)` and preserve it with `@ensures Object.is(this.rows, old(this.rows))`. Counterexamples list the field's tag as `this.rows.kind`: `0` is `null`, `1` is `undefined` and any other value is a present number.
 
-A nullable field is never a number. Arithmetic, ordering, truthiness and a local copy are rejected, even behind a guard. Storing `null` in an undeclared field is rejected, as is storing a value the declaration omits. A nullable field of another type, such as `?Array<number>`, holds only a known `null` or `undefined`: its present value cannot be stored or compared. The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
+A field declared `number|null` is never a number. Arithmetic, ordering, truthiness and a local copy are rejected, even behind a guard. Storing `null` in an undeclared field is rejected, as is storing a value the declaration omits.
+
+A field that holds an object of a class or an array, or `null`, can be declared as `{?Box}` or `{Box | null}`. Check it before you use the object:
+
+```js
+class Box {
+  constructor() {
+    /** @type {number} */
+    this.size = 1;
+  }
+}
+class Holder {
+  constructor() {
+    /** @type {?Box} */
+    this.box = null;
+  }
+  /** @returns {number}
+   * @ensures this.box === null || Object.is(result, this.box.size) */
+  boxSize() {
+    return this.box ? this.box.size : 0;
+  }
+}
+```
+
+`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters or results that can be `null` are not supported.
+
+If RattleScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too. The same goes for a name that can also mean a number or `null`.
+
+The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
 
 ## Verify layer masks and camera constants
 
