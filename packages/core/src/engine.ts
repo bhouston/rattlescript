@@ -624,9 +624,10 @@ class Execution {
   /** The objects that exist at entry, for a method. */
   private heap?: Heap;
   private invariants: NonNullable<Fn['invariants']> = [];
-  private others: (NonNullable<Fn['others']>[number] & { object?: ObjectTerm })[] = [];
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
+  /** Those that the method does not know. See `Fn.others`. */
+  private others: ObjectTerm[] = [];
   /** What the methods that run now preserve. */
   private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
   /** The objects whose constructor runs now. Their invariants need not hold yet. */
@@ -669,7 +670,6 @@ class Execution {
         // Every object that is there at entry satisfied its invariants then.
         entered: (object, { class: type, nullable }) => {
           if (!type) return;
-          this.apart(object, type, nullable);
           this.live.push({ object, type, nullable });
           let path = nullable ? this.heap!.isNull(object).not() : this.ctx.Bool.val(true);
           for (const { test } of this.invariantsOf(object, type, this.heap!.entry, path)) {
@@ -681,26 +681,6 @@ class Execution {
       fields,
       params,
     );
-  }
-
-  /** Assume that an object does not share those in its own fields with the unknown one of its class. */
-  private apart(object: ObjectTerm, type: string, nullable?: boolean) {
-    const other = this.others.find((o) => o.class === type);
-    if (!other) return;
-    if (!other.object) {
-      other.object = object;
-      return;
-    }
-    const read = (owner: ObjectTerm) =>
-      other.own.map((field) => this.heap!.entry.get(field)!.read(owner) as ObjectTerm);
-    const shared = read(object).flatMap((a) =>
-      read(other.object!).map((b) => this.ctx.And(a.z.eq(b.z), this.heap!.isNull(a).not())),
-    );
-    if (!shared.length) return;
-    const same = object.z.eq(other.object.z);
-    this.queries.push({
-      assume: this.ctx.Or(same, ...(nullable ? [this.heap!.isNull(object)] : []), this.ctx.Or(...shared).not()),
-    });
   }
 
   /** The invariants of a class for one object. Each is evaluated where those before it hold. */
@@ -738,7 +718,9 @@ class Execution {
             ? `The constructor of ${type} does not establish the class invariant`
             : at === 'throw'
               ? `The class invariant of ${type} can be broken where this throws`
-              : `Precondition failed calling ${type} invariant at ${at}`,
+              : this.others.includes(object)
+                ? `This can break the invariant of another ${type}, because an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, or keep the numbers that it compares in ${type} itself`
+                : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });
       path = path.and(this.ctx.Or(there.not(), test));
@@ -3711,8 +3693,7 @@ class Execution {
         fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
       );
     this.invariants = fn.invariants ?? [];
-    this.others = (fn.others ?? []).map((other) => ({ ...other }));
-    for (const { class: type } of this.others) this.heap!.object('another ' + type, type);
+    this.others = (fn.others ?? []).map((type) => this.heap!.object('another ' + type, type));
     // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
     // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in
     // the terms: any more work in this context changes how Z3 searches, and can end a proof at its limit.

@@ -89,7 +89,7 @@ export function first(): Date { return new Date(1); }
 });
 
 // The types of date-fns.
-const generic = `interface Made extends Date { readonly make: (x: number) => Date }
+const generic = `declare const made: unique symbol; interface Made extends Date { [made]: (x: number) => Date }
 type DateArg<D extends Date> = D | number | string;
 type Context<R extends Date> = (value: DateArg<Date> & {}) => R;
 interface Options<R extends Date = Date> { in?: Context<R> | undefined; week?: number }
@@ -122,7 +122,7 @@ test('a trusted function can have type parameters for dates', async () => {
 /** @ensures true */
 export function nine(d: Date): 9 { return toDate<Date, Nine>(d).getDay(); }
 `;
-  expect((await check(generic + claim)).problems).toEqual(['15 Return type invariant failed: 9']);
+  expect((await check(generic + claim)).verified).toEqual([]);
 });
 
 test('a function that only passes a parameter on to a trusted function does not read it', async () => {
@@ -152,6 +152,27 @@ export const use = (d: Date, options?: Options, context?: Context<Date>): number
   // The contract would need a value of it.
   const mention = generic.replace('@ensures result === d', '@ensures options === undefined');
   expect((await check(mention)).problems).toEqual([expect.stringMatching(/^4 Cannot trust same: /)]);
+});
+
+test('the order of two functions does not change whether a parameter is read', async () => {
+  const head = (ensures: string) => `/** @decreases n
+ * @requires n >= 0n
+ * @ensures ${ensures} */
+export function `;
+  const files = (ensures: string) => {
+    const reads =
+      head(ensures) + 'a(n: bigint, d?: F): number { return n > 0n ? b(n - 1n, d) : d === undefined ? 1 : 2; }';
+    const passes = head(ensures) + 'b(n: bigint, d?: F): number { return n > 0n ? a(n - 1n, d) : 1; }';
+    const type = 'interface F { (): void; readonly k: number }';
+    return [[type, reads, passes].join('\n'), [type, passes, reads].join('\n')];
+  };
+  for (const code of files('result === 1 || result === 2'))
+    expect(await check(code)).toMatchObject({ verified: expect.arrayContaining(['a', 'b']), problems: [] });
+  for (const code of files('result === 1'))
+    expect(await check(code)).toMatchObject({
+      verified: [],
+      problems: [expect.stringMatching(/Postcondition failed$/)],
+    });
 });
 
 test('a caller proves the requirements', async () => {

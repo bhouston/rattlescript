@@ -50,6 +50,8 @@ export function functionGiven(node: ts.Expression, checker: ts.TypeChecker): boo
 }
 
 const without = new WeakMap<ts.ParameterDeclaration, boolean>();
+/** The parameters that are judged now. Each question can lead to another one. */
+let open = 0;
 /**
  * Whether a parameter has no input, because no check reads it. It can be undefined. In a trusted function it is a
  * function or an object that the contract does not mention. Any other function can only pass it on as such an argument.
@@ -59,6 +61,7 @@ export function unreadParameter(param: ts.ParameterDeclaration, checker: ts.Type
   if (known !== undefined) return known;
   // Functions that pass it to each other in a cycle do not read it.
   without.set(param, true);
+  open++;
   const { name, parent } = param;
   const type = checker.getTypeAtLocation(param);
   const trusted = !!trustedBody(topLevel(parent));
@@ -77,7 +80,9 @@ export function unreadParameter(param: ts.ParameterDeclaration, checker: ts.Type
     (isCallable(type) || (trusted && (value.isUnion() ? value.types : [value]).every(object))) &&
     !pureParameters(parent).includes(name.text) &&
     !readParts(parent as ts.FunctionLikeDeclaration).some(uses);
-  without.set(param, found);
+  // Inside another question, this answer can rest on the assumption above, which can turn out to be wrong.
+  if (--open && found) without.delete(param);
+  else without.set(param, found);
   return found;
 }
 
