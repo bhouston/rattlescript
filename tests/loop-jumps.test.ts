@@ -213,7 +213,10 @@ test.each([
 });
 
 test.each([
-  ['outer: for (let i = 0; i < 2; i++) { break outer; }', 'Labeled statements, break and continue are unsupported'],
+  [
+    'outer: for (let i = 0; i < 2; i++) { break outer; }',
+    'Labels are unsupported. Move the inner loop to a function of its own, and return from it',
+  ],
   [
     'for (let i = 0; i < 2; i++) { if (xs.every((x) => { break; })) n = 1; }',
     'TS1107 Jump target cannot cross function boundary.',

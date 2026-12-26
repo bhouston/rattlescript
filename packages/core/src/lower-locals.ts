@@ -14,6 +14,7 @@ import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, numericDeclaration, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
@@ -204,7 +205,8 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
     return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
   }
-  if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
+  if (!ts.isIdentifier(left))
+    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   if (lowering.nullable && storedTypeof(left, checker))
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
@@ -224,7 +226,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
         !ts.isVariableDeclarationList(binding.parent) ||
         !!(binding.parent.flags & ts.NodeFlags.Const)))
   )
-    fail(left, 'Assignment only supported for let locals and parameters');
+    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   let expr: Expr;
   if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
     expr = lowering.expected(assignment.right, scope, executable, sort);
