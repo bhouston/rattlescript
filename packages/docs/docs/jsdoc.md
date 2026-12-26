@@ -159,7 +159,7 @@ export function stockOrZero(counts, item) {
 
 ## Loop invariants and assertions
 
-Two kinds of comment can stand inside a function or a [class method](classes.md) that is checked. They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
+Comments for loops, `reduce` callbacks and assertions can stand inside a function or a [class method](classes.md) that is checked. They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
 
 ```js
 /**
@@ -183,15 +183,16 @@ export function reaches(values, limit) {
 ```
 
 - **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. In a loop such as `while (++i < n)`, that means [each time after the update](rts.md#update-the-counter-in-the-condition). The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](rts.md#infer-bounds-and-progress-for-an-integer-scan).
+- **`@invariant` before the callback of `reduce`** means the same as a call of the imported `invariant(...)` at the start of its body. Write the comment directly before the arrow function, as in `xs.reduce(/** @invariant sum >= 0 */ (sum, x) => sum + x, 0)`. The callback can have a block or a single expression as its body. The invariant can use the accumulator, the index and names from outside the callback, but not the element. See [fold an array with reduce](rts.md#fold-an-array-with-reduce) for what it must say.
 - **`@assert` before a statement** must hold each time execution gets there. Later code can use the fact. A false one fails with a counterexample. It does not narrow a TypeScript type.
 
-The comment starts with `/**` and stands on its own line directly before the loop or the statement, inside braces for `@assert`. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
+The comment starts with `/**` and stands directly before the loop, the callback or the statement, inside braces for `@assert`. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
 
-A comment that the checker cannot use is an error, for example before another statement, in a callback, or in a function that is not checked. Labeled loops and `do` loops are unsupported. For the invariants of `reduce`, use the imported [`invariant(...)`](#check-array-callbacks).
+A comment that the checker cannot use is an error, for example before another statement, inside a callback, before the callback of another method than `reduce`, or in a function that is not checked. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants with the imported `invariant(...)` helper at the start of a block-bodied reducer. Declare an array result with `@returns {readonly int[]}`. For example:
+JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
 
 ```js
 /**
@@ -229,7 +230,7 @@ rts check change.ts
 
 The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. RattleScript reports the failure at the expression in the comment.
 
-You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop before the clauses at the start of its body.
+You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop or a `reduce` callback before the clauses at the start of its body.
 
 ## Use helpers in TypeScript or JavaScript
 

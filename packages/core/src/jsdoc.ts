@@ -259,7 +259,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
   ]);
   for (const { node, name, fn, comment } of items) {
     const loop = comment?.loop;
-    const body = loop?.statement ?? fn?.body;
+    const body = loop?.statement ?? comment?.callback?.body ?? fn?.body;
     const cls = ts.isClassDeclaration(node) ? node : undefined;
     const method = !comment && (!fn || ts.isClassElement(fn));
     const concise = body && !ts.isBlock(body) ? body : undefined;

@@ -89,23 +89,40 @@ export const loopMarkers = ['invariant', 'decreases'];
 
 const inBlock = (node: ts.Node) => !!node.parent && ts.isBlock(node.parent);
 
-/** A comment in a function body: assertions before a statement, or the invariants and the measure of a loop. */
+/** Whether a node is the arrow function that a call of `reduce` gets first. The lowering reads its invariants. */
+const reduceCallback = (node: ts.Node): node is ts.ArrowFunction =>
+  ts.isArrowFunction(node) &&
+  ts.isCallExpression(node.parent) &&
+  node.parent.arguments[0] === node &&
+  ts.isPropertyAccessExpression(node.parent.expression) &&
+  node.parent.expression.name.text === 'reduce';
+
+/**
+ * A comment in a function body: assertions before a statement, the invariants and the measure of a loop, or the
+ * invariants of the callback of a `reduce`.
+ */
 export interface BodyComment {
   node: ts.Node;
   tags: ts.JSDocTag[];
-  /** Absent for assertions. */
+  /** Absent for assertions and callbacks. */
   loop?: ts.IterationStatement;
+  callback?: ts.ArrowFunction;
 }
 
 /**
- * The comments that state something in the body of a function, method or variable with an arrow function, in source
- * order. Those in a function inside that body are left out, because nothing checks it.
+ * The comments that state something in the body of a function, method or variable with an arrow function, in the order
+ * of the places where their calls go. Those in a function inside that body are left out, because nothing checks it.
+ * Only the comment directly before the callback of a `reduce` is read there.
  */
 export function bodyComments(host: ts.Node): BodyComment[] {
   const fn = ts.isVariableStatement(host) ? host.declarationList.declarations[0]?.initializer : host;
   const body = fn && ts.isFunctionLike(fn) && (fn as ts.FunctionLikeDeclaration).body;
   const found: BodyComment[] = [];
   function visit(node: ts.Node) {
+    if (reduceCallback(node)) {
+      const tags = ts.getJSDocTags(node).filter(({ tagName }) => tagName.text === 'invariant');
+      if (tags.length) found.push({ node, tags, callback: node });
+    }
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     const loop = ts.isIterationStatement(node, false) && node;
     if (loop || inBlock(node)) {
@@ -118,7 +135,9 @@ export function bodyComments(host: ts.Node): BodyComment[] {
     ts.forEachChild(node, visit);
   }
   if (body) visit(body);
-  return found;
+  // The calls of a loop go into its body, after those of a callback in its head.
+  const place = ({ node, loop, callback }: BodyComment) => (loop?.statement ?? callback?.body ?? node).getStart();
+  return found.sort((a, b) => place(a) - place(b));
 }
 
 /** The tags of {@link bodyComments}. */
@@ -143,12 +162,15 @@ export function bodyClause(tag: ts.JSDocTag): string {
 /** The first problem in a comment before a loop or a statement. The tags of a misplaced comment stay unbound. */
 export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string } | undefined {
   const loop = ts.isIterationStatement(node, false);
+  const callback = reduceCallback(node);
   let measured = false;
-  for (const tag of loop || inBlock(node) ? ts.getJSDocTags(node) : []) {
+  for (const tag of loop || callback || inBlock(node) ? ts.getJSDocTags(node) : []) {
     const name = tag.tagName.text;
     if (loop && (name === 'requires' || name === 'ensures'))
       return { tag, message: `@${name} belongs to a function. Use @invariant before a loop` };
-    if (name === 'assert' ? !inBlock(node) : !loop || !loopMarkers.includes(name)) continue;
+    const read =
+      name === 'assert' ? inBlock(node) : callback ? name === 'invariant' : loop && loopMarkers.includes(name);
+    if (!read) continue;
     const clause = bodyClause(tag);
     if (!/^\s/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))
       return { tag, message: expressionExpected(name, '') };
@@ -157,6 +179,9 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
   }
   return ts.forEachChild(node, bodyProblem);
 }
+
+const invariantPlace =
+  'Expected @invariant on its own line directly before a loop of a checked function, or before the callback of a reduce in one';
 
 /** Whether a position is in the body of a top-level function or of a class member. */
 export function inBody(source: ts.SourceFile, offset: number): boolean {
@@ -182,8 +207,9 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
   if (statement && addsToPrototype(statement)) return oldClassUnsupported;
   if (!inBody(source, offset)) return message;
-  return loopMarkers.includes(name)
-    ? `Expected @${name} on its own line directly before a loop of a checked function`
+  if (name === 'invariant') return invariantPlace;
+  return name === 'decreases'
+    ? 'Expected @decreases on its own line directly before a loop of a checked function'
     : `@${name} has no meaning inside a function body`;
 }
 
