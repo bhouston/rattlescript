@@ -21,7 +21,14 @@ const declarations = (file) =>
       : statement.name
         ? [statement.name.text]
         : [];
-    return names.map((name) => ({ name, statement }));
+    const found = names.map((name) => ({ name, statement }));
+    // Methods have the names of the report: `Point.clone`, and `Point.get.x` for an accessor.
+    for (const member of ts.isClassDeclaration(statement) && names.length ? statement.members : []) {
+      if (!member.body || !member.name) continue;
+      const kind = ts.isGetAccessor(member) ? 'get.' : ts.isSetAccessor(member) ? 'set.' : '';
+      found.push({ name: `${names[0]}.${kind}${member.name.getText()}`, statement: member });
+    }
+    return found;
   });
 
 // The types of the project, to write out aliases such as `Mode` as 'light' | 'dark' in an excerpt.
