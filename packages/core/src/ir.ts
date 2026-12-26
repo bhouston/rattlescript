@@ -260,7 +260,8 @@ export type Expr = { loc: Location } & (
       upper?: Expr;
     }
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
-  | { kind: 'apply'; name: string; sort: Sort; args: Expr[] }
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
+  | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
@@ -409,7 +410,8 @@ export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'fil
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
-  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
+  // A build erases a `ghost`.
+  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr; ghost?: true }
   | { kind: 'lemma'; expr: Expr }
   // Without a value, the field gets an unknown one.
   | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr }
@@ -540,6 +542,8 @@ export interface FunctionType {
   params: (Sort | ArraySort)[];
   sort: Sort;
   void?: true;
+  /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
+  promise?: true;
 }
 
 export interface Fn {

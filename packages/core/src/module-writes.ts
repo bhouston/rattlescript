@@ -1,5 +1,6 @@
+import { isEntryDeclaration } from './entry-value.js';
 import ts from 'typescript';
-import { bodyTags, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
+import { bodyTags, clauseCode, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, bindingsOf, isFileVar, isGlobal, namesOf } from './scopes.js';
@@ -149,15 +150,37 @@ const globalObject = (given: ts.Expression): boolean => {
   return node.text === 'globalThis' || (globalObjects.has(node.text) && (isGlobal(node) || isFileVar(node)));
 };
 
-/** The member of `Object` or `Reflect` that a node calls, also of one that another module may export. */
+/** The value that a constant such as `assign` in `const assign = Object.assign` names, or the node itself. */
+function constantValue(given: ts.Expression): ts.Expression {
+  const node = unwrap(given);
+  const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+  const constant = name && ts.isVariableDeclaration(name.parent) && isConstant(name.parent) && name.parent.initializer;
+  return constant ? unwrap(constant) : node;
+}
+
+const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const);
+
+/** The member of `Object` or `Reflect` that a node calls, also by the name of a constant that holds it. */
 export function reflected(node: ts.Node) {
-  const callee = ts.isCallExpression(node) ? unwrap(node.expression) : node;
-  if (callee === node || !isAccess(callee)) return;
-  const given = unwrap(callee.expression);
+  if (!ts.isCallExpression(node)) return;
+  const callee = constantValue(node.expression);
+  const name = ts.isIdentifier(callee) ? bindingOf(callee) : undefined;
+  if (name && ts.isBindingElement(name.parent) && isConstant(name.parent)) {
+    // `const { assign } = Object`
+    const { propertyName, dotDotDotToken, parent } = name.parent;
+    const from = !dotDotDotToken && ts.isVariableDeclaration(parent.parent) && parent.parent.initializer;
+    return from && reflects(from) ? memberKey(propertyName ?? name) : undefined;
+  }
+  return isAccess(callee) && reflects(callee.expression) ? accessKey(callee)?.text : undefined;
+}
+
+/** Whether an expression is `Object` or `Reflect`, or one that another module may export. */
+function reflects(expression: ts.Expression) {
+  // A name counts by itself, as one of a local constant can be the built-in.
+  const own = unwrap(expression);
+  const given = ts.isIdentifier(own) && ['Object', 'Reflect'].includes(own.text) ? own : constantValue(own);
   const object = isAccess(given) ? accessKey(given) : given;
-  return object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string)
-    ? accessKey(callee)?.text
-    : undefined;
+  return !!object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string);
 }
 
 /**
@@ -307,6 +330,7 @@ const confused = (name: string) => `The name ${name} would be confused with the 
 /** A top-level function, variable or import that a contract would mistake for its own function. */
 function contractName(file: ts.SourceFile) {
   for (const node of file.statements) {
+    if (isEntryDeclaration(node)) continue;
     const declared: (ts.Node | undefined)[] = ts.isVariableStatement(node)
       ? node.declarationList.declarations.map((d) => d.name)
       : ts.isFunctionDeclaration(node)
@@ -363,8 +387,7 @@ export function contractCalls(file: ts.SourceFile, byName: boolean) {
     for (const host of [statement, ...members])
       for (const tag of [...ts.getJSDocTags(host), ...bodyTags(host)]) {
         if (!['requires', 'ensures', 'invariant', 'decreases', 'assert'].includes(tag.tagName.text)) continue;
-        const text = file.text.slice(tag.tagName.end, tag.end);
-        for (const [name] of text.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?=\s*\()/g))
+        for (const [name] of clauseCode(tag).matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*(?=\s*\()/g))
           if (byName || ts.isClassDeclaration(statement) || name === 'implies') calls.push({ name, tag, host });
       }
   }
@@ -395,6 +418,7 @@ export function ownFunction(file: ts.SourceFile, byName: boolean) {
   const calls = contractCalls(file, byName);
   if (!calls.length) return;
   function collect(names: Set<string>, node: ts.Node, nested = false) {
+    if (isEntryDeclaration(node)) return names;
     if (ts.isIdentifier(node) && (globalMember(node) || (!nested && bindingName(node) && !coreImport(node))))
       names.add(node.text);
     const scope = ts.isFunctionLike(node) || ts.isClassLike(node);

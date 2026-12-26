@@ -319,6 +319,13 @@ export function guardExports(
       const label = d.clause ? ` [${d.clause}]` : '';
       return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name} ${message}${label}`)});`;
     };
+    // The guards run at once and would read the promise, not the value that the contract describes.
+    if (ts.getCombinedModifierFlags(body.parent as ts.Declaration) & ts.ModifierFlags.Async) {
+      diagnostics.push(
+        error(fn.loc, 'Checked exports do not support async functions. Check it without --checked-exports'),
+      );
+      continue;
+    }
     if (fn.constrained) {
       diagnostics.push(
         error(
@@ -330,6 +337,11 @@ export function guardExports(
     }
     if (parameters.some((p) => !ts.isIdentifier(p.name))) {
       diagnostics.push(error(fn.loc, 'Checked exports cannot destructure a parameter. Name it and read its fields'));
+      continue;
+    }
+    // A guard would have to check each object that the function reaches, and keep the values of `old`.
+    if (fn.heap) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
       continue;
     }
     const root = (p: Param) => p.name.split(/[.[]/)[0]!;

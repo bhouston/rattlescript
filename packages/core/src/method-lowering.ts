@@ -3,6 +3,7 @@
 // anything unsupported here is reported and not checked.
 import ts from 'typescript';
 import { returnType } from './accessors.js';
+import { written as isWritten } from './array-reads.js';
 import { builtIn } from './extensions.js';
 import { componentSwitch } from './component-switch.js';
 import {
@@ -45,7 +46,7 @@ import {
   overloadDefault,
   type ClassRef,
   hasMethodCall,
-  isNumberArray,
+  numberElement,
   isStaticMember,
   Methods,
   namedType,
@@ -78,7 +79,7 @@ type Declared = ObjectType & {
   class?: string;
 };
 
-const reference = ({ type, union, unsure, known, array, sequence, elements, view, field }: ObjectType): ObjectType => ({
+const reference = ({
   type,
   union,
   unsure,
@@ -86,6 +87,18 @@ const reference = ({ type, union, unsure, known, array, sequence, elements, view
   array,
   sequence,
   elements,
+  items,
+  view,
+  field,
+}: ObjectType): ObjectType => ({
+  type,
+  union,
+  unsure,
+  known,
+  array,
+  sequence,
+  elements,
+  items,
   view,
   field,
 });
@@ -346,23 +359,33 @@ function lowerWith(
   let resizes: ts.Node | undefined;
   let notified: ts.Node | undefined;
 
+  /** What the name of a numeric type says. */
+  function numericType(refinement: string, node: ts.Node): Declared {
+    found.numeric = true;
+    // The sort says all there is to know about some of these types.
+    const domain = numericRefinement(refinement, '', location(node), false);
+    return { sort: numericSort(refinement)!, numeric: true, ...(domain && { refinement }) };
+  }
+
+  /** An array of numbers that the program can change. */
+  function numberArray(element: string, node: ts.Node): Declared {
+    const same = element === 'number' || isPlain(numericType(element, node));
+    return { sort: 'object', array: true, known: true, ...(!same && { items: element }) };
+  }
+
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
     if (!node) return;
     if (ts.isParenthesizedTypeNode(node)) return declaredType(node.type);
     const refinement = jsdocNumericName(node);
-    if (refinement) {
-      found.numeric = true;
-      // The sort says all there is to know about some of these types.
-      const domain = numericRefinement(refinement, '', location(node), false);
-      return { sort: numericSort(refinement)!, numeric: true, ...(domain && { refinement }) };
-    }
+    if (refinement) return numericType(refinement, node);
     if (node.kind === ts.SyntaxKind.NumberKeyword) return number;
     if (node.kind === ts.SyntaxKind.BooleanKeyword) return { sort: 'boolean' };
     if (node.kind === ts.SyntaxKind.StringKeyword) return { sort: 'string' };
     const listed = listedValues(node);
     if (listed) return { sort: 'string', refinement: listed };
-    if (isNumberArray(node)) return { sort: 'object', array: true, known: true };
+    const element = numberElement(node);
+    if (element) return numberArray(element, node);
     // The name of a class that is not found can be that of a number, or of another type with null.
     const orNull = (type?: Declared): Declared | undefined =>
       type?.sort === 'object' && !type.unsure ? { ...type, nullable: true } : undefined;
@@ -400,6 +423,15 @@ function lowerWith(
     return bodyDefault(withContract(sources, method).declaration, text) && bodyDefault(method, text);
   }
 
+  // ponytail: an array that only a callee changes counts as read, so the call is refused. Write in the method itself, or
+  // follow the calls here.
+  /** Whether a method can write to the elements of an array parameter. */
+  const changesArray = (method: Callable, { name }: ts.ParameterDeclaration) =>
+    some(
+      method.body!,
+      (node) => ts.isElementAccessExpression(node) && node.expression.getText() === name.getText() && isWritten(node),
+    );
+
   /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
     const node = param ? ts.getJSDocType(param) : returnType(method);
@@ -421,14 +453,16 @@ function lowerWith(
       return { declared, supported: !!declared || plain(node), problem };
     }
     const { type, element, readonly } = array;
-    const declared = readonly ? undefined : declaredType(type);
+    // The copy imports the numeric types, and a name of the file itself is no such type.
+    const numeric = numericAnnotationName(element, checker) ?? jsdocNumericName(element);
+    // An array of a numeric type that the method only reads is a sequence too.
+    const reads = readonly || (!!numeric && (ts.isArrayTypeNode(type) || (!!param && !changesArray(method, param))));
+    const declared = reads ? undefined : numeric ? numberArray(numeric, node) : declaredType(type);
     // The names in the copy are those of the file.
     if (declared?.elements) declared.elements.file = node.getSourceFile();
     const text = element.getText();
-    // The copy imports the numeric types, and a name of the file itself is no such type.
-    const numeric = !!(numericAnnotationName(element, checker) ?? jsdocNumericName(element));
     if (numeric) elementTypes.add(text);
-    const scalar = numeric || scalars.has(element.kind);
+    const scalar = !!numeric || scalars.has(element.kind);
     const named = namedType(element);
     const objects =
       named && methods.hasNoForm(named)
@@ -624,7 +658,9 @@ function lowerWith(
     if (domain && !declaredType(annotation)) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
-    const typed = declaredType(annotation);
+    const said = declaredType(annotation);
+    // Nothing checks what other code stores in the array.
+    const typed = said?.items ? undefined : said;
     // An object without a class can be any object that the program stores in the field.
     const stored = (type: ClassRef) => ({ ...type, field: { owner: cls, key } });
     if (typed?.type) typed.type = stored(typed.type);
@@ -653,7 +689,14 @@ function lowerWith(
           ? layouts[stated]
           : written;
     if (!declared || (declared.sort === 'string') !== !!methods.stringFields(cls)?.has(key))
-      return fail(node, 'Unsupported type of the field ' + key);
+      return fail(
+        node,
+        'Unsupported type of the field ' +
+          key +
+          (said?.items
+            ? `. Nothing checks that other code stores only ${said.items} in the array. Declare it as Array<${integers ? 'number' : 'float64'}>`
+            : ''),
+      );
     if (declared === number || capacity) methods.checkNumber(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
     if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
@@ -663,14 +706,14 @@ function lowerWith(
   /** The value as one of the declared type. */
   function assigned(value: Typed, declared: Omit<Declared, 'class'>, node: ts.Node) {
     if (declared.sort !== 'object') return convert(value, declared.sort, node);
-    const { type, array, sequence, elements, view } = value.object ?? {};
+    const { type, array, sequence, elements, items, view } = value.object ?? {};
     const arrays = (array && !sequence && declared.array) || (view && declared.view);
     const [a, b] = arrays ? [elements, declared.elements] : [type, declared.type];
     const same = declared.union
       ? !!a && declared.union.some((other) => methods.sameType(a, other))
       : a && b
         ? methods.sameType(a, b) || (!arrays && methods.derives(a, b))
-        : arrays && a === b;
+        : arrays && a === b && items === declared.items;
     if (value.expr.kind === 'null' ? !declared.nullable : !same) fail(node, 'Expected the declared class');
     return value.expr;
   }
@@ -1034,11 +1077,13 @@ function lowerWith(
         return fail(node, 'Expected a constant index below a length that a precondition states');
       readsCell = node;
       if (kind === 'write') storesCell = node;
-      const type = object.object?.elements;
+      const { elements: type, items } = object.object!;
       const invariantClass = type && classOf(type, node);
       const declared: Declared = type
         ? { sort: 'object', type, ...(invariantClass && { class: invariantClass }) }
-        : number;
+        : items
+          ? numericType(items, node)
+          : number;
       const key = String(index);
       field(key, declared, node);
       if (!mode.inContract || inLoop(node))

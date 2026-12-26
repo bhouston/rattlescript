@@ -672,7 +672,7 @@ test.each([
   const contract = '@ensures result <= 0 || result > 0 || Number.isNaN(result)';
   const code = `${types}
 export class A {
-  e: E | F = null as any;
+  e: E | F = 0 as any;
   /** ${contract} */
   m() { return this.e; }
 }`;
@@ -753,7 +753,7 @@ test('does not compare an alias that can be a number by identity', async () => {
   const code = `class V { x: number = 0; }
 type E = V | number;
 export class A {
-  e: E = null as any;
+  e: E = 0 as any;
   /** @ensures result === false */
   m(): boolean { return this.e !== this.e; }
 }`;

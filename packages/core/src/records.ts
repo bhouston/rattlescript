@@ -1,5 +1,12 @@
 import ts from 'typescript';
-import { classProblem, fieldProblem, isClassField, memberName, type ClassField } from './class-fields.js';
+import {
+  classProblem,
+  fieldProblem,
+  isClassField,
+  memberName,
+  missingMember,
+  type ClassField,
+} from './class-fields.js';
 import {
   anything,
   arrayType,
@@ -656,6 +663,8 @@ function recordField(
   if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
   const name = indexed?.name ?? (id as ts.Identifier).text;
+  const missing = missingMember(prop, checker);
+  if (missing) unsupported(prop, `The object can be one of a class that leaves ${name} without a value. ${missing}`);
   const propType = indexed?.type ?? typeOf(prop as Data);
   if (isClassField(prop)) {
     const own = plainField(prop, id!, checker);

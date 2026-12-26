@@ -64,7 +64,8 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - Types: `int` (safe integer), `number` (any JavaScript number, including NaN), `bigint`, `boolean`, `string`, `readonly int[]`. A scalar can include `null` or `undefined`, as in `int | null`. Compare it or use `??` before you use the value.
 - For `Unsupported loop`, write a `/** ... */` comment with `@invariant expression` and `@decreases expression` tags on its own line directly before the loop. `/** @assert expression */` before a statement states a fact that must hold there. Do not import `invariant` or `assert`.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
-- Not supported: `async`, `try`, `?.`, arrays of objects, changing parameters, most library calls.
+- `try`, `catch` and `throw new RangeError(...)` are supported. An `async` function is supported if it holds only numbers, bigints, booleans and strings, with `await` of a `Promise<T>` parameter or of a call of a checked async function.
+- Not supported: `?.`, arrays of objects, changing parameters, most library calls, `Promise.all`, `.then` and promises in locals.
 - An isolated function can call only helpers that have contracts, in the same file.
 - `rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
 

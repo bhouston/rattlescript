@@ -248,6 +248,13 @@ test.each<[string, string]>([
     'export ' + O.replace('{ a: 1, b: 2 }', 'Object.freeze({ a: 1, b: 2 })') + field,
   ],
   [
+    'Object["freeze"] and Object["keys"]',
+    'export ' +
+      O.replace('{ a: 1, b: 2 }', 'Object["freeze"]({ a: 1, b: 2 })') +
+      'export const keys = () => Object["keys"](T);\n' +
+      field,
+  ],
+  [
     'Object.freeze on an array that is passed on',
     'const T: readonly number[] = Object.freeze([1, 2]);\nexport default T;\n' + inArray,
   ],
