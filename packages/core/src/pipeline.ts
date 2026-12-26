@@ -21,6 +21,7 @@ import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTags, inClause, inReplacedParam } from './jsdoc.js';
+import { entryOnly, strayEntryValues } from './entry-value.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
@@ -309,6 +310,7 @@ function checkTypes(
       const { others, ...first } = rejection;
       diagnostics.push(...(others ? [first, ...others] : [rejection]));
     }
+    for (const use of strayEntryValues(source, checker)) diagnostics.push({ ...location(use), message: entryOnly });
     if (acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;

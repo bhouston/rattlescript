@@ -168,7 +168,7 @@ export function scaled(view: View, factor: number): number {
 
 The fields of base classes, a class as the type of a field or of the elements of an array, and object patterns such as `{ width }: View` work too. In JavaScript, an assignment to `this` in the constructor declares a field. A field without a declared type can be read if TypeScript infers `number`, `bigint`, `boolean` or `string` for it.
 
-The function reads the value that a field has when it is called. No checked function changes an object, so two parameters can be the same instance. A call from checked code has to prove the range of each field, such as `level: uint8`.
+The function reads the value that a field has when it is called. No checked function changes an instance outside the methods of its class, so two parameters can be the same instance. A call from checked code has to prove the range of each field, such as `level: uint8`.
 
 A field has to be plain data in every object of the class. These are errors where a function reads them, and other functions can still read the rest:
 
