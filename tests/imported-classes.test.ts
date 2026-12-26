@@ -184,7 +184,7 @@ test.each<[string, Record<string, string>, RegExp]>([
       'point.ts': "import { Bad } from './bad.js';\nexport class Point extends Bad { z: number = 0; }",
       'bad.ts': counting,
     },
-    /can only use a class without extends or implements/,
+    /can only use a class without extends/,
   ],
   [
     'a member that an interface adds',
