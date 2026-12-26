@@ -6,6 +6,7 @@ import {
   intrinsics,
   memberKey,
   moduleWrites,
+  refuseTrustedCode,
   instanceClass,
   returnsOnly,
   shadowed,
@@ -623,7 +624,7 @@ export class Methods {
     this.checked?.parsed.set(path, source);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
-    moduleWrites(source);
+    refuseTrustedCode(source);
     (this.consulting ? this.consulted : this.files).set(path, source);
     return source;
   }

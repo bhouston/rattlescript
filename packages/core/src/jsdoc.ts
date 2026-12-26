@@ -119,7 +119,7 @@ export function declaredNames(node: ts.Statement): Set<string> {
 function intended(name: string, tags: Iterable<string>): string | undefined {
   const a = name.toLowerCase();
   // Real words that other tools use as tags.
-  if (a === 'required' || a === 'asset') return;
+  if (a === 'required' || a === 'asset' || a === 'trustee') return;
   for (const b of tags) {
     let i = 0;
     while (i < a.length && a[i] === b[i]) i++;

@@ -654,3 +654,8 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   cache.set(file, writes);
   return writes;
 }
+
+/** Refuse a file for code in a trusted body too, where nothing knows yet whether that function is accepted. */
+export function refuseTrustedCode(file: ts.SourceFile) {
+  for (const problem of moduleWrites(file).refused.values()) throw problem;
+}
