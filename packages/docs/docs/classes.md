@@ -95,7 +95,7 @@ These count too: `mode += 'x'` for a field of type `'on' | 'off'`, and a store u
 
 The error has to stand at the store, or where a variable that the value comes from gets its own value, as in `const o: { n: number } = { n: 'a' }; const { n } = o; p.x = n;`. In the constructor of a derived class in JavaScript, the value has to fit the type that the base class gives the field. If the value is the result of a function or a getter, as in `this.x = size()`, each `return` of that function has to fit its declared type, and so does the result of a function that it returns. An array that a constant takes from a field, as in `const list = p.list; list[0] = 'a'`, counts as the field, except that a caller is trusted if the value is a parameter with several types and one of them fits: `list[0] = n` is accepted with `@param {number} [n]` and with `@param {number | Point} n`. RattleScript does not follow a value through an argument or a field of a result: `set(p, 'a')` with `function set(p, v) { p.x = v; }`, and `p.x = make().n`, leave the methods that read `x` verified. So do a store through a setter that keeps the value in another field, and a store in a file that is not part of the run, such as one that only `await import('./store.js')` loads. Fix each type error, and with `--isolated` run `tsc` with `checkJs` too, since that mode does not report errors in code without a contract.
 
-What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, `x!`, and a `number` in an `int` field. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
+What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, `x!`, and a `number` in an `int` field. RattleScript reports one thing that TypeScript accepts: a number, a string or another primitive in a field of type `Object`, or of a class without members of its own, such as `class Box {}`. It finds the value directly, through a variable and as the result of a function, but not, among others, as an element of an array, as a default or through `Object.assign(this, …)`. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 
 TypeScript also accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. RattleScript rejects a store like this one if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`. It finds only a value that the function itself stores, and not one that it returns or passes on after such a call.
 
@@ -555,6 +555,7 @@ With `@ensures Object.is(result, old(this.total))` the check fails, because the 
 RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
 
 - A getter that does anything else, such as updating a counter or calling a method.
+- A getter that can give its result without reading a field, such as `get me() { return this; }`, on an object other than `this`. `null.me` throws, and the expression of the getter does not show that. Use a method instead.
 - A comparison with `===` or `!==` of a value whose type has a name that can also mean a number, `null` or `undefined`, as with `@typedef {Inner | null} Data`. Write `Inner | null` at the parameter or field.
 - A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
@@ -615,9 +616,29 @@ class Holder {
 }
 ```
 
-`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters or results that can be `null` are not supported.
+`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters that can be `null` are not supported.
+
+A result can be `null` too. Write `@returns {?Box}`, and check the result of a call as you check a field:
+
+```js
+  /** @returns {?Box}
+   * @ensures result === this.box */
+  current() {
+    return this.box;
+  }
+  /** @returns {number}
+   * @ensures this.box === null || Object.is(result, this.box.size) */
+  currentSize() {
+    const box = this.current();
+    return box === null ? 0 : box.size;
+  }
+```
+
+A method with `@returns {Box}` has to prove that its result is not `null`.
 
 If RattleScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too. The same goes for a name that can also mean a number or `null`.
+
+The same goes for a result such as `{?Texture}`, `{Texture | undefined}` or `{?number}`. The method can return `null`, `undefined` or a field with such a type, if the result type lists each of the two that the field can hold. An empty body and `return;` return `undefined`. A contract can compare the result with `null` and `undefined`, but cannot use its value, not even a number. Other methods can call the method only as a statement. In a counterexample, `0` is `null`, `1` is `undefined` and any other number is a present value.
 
 The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
 
