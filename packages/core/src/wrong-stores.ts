@@ -1,10 +1,12 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
-import { fieldChanges, type FieldChange } from './field-types.js';
+import { hidesNil } from './class-fields.js';
+import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
-import { misfitOf } from './methods.js';
+import { classesOf, classStandIns } from './class-types.js';
+import { classPlace, misfitOf } from './methods.js';
 import { changes, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
@@ -71,8 +73,17 @@ export function wrongStores(
         codes.has(error.code) ? { ...error, code: 2322 } : error,
       );
       const misfits = misfitsOf(source, checker, errors, line);
-      return misfits.length ? [{ source, misfits, stores: fieldChanges(source) }] : [];
+      const stores = fieldChanges(source);
+      return misfits.length || stores.some(hiding) ? [{ source, misfits, stores }] : [];
     });
+  /** Whether a store such as `this.x = undefined!` hides a type error. The walk through a constructor finds its own. */
+  const hiding = (store: FieldChange) => {
+    if (ts.isClassLike(store.object)) return false;
+    const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
+    if (code && ts.isConstructorDeclaration(code)) return false;
+    const value = placeValue(store);
+    return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
+  };
   let wrong: ReturnType<typeof find> | undefined;
   const outside = contractsOnly ? outsideStores(files, checker) : undefined;
   const at = (node: ts.Node) => {
@@ -104,7 +115,9 @@ export function wrongStores(
     for (const { source, misfits, stores } of (wrong ??= find()))
       for (const store of stores) {
         if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
-        const misfit = misfitOf(store.node, misfits);
+        const misfit =
+          misfitOf(store.node, misfits) ??
+          (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
         if (!misfit) continue;
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
@@ -124,3 +137,46 @@ const small = ({ node }: FieldChange) =>
         : undefined
     )?.getText() ?? '',
   );
+
+/** The other classes whose type the code gives to an object of a class, both by their `classPlace`. */
+export type SeenAs = (cls: string) => ReadonlySet<string>;
+
+/** Finds where TypeScript accepts an object of one class as one of another class, because the shape is the same. */
+export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs {
+  const related = (a: ts.ClassLikeDeclaration, b: ts.ClassLikeDeclaration) =>
+    a === b || mayDerive(a, b, checker) || mayDerive(b, a, checker);
+  const find = () => {
+    const classes: ts.ClassLikeDeclaration[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isClassLike(node)) classes.push(node);
+      ts.forEachChild(node, visit);
+    };
+    files.forEach(visit);
+    const steps = files
+      .flatMap((file) => classStandIns(file, checker))
+      // An object that the code writes is of no class.
+      .filter(({ own }) => !((own.getSymbol()?.flags ?? 0) & ts.SymbolFlags.ObjectLiteral))
+      .map(({ own, classes: to }) => ({ from: classesOf(own, checker), to }));
+    return { classes, steps };
+  };
+  let found: ReturnType<typeof find> | undefined;
+  const known = new Map<string, Set<string>>();
+  return (place) => {
+    const before = known.get(place);
+    if (before) return before;
+    const places = new Set<string>();
+    known.set(place, places);
+    const { classes, steps } = (found ??= find());
+    const seen = classes.filter((c) => classPlace(c) === place);
+    const rest = new Set(steps);
+    // An object can get a type in more than one step. One of an interface can be of any class.
+    for (const cls of seen)
+      for (const step of rest)
+        if (!step.from.length || step.from.some((from) => related(from, cls))) {
+          rest.delete(step);
+          seen.push(...step.to);
+          for (const c of classes) if (step.to.some((to) => related(c, to))) places.add(classPlace(c));
+        }
+    return places;
+  };
+}

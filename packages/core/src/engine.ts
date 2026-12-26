@@ -765,7 +765,9 @@ class Execution {
   private readonly fractional = new Set<string>();
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
-  private apply({ name, sort, loc, args: given }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+  private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+    // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
+    const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
       const { value } = given[i] as { value?: number };
@@ -784,7 +786,9 @@ class Execution {
       );
     const owner = object?.sort === 'generic' && name.startsWith('.') ? parameterOf(object.type) : '';
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${owner}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
+      this.ctx.Function.declare(`#apply ${part}${owner}${name}${read}`, ...inputs.map((z) => z.sort), result).call(
+        ...inputs,
+      );
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
@@ -1358,9 +1362,28 @@ class Execution {
 
   // Totalize the projection outside the guarded safe range. The conversion
   // obligation still rejects every reachable non-integer or out-of-range input.
-  private project(x: FP) {
-    const n = this.ctx.ToInt(x.toReal());
-    return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+  private project(x: FP): Arith {
+    return fp.each(x, (value) => {
+      const known = fp.constant(value);
+      if (Number.isSafeInteger(known)) return this.ctx.Int.val(known!);
+      const n = this.ctx.ToInt(value.toReal());
+      return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+    });
+  }
+
+  private isSafe(x: fp.FloatTerm): Bool {
+    if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
+    return fp.each(x.z, (z) => fp.classify('isSafeInteger', fp.floating(z)));
+  }
+
+  /** Whether the code or a contract tests that the value is a safe integer, in each arm of a conditional. */
+  private checked(x: FP): boolean {
+    let every = true;
+    fp.each(x, (z) => {
+      every &&= this.checkedIntegers.has(z.id()) || Number.isSafeInteger(fp.constant(z));
+      return this.ctx.Bool.val(true);
+    });
+    return this.checkedIntegers.has(x.id()) || (every && !!fp.arms(x));
   }
 
   // An operation throws a RangeError for a string that is too long, so a
@@ -2114,6 +2137,8 @@ class Execution {
             const z = this.ctx.Float.val(arg.value, this.ctx.Float.sort64());
             return { ...fp.floating(minus ? z.neg() : z), integer: source };
           }
+          const choices = !source.negativeZero && fp.literals(source.z);
+          if (choices) return { ...fp.choose(this.ctx, choices), integer: source };
         }
         const value =
           source.sort === 'float64'
@@ -2160,9 +2185,7 @@ class Execution {
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             hint: e.hint,
-            formula: path
-              .and(guard ? guard.not() : this.ctx.Bool.val(true))
-              .and(fp.classify('isSafeInteger', fp.floating(value)).not()),
+            formula: path.and(guard ? guard.not() : this.ctx.Bool.val(true)).and(this.isSafe(fp.floating(value)).not()),
           });
           return {
             sort: 'number',
@@ -2268,7 +2291,10 @@ class Execution {
           return {
             sort: v.sort,
             z: v.z.neg(),
-            negativeZero: v.sort === 'number' ? v.z.eq(0).and(minusZero(v).not()) : undefined,
+            negativeZero:
+              v.sort === 'number' && !(this.ctx.isIntVal(v.z) && v.z.value() !== 0n)
+                ? v.z.eq(0).and(minusZero(v).not())
+                : undefined,
             ...(v.sort === 'number' && { word: word(() => toWord(v).neg()) }),
           };
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
@@ -2445,11 +2471,11 @@ class Execution {
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
-              if (!this.checkedIntegers.has(x.z.id())) return bool(test);
+              if (!this.checked(x.z)) return bool(test);
               const left = a.integer?.z ?? this.project(a.z);
               const right = b.integer?.z ?? this.project(b.z);
               const exact = compareIntegers(e.op, left, right);
-              if (exact) return bool(this.ctx.If(fp.classify('isSafeInteger', x), exact, test));
+              if (exact) return bool(this.ctx.If(this.isSafe(x), exact, test));
             }
             return bool(test);
           }
@@ -4020,8 +4046,11 @@ function escaping(body: Stmt[]): Stmt[] {
  */
 export function mayThrow(functions: Fn[]): Set<string> {
   const throws = new Set<string>();
-  for (const { name, body, trusted } of functions)
-    if (trusted || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
+  for (const { name, body, trusted, functions: called = {} } of functions) {
+    // A promise can be rejected. Nothing but the function that takes it reads it.
+    const waits = Object.values(called).some(({ promise }) => promise);
+    if (trusted || waits || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
+  }
   if (!throws.size) return throws;
   const calls = functions.map(({ name, body }) => [name, [...calledIn(escaping(body)).keys()]] as const);
   for (let size = 0; size !== throws.size;) {
