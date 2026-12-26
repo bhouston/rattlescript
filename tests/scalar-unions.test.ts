@@ -745,7 +745,11 @@ test.each([
   ],
   ['m: Record<string, any>', 'return long({ v: m.v }) > 0;', 'Expected string, got a value that can have another type'],
   ['m: { [key: string]: any; v: any }', 'return long(m) > 0;', 'The type of the argument needs a field v'],
-  ['p: { x: null; d: Date }', 'return +p.d > 0;', 'Date is supported only in parameters of top-level functions'],
+  [
+    'p: { x: null; d: Date }',
+    'return +p.d > 0;',
+    'Date is supported only in parameters and results of top-level functions',
+  ],
   [
     't: { ok: true; err: null } | { ok: false; err: string } | null',
     'return t === null;',
