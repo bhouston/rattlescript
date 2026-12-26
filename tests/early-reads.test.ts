@@ -682,3 +682,66 @@ export function read(${parameter}): number { ${body} }`;
     expect(messages).toEqual(expect.arrayContaining([expect.stringMatching(early)]));
   });
 });
+
+describe('a member without a contract that only tests a field', () => {
+  const late = '\n /** @type {Root} */\n this.late = new Root();';
+  const classes = (init: string, body: string, use = 'e.init();') => `export class Root {
+  constructor() {
+    /** @type {number} */
+    this.n = 0; }
+}
+export class Early extends Root {
+  constructor() { super(); ${body} }
+  ${init}
+}
+export class Other {
+  constructor() {
+    /** @type {number} */
+    this.q = 1; }
+  /** @param {Early} e
+   * @returns {void}
+   * @requires e.n === 0
+   * @ensures e.n === 0 */
+  use(e) { ${use} }
+}`;
+  const testsLate = 'init() { if (this.late === undefined) this.n = 3; }';
+  const call = 'new Other().use(this);';
+  describe.each([false, true])('isolated: %s', (isolated) => {
+    test.each([
+      ['=== undefined', testsLate],
+      ['== null', 'init() { if (this.late == null) this.n = 3; }'],
+      ['!', 'init() { if (!this.late) this.n = 3; }'],
+      ['another member', 'init() { this.more(); }\n more() { if (this.late === undefined) this.n = 3; }'],
+    ])('rejects a proof that takes it in: %s', async (_, init) => {
+      const { verified, diagnostics } = await check(classes(init, call + late), { isolated });
+      expect(verified).toEqual([]);
+      expect(diagnostics.map(({ message }) => message)).toContainEqual(expect.stringMatching(early));
+      expect((await check(classes(init, late + call), { isolated })).verified).toEqual(['Other.use']);
+    });
+
+    test('accepts one that only the constructor calls', async () => {
+      expect((await check(classes(testsLate, 'this.init();' + late), { isolated })).verified).toEqual(['Other.use']);
+      // The first call has a contract around it, and the second does not.
+      expect((await check(classes(testsLate, 'this.init();' + call + late), { isolated })).verified).toEqual([]);
+    });
+  });
+
+  test('rejects one that has to keep the invariant of its class', async () => {
+    const code = (body: string) => `/** @invariant this.n >= 0 */
+export class A {
+  constructor() {
+    /** @type {number} */
+    this.n = 0;
+    ${body} }
+  /** @returns {number}
+   * @ensures result >= 0 */
+  get() { return this.n; }
+  init() { if (this.late === undefined) this.n = -1; }
+}
+export class Root { constructor() {
+    /** @type {number} */
+    this.z = 1; } }`;
+    expect((await check(code('this.init();' + late))).verified).toEqual([]);
+    expect((await check(code(late))).verified).toEqual(['A.constructor', 'A.get', 'A.init']);
+  });
+});
