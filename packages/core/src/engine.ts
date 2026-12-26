@@ -140,7 +140,7 @@ import {
 } from './dates.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { patienceMs } from './solver-limits.js';
+import { watch } from './solver-limits.js';
 import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
@@ -257,9 +257,10 @@ export function getContext() {
           em.async_cancel(error);
         }
       });
-      // Z3 can run on past both of its limits, and then only stopping its thread ends the call.
-      const timer = setTimeout(() => crash(endless), patienceMs());
-      const done = () => clearTimeout(timer);
+      const done = watch(
+        () => current && Z3.interrupt(current.ptr),
+        () => crash(endless),
+      );
       answer.then(done, done);
       return answer;
     };

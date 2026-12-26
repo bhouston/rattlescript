@@ -129,11 +129,11 @@ test('a resource limit stops the same query at the same step whatever ran before
   expect(second.main.resources).toBe(200000);
 });
 
-test('the wall-clock backstop is reported separately from the resource limit', async () => {
+test('the time limit is reported separately from the resource limit', async () => {
   const { report, main } = await trace({ queryResourceLimit: 2147483647, queryTimeoutMs: 50 });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Inconclusive solver result for Postcondition failed. The solver ran out of time before its resource limit. A rerun on a less busy machine may help',
+    'Inconclusive solver result for Postcondition failed. The solver used its processor time before its resource limit. Tighter bounds may help',
   ]);
   expect(main.outcome).toBe('unknown');
   expect(main.resources).toBeLessThan(main.resourceLimit);

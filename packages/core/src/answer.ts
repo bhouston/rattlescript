@@ -474,7 +474,7 @@ export class Answering {
               : limit === 'resources'
                 ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
                 : limit === 'time'
-                  ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
+                  ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
                   : '. The solver gave up. Tighter bounds may help';
           const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };

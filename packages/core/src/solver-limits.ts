@@ -37,7 +37,8 @@ export const resourceLimits = {
 };
 
 // Some steps, such as bit-blasting a square root, take long without being
-// counted. This only stops a solver that hangs, and depends on the machine.
+// counted. This only stops a solver that hangs. It is processor time, so other
+// programs change little about it. The largest proofs take about 17 seconds.
 export const defaultTimeoutMs = 60_000;
 
 /** Backstop for the whole search for easier numbers. It can change the values shown, never the verdict. */
@@ -45,17 +46,37 @@ export const simplerTimeoutMs = 2000;
 
 let latest = defaultTimeoutMs;
 
-/**
- * How long to wait for Z3 before stopping its threads. Some of its steps look at neither limit, and such a step may
- * still end soon after the time limit.
- */
-export const patienceMs = () => latest + Math.max(latest / 2, 5000);
-
-/** Limit each later check of this solver. Z3 starts both limits afresh for every check. */
+/** Limit each later check of this solver. Z3 starts to count afresh for every check. {@link watch} limits the time. */
 export function limitSolver(solver: Solver, resources: number, timeoutMs = defaultTimeoutMs) {
   latest = timeoutMs;
   solver.set('rlimit', resources);
-  solver.set('timeout', timeoutMs);
+}
+
+// The checker waits while Z3 works, so all time of the process counts. A browser does not measure it.
+const processorMs = () => {
+  if (typeof process === 'undefined' || !process.cpuUsage) return performance.now();
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+
+/**
+ * Interrupt Z3 at the time limit. Some of its steps do not look at that, so stop its threads if they go on for half the
+ * limit more, or if they do nothing at all. Call the result when Z3 is done.
+ */
+export function watch(interrupt: () => void, stop: () => void) {
+  const limit = latest;
+  const last = limit + Math.max(limit / 2, 5000);
+  const from = processorMs();
+  const start = performance.now();
+  const timer = setInterval(
+    () => {
+      const used = processorMs() - from;
+      if (used > last || performance.now() - start > Math.max(last, 10 * limit)) stop();
+      else if (used > limit) interrupt();
+    },
+    Math.min(limit / 2, 1000),
+  );
+  return () => clearInterval(timer);
 }
 
 /** Steps taken so far in the solver's context, modulo 2 ** 32. */

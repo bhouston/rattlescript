@@ -44,7 +44,7 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 | `Precondition failed calling f`             | Handle the case in the caller. Do not delete the helper's `@requires`.                                                     |
 | `Unsafe integer arithmetic`                 | Add a realistic upper bound, or use `bigint`.                                                                              |
 | `NaN` in the counterexample                 | Use `int`, or require `Number.isFinite(x)` if callers guarantee it.                                                        |
-| `Inconclusive solver result`                | Not a proof and not a bug. Simplify the function or tighten realistic bounds. Rerun only if it ran out of time.            |
+| `Inconclusive solver result`                | Not a proof and not a bug. Simplify the function or tighten realistic bounds. A rerun gives the same answer.               |
 | `Unsupported ...`, `Expected ...`, `TS....` | Outside the subset. Use `--isolated`, or extract a pure function. If that is not reasonable, report it as not checked.     |
 
 ## Rules
