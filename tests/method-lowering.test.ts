@@ -2554,7 +2554,7 @@ function receiver(v) { return this.x; }
     ['a local with its name', 'const root = 1; return root(1) > 0;', 'Only direct calls'],
     ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
-    ['a receiver', 'return receiver(1) > 0;', 'ThisKeyword'],
+    ['a receiver', 'return receiver(1) > 0;', 'this is unsupported outside a class'],
     ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
     ['a nested function', 'return nested(1) > 0;', 'FunctionDeclaration'],
   ])('stays unsupported: %s', async (_, body, message) => {
