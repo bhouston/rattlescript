@@ -3996,7 +3996,8 @@ async function solveAlone(
       if (refuted?.size) {
         for (const [inv, loop] of refuted) {
           dropped.add(inv);
-          lines.add(loop.loc.line);
+          // A loop with invariants of its own needs a better one, and the diagnostic is about that one.
+          if (loop.inferred.invariant) lines.add(loop.loc.line);
         }
         continue;
       }

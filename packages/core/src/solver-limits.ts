@@ -14,6 +14,8 @@ export const resourceLimits = {
   query: 8_000_000,
   /** The main query in isolated mode, where aliasing makes binary64 proofs longer. */
   isolated: 12_000_000,
+  /** A guess about a loop. One that holds rarely takes more than some ten thousand steps. */
+  guess: 1_000_000,
   /** The last retry, which can still prove the goal. */
   retry: 5_000_000,
   /** A retry that can only find a counterexample. */

@@ -198,3 +198,45 @@ export function all(xs) {
   expect(await check(all('!(xs[i] > 0)'))).toEqual({ verified: ['all'], messages: '' });
   expect((await check(all('xs[i] < 0'))).verified).toEqual([]);
 });
+
+test('a guess about a loop gets a small part of the steps that a proof can take', async () => {
+  const path = join(dir, 'steps.ts');
+  writeFileSync(
+    path,
+    `import { forall, type int } from '@rattlescript/core';
+/** @requires xs.length <= 1000
+ * @ensures result.length === xs.length && forall(0, xs.length, (k) => result[k] === xs[k]) */
+export function f(xs: readonly int[]): readonly int[] {
+  const r: int[] = []; for (const x of xs) r.push(x, x); return r;
+}
+`,
+  );
+  const steps: number[] = [];
+  const { verified } = await verify([path], {
+    onQuery: ({ message, resources }) => message.startsWith('Loop invariant') && steps.push(resources),
+  });
+  expect(verified).toEqual([]);
+  // Z3 stops soon after a limit, not exactly at it.
+  expect(Math.max(...steps)).toBeLessThan(1_500_000);
+});
+
+test('only a loop without an invariant of its own is named in a failure', async () => {
+  const loop = (invariant: string) => `/** @param {readonly number[]} xs
+ * @returns {readonly number[]}
+ * @ensures result.length === xs.length + 1 */
+export function f(xs) {
+  /** @type {number[]} */
+  const r = [];
+  let k = 0;
+  ${invariant}
+  for (let i = 0; i < xs.length; i++) { r[k++] = 1; if (xs[i] > 1) r.push(2); }
+  return r;
+}
+`;
+  expect((await check(loop(''))).messages).toContain('No inferred invariant proves it');
+  const own = await check(
+    loop('/** @invariant 0 <= i && i <= xs.length && k >= 0 && k <= r.length\n   * @decreases xs.length - i */'),
+  );
+  expect(own.verified).toEqual([]);
+  expect(own.messages).not.toContain('No inferred invariant proves it');
+});
