@@ -141,7 +141,7 @@ import {
 } from './dates.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { patienceMs, resourceLimits } from './solver-limits.js';
+import { patienceMs } from './solver-limits.js';
 import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
@@ -3678,8 +3678,6 @@ class Execution {
           message: 'Every permitted input throws, so the postconditions say nothing',
           formula: path,
           expectSat: true,
-          optional: true,
-          resources: resourceLimits.returns,
         });
     }
     if (made) this.unfinished.pop();
@@ -3994,22 +3992,38 @@ function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body)
 }
 
 /**
- * The functions whose guarantees can hold only because a string that is too long throws, and those that call them. The
- * sort of a sum is not known here, so a sum in a function with any text counts unless an operand is a number.
+ * The functions whose guarantees can hold only because a string that is too long throws, and those that call them. A sum
+ * in a function with any text counts, unless an operand is known to be no text.
  */
 function mayLengthen(functions: Fn[]): Set<string> {
-  const isNumber = (e: Expr): boolean => {
-    if (e.kind === 'literal') return typeof e.value !== 'string';
-    if (e.kind === 'string') return /(?:length|ndexOf|CodeAt)$/.test(e.method);
-    return e.kind === 'binary' && e.op === '+' ? isNumber(e.left) || isNumber(e.right) : e.kind === 'length';
-  };
+  const isText = (sort: unknown) => /string|unknown/.test(JSON.stringify(sort) ?? '');
+  const returnsText = new Set(
+    functions.flatMap((fn) => (isText([fn.sort, fn.arrayResult, fn.fields, fn.recordResult]) ? fn.name : [])),
+  );
   const lengthens = ({ params, body }: Fn) => {
-    let text = params.some(({ sort }) => /string|unknown/.test(sort));
+    // The first values of each name. Only null and undefined can make way for a value of another type.
+    const values = new Map<string, Expr[]>();
+    const define = (name: string, value: Expr) => values.set(name, [...(values.get(name) ?? []), value]);
+    for (const s of statements(body)) if (s.kind === 'const' || s.kind === 'let') define(s.name, s.expr);
+    const plain = new Set(params.flatMap(({ name, sort }) => (isText(sort) ? [] : name)));
+    const noText = (e: Expr): boolean => {
+      if (e.kind === 'literal') return typeof (e.value ?? '') !== 'string';
+      if (e.kind === 'string') return /(?:length|ndexOf|CodeAt)$/.test(e.method);
+      if (e.kind === 'var') return values.get(e.name)?.every(noText) ?? plain.has(e.name);
+      if (e.kind === 'binary')
+        return e.op === '+' ? noText(e.left) || noText(e.right) : /^(?:[-*/%&|^]|[<>=!].*)$/.test(e.op);
+      if (e.kind === 'conditional') return noText(e.yes) || noText(e.else);
+      if (e.kind === 'call') return !returnsText.has(e.name);
+      return /^(?:length|math|unary)$/.test(e.kind) || (e.kind === 'convert' && !isText(e.target));
+    };
+    let text = params.some(({ sort }) => isText(sort));
     let sum = false;
     let grows = false;
     dependencies({ requires: [], ensures: [], body }, (e) => {
-      text ||= /^(?:string|field|call|external|apply)$/.test(e.kind) || (e.kind === 'literal' && !isNumber(e));
-      sum ||= e.kind === 'binary' && e.op === '+' && !isNumber(e);
+      if (e.kind === 'binding') define(e.name, e.value);
+      text ||=
+        /^(?:string|field|external|apply)$/.test(e.kind) || ((e.kind === 'literal' || e.kind === 'call') && !noText(e));
+      sum ||= e.kind === 'binary' && e.op === '+' && !noText(e);
       grows ||= e.kind === 'string' && /^(?:replace|pad|repeat|to.*Case)/.test(e.method);
     });
     return grows || (text && sum);

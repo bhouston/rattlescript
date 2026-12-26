@@ -20,8 +20,6 @@ export const resourceLimits = {
   restricted: 1_000_000,
   /** The feasibility check at unit inputs. */
   sample: 1_000_000,
-  /** The search for a proof that no input makes strings that are short enough. It is quick if there is one. */
-  returns: 50_000,
   /** One attempt to find a violation with easier numbers, after one was found. */
   simpler: 300_000,
   /** All those attempts for one failure. */

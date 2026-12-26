@@ -46,8 +46,6 @@ export interface Query {
   expectSat?: boolean;
   /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
   optional?: boolean;
-  /** A limit of its own for the solver. */
-  resources?: number;
   /** The formula says that a value is null or undefined where an expression needs another one. */
   missing?: true;
   // The path to a library call, whose contract must not contradict itself there.
@@ -397,10 +395,7 @@ export class Answering {
             sample.release();
           }
         }
-        const { resources = budget } = q;
-        if (q.resources) limitSolver(solver, resources, timeoutMs);
-        let status = await attempt('solver', resources, () => solver.check());
-        if (q.resources) limitSolver(solver, budget, timeoutMs);
+        let status = await attempt('solver', budget, () => solver.check());
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {

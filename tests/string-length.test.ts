@@ -237,6 +237,47 @@ describe('a string that is too long', () => {
       `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`;
     expect(report.messages).toEqual(['dup', 'size', 'join', 'upper'].map(refused));
   });
+  test('leaves no input, which is reported also where it takes more steps to see', async () => {
+    const code = (bad: string | number, good: string | number) => `
+      /** @requires x >= 1 && x <= 2 && y >= 1 && y <= 2\n * @ensures ${bad === good ? 'result === 6' : 'false'} */
+      export function sum(x: number, y: number): number { return '.'.repeat(x + y >= 2 ? ${bad} : 5).length; }
+      /** @requires scale >= 1 && scale <= 4\n * @ensures result.length === ${bad === good ? 6 : 3} */
+      export function gap(scale: number): string {
+        const size = scale * 0.5 >= 0.5 ? ${bad} : 2;
+        const pad = ' '.repeat(size);
+        return pad.length > 0 ? pad : '   ';
+      }
+      /** @ensures ${bad === good ? 'result === 6' : 'false'} */
+      export function caller(): number { return sum(1, 1); }`;
+    const wrong = await check(code('2 ** 32', 6), 'ts');
+    expect(wrong.verified).toEqual([]);
+    expect(wrong.messages).toHaveLength(3);
+    for (const message of wrong.messages)
+      expect(message).toMatch(/Every permitted input throws|^Unverified callee sum$/);
+    expect(await check(code(6, 6), 'ts')).toMatchObject({ verified: ['sum', 'gap', 'caller'], messages: [] });
+  });
+  test('does not matter where an assertion calls a function on numbers', async () => {
+    const { verified, messages } = await check(
+      `function inc(n: int): int requires n < 1000; ensures result === n + 1; { return n + 1; }
+      function twice(n: int): int requires 0 <= n && n < 100; ensures result === 2 * n + 2; { return inc(n) + inc(n); }
+      function either(kind: string, a: int, b: int): int requires 0 <= a && a < 9 && 0 <= b && b < 9;
+        ensures result >= a; { const c = b; return kind === 'up' ? a + c : a; }
+      function first(xs: readonly string[]): string requires xs.length > 1; ensures result.length >= 0; { return xs[0] + xs[1]; }
+      function late(s: string): string ensures result.length >= 0; { let t: string | undefined = undefined; t = s; return t + s; }
+      export function numbers(n: int): int requires 0 <= n && n < 9;
+      { assert twice(n) === 2 * n + 2; assert either('up', n, 1) >= n; return 1; }
+      export function array(xs: readonly string[]): int requires xs.length > 1; { assert first(xs).length >= 0; return 1; }
+      export function unset(s: string): int { assert late(s).length >= 0; return 1; }`,
+      'rts',
+    );
+    expect(verified).toEqual(['inc', 'twice', 'either', 'first', 'late', 'numbers']);
+    expect(messages).toEqual(
+      ['first', 'late'].map(
+        (name) =>
+          `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`,
+      ),
+    );
+  });
   test('says nothing about a string of which a contract makes one', async () => {
     const { verified, messages } = await check(
       `spec function long(s: string): boolean { return s.repeat(100).length >= 0; }
