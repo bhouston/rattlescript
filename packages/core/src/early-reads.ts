@@ -51,6 +51,9 @@ const runsCallback =
 const readsArgument =
   /^(Object\.(values|entries|assign|getOwnPropertyDescriptors?)|Reflect\.get|JSON\.stringify|Array\.from|structuredClone|Number|String)$/;
 
+/** The name of a field. TypeScript puts a number before a private one. */
+const fieldName = (field: ts.Symbol) => field.name.replace(/^__#\d+@/, '');
+
 /** Whether a type leaves out undefined. The type any is trusted, as in a store. */
 const hasValue = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any) || !nilOf(type).undefined;
 
@@ -61,9 +64,11 @@ function lineage(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
     chain.push(at);
     const base: ts.Expression | undefined = at.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
       ?.types[0]?.expression;
-    at = base && !platformFile(at.getSourceFile()) ? resolveSymbol(base, checker)?.valueDeclaration : undefined;
-    // `const Base = class {}`
-    if (at && ts.isVariableDeclaration(at) && at.initializer && ts.isClassLike(at.initializer)) at = at.initializer;
+    // The type also finds the class behind another name, such as `const Base = class {}` or `space.Base`.
+    at =
+      base && !platformFile(at.getSourceFile())
+        ? checker.getTypeAtLocation(base).getConstructSignatures()[0]?.getReturnType().symbol?.valueDeclaration
+        : undefined;
   }
   return chain;
 }
@@ -165,7 +170,7 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
         if (ts.isSourceFile(at.parent))
           fields.set(
             idOf(at.parent.fileName, at.name?.text, key),
-            canBeUnset(key, node, 'on every path through the constructor'),
+            canBeUnset(key, node, `with a statement such as this.${key} = … on every path through the constructor`),
           );
     if (!early) return;
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
@@ -184,6 +189,10 @@ function walk(
 ): { early?: EarlyRead; unset: string[] } {
   const fields = new Set<string>();
   const promised = new Set<string>();
+  /** Fields without a type that get a value which can be undefined, such as an optional parameter. */
+  const optional = new Set<string>();
+  /** A field and the field of another object that it copies. TypeScript gives such a circular value the type undefined. */
+  const copies: [to: string, from: string][] = [];
   const type = checker.getTypeAtLocation(cls);
   // The name of a class expression has the type of the constructor.
   const instance = ts.isClassExpression(cls) ? type.getConstructSignatures()[0]?.getReturnType() : type;
@@ -196,8 +205,17 @@ function walk(
     const given = ts.isBinaryExpression(d) ? ts.getJSDocType(d) : (d.type ?? ts.getJSDocType(d));
     const declared = given && checker.getTypeFromTypeNode(given);
     if (declared && (declared.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) || nilOf(declared).undefined)) continue;
-    const key = property.name.replace(/^__#\d+@/, '');
+    const key = fieldName(property);
     fields.add(key);
+    for (const store of declared ? [] : (property.declarations ?? []).filter(ts.isBinaryExpression)) {
+      const stored = checker.getTypeAtLocation(store.right);
+      if (hasValue(stored)) continue;
+      const from = checker.getSymbolAtLocation(unwrap(store.right));
+      const source = from?.valueDeclaration;
+      const circular = !!(stored.flags & ts.TypeFlags.Undefined) && !!source && ts.isBinaryExpression(source);
+      if (circular && chain.includes(ts.findAncestor(source, ts.isClassLike)!)) copies.push([key, fieldName(from!)]);
+      else optional.add(key);
+    }
     // A class that objects are made of has another declaration.
     if (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Abstract) promised.add(key);
   }
@@ -333,7 +351,7 @@ function walk(
       const at = node.expression.kind === ts.SyntaxKind.SuperKeyword ? chain.indexOf(own!) + 1 : 0;
       const m = member(key, at);
       if (!m || ts.isPropertyDeclaration(m)) return maybeOther(contents.get(key));
-      return ts.isMethodDeclaration(m) && hasBody(m) ? { code: m, self: true } : undefined;
+      return ts.isMethodDeclaration(m) && hasBody(m) ? { code: m, self: true, guess: replaced.has(key) } : undefined;
     }
     const near = known(node.expression, self) === 'near';
     const d = checker
@@ -344,8 +362,8 @@ function walk(
       return near ? 'near' : undefined;
     const method = near && key !== undefined && chain.includes(d.parent as ts.ClassLikeDeclaration) && member(key);
     return method && hasBody(method)
-      ? { code: method, self: true }
-      : { code: d, self: ts.isArrowFunction(d) && self && within(d) };
+      ? { code: method, self: true, guess: true }
+      : { code: d, self: ts.isArrowFunction(d) && self && within(d), guess: true };
   }
 
   /** Whether code is inside code that runs. */
@@ -355,7 +373,6 @@ function walk(
   /** Run code with its arguments. */
   function run({ code, self, guess }: Run, args: (Known | undefined)[], sure = false) {
     if (!set || found || running.has(code)) return;
-    if (![...fields].some((key) => !set!.has(certainly(key))) && ![...held.keys()].some(missing)) return;
     // Other code does not have the object.
     if (!self && !args.some(Boolean) && !within(code)) return;
     const id = [
@@ -587,7 +604,7 @@ function walk(
       if (typeof fn === 'object') {
         const bound = args[0] && known(args[0], self) === 'object';
         run(
-          { code: fn.code, self: ts.isArrowFunction(fn.code) ? fn.self : !!bound },
+          { ...fn, self: ts.isArrowFunction(fn.code) ? fn.self : !!bound },
           keyOf(callee) === 'call' ? args.slice(1).map((arg) => known(arg, self)) : [],
         );
         return;
@@ -650,13 +667,19 @@ function walk(
       replaced.add(key);
     };
     if (name === 'defineProperty' && args[1] && ts.isStringLiteralLike(args[1])) {
-      const as = args[2];
-      define(
-        args[1].text,
+      const [, { text: key }, as] = args as [ts.Expression, ts.StringLiteralLike, ts.Expression?];
+      const value =
         !!as &&
-          ts.isObjectLiteralExpression(as) &&
-          as.properties.some((p) => ts.isPropertyAssignment(p) && memberKey(p.name) === 'value'),
-      );
+        ts.isObjectLiteralExpression(as) &&
+        as.properties.some(
+          (p) =>
+            ts.isPropertyAssignment(p) &&
+            memberKey(p.name) === 'value' &&
+            hasValue(checker.getTypeAtLocation(p.initializer)),
+        );
+      define(key, value);
+      // It replaces the value that the field has.
+      if (!value) set?.delete(certainly(key));
     } else if (name === 'assign' || name === 'defineProperties') {
       for (const arg of args.slice(1)) {
         const type = checker.getTypeAtLocation(arg);
@@ -909,7 +932,9 @@ function walk(
 
   construct(0, [], true);
   // After `throw` there is no object.
-  const lacks = (key: string) => deleted.has(key) || (!set!.has(certainly(key)) && !promised.has(key));
-  const left = set ? [...fields].filter(lacks) : [];
-  return found ? { early: found, unset: left } : { unset: left };
+  const lacks = (key: string) =>
+    deleted.has(key) || optional.has(key) || (!set!.has(certainly(key)) && !promised.has(key));
+  const left = new Set(set ? [...fields].filter(lacks) : []);
+  for (const _ of copies) for (const [to, from] of copies) if (left.has(from) || !fields.has(from)) left.add(to);
+  return { ...(found && { early: found }), unset: [...left] };
 }
