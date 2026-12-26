@@ -257,6 +257,61 @@ describe('the invariant of a base class', () => {
     expect(object.get()).toBe(-5);
   });
 
+  test.each([
+    ['a class expression', (body: string) => `export const Derived = class extends Base {\n  ${body}\n};\n`],
+    [
+      'a class in a function',
+      (body: string) =>
+        `function make() {\n  class Local extends Base {\n  ${body}\n  }\n  return Local;\n}\nexport const Derived = make();\n`,
+    ],
+  ])('cannot be used if %s extends the class, because nothing checks its members', async (_, subclass) => {
+    const poke = 'constructor() { super(0); }\n  /** @ensures true */\n  poke(): void { this.x = -5; }';
+    const source = base + subclass(poke);
+    const report = await check(source);
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join('\n')).toMatch(
+      /Cannot use the invariant of Base, because (a class expression|the class Local) may extend Base and is not declared at the top level/,
+    );
+    const object = new (run(source, 'Derived').Derived)();
+    object.poke();
+    expect(object.get()).toBe(-5);
+    // The same members in a class at the top level are checked. A store that keeps the invariant verifies.
+    const declared = (stored: string) => derived(poke.replace('-5', stored));
+    expect(await check(declared('5'))).toEqual({
+      verified: [...checkedBase, 'Derived.constructor', 'Derived.poke'],
+      messages: [],
+    });
+    expect((await check(declared('-5'))).messages).toHaveLength(1);
+  });
+
+  test('can be used beside a class expression that extends another class or has no members', async () => {
+    const other = `export class Other {\n  y: number = 0;\n}\nexport const Low = class extends Other {\n  poke(): void { this.y = -5; }\n};\nexport const Same = class extends Base {};\n`;
+    expect((await check(base + other)).verified).toEqual(checkedBase);
+  });
+
+  test('cannot be used in JavaScript if a class expression extends the class', async () => {
+    const source = `/** @invariant this.x >= 0 */
+export class Base {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+  /** @returns {number}
+   * @ensures result >= 0 */
+  get() { return this.x; }
+}
+export const Derived = class extends Base {
+  poke() { this.x = -5; }
+};
+`;
+    const report = await check(source, 'js');
+    expect(report.verified).not.toContain('Base.get');
+    expect(report.messages.join('\n')).toMatch(/a class expression may extend Base/);
+    const object = new (run(source, 'Derived').Derived)();
+    object.poke();
+    expect(object.get()).toBe(-5);
+  });
+
   test('must hold where a method of the subclass calls a method of the base class', async () => {
     const source = (first: string) =>
       derived(`constructor() { super(0); }

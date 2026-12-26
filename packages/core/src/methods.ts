@@ -854,6 +854,31 @@ export class Methods {
     }
   }
 
+  /**
+   * Why a class expression or a class in a function can break the invariants of a class: it may extend the class, and
+   * only a class that is declared at the top level of a file is checked member by member.
+   */
+  uncheckedSubclass(cls: ts.ClassDeclaration) {
+    const found = this.derived(cls, (other) => {
+      const checked = ts.isClassDeclaration(other) && ts.isSourceFile(other.parent);
+      if (checked || other.members.every(isStaticMember)) return false;
+      const base = other.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      const file = other.getSourceFile();
+      // A base class that is found says whether the class derives from this one. Any other may be an alias of it.
+      const above = base && ts.isIdentifier(base) && this.known(() => this.classDeclaration({ file, name: base.text }));
+      return !above || this.known(() => [...this.chain(above)].includes(cls)) !== false;
+    });
+    if (!found) return;
+    const name = cls.name?.text;
+    // `Anonymous$` stands for a class expression in the JavaScript form of a TypeScript file.
+    const label = found.name?.text.replace(/\$$/, '') ?? 'Anonymous';
+    const other = label === 'Anonymous' ? 'a class expression' : 'the class ' + label;
+    return (
+      `Cannot use the invariant of ${name}, because ${other} may extend ${name} and is not declared at the top level ` +
+      `of its file, so its members are not checked. Declare it there, as in \`class D extends ${name} { … }\``
+    );
+  }
+
   /** Why code that is not checked can break the invariants of a class. */
   brokenInvariant(cls: ts.ClassDeclaration) {
     return this.checked?.wrongStore?.(cls);

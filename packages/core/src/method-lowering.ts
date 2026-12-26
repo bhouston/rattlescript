@@ -451,7 +451,7 @@ function lowerWith(
   function classOf(type: ClassRef, node: ts.Node): string | undefined {
     if (!methods.invariants(type).length) return;
     const cls = methods.resolve(type);
-    const broken = methods.brokenInvariant(cls);
+    const broken = methods.brokenInvariant(cls) ?? methods.uncheckedSubclass(cls);
     if (broken) fail(node, broken);
     const found = invariant.get(cls);
     // Each object would lead to another one.
