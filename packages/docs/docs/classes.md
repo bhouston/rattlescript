@@ -608,7 +608,7 @@ class Holder {
   }
   /** @returns {number}
    * @ensures this.box === null || Object.is(result, this.box.size) */
-  size() {
+  boxSize() {
     return this.box ? this.box.size : 0;
   }
 }
