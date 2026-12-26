@@ -76,9 +76,18 @@ a.ts:3:24  Warning: count has the type number. Declare it as int, uint32, float3
 1 declaration without a numeric type
 ```
 
+Look at what the number stands for, and take its type from the table above. A count is whole and never negative:
+
+```ts
+export function pages(count: number): int // before
+export function pages(count: NonNegativeInteger): int // after
+```
+
+In short: `int` for a whole number, `uint32` for a mask or a hash, `float32` for a value from a `Float32Array`, and `float64` if every number is fine, also a fraction or NaN.
+
 - It lists the parameters, results, fields and typed variables of functions, methods and classes with a contract, and of the types and constants that they use. `float64` counts as a numeric type.
 - A variable without a type, such as `let total = 0`, is listed if it gets other values later. A counter such as `i` in `for (let i = 0; i < n; i++)` is not, and neither is `const n = xs.length`: their types follow from their values.
-- It leaves out code without a contract, functions with `@numeric` or `@trusted`, and the types of packages.
+- It leaves out functions without a contract, even if checked code calls them, functions with `@numeric` or `@trusted`, and the types of packages.
 - A warning changes neither the results nor the exit code. With `--json`, `warnings` lists them, so a CI job can fail if the list is not empty.
 
 [All numeric types](#numeric-types-in-javascript) lists the exact ranges.
