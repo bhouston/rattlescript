@@ -66,6 +66,8 @@ test.each([
   ['{ a: number; b: int; c: { d: number } }', ['3:24 a has the type number', '3:48 d has the type number']],
   ['(v: number, i: int) => number', ['3:23 v has the type number', '3:45 The result of p has the type number']],
   ['readonly int[] | { a: float64 } | bigint', []],
+  ['readonly (readonly int[])[number][]', []],
+  ['{ [key: number]: int }', []],
 ])('warns once for each declaration in %s', async (type, expected) => {
   expect(await warnings({ 'a.ts': `${imported}${contract}export function f(p: ${type}): void {}` })).toEqual(expected);
 });

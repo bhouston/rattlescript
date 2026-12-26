@@ -45,6 +45,8 @@ function nameOf(node: ts.Node | undefined): ts.Node | undefined {
 function ownerOf(keyword: ts.Node): { at: ts.Node; name: ts.Node; type: ts.Node; result?: boolean } | undefined {
   for (let type = keyword, node = type.parent; node && !ts.isSourceFile(node); type = node, node = node.parent) {
     if (ts.isJSDocTypeExpression(node)) continue;
+    // `T[number]` is the type of an element, and `T extends number` has the type of its argument.
+    if (ts.isTypeParameterDeclaration(node) || (ts.isIndexedAccessTypeNode(node) && node.indexType === type)) return;
     const written = ts.isJSDocTypeExpression(type) ? type.type : type;
     if (ts.isJSDocReturnTag(node) || ts.isJSDocTypeTag(node)) {
       const name = nameOf(node.parent.parent);
