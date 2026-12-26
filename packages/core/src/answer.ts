@@ -205,7 +205,7 @@ export class Answering {
   // because its accumulator is arbitrary.
   private foldHint(q: Query) {
     const { folds } = this.problem;
-    if (!folds.size || q.kind === 'inferred-integer') return '';
+    if (!folds.size || q.kind === 'needed-integer') return '';
     const uses = (formula: Bool | undefined, symbol: string) =>
       formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
     const name = [...folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
@@ -474,9 +474,9 @@ export class Answering {
         }
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
-          // An accumulator with the wrong type needs its annotation, not a rerun.
+          // A rerun does not help code that needs an integer.
           const advice =
-            q.kind === 'inferred-integer'
+            q.kind === 'needed-integer'
               ? ''
               : limit === 'resources'
                 ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'

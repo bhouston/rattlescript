@@ -2,14 +2,19 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
 import { fieldChanges, type FieldChange } from './field-types.js';
+import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { misfitOf } from './methods.js';
+import { changes, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
 
-/** The problem of a field that some code gives a value of another type, for a class of the second pass. */
-export type WrongStore = (cls: ts.ClassDeclaration, key: string) => string | undefined;
+/**
+ * The problem of a field that some code gives a value of another type, for a class of the second pass. Without a field,
+ * that of the invariants of the class.
+ */
+export type WrongStore = (cls: ts.ClassDeclaration, key?: string) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
@@ -17,17 +22,6 @@ const otherCodes = new Set([2540, 2542, 2704, 2416]);
 // A property that does not exist gives undefined, and a cast can be wrong. In JavaScript, TypeScript often does not know
 // a property that is there.
 const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
-
-/** Whether a change can be one of a field. The type of a calculated key can list its names. */
-function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {
-  if (key !== undefined || !ts.isElementAccessExpression(node)) return key === name;
-  const given = checker.getTypeAtLocation(node.argumentExpression);
-  const type = checker.getBaseConstraintOfType(given) ?? given;
-  const types = type.isUnion() ? type.types : [type];
-  // The key of `K extends keyof T` can be any name.
-  if (type !== given && types.some(({ flags }) => flags & ts.TypeFlags.String)) return true;
-  return types.some((t) => t.isStringLiteral() && t.value === name);
-}
 
 /** Whether the object of a store may be an instance of a class or share its fields. */
 function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checker: ts.TypeChecker): boolean {
@@ -49,7 +43,12 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
-/** Finds the stores of a value of another type in a field, in any code of the files. */
+const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
+
+/**
+ * Finds the stores of a value of another type in a field, in any code of the files. With `contractsOnly` it also finds
+ * each store outside the classes with contracts that can break an invariant or the range of a numeric type.
+ */
 export function wrongStores(
   program: ts.Program,
   files: ts.SourceFile[],
@@ -57,6 +56,7 @@ export function wrongStores(
   written: (path: string) => string,
   /** The place in the file that the user wrote. */
   original: (loc: Location) => Location,
+  contractsOnly = false,
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => {
@@ -74,19 +74,53 @@ export function wrongStores(
       return misfits.length ? [{ source, misfits, stores: fieldChanges(source) }] : [];
     });
   let wrong: ReturnType<typeof find> | undefined;
+  const outside = contractsOnly ? outsideStores(files, checker) : undefined;
+  const at = (node: ts.Node) => {
+    const place = placeOf(node.getSourceFile(), node.getStart());
+    return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
+  };
+  const move = 'Move the change to a method of a class with contracts';
+  const numeric = (cls: ts.ClassDeclaration, key: string) =>
+    checker
+      .getTypeAtLocation(cls)
+      .getProperty(key)
+      ?.declarations?.some((d) =>
+        wordsOf(ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isClassElement(node)) ?? d).some(
+          (word) => word !== 'float64' && knownNumericType(word),
+        ),
+      );
   return (given, key) => {
     const file = resolve(written(resolve(given.getSourceFile().fileName)));
     const cls = program
       .getSourceFile(file)
       ?.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === given.name?.text);
     if (!cls) return;
+    if (key === undefined) {
+      const broken = outside?.breaks(cls);
+      if (!broken) return;
+      const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
+      return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. ${move}`;
+    }
     for (const { source, misfits, stores } of (wrong ??= find()))
       for (const store of stores) {
         if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
         const misfit = misfitOf(store.node, misfits);
         if (!misfit) continue;
-        const at = placeOf(source, store.node.getStart());
-        return `Field ${key} is given a value of another type in line ${at.line} of ${basename(at.file)}: ${misfit.message}`;
+        const place = placeOf(source, store.node.getStart());
+        return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
+    const store = outside && numeric(cls, key) && outside.storeFrom(cls, key, small);
+    if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
   };
 }
+
+/** Whether a new object gets 0 or 1, which each numeric type has. */
+const small = ({ node }: FieldChange) =>
+  /^[01]$/.test(
+    (ts.isPropertyDeclaration(node)
+      ? node.initializer
+      : ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ? node.parent.right
+        : undefined
+    )?.getText() ?? '',
+  );

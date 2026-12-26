@@ -50,7 +50,8 @@ RattleScript is an **experimental** static verifier for a subset of JavaScript a
 ## Commands
 
 ```sh
-rts check                          # check the project of the nearest tsconfig.json
+rts check                          # check the functions with contracts in the project of the nearest tsconfig.json
+rts check --all                    # check the other functions too
 rts check file.js                  # check a JavaScript, TypeScript or .rts file
 rts check --isolated file.js       # check only the annotated functions in an existing .js file
 rts check --watch file.js          # check again whenever a file changes

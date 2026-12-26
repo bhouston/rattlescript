@@ -29,7 +29,7 @@ import { mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
-import { fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
+import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
@@ -199,6 +199,37 @@ function functionOf(source: ts.SourceFile, position: number) {
 const stopsLoading = ({ code }: ts.Diagnostic) =>
   code < 2000 || [2300, 2335, 2337, 2357, 2364, 2451, 2660, 18016].includes(code);
 
+function typeErrors(program: ts.Program, source: ts.SourceFile) {
+  return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
+    (error) =>
+      !(error.code === 8013 && inClause(source, error.start!)) &&
+      !(typeName(error) && inReplacedParam(source, error.start!)),
+  );
+}
+
+// A required parameter after an optional one, and a `@param` whose name no parameter has. JavaScript runs such code.
+const onlyTypes = new Set([1016, 8024]);
+
+// With `contractsOnly`, a type error only matters to a proof that depends on the code with the error. `untrustedStatements`
+// finds those proofs, as it does for an error that a comment hides.
+function acceptErrors(program: ts.Program, files: string[]) {
+  for (const file of files) {
+    const source = program.getSourceFile(file);
+    if (!source || source.isDeclarationFile) continue;
+    const errors = typeErrors(program, source);
+    // TypeScript syntax in a JavaScript file has codes of its own, and stops the file from loading too. An error outside
+    // of every statement, as in a reference comment, can matter to all of them.
+    const matters = (error: ts.Diagnostic) =>
+      (!onlyTypes.has(error.code) && (stopsLoading(error) || Math.floor(error.code / 1000) === 8)) ||
+      !source.statements.some((s) => s.getStart(source, true) <= error.start! && error.start! < s.end);
+    if (!errors.length || errors.some(matters)) continue;
+    acceptedErrors.set(
+      source,
+      errors.map((error) => ({ start: error.start!, problem: typeError(error) })),
+    );
+  }
+}
+
 // Type check the files of one group. A file with a problem is left out of `sources`, but a projection only loses the
 // functions in `untrusted`.
 function checkTypes(
@@ -273,11 +304,11 @@ function checkTypes(
     }
     const { others = [], ...annotationError } = annotationErrors.get(file) ?? { message: '' };
     if ('file' in annotationError) diagnostics.push(annotationError, ...others);
-    const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
-      (error) =>
-        !(error.code === 8013 && inClause(source, error.start!)) &&
-        !(typeName(error) && inReplacedParam(source, error.start!)),
-    );
+    if (acceptedErrors.has(source) && diagnostics.length === before) {
+      sources.push(source);
+      continue;
+    }
+    const errors = typeErrors(program, source);
     const owners = errors.map((error) => (projected ? functionOf(source, error.start!) : undefined));
     const contained = diagnostics.length === before && !errors.some(stopsLoading) && owners.every((owner) => !!owner);
     for (const [i, error] of errors.entries()) {
@@ -305,6 +336,8 @@ interface GroupResult {
   diagnostics: ProofDiagnostic[];
   failures: ProofDiagnostic[];
   unchecked: number;
+  withoutContract: number;
+  uncheckedCalls: (Location & { name: string })[];
   /** Lowered functions, empty if the group was rejected before solving. */
   functions: Fn[];
   signatures: Map<string, CheckedSignature>;
@@ -348,6 +381,8 @@ async function checkGroup(
       const source = rejectedSources.get(file) ?? program.getSourceFile(file);
       return sum + (source ? topLevelFunctions(source) : 0);
     }, 0),
+    withoutContract: 0,
+    uncheckedCalls: [],
     functions: [],
     signatures: new Map(),
     verified: [],
@@ -369,6 +404,7 @@ async function checkGroup(
       untrusted,
       statementsOnly,
       others,
+      config.contractsOnly && !config.projected,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -448,6 +484,8 @@ async function checkGroup(
     diagnostics,
     failures,
     unchecked: lowered.skipped,
+    withoutContract: lowered.withoutContract,
+    uncheckedCalls: lowered.uncheckedCalls,
     functions,
     signatures,
     verified,
@@ -546,6 +584,8 @@ interface Checked {
   mayThrow: string[];
   diagnostics: Diagnostic[];
   unchecked: number;
+  withoutContract: number;
+  uncheckedCalls: (Location & { name: string })[];
   unmodeled: Set<string>;
   assumptions: Assumptions[];
   evidence: Evidence[];
@@ -577,11 +617,21 @@ async function checkProgram(
 ): Promise<Checked> {
   const { pass, tests } = collectors;
   const describe = !!(collectors.assumptions ?? collectors.evidence);
+  const connect = (program: ts.Program, files: string[]) =>
+    connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {});
+  let connection: ReturnType<typeof connect> | undefined;
   const loaded = loadProgram(paths, config, {
     classes,
     proposal,
     trackFields: describe || !!pass,
     keepOriginals: !!tests,
+    ...(config.contractsOnly &&
+      !config.projected && {
+        acceptErrors: (program, files) => {
+          connection = connect(program, files);
+          acceptErrors(program, connection.groups.flat());
+        },
+      }),
   });
   const result: Checked = {
     verified: [],
@@ -589,6 +639,8 @@ async function checkProgram(
     mayThrow: [],
     diagnostics: [],
     unchecked: 0,
+    withoutContract: 0,
+    uncheckedCalls: [],
     unmodeled: new Set(),
     assumptions: [],
     evidence: [],
@@ -600,11 +652,7 @@ async function checkProgram(
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
-  const {
-    groups: connected,
-    types,
-    loaded: runs,
-  } = connectedFiles(program, loaded.files, isImplementation(program), config.compilerOptions ?? {});
+  const { groups: connected, types, loaded: runs } = connection ?? connect(program, loaded.files);
   const names = functionNames(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
@@ -634,6 +682,11 @@ async function checkProgram(
     result.trusted.push(...shown(group.trusted));
     result.mayThrow.push(...shown(group.verified.filter((name) => group.throws.has(name))));
     result.unchecked += group.unchecked;
+    result.withoutContract += group.withoutContract;
+    for (const { name, ...at } of group.uncheckedCalls) {
+      const { file, line, column } = parsedSource(at.file)?.original({ ...at, message: '' }) ?? at;
+      result.uncheckedCalls.push({ name, file, line, column });
+    }
     for (const type of group.unmodeled) result.unmodeled.add(type);
     if (trusted) {
       const { assumptions, evidence } = describeProofs(group, loaded, trusted, config);
@@ -665,6 +718,7 @@ function classInputs(
   files: ReadonlySet<string>,
   /** Every file that runs. */
   running: ReadonlySet<string>,
+  contractsOnly: boolean,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -737,6 +791,7 @@ function classInputs(
     [...running].flatMap((file) => program.getSourceFile(file) ?? []),
     written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
+    contractsOnly,
   );
   return {
     diagnostics,
@@ -941,6 +996,8 @@ export async function analyze(
     mayThrow: throws,
     diagnostics,
     unchecked,
+    withoutContract,
+    uncheckedCalls,
     unmodeled,
     checked,
     ...found
@@ -964,6 +1021,7 @@ export async function analyze(
     loaded,
     new Set(files.filter((file) => !patched.has(file))),
     new Set([...files, ...checked.running]),
+    !!config.contractsOnly,
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
@@ -985,6 +1043,14 @@ export async function analyze(
   const typesOnly = config.isolated ? [] : unreadContracts(checked, used);
   for (const { contracts } of typesOnly) total += contracts;
   diagnostics.push(...explainUnapproved(loaded.unapproved, unmodeled));
+  // A file without a contract is fine among others, but a report without any proof is no success.
+  if (config.contractsOnly && !verified.length && !trusted.length && !diagnostics.length)
+    diagnostics.push({
+      file: resolve(paths[0]!),
+      line: 1,
+      column: 1,
+      message: 'No functions with a contract to verify',
+    });
   const built = build && !diagnostics.length ? emitOutputs(checked, config.checkedExports) : undefined;
   if (built) diagnostics.push(...built.diagnostics);
   return {
@@ -993,6 +1059,8 @@ export async function analyze(
     diagnostics,
     ...(throws.length && { mayThrow: throws }),
     ...(total && { unchecked: total }),
+    ...(withoutContract && { withoutContract }),
+    ...(uncheckedCalls.length && { uncheckedCalls }),
     ...(typesOnly.length && { typesOnly }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };

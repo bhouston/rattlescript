@@ -109,6 +109,8 @@ export function fieldChanges(file: ts.SourceFile): FieldChange[] {
   const found: FieldChange[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyDeclaration(node)) found.push({ key: memberKey(node.name), node, object: node.parent });
+    if (ts.isParameterPropertyDeclaration(node, node.parent))
+      found.push({ key: node.name.getText(), node, object: node.parent.parent });
     if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && changed(node))
       found.push({ key: accessKey(node), node, object: node.expression });
     // `const xs = p.xs; xs[0] = 1`
