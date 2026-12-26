@@ -360,6 +360,53 @@ export function wrong(a: Account): void { double(a); double(a); }`);
   expect(messages(report)).toEqual(['Postcondition failed']);
 });
 
+test('a field name has one type, also in an object whose field no function reads', async () => {
+  const head = `import type { int } from '@rattlescript/core';
+type Whole = { v: int };
+type Half = { v: number };
+`;
+  const twoTypes = 'The field v is number here and int in another object that can change';
+  // TypeScript lets an object with a number be stored where the field is an int, and nothing here reads w.v.
+  const stored = (other: string) => `${head}/** @ensures Number.isInteger(h.o.v) */
+export function store(h: { o: Whole }, w: ${other}): void { h.o = w; }`;
+  const wrong = await verify([save(stored('Half'))]);
+  expect(wrong.verified).toEqual([]);
+  expect(messages(wrong).join('\n')).toContain(twoTypes);
+  expect(await verify([save(stored('Whole'))])).toEqual({ verified: ['store'], diagnostics: [] });
+  const [h, g] = [{ o: { v: 1 } }, { o: { v: 1 } }];
+  (await load(stored('Half'))).store(h, { v: 0.5 });
+  (await load(stored('Whole'))).store(g, { v: 2 });
+  expect([Number.isInteger(h.o.v), Number.isInteger(g.o.v)]).toEqual([false, true]);
+
+  // The same for an argument: `leave` reads no field, and its caller would keep an int that is 0.5.
+  const passed = (type: string, value: string) => `${head}/** @ensures a.v === ${value} */
+export function set(a: ${type}): void { a.v = ${value}; }
+/** @ensures true */
+export function leave(a: Whole): void { set(a); }`;
+  const narrow = await verify([save(passed('Half', '0.5'))]);
+  expect(narrow.verified).toEqual(['set']);
+  expect(messages(narrow).join('\n')).toContain('The field v is int here and number in another object that can change');
+  expect((await verify([save(passed('Whole', '2'))])).verified).toEqual(['set', 'leave']);
+  const [a, b] = [{ v: 1 }, { v: 1 }];
+  (await load(passed('Half', '0.5'))).leave(a);
+  (await load(passed('Whole', '2'))).leave(b);
+  expect([Number.isInteger(a.v), Number.isInteger(b.v)]).toEqual([false, true]);
+});
+
+test('a .rts module with a function named old keeps it', async () => {
+  const own = `function old(x: bigint): bigint
+  ensures result === x;
+{
+  return x;
+}
+export function same(x: bigint): bigint
+  ensures result === x;
+{
+  return old(x);
+}`;
+  expect(await verify([save(own, 'rts')])).toEqual({ verified: ['old', 'same'], diagnostics: [] });
+});
+
 const rejected: [name: string, body: string, message: string][] = [
   ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
   ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],
@@ -395,8 +442,8 @@ const rejected: [name: string, body: string, message: string][] = [
   ],
   ['an object as the result', 'export function f(a: Account): Account { a.value = 1n; return a; }', 'returns a number'],
   ['a type parameter', 'export function f<T extends Account>(a: T): void { a.value = 1n; }', 'Assignment only'],
-  ['an optional field', 'export function f(a: { value?: bigint }): void { a.value = 1n; }', 'can be missing'],
-  ['a field that can be null', 'export function f(a: { value: bigint | null }): void { a.value = 1n; }', 'unsupported'],
+  ['an optional field', 'export function f(a: { note?: bigint }): void { a.note = 1n; }', 'can be missing'],
+  ['a field that can be null', 'export function f(a: { note: bigint | null }): void { a.note = 1n; }', 'unsupported'],
   ['an array in a field', 'export function f(a: { xs: number[] }): void { a.xs = []; }', 'Record fields must be'],
   ['a field named length', 'export function f(a: { length: int }, xs: number[]): void { a.length = 0; }', 'length'],
   [

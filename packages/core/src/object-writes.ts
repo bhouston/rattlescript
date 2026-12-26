@@ -131,8 +131,10 @@ export class ObjectWrites {
   private readonly changing: Set<ts.Node>;
   /** The functions that a function of `changing` or of this set passes an object to, or that are in `changing`. */
   private readonly called = new Set<ts.Node>();
-  /** The fields in use. Objects of different types can be one object, so a name has one type in all of them. */
+  /** The fields in use. */
   private readonly heap: HeapField[] = [];
+  /** The type of each field name that a parameter of these functions declares. */
+  private readonly declared = new Map<string, Pick<Shape[number], 'refinement'> & { sort: Sort }>();
   /** The copies that the calls run, to add to the signatures once every function has one. */
   readonly bodies: Signature[] = [];
   private temporaries = 0;
@@ -253,7 +255,35 @@ export class ObjectWrites {
   private shape(at: ts.Node, type: ts.Type, annotation: ts.TypeNode | undefined, policy: Policy): Shape {
     this.refuseClass(at, type);
     const shape = recordShape(annotation, this.checker, policy);
-    return shape ?? fail(at, `Expected an object type with fields that are ${fieldTypes}`);
+    if (!shape) return fail(at, `Expected an object type with fields that are ${fieldTypes}`);
+    this.oneType(at, shape);
+    return shape;
+  }
+
+  /**
+   * Refuses a field name with two types, also for a field that no function reads. TypeScript lets an object with an
+   * `int` field be passed or stored where the field is a `number`, and a write there would break the first type.
+   */
+  private oneType(at: ts.Node, shape: Shape) {
+    for (const { name, sort, ...rest } of shape) {
+      const nested = typeof sort === 'string' ? undefined : sort;
+      const type = { sort: nested ? 'object' : (sort as Sort), ...rest };
+      const text = (of: typeof type) =>
+        (of.sort === 'object'
+          ? 'an object'
+          : (of.refinement ?? { number: 'int', float64: 'number' }[of.sort as string] ?? of.sort)) +
+        (Object.keys(of).some((key) => key !== 'sort' && key !== 'refinement')
+          ? ' in an optional field or a union'
+          : '');
+      const declared = this.declared.get(name);
+      if (!declared) this.declared.set(name, type);
+      else if (JSON.stringify(declared) !== JSON.stringify(type))
+        fail(
+          at,
+          `The field ${name} is ${text(type)} here and ${text(declared)} in another object that can change. Two such objects can be the same one, so give the fields one type or different names`,
+        );
+      if (nested) this.oneType(at, nested);
+    }
   }
 
   /** A write would have to keep the invariants of the class, which only its methods are checked for. */
@@ -284,18 +314,8 @@ export class ObjectWrites {
     // An array has a length that a write changes together with its elements.
     if (key === 'length') fail(node, 'A field named length is unsupported in an object that can change');
     const refinement = nested ? undefined : found.refinement;
-    const declared = this.heap.find(({ name }) => name === key);
-    if (!declared) this.heap.push({ name: key, sort, ...(refinement && { refinement }) });
-    else if (declared.sort !== sort || declared.refinement !== refinement) {
-      const text = (type: Pick<HeapField, 'sort' | 'refinement'>) =>
-        type.sort === 'object'
-          ? 'an object'
-          : (type.refinement ?? { number: 'int', float64: 'number' }[type.sort as string] ?? type.sort);
-      fail(
-        node,
-        `The field ${key} is ${text({ sort, refinement })} here and ${text(declared)} in another object that can change. Two such objects can be the same one, so give the fields one type or different names`,
-      );
-    }
+    if (!this.heap.some(({ name }) => name === key))
+      this.heap.push({ name: key, sort, ...(refinement && { refinement }) });
     return { sort, ...(refinement && { refinement }), ...(nested && { shape: nested }) };
   }
 

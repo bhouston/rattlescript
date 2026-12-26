@@ -12,6 +12,19 @@ export const entryDeclaration = (file: string) =>
     ? '/** @type {<T>(value: T) => T} */ var old;\n'
     : 'declare function old<T>(value: T): T;\n';
 
+/** Names that a statement declares or imports. */
+export function declaredNames(node: ts.Statement): Set<string> {
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  const bindings = clause?.namedBindings;
+  const names: (ts.Node | undefined)[] = [
+    (node as ts.DeclarationStatement).name,
+    clause?.name,
+    ...(!bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings.name] : bindings.elements.map((e) => e.name)),
+    ...(ts.isVariableStatement(node) ? node.declarationList.declarations.map((d) => d.name) : []),
+  ];
+  return new Set(names.flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : [])));
+}
+
 /** Whether a statement is the declaration of `old` that `annotate` adds. */
 export function isEntryDeclaration(statement: ts.Node | undefined): boolean {
   if (!statement) return false;

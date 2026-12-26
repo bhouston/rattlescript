@@ -5,7 +5,8 @@ import type { TrustedDeclaration } from './assumptions.js';
 import { confusedLimit } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { annotate, contractImports, declaredNames } from './jsdoc.js';
+import { annotate, contractImports } from './jsdoc.js';
+import { declaredNames } from './entry-value.js';
 import { ambientModule as ambient, platformFile } from './library.js';
 import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
