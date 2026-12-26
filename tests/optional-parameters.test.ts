@@ -258,6 +258,16 @@ own(b?: number): number { return this.m(b); }`;
     expect(await check(cls(make('1'), constructor))).toEqual({ ...failed, verified: ['P.constructor'] });
   });
 
+  test.each(['o?: P): number { o ||= new P();', 'o: P = new P()): number {'])(
+    'beside a call that omits an object: h(%s',
+    async (h) => {
+      const source = (value: number) =>
+        cls(`h(${h} return o.x; }\n/** @ensures result === ${value} */\nm(a?: number): number { return this.h(); }`);
+      expect((await check(source(0))).verified).toEqual(['P.m']);
+      expect(await check(source(1))).toEqual(failed);
+    },
+  );
+
   test('a numeric type', async () => {
     const source = (type: string) =>
       `import type { int, uint8 } from '@rattlescript/core';\n${cls(

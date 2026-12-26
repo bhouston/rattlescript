@@ -608,6 +608,8 @@ export class Lowering {
     const value = this.lowerExpression(this, node, scope, mode, use);
     if (value.sort === 'unknown') value.kinds = allKinds(this.checker.getTypeAtLocation(node));
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
+    // The checker does not know the default of a parameter in another file, or a getter there.
+    if (node.getSourceFile() !== this.declaration.getSourceFile()) return value;
     const proved = (at: ts.Node) => this.provesValue(at);
     const type = this.checker.getTypeAtLocation(node);
     const { flags } = type;
