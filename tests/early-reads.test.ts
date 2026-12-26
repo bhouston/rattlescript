@@ -719,6 +719,8 @@ describe('a value that TypeScript does not see is missing', () => {
 ${member}${other}}\n`;
     expect((await check(code('undefined!'), { ext: 'ts' })).verified).toEqual(['C.other']);
     expect((await check(code('2'), { ext: 'ts' })).verified).toEqual(['C.read', 'C.other']);
+    const outside = (await check(code('2') + 'class D { constructor(c: C) { c.y = null!; } }', { ext: 'ts' })).verified;
+    expect(outside).toEqual(['C.other']);
   });
 
   const shape = 'export interface S { y: number }\n';

@@ -78,7 +78,7 @@ export function wrongStores(
   /** Whether a store such as `this.x = undefined!` hides a type error. The walk through a constructor finds its own. */
   const hiding = (store: FieldChange) => {
     if (ts.isClassLike(store.object)) return false;
-    const code = ts.findAncestor(store.node, ts.isFunctionLike);
+    const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
     if (code && ts.isConstructorDeclaration(code)) return false;
     const value = placeValue(store);
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
