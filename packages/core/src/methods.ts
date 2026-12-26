@@ -1016,8 +1016,8 @@ export class Methods {
 
   /**
    * Whether an object of the class `type` can stand where its base class `base` is declared. The code there knows only
-   * `base`. So it must find each override, which it looks for in the checked files and the file that declares the
-   * member. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
+   * `base`. So it must find each override, which it looks for in the checked files and the files of `base` and
+   * its base classes. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
    */
   derives(type: ClassRef, base: ClassRef) {
     const [cls, above] = [type, base].map((ref) => this.classDeclaration(ref));
@@ -1029,7 +1029,7 @@ export class Methods {
     return chain
       .slice(0, index)
       .map((c) => c.getSourceFile())
-      .every((file) => this.roots.includes(file) || (files.size === 1 && files.has(file)));
+      .every((file) => this.roots.includes(file) || files.has(file));
   }
 
   /** The classes with an invariant in the files of the run. */
