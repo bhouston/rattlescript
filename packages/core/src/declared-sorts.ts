@@ -151,17 +151,28 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
 }
 
 /**
- * Whether a type is the Date of the platform, an interface that extends it, a union of these, or a type parameter with
- * such a constraint. Nothing but the Date is known of the value. A subclass or another type of the same name is none.
+ * Whether a type is the Date of the platform, an interface that extends only dates, a union of these, or a type
+ * parameter with such a constraint. Nothing but the Date is known of the value. A subclass or another type of the same
+ * name is none, and neither is an interface with a member that code can read, or that Date has. It can have a member
+ * with a symbol of the project as its key, such as `[constructFromSymbol]` of date-fns.
  */
 export function isDate(type: ts.Type): boolean {
   if (type.isUnion()) return type.types.every(isDate);
+  // `D & {}` leaves out null and undefined.
+  const empty = (t: ts.Type) => t.symbol?.name === '__type' && !t.symbol.members?.size;
+  if (type.isIntersection()) return type.types.some(isDate) && type.types.every((t) => isDate(t) || empty(t));
   const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
   if (constraint) return isDate(constraint);
-  const { name, flags = 0, declarations } = type.getSymbol() ?? {};
+  const { name, flags = 0, declarations, members } = type.getSymbol() ?? {};
   if (name === 'Date' && declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile())))
     return true;
-  return !!(flags & ts.SymbolFlags.Interface) && !type.isClass() && !!type.getBaseTypes()?.some(isDate);
+  if (!(flags & ts.SymbolFlags.Interface) || type.isClass()) return false;
+  const bases = type.getBaseTypes() ?? [];
+  const own = [...(members?.keys() ?? [])].map(String);
+  return (
+    !!bases.length &&
+    bases.every((base) => isDate(base) && own.every((key) => key.startsWith('__@') && !base.getProperty(key)))
+  );
 }
 
 /** Whether a type is a Date or a union with one. */

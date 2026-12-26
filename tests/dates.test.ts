@@ -328,16 +328,51 @@ export function time<D extends Date>(d: D): number { const e = f(d); return e ==
 });
 
 test('a type parameter for dates is a Date of which nothing more is known', async () => {
-  const time = (bound: string, ensures: string) => `interface Made extends Date { readonly zone: string }
+  const time = (bound: string, ensures: string) => `declare const key: unique symbol;
+interface Made extends Date { readonly [key]: string }
+interface Again extends Made {}
 declare class Day extends Date { override getTime(): number }
+interface Zoned extends Date { readonly zone: string }
 /** @ensures ${ensures} */
-export function f<D extends ${bound}>(d: D | number): number { return typeof d === 'number' ? 1 : d.getTime(); }`;
-  for (const bound of ['Date', 'Date | Made', 'Made']) {
+export function f<D extends ${bound}>(d: (D & {}) | number): number { return typeof d === 'number' ? 1 : d.getTime(); }`;
+  for (const bound of ['Date', 'Date | Made', 'Again']) {
     expect((await check(time(bound, "typeof d === 'number' || Object.is(result, +d)"))).messages).toEqual([]);
     expect((await check(time(bound, 'result === result'))).messages).toEqual(['Postcondition failed']);
   }
-  for (const bound of ['Day', 'Date | Day', 'Date | null', 'Date | string', 'object'])
+  for (const bound of ['Day', 'Date | Day', 'Zoned', 'Date | null', 'Date | string', 'object'])
     expect((await check(time(bound, 'true'))).verified).toEqual([]);
+});
+
+test('an interface is a Date only if nothing in it can replace a member of Date', async () => {
+  const time = (types: string) => `declare const key: unique symbol;
+class Day extends Date { override getTime(): number { return 1; } }
+${types}
+/** @ensures Object.is(result, +d) */
+export function g(d: A): number { return d.getTime(); }`;
+  for (const types of [
+    'interface A extends Date {}',
+    'interface B extends Date { readonly [key]: string } interface A extends B, Date {}',
+  ])
+    expect((await check(time(types))).verified, types).toEqual(['g']);
+  // The object can be a Day, whose time value is not what getTime gives.
+  for (const types of [
+    'interface A extends Day {}',
+    'interface A extends Day, Date {}',
+    'interface B extends Day {} interface A extends B, Date {}',
+    'interface A extends Date { getTime: () => number }',
+    "interface A extends Date { ['getTime']: () => number }",
+    'interface A extends Date { [Symbol.toPrimitive](hint: string): any }',
+    'interface A extends Date {} interface A { getTime(): number }',
+  ])
+    expect((await check(time(types))).verified, types).toEqual([]);
+});
+
+test('an interface with a field is an object, also if it extends Date', async () => {
+  const field = (ensures: string) => `interface Zoned extends Date { readonly k: number }
+/** @ensures ${ensures} */
+export function f(d: Zoned): number { return d.k; }`;
+  expect(await check(field('Object.is(result, d.k)'))).toEqual({ verified: ['f'], messages: [] });
+  expect((await check(field('result === d.k'))).messages).toEqual(['Postcondition failed']);
 });
 
 test('a value that is not the same each time is not in a contract or a callback', async () => {
