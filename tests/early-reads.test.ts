@@ -682,3 +682,33 @@ export function read(${parameter}): number { ${body} }`;
     expect(messages).toEqual(expect.arrayContaining([expect.stringMatching(early)]));
   });
 });
+
+test('a class that is refused because of another file has its problem there', async () => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const cls = (name: string) => `export class ${name} {
+  constructor() { this.n = 0; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */
+  get() { return this.n; }
+}
+`;
+  const derived = `import { Root } from './root.js';
+export class Early extends Root {
+  constructor() {
+    super();
+    this.m = this.late;
+    this.late = 1;
+  }
+}
+`;
+  const files = ['root.js', 'main.js'].map((name) => join(folder, name));
+  writeFileSync(files[0]!, cls('Root'));
+  // The rewritten main.js has fewer lines than the read has in the original.
+  writeFileSync(files[1]!, `import './root.js';\n${'//\n'.repeat(20)}${derived}${cls('Other')}`);
+  for (const isolated of [true, false]) {
+    const { verified, diagnostics } = await verify(files, { isolated });
+    expect(verified).toEqual(['Other.get']);
+    expect(diagnostics.filter((d) => early.test(d.message))).toMatchObject([{ file: files[1], line: 26 }]);
+  }
+});

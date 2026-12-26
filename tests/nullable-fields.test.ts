@@ -478,3 +478,131 @@ test.each([
   for (const source of holder(contract, 'm() { return this.box !== undefined; }', own))
     expect((await check(source)).verified).toEqual([]);
 });
+
+const results = (method: string) => `class Box {
+  constructor() {
+    /** @type {number} */
+    this.size = 1;
+  }
+  /** @returns {boolean} */
+  yes() { return true; }
+}
+class Holder {
+  constructor() {
+    /** @type {?Box} */
+    this.box = null;
+    /** @type {Box} */
+    this.spare = new Box();
+    /** @type {?Texture} */
+    this.map = null;
+    /** @type {number|undefined} */
+    this.rows = undefined;
+    /** @type {?number} */
+    this.columns = null;
+  }
+  /** @returns {?Box} */
+  get() { return this.box; }
+  /** @returns {?Box} */
+  none() { return null; }
+  /** @returns {?Texture} */
+  texture() { return this.map; }
+  ${method}
+}`;
+const contract = (type: string, claim: string) => `/** @param {boolean} f\n@returns {${type}}\n@ensures ${claim} */`;
+test.each([
+  ['a field that can be null', '?Box', 'result === this.box', 'result !== null', 'return this.box;'],
+  [
+    'null or an object',
+    'Box | null',
+    '(result === null) === f',
+    'result !== null',
+    'if (f) return null; return this.spare;',
+  ],
+  [
+    'a checked object',
+    '?Box',
+    'result === null || Object.is(result.size, this.box.size)',
+    'result === null || result.size > 0',
+    'const box = this.box; return box;',
+  ],
+  [
+    'a type that is not found',
+    '?Texture',
+    '(result === null) === (this.map === null)',
+    'result === null',
+    'return this.map;',
+  ],
+  ['undefined', 'Texture | undefined', 'result === undefined', 'result !== undefined', ''],
+  ['undefined on one path', 'Texture | undefined', 'result === undefined', 'result === null', 'if (f) return;'],
+  [
+    'a number or undefined',
+    'number | undefined',
+    '(result === undefined) === (this.rows === undefined)',
+    'result !== undefined',
+    'return this.rows;',
+  ],
+  ['null for a number', '?number', 'result === null', 'result !== null', 'return null;'],
+])('a result that can be %s', async (_, type, right, wrong, body) => {
+  const method = (claim: string) => results(`${contract(type, claim)}\nrun(f) { ${body} }`);
+  expect(await check(method(right))).toEqual({ verified: ['Holder.run'], diagnostics: [] });
+  expect(await failure(method(wrong))).toBe('Postcondition failed');
+});
+
+test.each([
+  ['a call', 'return this.get().yes();', 'const box = this.get(); return box === null || box.yes();'],
+  ['a call on a literal null', 'return this.none().yes();', 'return this.none() === null;'],
+  ['a read', 'return this.get().size === 1 || true;', 'const box = this.get(); return !box || box.size === 1 || true;'],
+])('%s on a result that can be null needs a check', async (_, wrong, right) => {
+  const method = (body: string) => results(`${contract('boolean', 'result')}\nrun(f) { ${body} }`);
+  expect(await check(method(right))).toEqual({ verified: ['Holder.run'], diagnostics: [] });
+  expect(await failure(method(wrong))).toBe(canBeNull);
+});
+
+const unknownResult =
+  'The value of a result that can be null or undefined is known only for an object of a class that is found';
+test.each([
+  ['null without a type for it', 'Box', 'true', 'return this.box;', 'The result can be null'],
+  ['a result stored in a field', 'boolean', 'result', 'this.spare = this.get(); return true;', 'The value can be null'],
+  ['the wrong empty value', '?Texture', 'true', 'return undefined;', 'The result is not declared to hold undefined'],
+  ['a missing return', '?Texture', 'true', '', 'Missing return'],
+  [
+    'a field with another type',
+    'number | undefined',
+    'true',
+    'return this.map;',
+    'Expected null, undefined or a field',
+  ],
+  [
+    'another empty value of a field',
+    'number | undefined',
+    'true',
+    'return this.columns;',
+    'A nullable field is not a number',
+  ],
+  ['a number', '?number', 'true', 'return 1;', 'Expected null, undefined or a field'],
+  ['a contract that uses the number', 'number | undefined', 'result > 1', 'return this.rows;', unknownResult],
+  [
+    'a contract that reads an unknown object',
+    '?Texture',
+    'result === null || result.id === 1',
+    'return this.map;',
+    unknownResult,
+  ],
+  ['a test for truth', '?Texture', '!result', 'return this.map;', unknownResult],
+  [
+    'the kind of a result',
+    'number | undefined',
+    'result === 2n',
+    'return this.rows;',
+    'Expected null or undefined in a comparison',
+  ],
+  ['a caller that uses an unknown object', 'boolean', 'result', 'return this.texture() === null;', unknownResult],
+])('rejects %s', async (_, type, claim, body, message) => {
+  const method = results(`${contract(type, claim)}\nrun(f) { ${body} }`);
+  expect(await failure(method)).toContain(message);
+});
+
+test('a call can ignore a result of an unknown type', async () => {
+  const method = results(`${contract('boolean', 'result')}\nrun(f) { this.texture(); return true; }`);
+  expect(await check(method)).toEqual({ verified: ['Holder.run'], diagnostics: [] });
+});

@@ -152,7 +152,10 @@ export function isBuffer(x) { return !!moduleExports && x === 1; }
   ])
     expect(await check({ 'a.js': f + free + `export function g() { ${code} }\n` })).toMatchObject({
       verified: [],
-      problems: [contains('CommonJS require and module.exports are unsupported')],
+      problems: [
+        contains('CommonJS require and module.exports are unsupported'),
+        contains('f is not checked. A problem in a.js:'),
+      ],
     });
 }, 60000);
 
@@ -568,6 +571,41 @@ test('the code of a function with @trusted needs no other function', async () =>
     problems: [contains('a.ts:3 TS2322'), contains('f uses code with a type error')],
   });
 }, 60000);
+
+test.each([
+  ['a type error that stops the file from loading', 'let x = 1;\nlet x = 2;\n', 'b.ts:1 TS2451'],
+  ['an import that cannot be found', "import './nothing';\n", 'b.ts:1 TS2882'],
+  ['a suppression of the whole file', '// @ts-nocheck\n', 'b.ts:1 TypeScript diagnostic suppressions'],
+  ['a missing reference', '/// <reference path="./nothing.d.ts" />\n', 'b.ts:1 TS6053'],
+  ['a missing module', "import { nothing } from './nothing.js';\nexport const c = nothing;\n", 'b.ts:1 TS2307'],
+  ['code that can replace any name', "export const c = (): number => eval('1');\n", 'b.ts:1 eval is unsupported'],
+])(
+  '%s names each function with a contract that it stops',
+  async (_, start, found) => {
+    const use = "import { b } from './b';\n/** @ensures result === 1 */\nexport const f = (): number => b();\n";
+    const files = { 'a.ts': use + one + 'export function plain(): number { return 1; }\n', 'b.ts': start };
+    files['b.ts'] += 'export const b = (): number => 1;\n';
+    const { verified, problems } = await check(files);
+    expect(verified).toEqual([]);
+    expect(problems).toContainEqual(contains(found));
+    const [place, message] = [found.slice(0, 6), found.slice(7)];
+    for (const [line, name] of [
+      [3, 'f'],
+      [5, 'one'],
+    ])
+      expect(
+        problems.filter((p) => p.startsWith(`a.ts:${line} ${name} is not checked. A problem in ${place} `)),
+      ).toEqual([contains(message)]);
+    expect(problems.join()).not.toMatch(/(plain|b) is not checked/);
+  },
+  60000,
+);
+
+test('a function that a problem of its own stops gets no second message', async () => {
+  const bad = '/** @ensures result === */\nexport function bad(): number { return 1; }\n';
+  const { problems } = await check({ 'a.ts': one + bad });
+  expect(problems).toEqual([contains('a.ts:3 Expected'), contains('a.ts:2 one is not checked. A problem in a.ts:3 ')]);
+}, 30000);
 
 test('the evidence is that of a check of all functions', async () => {
   const dir = project({ 'a.ts': one + 'export function two(): number { return 2; }\n' });
