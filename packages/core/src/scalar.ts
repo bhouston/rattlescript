@@ -418,7 +418,10 @@ export function binary(
   let sort = common(a.sort, b.sort, node, fail);
   if (sort === 'object' && op !== '===' && op !== '!==') fail(node, references);
   if (a.object?.unsure || b.object?.unsure)
-    fail(node, 'Cannot compare a value whose type may name a number by identity');
+    fail(
+      node,
+      'Cannot compare a value whose type may name a number, null or undefined by identity. Write its type here, such as Box | null',
+    );
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {
