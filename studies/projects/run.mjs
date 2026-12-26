@@ -46,6 +46,12 @@ const parse = (path, text) => ts.createSourceFile(path, text, ts.ScriptTarget.La
 // Every overload has the same name. The contract belongs to the declaration with a body, which is the last.
 const target = (file, name) => declarations(file).findLast((d) => d.name === name).statement;
 
+// The function itself, where the declaration is a constant.
+const fn = (statement, name) =>
+  ts.isVariableStatement(statement)
+    ? statement.declarationList.declarations.find((d) => d.name.getText() === name).initializer
+    : statement;
+
 const comment = (tags) => `/**\n${tags.map((tag) => ` * ${tag}\n`).join('')} */\n`;
 
 // Adds the tags to the existing JSDoc comment of the declaration, or writes a new comment. `loops` has the tags of
@@ -67,16 +73,48 @@ function annotate(path, original, name, tags, loops = []) {
   return `${text.slice(0, existing.end - 2).trimEnd()}\n${lines} ${text.slice(existing.end - 2)}`;
 }
 
+// Gives numbers an explicit type, such as `int` or `float64`, in the source: `types` has it for each parameter and the
+// `result` of a function, or for each field and constructor parameter of a class, interface or object type. Only types
+// change.
+function retype(path, text, types, find) {
+  const file = parse(path, text);
+  const edits = [];
+  const set = (label, node, end) => {
+    if (!types[label]) return;
+    if (!node) edits.push([end, end, `: ${types[label]}`]);
+    const visit = (part) => {
+      if (part.kind === ts.SyntaxKind.NumberKeyword) edits.push([part.getStart(), part.end, types[label]]);
+      else ts.forEachChild(part, visit);
+    };
+    if (node) visit(node);
+  };
+  const parameters = (owner, prefix = '') => {
+    for (const p of owner.parameters) set(prefix + p.name.getText(), p.type, p.name.end);
+  };
+  const node = find(file);
+  const members = node.members ?? node.type?.members;
+  if (members)
+    for (const member of members) {
+      if (ts.isPropertyDeclaration(member) || ts.isPropertySignature(member))
+        set(member.name.getText(), member.type, member.name.end);
+      if (ts.isConstructorDeclaration(member) && member.body) parameters(member, 'constructor.');
+    }
+  else {
+    parameters(node);
+    set('result', node.type, node.body?.getFullStart());
+  }
+  return edits
+    .toSorted((a, b) => b[0] - a[0])
+    .reduce((out, [start, end, type]) => out.slice(0, start) + type + out.slice(end), text);
+}
+
 // The function with only the imports and declarations of its file that it reaches. Names of scalar types in its
 // signature are written out.
 function excerpt(path, original, name) {
   const source = program.getSourceFile(path);
-  const declared = target(source, name);
-  const fn = ts.isVariableStatement(declared)
-    ? declared.declarationList.declarations.find((d) => d.name.getText() === name).initializer
-    : declared;
+  const own = fn(target(source, name), name);
   let text = original;
-  for (const node of [fn.type, ...fn.parameters.map((p) => p.type)]
+  for (const node of [own.type, ...own.parameters.map((p) => p.type)]
     .filter((n) => n && ts.isTypeReferenceNode(n))
     .toSorted((a, b) => b.pos - a.pos)) {
     const type = checker.getTypeFromTypeNode(node);
@@ -208,15 +246,25 @@ function measure(entry) {
 // once as it is and once with the wrong postcondition of this function.
 function cover() {
   const at = ({ file }) => join(checkout, study.source, file);
-  const originals = new Map(study.functions.map((entry) => [at(entry), readFileSync(at(entry), 'utf8')]));
-  const annotated = (path, wrong) =>
-    study.functions
-      .filter((entry) => at(entry) === path)
-      .reduce(
-        (text, entry) =>
-          annotate(path, text, entry.name, entry === wrong ? wrongTags(entry) : entry.contract, entry.loops),
-        originals.get(path),
-      );
+  const declared = study.declarations ?? [];
+  const originals = new Map(
+    [...study.functions, ...declared].map((entry) => [at(entry), readFileSync(at(entry), 'utf8')]),
+  );
+  const annotated = (path, wrong) => {
+    const entries = study.functions.filter((entry) => at(entry) === path);
+    let text = originals.get(path);
+    const used = new Set();
+    for (const { name, types } of [...declared.filter((d) => at(d) === path), ...entries]) {
+      if (!types) continue;
+      text = retype(path, text, types, (file) => fn(target(file, name), name));
+      for (const type of Object.values(types)) used.add(type);
+    }
+    if (used.size)
+      text = `import type { ${[...used].toSorted((a, b) => (a < b ? -1 : 1)).join(', ')} } from '@rattlescript/core';\n${text}`;
+    for (const entry of entries)
+      text = annotate(path, text, entry.name, entry === wrong ? wrongTags(entry) : entry.contract, entry.loops);
+    return text;
+  };
   try {
     for (const path of originals.keys()) writeFileSync(path, annotated(path));
     return study.functions.map((entry) => {
