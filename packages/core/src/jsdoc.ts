@@ -134,7 +134,7 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
   }
 }
 const contractTags = [...markers, 'invariant', 'assert'];
-const knownTags = [...contractTags, 'trusted'];
+const knownTags = [...contractTags, 'trusted', 'fresh'];
 
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';

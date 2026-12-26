@@ -195,7 +195,8 @@ export type Expr = { loc: Location } & (
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
-  | { kind: 'date'; of: 'time' | 'new' | 'own'; operand: Expr }
+  // `made` is a new object with that time value.
+  | { kind: 'date'; of: 'time' | 'new' | 'own' | 'made'; operand: Expr }
   | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }
   | { kind: 'var'; name: string; guard?: Guard }
   // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
@@ -584,6 +585,8 @@ export interface Fn {
   void?: boolean;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
+  /** Marked with `@fresh`: each call makes the object that it returns, and nothing else holds it. */
+  fresh?: true;
   loc: Location;
   // Unique in a run, and shown in reports. See functionNames.
   name: string;
