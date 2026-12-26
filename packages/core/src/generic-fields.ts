@@ -38,6 +38,9 @@ function fieldSort(
   if (annotation && annotation !== 'int' && annotation !== 'float64')
     return refuse(`the type ${annotation} is unsupported there`);
   const type = checker.getTypeOfSymbol(property);
+  // A call says what the type parameter of an argument is, and nothing of another one that only a field has.
+  if (type.flags & ts.TypeFlags.TypeParameter && type !== parameter)
+    return refuse(`its type ${checker.typeToString(type)} is another type parameter`);
   const members = type.isUnion() ? type.types : [type];
   if (members.some((t) => t.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.ESSymbolLike)))
     return refuse(`its type ${checker.typeToString(type)} is not a scalar`);

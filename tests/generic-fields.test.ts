@@ -364,3 +364,65 @@ test.each([
     ),
   );
 });
+
+// The proof of the called function assumes an integer in a field of a type parameter that no argument has, so no call
+// checks the constraint of the caller for it.
+test.each([
+  [
+    'a second type parameter',
+    'f<V extends { readonly id: int }, T extends { readonly v: V }>(x: T): number { return x.v.id; }',
+    'g<W extends { readonly id: number }, U extends { readonly v: W }>(y: U): number { return f(y); }',
+    'Cannot read v of a value of the type parameter T, because its type V is another type parameter',
+    { v: { id: 0.5 } },
+  ],
+  [
+    'the type parameter that the constraint extends',
+    'f<T extends { readonly next: T; readonly id: int }, U extends T & { readonly id: number }>(x: U): number { return x.next.id; }',
+    'g<A extends { readonly next: A; readonly id: number }, B extends A & { readonly id: number }>(y: B): number { return f(y); }',
+    'Cannot read next of a value of the type parameter U, because its type T is another type parameter',
+    { id: 1, next: { id: 0.5 } },
+  ],
+])('rejects a field whose type is %s', async (_, callee, caller, message, input) => {
+  const wrong = `${int}/** @ensures Number.isSafeInteger(result) */\nexport function ${callee}\n/** @ensures Number.isSafeInteger(result) */\nexport function ${caller}\n`;
+  const { verified, messages } = await check(wrong);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+  const g = evaluate(ts.transpileModule(wrong, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, 'g')
+    .g as (y: object) => number;
+  expect(Number.isSafeInteger(g(input))).toBe(false);
+});
+
+test('a field of the type of the parameter itself keeps the integer of the constraint over a call', async () => {
+  const code = (type: string) =>
+    `${int}/** @ensures Number.isSafeInteger(result) */
+     export function f<T extends { readonly next: T; readonly id: int }>(x: T): number { return x.next.id; }
+     /** @ensures Number.isSafeInteger(result) */
+     export function g<A extends { readonly next: A; readonly id: ${type} }>(y: A): number { return f(y); }`;
+  expect(await check(code('int'))).toMatchObject({ verified: ['f', 'g'], messages: '' });
+  const { verified, messages } = await check(code('number'));
+  expect(verified).toEqual(['f']);
+  expect(messages).toContain('declares the field id as an integer, but the constraint of A does not');
+});
+
+// A value of a type parameter can be the object that another parameter names, so a function that reads a field of
+// one cannot change an object, itself or through a function that it calls.
+test.each([
+  ['assigns to a field', '', 'a.id = before + 1;'],
+  [
+    'calls a function that assigns to a field',
+    '/** @ensures a.id === 7 */\nexport function set7(a: { id: number }): void { a.id = 7; }\n',
+    'set7(a);',
+  ],
+])('a function that reads a field of a type parameter is rejected if it %s of an object', async (_, writer, write) => {
+  const code = (statement: string, before = writer) =>
+    `${before}/** @ensures result */
+     export function f<T extends { id: number }>(x: T, a: { id: number }): boolean {
+       const before = x.id;
+       ${statement}
+       return Object.is(x.id, before);
+     }`;
+  expect((await check(code(write))).verified).not.toContain('f');
+  const same = { id: 1 };
+  expect(run(code(write))(same, same)).toBe(false);
+  expect(await check(code('const other = a.id;', ''))).toMatchObject({ verified: ['f'], messages: '' });
+});
