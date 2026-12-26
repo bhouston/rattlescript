@@ -158,6 +158,29 @@
 .comparison th[scope='rowgroup'] {
   padding-top: 1.75rem;
 }
+.yes,
+.partial,
+.no {
+  font-weight: 700;
+}
+.yes {
+  color: #1a7f37;
+}
+.partial {
+  color: #bf8700;
+}
+.no {
+  color: #cf222e;
+}
+[data-theme='dark'] .yes {
+  color: #3fb950;
+}
+[data-theme='dark'] .partial {
+  color: #d29922;
+}
+[data-theme='dark'] .no {
+  color: #f85149;
+}
 
 @media (max-width: 996px) {
   .hero,
