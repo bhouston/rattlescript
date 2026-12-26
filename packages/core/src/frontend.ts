@@ -156,6 +156,8 @@ import {
   moduleSpecifier,
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
+import { ObjectWrites } from './object-writes.js';
+import { isEntryDeclaration } from './entry-value.js';
 import {
   arraySort,
   arrayType,
@@ -194,6 +196,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
+import { namesType, parsesWith, schemaRequires, schemaShape, schemaTypeName } from './zod-schemas.js';
 import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './lower-await.js';
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
@@ -1135,6 +1138,15 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)])
       lowering.introduce(id, params);
   lowering.refine(fn.params);
+  // The rules of a schema are requirements like those of a numeric type.
+  if (!fn.trusted)
+    for (const parameter of declaration.parameters)
+      if (!isDestructured(parameter)) {
+        const type = parameter.type ?? ts.getJSDocType(parameter);
+        const rules = schemaRequires(type, parameterName(parameter, true).text, checker);
+        signature.preconditions += rules.length;
+        fn.requires.push(...rules);
+      }
   for (const parameter of declaration.parameters) {
     // The types of its fields are requirements of `refine`.
     if (isDestructured(parameter)) continue;
@@ -1508,6 +1520,9 @@ export function lower(
     if (ts.isPropertySignature(node) && !readableField(node, checker)) return;
     ts.forEachChild(node, (child) => checkNames(child, seen));
     if (!ts.isIdentifier(node)) return;
+    // A proof that uses the result of `Schema.parse` trusts the library.
+    if (library && !library.approves('zod') && parsesWith(node, checker))
+      fail(node.parent, `Cannot use ${node.text}.parse: the contracts of zod are not approved`);
     const typeOf = (d: ts.Declaration | undefined) => {
       if (!d || seen.has(d)) return;
       const cls = ts.isClassDeclaration(d);
@@ -1534,7 +1549,8 @@ export function lower(
         : symbol?.valueDeclaration;
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
-        if (!ts.findAncestor(node, ts.isTypeNode)) fail(node, moduleValue(node.text, d, false, checker, constants));
+        if (!ts.findAncestor(node, ts.isTypeNode) && !parsesWith(node, checker) && !namesType(node))
+          fail(node, moduleValue(node.text, d, false, checker, constants));
       return;
     }
     if (use.module?.text === '@rattlescript/core')
@@ -1548,7 +1564,7 @@ export function lower(
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
       const from = use as LibraryUse;
       try {
-        if (type) declaration = library.declaration(from);
+        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from);
         else {
           const found = library.contract(from);
           const { trusted } = found;
@@ -1579,11 +1595,13 @@ export function lower(
     const name = declaration && names.get(declaration);
     if (!name)
       // `typeof limit` as a type only reads the type.
-      return declaration && (constants.has(declaration) || inTypeQuery(node))
+      return declaration && (constants.has(declaration) || inTypeQuery(node) || parsesWith(node, checker))
         ? undefined
         : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
   }
+  // Isolated functions keep objects that they only read.
+  const writes = projected ? undefined : new ObjectWrites(sources, checker, names);
   // With `contractsOnly`, the functions with a contract and all that they name, directly or not. The others are code that
   // this check does not read, like one that it cannot, so no proof can depend on them.
   const wanted = new Set<string>();
@@ -1618,6 +1636,7 @@ export function lower(
       const external = externals.get(item);
       if (statementsOnly && (ts.isVariableDeclaration(item) || ts.isFunctionDeclaration(item))) continue;
       attempt(() => {
+        if (isEntryDeclaration(item)) return;
         const node = ts.isVariableDeclaration(item) ? item.initializer : item;
         if (inertArrowBinding(item) || (ts.isFunctionDeclaration(node) && node.name))
           owner = names.get(functionBinding(node as CheckedFunction));
@@ -1900,7 +1919,8 @@ export function lower(
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
-                : (taggedShape(type, checker, numericPolicy) ??
+                : (schemaShape(type, checker, numericPolicy) ??
+                  taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
           const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
           // The checker does not know the type of a library object.
@@ -2010,6 +2030,7 @@ export function lower(
               : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
+        const changing = !trusted && !uncallable && writes?.signature(node, name, numericPolicy);
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
@@ -2043,6 +2064,7 @@ export function lower(
             body: [],
           },
         });
+        if (changing) signatures.set(name, changing);
         if (!external && !uncallable) for (const part of readParts(node)) checkNames(part);
       }, external);
     }
@@ -2088,6 +2110,7 @@ export function lower(
       // Another file can import the refinement and give it a second name.
       sources.filter(isNative).forEach(checkUse);
     });
+  for (const body of writes?.bodies ?? []) signatures.set(body.fn.name, body);
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
   const wider = new Map<Fn, () => Wider | undefined>();
   for (const entry of signatures.values()) {

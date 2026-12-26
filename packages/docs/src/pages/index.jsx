@@ -89,7 +89,7 @@ const comparison = [
     [
       ['Infers loop invariants', 502, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
       ['Suggests contracts', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Reads Zod schemas', 501, 'No', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Reads Zod schemas', 910, 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
       ['Handwritten lemmas', 504, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
     ],
   ],
@@ -103,7 +103,7 @@ const comparison = [
       ['Tagged union parameters', null, 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
       ['Generic functions', 392, 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
       ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
-      ['Writes to object parameters', 490, 'No', 'No', 'Yes', 'No', 'No', 'Yes'],
+      ['Writes to object parameters', null, 'Yes', 'No', 'Yes', 'No', 'No', 'Yes'],
       ['Classes', 505, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
       ['await', 894, 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
     ],
@@ -267,8 +267,8 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> There is no support yet for writes to object
-              parameters, and an <code>async</code> function can hold only numbers, strings and booleans.{' '}
+              <strong>It does not cover all of JavaScript.</strong> An <code>async</code> function can hold only
+              numbers, strings and booleans, and a class method cannot be async.{' '}
               <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>

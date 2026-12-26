@@ -114,7 +114,7 @@ RattleScript also reads contracts from the type declarations of [packages you im
 
 ## What it can check today
 
-- **Works on:** synchronous functions using numbers, bigints, booleans, strings, records and arrays that the function only reads, and local `Map` and `Set` values, and [async functions](packages/docs/docs/supported.md#async-functions) that hold only numbers, bigints, booleans and strings. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, in a [comment before the loop](packages/docs/docs/jsdoc.md#loop-invariants-and-assertions).
+- **Works on:** synchronous functions using numbers, bigints, booleans, strings, records, arrays that the function only reads, and local `Map` and `Set` values, and [async functions](packages/docs/docs/supported.md#async-functions) that hold only numbers, bigints, booleans and strings. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, in a [comment before the loop](packages/docs/docs/jsdoc.md#loop-invariants-and-assertions).
 - **Does not work on:** most async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, calls to libraries without contracts, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
 - **Can give up:** hard arithmetic, especially floating point, can exhaust the solver's budget. That is reported as inconclusive and fails the check.
 

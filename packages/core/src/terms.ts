@@ -1,4 +1,5 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr, type FP, type Seq } from 'z3-solver';
+import type { Coll } from './collections.js';
 import { inRange, maxTime } from './dates.js';
 import { dateTime, fromWhole, type FloatTerm, type IntegerTerm } from './float64.js';
 import type { GenericTerm } from './generics.js';
@@ -155,3 +156,9 @@ export function minusZero(value: IntegerTerm) {
  */
 export const reference = (ctx: Context, name: string, number = 0): Expr =>
   ctx.BitVec.const(name, 32).xor(ctx.BitVec.val(number, 32));
+
+/** The string that a value can be. */
+export function stringIn(term: AnyTerm | Coll): StringTerm | undefined {
+  const value = term.sort === 'nullable' ? term.value : term.sort === 'unknown' ? term.views.string : term;
+  return value?.sort === 'string' ? value : undefined;
+}

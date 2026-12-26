@@ -410,7 +410,8 @@ export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'fil
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
-  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
+  // A build erases a `ghost`.
+  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr; ghost?: true }
   | { kind: 'lemma'; expr: Expr }
   // Without a value, the field gets an unknown one.
   | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr }
