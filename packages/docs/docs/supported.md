@@ -42,7 +42,7 @@ In default mode, a file can hold code that RattleScript does not read. The funct
 | A [component](#jsx), a function expression, a class expression, a class without methods and accessors, or a function with a [parameter of type `never`](#a-check-that-every-case-is-handled) | Counted as not checked                                                                                                                                           |
 | An unsupported function, a class with methods, a namespace, or a statement that runs, such as `register(run)`                                                                                | Reported at the code, so the command fails                                                                                                                       |
 
-A contract on such code is always an error. In a `.rts` file, every declaration has to be supported.
+A contract on such code is always an error. To let checked functions call an unsupported function, [mark it with `@trusted`](contracts.md#trust-a-function-of-your-own). RattleScript then assumes its contract and lists it as trusted. In a `.rts` file, every declaration has to be supported.
 
 These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS, [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 

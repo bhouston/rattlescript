@@ -1,0 +1,316 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, expect, test, vi } from 'vitest';
+import { printReport } from '../packages/cli/src/cli-shared.js';
+import { compile, verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-trusted-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+let count = 0;
+function project(files: Record<string, string>) {
+  const dir = join(root, String(count++));
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  return Object.keys(files).map((name) => join(dir, name));
+}
+async function check(files: string | Record<string, string>, options: Options = {}) {
+  const paths = project(typeof files === 'string' ? { 'a.ts': files } : files);
+  const { verified, trusted, diagnostics } = await verify(paths, options);
+  return { verified, trusted, problems: diagnostics.map((d) => `${d.line} ${d.message}`) };
+}
+
+const toDate = `/**
+ * Convert a value to a Date.
+ * @trusted
+ * @ensures typeof date !== 'number' || !Number.isInteger(date) || Math.abs(date) > 8.64e15 || result.getTime() === date
+ */
+export function toDate(date: Date | number | string): Date {
+  // @ts-ignore
+  const unused: string = 1;
+  for (const key in {}) label: while (true) break label;
+  return Reflect.construct(Date, [date]) as unknown as Date;
+}
+`;
+const next = `/** @trusted
+ * @requires n >= 0 && n < 100
+ * @ensures result > n */
+export const next = (n: number): number => [n, 1].reduceRight((a, b) => a + b);
+`;
+
+test('assumes the contract of a trusted function and does not read its body', async () => {
+  const use = (value: string) =>
+    `/** @ensures result === ${value} */\nexport function time(): number { return toDate(5).getTime(); }\n`;
+  expect(await check(toDate + use('5'))).toEqual({ verified: ['time'], trusted: ['toDate'], problems: [] });
+  expect(await check(toDate + use('6'))).toEqual({
+    verified: [],
+    trusted: ['toDate'],
+    problems: ['12 Postcondition failed'],
+  });
+  // Without the tag, the same body is an error.
+  expect((await check(toDate.replace('@trusted', '') + use('5'))).verified).toEqual([]);
+});
+
+test('a caller proves the requirements', async () => {
+  const call = (n: number) => `/** @ensures result > 0 */\nexport function f(): number { return next(${n}); }\n`;
+  expect(await check(next + call(0))).toEqual({ verified: ['f'], trusted: ['next'], problems: [] });
+  expect(await check(next + call(-1))).toMatchObject({
+    verified: [],
+    problems: ['6 Precondition failed calling next'],
+  });
+});
+
+test('two calls can give different results, and a contract cannot call the function', async () => {
+  const same = '/** @ensures result === true */\nexport function same(): boolean { return next(1) === next(1); }\n';
+  expect((await check(next + same)).problems).toEqual(['5 Postcondition failed']);
+  const clause = '/** @ensures result === next(1) */\nexport function f(): number { return next(1); }\n';
+  expect((await check(next + clause)).problems).toEqual(['5 Calls inside contracts are unsupported']);
+});
+
+test('a contract that no result satisfies proves nothing', async () => {
+  const none = `/** @trusted
+ * @ensures result > n
+ * @ensures result < n */
+export function none(n: number): number { return n; }
+/** @ensures result === 7 */
+export function f(): number { return none(1); }
+`;
+  expect(await check(none)).toEqual({
+    verified: [],
+    trusted: ['none'],
+    problems: ['6 No result can satisfy the contract of none for this call'],
+  });
+});
+
+test('works in JavaScript, in isolated mode and through imports', async () => {
+  const js = (result: number) => `/** @trusted
+ * @param {number} x
+ * @returns {number}
+ * @ensures result === 1 */
+export const one = (x) => { switch (arguments_(x)) { default: return Number('1'); } };
+/** @param {any} x */
+function arguments_(x) { return x; }
+/** @param {number} x
+ * @returns {number}
+ * @ensures result === ${result} */
+export function f(x) { return one(x); }
+`;
+  for (const isolated of [false, true]) {
+    expect(await check({ 'a.js': js(1) }, { isolated })).toMatchObject({ trusted: ['one'], problems: [] });
+    expect((await check({ 'a.js': js(2) }, { isolated })).problems).toEqual(['10 Postcondition failed']);
+  }
+  const main = (result: number) => `import { next as n } from './b.js';
+/** @ensures result > ${result} */
+export function f(): number { return n(1); }
+`;
+  expect((await check({ 'a.ts': main(1), 'b.ts': next })).problems).toEqual([]);
+  expect((await check({ 'a.ts': main(2), 'b.ts': next })).problems).toEqual(['2 Postcondition failed']);
+});
+
+test('the tag needs a contract, a result type and a function that supports it', async () => {
+  const elsewhere =
+    '@trusted is supported only in the last JSDoc comment before a top-level function with a body or a const with an arrow function, in a TypeScript or JavaScript file';
+  const cases: [string, string][] = [
+    [
+      '/** @trusted */\nexport function f(): number { return 1; }',
+      '1 A function with @trusted needs a contract to trust. Add @requires or @ensures',
+    ],
+    [
+      '/** @trusted\n * @ensures result === 1 */\nexport function f() { return 1; }',
+      '1 A function with @trusted needs a declared result type, because its body is not read. Write it after the parameters',
+    ],
+    [
+      '/** @trusted\n * @ensures result === 1\n * @decreases 1 */\nexport function f(): number { return 1; }',
+      '3 The body of a function with @trusted is not checked, so @decreases has no effect here. Remove it',
+    ],
+    [
+      '/** @trusted\n * @ensures result === 1 */\nexport function f(): number {\n  /** @assert true */\n  return 1;\n}',
+      '4 The body of a function with @trusted is not checked, so @assert has no effect here. Remove it',
+    ],
+    [
+      '/** Note @trusted\n * @ensures result === 1 */\nexport function f(): number { return 1; }',
+      '1 Write @trusted at the start of a line of the comment',
+    ],
+    [
+      '/** @truste\n * @ensures result === 1 */\nexport function f(): number { return 1; }',
+      '1 Unknown contract tag @truste. Did you mean @trusted?',
+    ],
+    [
+      '// @trusted\n/** @ensures result === 1 */\nexport function f(): number { return 1; }',
+      '1 Contract tag @trusted is ignored in an ordinary comment. Use a JSDoc comment that starts with /**',
+    ],
+    [
+      'export class C {\n  /** @trusted\n   * @ensures result === 1 */\n  m(): number { return 1; }\n}',
+      '2 ' + elsewhere,
+    ],
+    ['/** @trusted */\n/** @ensures result === 1 */\nexport function f(): number { return 1; }', '1 ' + elsewhere],
+    ['/** @ensures result === 1 */\nexport const f = /** x @trusted */ (): number => 1;', '2 ' + elsewhere],
+    ['/** @trusted */\nexport declare function f(): number;', '1 ' + elsewhere],
+  ];
+  for (const [code, problem] of cases) expect((await check(code)).problems).toContain(problem);
+  const native = '/** @trusted */\nfunction one(): number\n  ensures result === 1;\n{ return 1; }\n';
+  expect((await check({ 'a.rts': native })).problems).toEqual([
+    '1 @trusted is unsupported in .rts files. Move the function to a .ts or .js file',
+  ]);
+});
+
+test('the declared types follow the rules for the function of a package', async () => {
+  const cases: [string, string][] = [
+    ['(xs: number[]): number', 'it can change the array xs. Only readonly array parameters are supported'],
+    ['(o: { a: number }): number', 'it can change the field o.a. Only readonly fields are supported'],
+    ['<T>(x: T): number', 'generic functions are unsupported'],
+    ['(x: unknown): x is string', 'type predicates are unsupported. Return a boolean instead'],
+    [
+      '(): number[]',
+      'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
+    ],
+  ];
+  for (const [head, problem] of cases) {
+    const code = `/** @trusted\n * @ensures true */\nexport function f${head} { return null as never; }\n`;
+    expect(await check(code)).toEqual({ verified: [], problems: ['3 Cannot trust f: ' + problem] });
+  }
+  const clause = `import { requires } from '@rattlescript/core';
+/** @trusted
+ * @ensures result > 0 */
+export function f(x: number): number { requires(x > 0); return 1; }
+`;
+  expect((await check(clause)).problems).toEqual([
+    '4 Cannot trust f: its body is not read, so this clause has no effect. Write the contract as JSDoc tags',
+  ]);
+});
+
+test('an array result cannot be a mutable array of the caller', async () => {
+  const code = `/** @trusted
+ * @ensures result.length === xs.length */
+export function same(xs: readonly number[]): readonly number[] { return xs; }
+/** @ensures result === 1 */
+export function f(): number { const ys: number[] = [1]; const zs = same(ys); ys.push(2); return zs.length; }
+`;
+  expect((await check(code)).problems).toEqual([
+    '5 A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
+  ]);
+});
+
+test('hidden type errors count in the signature and not in the body', async () => {
+  const code = (outside: string, inside: string) => `/** @trusted
+ * @ensures result === 1 */
+export function one(${outside}
+  x: number,
+): number {${inside}
+  return 1;
+}
+/** @ensures result === 1 */
+export function f(): number { return one(1); }
+`;
+  expect(await check(code('', '\n  // @ts-expect-error\n  const y: string = 1;'))).toMatchObject({
+    verified: ['f'],
+    problems: [],
+  });
+  expect((await check(code('\n  // @ts-ignore', ''))).verified).toEqual([]);
+  expect((await check('// @ts-nocheck\n' + code('', ''))).verified).toEqual([]);
+  // An error that no comment hides is reported.
+  expect((await check(code('', '\n  const y: string = 1;'))).problems).toEqual([
+    "6 TS2322 Type 'number' is not assignable to type 'string'.",
+  ]);
+});
+
+test('code that gives the function another value is reported', async () => {
+  const one = '/** @trusted\n * @ensures result === 1 */\nfunction one(): number { return 1; }\n';
+  const use = '/** @ensures result === 1 */\nexport function f(): number { return one(); }\n';
+  // @ts-ignore hides the error that TypeScript reports for the assignment.
+  const code = one + use + 'export const Part = () => {\n  // @ts-ignore\n  one = () => 2;\n  return <b />;\n};\n';
+  expect((await check({ 'a.tsx': code })).verified).toEqual([]);
+  expect((await check(one + use)).verified).toEqual(['f']);
+});
+
+test('the body of a function that is not trusted after all can change a built-in object', async () => {
+  const code = (type: string) => `/** @trusted
+ * @ensures true */
+export function patch(x: ${type}): number { eval(''); Math.abs = () => 5; return 1; }
+/** @ensures result === 1 */
+export function f(): number { return Math.abs(-1); }
+export class Part { x = 1; }
+`;
+  expect(await check(code('number'))).toMatchObject({ verified: ['f'], trusted: ['patch'], problems: [] });
+  // An array that it can change is an error.
+  expect(await check(code('number[]'))).toMatchObject({ verified: [] });
+});
+
+test('a method cannot run a trusted body', async () => {
+  const code = `/** @trusted
+ * @returns {number}
+ * @ensures result === 1 */
+function one() { return 1; }
+export class C {
+  /** @returns {number}
+   * @ensures result === 1 */
+  m() { return one(); }
+}
+`;
+  for (const isolated of [false, true])
+    expect((await check({ 'a.js': code }, { isolated })).problems).toEqual([
+      '8 A method runs the body of a function that it calls, so it cannot call one, which has @trusted. Take its result as a parameter',
+    ]);
+});
+
+test('approved contracts name the file', async () => {
+  const [file] = project({
+    'a.ts': next + '/** @ensures result > 1 */\nexport function f(): number { return next(1); }\n',
+  });
+  expect(await verify([file!], { approvedContracts: [file!] })).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const { verified, trusted, diagnostics } = await verify([file!], { approvedContracts: ['es'] });
+  expect({ verified, trusted }).toEqual({ verified: [], trusted: undefined });
+  expect(diagnostics[0]!.message).toMatch(/^Cannot trust next: the contracts of .*a\.ts are not approved$/);
+});
+
+test('each proof lists the trusted functions that it can depend on', async () => {
+  const code = `${next}/** @ensures result > 1 */
+export function f(): number { return next(1); }
+/** @ensures result > 1 */
+export function g(): number { return f(); }
+/** @ensures result === 1 */
+export function h(): number { return 1; }
+`;
+  const { assumptions } = await verifyWithAssumptions(project({ 'a.ts': code }));
+  const listed = assumptions.map(({ name, trusted }) => [name, trusted.map((t) => `${t.name} ${t.line}:${t.column}`)]);
+  expect(listed).toEqual([
+    ['f', ['next 4:1']],
+    ['g', ['next 4:1']],
+    ['h', []],
+  ]);
+  expect(assumptions[0]!.trusted[0]).toMatchObject({
+    declaration: expect.stringContaining('@requires n >= 0 && n < 100'),
+  });
+  expect(assumptions[0]!.trusted[0]).not.toHaveProperty('package');
+});
+
+test('the report counts trusted functions apart from verified ones', () => {
+  const print = (trusted?: string[]) => {
+    using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    printReport({ verified: ['f'], ...(trusted && { trusted }), diagnostics: [] });
+    return log.mock.calls.map(([line]) => line);
+  };
+  expect(print(['toDate'])).toEqual([
+    '✓ f',
+    '? toDate is trusted, not checked',
+    '1 verified, 1 trusted, 0 diagnostics',
+  ]);
+  expect(print()).toEqual(['✓ f', '1 verified, 0 diagnostics']);
+});
+
+test('checked exports test the contract of a trusted function at run time', async () => {
+  const code = `/** @trusted
+ * @requires x > 0
+ * @ensures result > x */
+export function up(x: number): number { return x > 5 ? x + 1 : x; }
+`;
+  const { diagnostics, outputs } = await compile(project({ 'a.ts': code }), { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { up } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
+  expect(up(10)).toBe(11);
+  expect(() => up(0)).toThrow('up precondition failed');
+  expect(() => up(1)).toThrow('up postcondition failed');
+});

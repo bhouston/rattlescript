@@ -200,7 +200,7 @@ export interface Signature {
   returnsVoid: boolean;
   /** Set for a function with a parameter of type `never`. No value has the type, so nothing can call it, and it is not checked. */
   uncallable?: true;
-  // Set for a function of a package. Its declaration has a contract and no code.
+  // Set for a function of a package, whose declaration has a contract and no code, and for one with `@trusted`.
   trusted?: TrustedDeclaration;
   preconditions: number;
   declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration;

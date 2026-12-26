@@ -15,6 +15,7 @@ import {
   quantifiers,
   strayTag,
   tagExpression,
+  trustedBody,
   type BodyComment,
   hasContractTag,
 } from './contract-expression.js';
@@ -133,6 +134,7 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
   }
 }
 const contractTags = [...markers, 'invariant', 'assert'];
+const knownTags = [...contractTags, 'trusted'];
 
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
@@ -150,7 +152,7 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
     for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
       const name = match[1]!;
       // Other tools read near misses such as `// @require` in ordinary comments.
-      const tag = jsdoc ? intended(name, contractTags) : contractTags.find((t) => t === name);
+      const tag = jsdoc ? intended(name, knownTags) : knownTags.find((t) => t === name);
       if (!tag || (jsdoc && name === tag)) continue;
       const message =
         name === tag
@@ -169,6 +171,53 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
   })(source);
   return found;
 }
+
+/** Find what is wrong with each `@trusted` tag. */
+function trustedProblems(source: ts.SourceFile, reject: (offset: number, message: string) => void) {
+  const { text } = source;
+  const attached = new Set<number>();
+  for (const node of source.statements) {
+    const fn = ts.isFunctionDeclaration(node) ? node : constArrow(node)?.fn;
+    if (!fn || !trustedBody(node)) continue;
+    const tags = ts.getJSDocTags(node);
+    const own = tags.filter(({ tagName }) => tagName.text === 'trusted').map((tag) => tag.getStart());
+    const at = own[0]!;
+    own.forEach((offset) => attached.add(offset));
+    // TypeScript also reads a mention in the middle of a sentence as a tag.
+    if (!/(?:^|\n)[ \t]*(?:\/\*\*)?[\s*]*$/.test(text.slice(node.pos, at)))
+      reject(at, 'Write @trusted at the start of a line of the comment');
+    if (!tags.some(({ tagName }) => tagName.text === 'requires' || tagName.text === 'ensures'))
+      reject(at, 'A function with @trusted needs a contract to trust. Add @requires or @ensures');
+    if (!fn.type && !ts.getJSDocReturnType(node))
+      reject(
+        at,
+        `A function with @trusted needs a declared result type, because its body is not read. ${typescriptFile.test(source.fileName) ? 'Write it after the parameters' : 'Add @returns with a type'}`,
+      );
+    for (const tag of [...tags.filter(({ tagName }) => tagName.text === 'decreases'), ...bodyTags(node)])
+      reject(
+        tag.getStart(),
+        `The body of a function with @trusted is not checked, so @${tag.tagName.text} has no effect here. Remove it`,
+      );
+  }
+  const comment = (start: number, end: number) => {
+    if (!text.startsWith('/**', start)) return;
+    for (const { index } of text.slice(start, end).matchAll(/(?<=^\/?[\s*]*)@trusted(?![\w-])/gm))
+      if (!attached.has(start + index)) reject(start + index, trustedElsewhere);
+  };
+  (function visit(node: ts.Node) {
+    if (ts.isJSDoc(node)) {
+      for (const { tagName } of node.tags ?? [])
+        if (tagName.text === 'trusted' && !attached.has(tagName.pos - 1)) reject(tagName.pos - 1, trustedElsewhere);
+      return;
+    }
+    if (ts.isToken(node)) {
+      ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
+      ts.forEachTrailingCommentRange(text, node.end, comment);
+    } else node.getChildren(source).forEach(visit);
+  })(source);
+}
+const trustedElsewhere =
+  '@trusted is supported only in the last JSDoc comment before a top-level function with a body or a const with an arrow function, in a TypeScript or JavaScript file';
 
 const predicate = ts.SyntaxKind.TypePredicate;
 /** Insert the clauses of each contract as calls at the start of the body, and map positions back. */
@@ -391,7 +440,7 @@ export function annotate(
   classesOnly = false,
 ): Parsed | Rejection | undefined {
   let input = givenInput;
-  if (!project && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, contractTags))) return;
+  if (!project && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags))) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
@@ -463,7 +512,7 @@ export function annotate(
       const member = project && ts.isClassElement(node.parent);
       for (const tag of node.tags ?? []) {
         const name = tag.tagName.text;
-        const suggestion = intended(name, member ? [...contractTags, ...permissions] : contractTags);
+        const suggestion = intended(name, member ? [...knownTags, ...permissions] : knownTags);
         if (!suggestion || name === suggestion) continue;
         // TypeScript also parses inline mentions in prose as JSDoc tags.
         const start = tag.getStart();
@@ -482,6 +531,8 @@ export function annotate(
     node.getChildren(source).forEach(inspect);
   }
   inspect(source);
+  // The ordinary check of a file reports these.
+  if (!classesOnly) trustedProblems(source, reject);
   const problem = bodyProblem(source);
   if (problem) reject(problem.tag.getStart(), problem.message);
   const limit = ownLimit(source);

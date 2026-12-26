@@ -41,7 +41,8 @@ export function sourceOptions(parser: Argv, describe: string) {
     'approved-contracts': {
       type: 'string',
       requiresArg: true,
-      describe: 'Trust only these comma-separated contracts: es, dom, node, package names, .d.ts paths, or none',
+      describe:
+        'Trust only these comma-separated contracts: es, dom, node, package names, paths of .d.ts files or of files with @trusted, or none',
     },
     'require-postconditions': {
       type: 'boolean',
@@ -177,6 +178,7 @@ export function printReport(
       if (summary.requiresPostcondition && postconditions === trivialPostconditions)
         console.log('  No functional guarantee from explicit postconditions');
     }
+    for (const name of report.trusted ?? []) console.log(`? ${name} is trusted, not checked`);
     if (review) {
       for (const item of review) {
         if (item.status === 'allowed' || item.status === 'inconclusive') {
@@ -201,7 +203,9 @@ export function printReport(
         `${relative(process.cwd(), file)}: ${count(contracts, 'contract')} not checked. Only its types are imported`,
       );
     console.log(
-      `${report.verified.length} verified, ${report.diagnostics.length} diagnostics` +
+      `${report.verified.length} verified, ` +
+        (report.trusted ? `${report.trusted.length} trusted, ` : '') +
+        `${report.diagnostics.length} diagnostics` +
         (report.unchecked ? `, ${report.unchecked} not checked` : ''),
     );
     if (report.skippedFiles?.length)

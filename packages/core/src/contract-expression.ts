@@ -252,6 +252,32 @@ export function contractEdits(text: string, base = 0, declaresImplies = false) {
   return edits.toSorted((a, b) => a.start - b.start);
 }
 
+/**
+ * The body of a top-level function with `@trusted`. Its contract is assumed, so no check reads the code. TypeScript still
+ * checks its types.
+ */
+export function trustedBody(node: ts.Node): ts.ConciseBody | undefined {
+  const fn = ts.isVariableStatement(node) ? node.declarationList.declarations[0]?.initializer : node;
+  if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn))) return;
+  return ts.getJSDocTags(node).some(({ tagName }) => tagName.text === 'trusted') ? fn.body : undefined;
+}
+
+const isClause = (node: ts.Node) => ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');
+
+/** The code in the body of a trusted function. The clauses of its contract are read. */
+export function unreadCode(node: ts.Node): ts.Node[] {
+  const body = trustedBody(node);
+  return body ? (ts.isBlock(body) ? body.statements.filter((s) => !isClause(s)) : [body]) : [];
+}
+
+/** The parts of a function that a check reads: all of it, or the signature and the contract of a trusted one. */
+export function readParts(fn: ts.FunctionLikeDeclaration): ts.Node[] {
+  const body = trustedBody(fn);
+  if (!body) return [fn];
+  const clauses = ts.isBlock(body) ? body.statements.filter(isClause) : [];
+  return [...(fn.typeParameters ?? []), ...fn.parameters, ...(fn.type ? [fn.type] : []), ...clauses];
+}
+
 /** Whether a declaration has a contract, also in a comment inside it. */
 export const hasContractTag = (node: ts.Node) =>
   /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());

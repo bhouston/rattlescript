@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from './ir.js';
 import { platformFile } from './library.js';
-import { hasContractTag } from './contract-expression.js';
+import { hasContractTag, trustedBody, unreadCode } from './contract-expression.js';
 import { location } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
@@ -70,8 +70,12 @@ function suppressedStatements(source: ts.SourceFile): Map<ts.Node, number> {
   const line = (pos: number) => source.getLineAndCharacterOfPosition(pos).line;
   for (const node of [...source.statements, source.endOfFileToken]) {
     if (unchecked >= 0) found.set(node, unchecked);
+    // No proof relies on the body of a trusted function. Its contract is on the first line.
+    const body = trustedBody(node);
+    const unread = (at: number) => !!body && line(body.getStart(source)) < at && at < line(body.end);
     for (const [at, pos] of lines)
-      if (!found.has(node) && line(node.getStart(source, true)) <= at && at <= line(node.end)) found.set(node, pos);
+      if (!found.has(node) && line(node.getStart(source, true)) <= at && at <= line(node.end) && !unread(at))
+        found.set(node, pos);
   }
   return found;
 }
@@ -143,8 +147,8 @@ export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.No
   for (const [used, pos] of origin)
     for (const { node, name } of named)
       if (
-        node
-          .getFullText(source)
+        source.text
+          .slice(node.pos, trustedBody(node)?.getStart(source) ?? node.end)
           .match(/[\w$]+/g)
           ?.includes(used)
       )
@@ -188,13 +192,14 @@ export function literalDeclaration(d: ts.VariableDeclaration): boolean {
   );
 }
 
-function visitAll(node: ts.Node, visit: (node: ts.Node) => void) {
+function visitAll(node: ts.Node, visit: (node: ts.Node) => void, unread: readonly ts.Node[] = []) {
+  if (unread.includes(node)) return;
   // No code depends on a link or on `@see`, and TypeScript reports an error if it resolves `{@link Type.member}`.
   if (ts.isJSDocLinkLike(node) || ts.isJSDocSeeTag(node)) return;
   visit(node);
   // JSDoc types are not children of the node that they describe.
-  for (const doc of (node as ts.Node & { jsDoc?: ts.Node[] }).jsDoc ?? []) visitAll(doc, visit);
-  ts.forEachChild(node, (child) => visitAll(child, visit));
+  for (const doc of (node as ts.Node & { jsDoc?: ts.Node[] }).jsDoc ?? []) visitAll(doc, visit, unread);
+  ts.forEachChild(node, (child) => visitAll(child, visit, unread));
 }
 
 // `m` in `m.f`, where `f` has a symbol of its own.
@@ -489,16 +494,20 @@ export function untrustedStatements(
   const names = new Set([...overloads].map((d) => (d as ts.MethodSignature).name.getText()));
   for (const source of overloads.size ? files : [])
     for (const statement of [...source.statements, source.endOfFileToken])
-      visitAll(statement, (node) => {
-        if ((!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) || !names.has(node.text)) return;
-        if (!usesOverload(node, symbolOf(node), checker, overloads)) return;
-        const place = [...overloads].find((d) => (d as ts.MethodSignature).name.getText() === node.text)!;
-        const why = `the overload of ${node.text} in ${relative(process.cwd(), place.getSourceFile().fileName)}. ${noReplacement}`;
-        const report =
-          (text: string): Distrust =>
-          (name) => ({ ...location(node), message: name + text + why });
-        add(statement, report(' depends on '), report(' uses code that depends on '));
-      });
+      visitAll(
+        statement,
+        (node) => {
+          if ((!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) || !names.has(node.text)) return;
+          if (!usesOverload(node, symbolOf(node), checker, overloads)) return;
+          const place = [...overloads].find((d) => (d as ts.MethodSignature).name.getText() === node.text)!;
+          const why = `the overload of ${node.text} in ${relative(process.cwd(), place.getSourceFile().fileName)}. ${noReplacement}`;
+          const report =
+            (text: string): Distrust =>
+            (name) => ({ ...location(node), message: name + text + why });
+          add(statement, report(' depends on '), report(' uses code that depends on '));
+        },
+        unreadCode(statement),
+      );
   if (!found.size && !classes.size) return new Map();
   const users = new Map<Part, Set<Part>>();
   for (const source of files)
@@ -509,31 +518,35 @@ export function untrustedStatements(
       const own = partsOf(user);
       // The class checker follows types to the code of other classes, also from contracts, which are still comments here.
       const follows = ts.isClassDeclaration(user) && hasContractTag(user);
-      visitAll(user, (node) => {
-        if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return;
-        const inTypes = !code.some((c) => c.pos <= node.pos && node.end <= c.end);
-        // A value has its declared type by assumption, so naming the type does not run the code behind it.
-        const typeName = ts.isPartOfTypeNode(node) || inTypeQuery(node);
-        const use = (statement: ts.Node, onlyType = typeName) => {
-          if (statement === user) return;
-          const { types, reach } = partsOf(statement);
-          const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
-          edge(reach, own.reach);
-          edge(follows ? reach : onlyType ? types : statement, user);
-          if (!inTypes) return;
-          edge(types, own.types);
-          if (!onlyType) edge(statement, own.types);
-        };
-        // The type comes from a statement of this file that can have an error, or call code that has one.
-        if (narrowed(node, user, checker))
-          for (const statement of source.statements) if (runs(statement)) use(statement, false);
-        const symbol = symbolOf(node);
-        const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
-        for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
-          if (!ts.isSourceFile(d)) use(topLevel(d));
-          else if (!namesMember(node)) for (const statement of d.statements) use(statement);
-        }
-      });
+      visitAll(
+        user,
+        (node) => {
+          if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return;
+          const inTypes = !code.some((c) => c.pos <= node.pos && node.end <= c.end);
+          // A value has its declared type by assumption, so naming the type does not run the code behind it.
+          const typeName = ts.isPartOfTypeNode(node) || inTypeQuery(node);
+          const use = (statement: ts.Node, onlyType = typeName) => {
+            if (statement === user) return;
+            const { types, reach } = partsOf(statement);
+            const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
+            edge(reach, own.reach);
+            edge(follows ? reach : onlyType ? types : statement, user);
+            if (!inTypes) return;
+            edge(types, own.types);
+            if (!onlyType) edge(statement, own.types);
+          };
+          // The type comes from a statement of this file that can have an error, or call code that has one.
+          if (narrowed(node, user, checker))
+            for (const statement of source.statements) if (runs(statement)) use(statement, false);
+          const symbol = symbolOf(node);
+          const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
+          for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
+            if (!ts.isSourceFile(d)) use(topLevel(d));
+            else if (!namesMember(node)) for (const statement of d.statements) use(statement);
+          }
+        },
+        unreadCode(user),
+      );
     }
   const spread = () => {
     for (const { part, indirect } of pending) for (const user of users.get(part) ?? []) mark(user, indirect, indirect);

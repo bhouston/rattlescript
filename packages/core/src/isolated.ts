@@ -9,6 +9,7 @@ import {
   checkNumericBindings,
   constantClaim,
   jsdocNumericName,
+  lostSignature,
   lostType,
 } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
@@ -18,13 +19,15 @@ import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, reserved, stable, isStaticMember } from './methods.js';
 import { contractCalls, moduleWrites } from './module-writes.js';
-import { bodyClause, bodyComments, bodyTags, strayTag, hasContractTag } from './contract-expression.js';
+import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { bindingsOf } from './scopes.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+
+const reservedNames = 'Names and comments in an isolated function cannot contain $ or an escape';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -245,7 +248,8 @@ function calleeName(node: ts.Node) {
 function useOf(node: ts.Node, test: (statement: ts.Node) => boolean): ts.Identifier | undefined {
   const property = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
   if (ts.isIdentifier(node) && !property && bindingsOf(node).some((name) => test(topLevel(name)))) return node;
-  return ts.forEachChild(node, (child) => useOf(child, test));
+  const body = trustedBody(node);
+  return ts.forEachChild(node, (child) => (child === body ? undefined : useOf(child, test)));
 }
 
 /** Leave out the statements that use one that is left out, directly or through others. */
@@ -320,8 +324,26 @@ function project(
       ? { ...location(e.node), message: e.message }
       : error(node.getStart(), (e as Error).message);
   }
+  /** The text of a trusted function without the code in its body, which can use anything. */
+  function trustedPieces(statement: ts.Statement, fn: CheckedFunction, body: ts.ConciseBody): Piece[] {
+    if (ts.isFunctionDeclaration(statement)) stable(statement);
+    const lost = lostSignature(fn);
+    if (lost) fail(fn, lost);
+    const origin = statement.getFullStart();
+    const text = source.text.slice(origin, body.getStart());
+    const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
+    const [read] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
+    if (reserved(read!)) throw new Error(reservedNames);
+    checkNumericBindings(source.fileName, text, [source, ...methods.sources()], packTypes);
+    return [
+      { origin, text },
+      { origin: body.getStart(), text: rest },
+    ];
+  }
   /** The text of a function, with the constants that it uses. */
   function functionPieces(statement: ts.Statement, arrow: ts.ArrowFunction | undefined): Piece[] {
+    const body = trustedBody(statement);
+    if (body) return trustedPieces(statement, arrow ?? (statement as ts.FunctionDeclaration), body);
     const fn = arrow ?? (statement as ts.FunctionDeclaration);
     const jsx = findJsx(statement);
     if (jsx) fail(jsx, jsxUnsupported);
@@ -332,8 +354,7 @@ function project(
     if (lost) fail(lost.node, lost.message);
     if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
       throw new Error('Snapshots require an instance method');
-    if (reserved(statement))
-      throw new Error('Names and comments in an isolated function cannot contain $ or an escape');
+    if (reserved(statement)) throw new Error(reservedNames);
     const origin = statement.getFullStart();
     const bindings = constants(fn, methods);
     checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);

@@ -8,13 +8,13 @@ import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
 import { tagValues } from './tagged-unions.js';
 
-/** An external declaration the verifier relied on without checking its implementation. */
+/** A declaration the verifier relied on without checking its implementation. */
 export interface TrustedDeclaration extends Location {
-  /** The package that a library function comes from, with its version if known. Absent for a contract pack. */
+  /** The package that a library function comes from, with its version if known. Absent for a contract pack and for `@trusted`. */
   package?: string;
   /** Qualified name of the declaration in its pack or module. */
   name: string;
-  /** Declaration text captured from the pack or package. */
+  /** Declaration text captured from the pack, the package or the file. */
   declaration: string;
 }
 
@@ -59,7 +59,7 @@ export interface Assumptions extends Location, NumericAssumptions {
   permissions?: Permissions;
   /** Reachable function names, including indirect dependencies. */
   callees: string[];
-  /** External declarations used by this function or its callees. */
+  /** External declarations and functions with `@trusted` used by this function or its callees. */
   trusted: TrustedDeclaration[];
 }
 

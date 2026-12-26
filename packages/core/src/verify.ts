@@ -92,7 +92,10 @@ export interface Options {
    * from a tsconfig.json. `lib` and `types` also choose the bundled contracts. Checking is always strict.
    */
   compilerOptions?: ts.CompilerOptions;
-  /** Trust only these contracts: `es`, `dom`, `node`, the name of a package or the path of a .d.ts file. An empty list trusts none. */
+  /**
+   * Trust only these contracts: `es`, `dom`, `node`, the name of a package, the path of a .d.ts file or the path of a
+   * source file with `@trusted`. An empty list trusts none.
+   */
   approvedContracts?: string[];
   /**
    * Plain `number` defaults to binary64. Ordinary modules use `mixed` by default. Isolated checks use `float64`,

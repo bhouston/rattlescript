@@ -448,7 +448,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   )
     fail(
       node,
-      target.trusted
+      target.trusted?.package
         ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
         : given > inputs.length
           ? `The implementation of ${target.fn.name} takes fewer arguments, although an overload takes more`
@@ -555,7 +555,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       return values;
     }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);
-    if (target.trusted && optional[i]) {
+    if (target.trusted?.package && optional[i]) {
       // The contract of a package reads a parameter after its default, and a declaration does not show the default.
       const { base, null: nil } = sortParts(sort as Sort);
       if (!arg || !base)

@@ -12,8 +12,9 @@ const hangMs = 5 * 60_000;
 const maxFailures = 3;
 
 // A cheap test for text that can hold a contract, with room for most typing errors. The process decides.
-const maybeContract = /@(?:req|ens|inv|decr|rattlescript|snap|reads|writ|pres)/i;
-const statesContract = /@(?:requires|ensures|invariant|decreases)\b|\b(?:requires|ensures|invariant|decreases)\s*\(/;
+const maybeContract = /@(?:req|ens|inv|decr|rattlescript|snap|reads|writ|pres|trust)/i;
+const statesContract =
+  /@(?:requires|ensures|invariant|decreases|trusted)\b|\b(?:requires|ensures|invariant|decreases)\s*\(/;
 
 /** Results of the current program by file. A new program starts without any, so an old position is never shown. */
 interface Results {

@@ -115,11 +115,11 @@ No result can satisfy the contract of acme.pick for this call
 
 ### Your own code is not trusted
 
-Only declaration files outside the code being checked are trusted. The checker rejects an import that reaches the checked package by its own name or a `#` import, and a package that resolves to TypeScript source, as in some workspaces. Import such code by its relative path. A workspace package with built declarations is trusted like any other package, unless the same run checks files of that package.
+Only declaration files outside the code being checked are trusted, and the functions that you [mark with `@trusted`](#trust-a-function-of-your-own). The checker rejects an import that reaches the checked package by its own name or a `#` import, and a package that resolves to TypeScript source, as in some workspaces. Import such code by its relative path. A workspace package with built declarations is trusted like any other package, unless the same run checks files of that package.
 
 ### Limit what is trusted
 
-`--approved-contracts` names the only contracts to trust: `es`, `dom` or `node` for a [pack](#contract-packs), the name of a package or ambient module, or the path of a `.d.ts` file. Use `none` to trust nothing.
+`--approved-contracts` names the only contracts to trust: `es`, `dom` or `node` for a [pack](#contract-packs), the name of a package or ambient module, the path of a `.d.ts` file, or the path of a file with [`@trusted` functions](#trust-a-function-of-your-own). Use `none` to trust nothing.
 
 ```sh
 rts check --approved-contracts es,acme boxes.ts
@@ -132,6 +132,62 @@ Cannot use boxes from 'acme': the contracts of acme are not approved
 ```
 
 Approve the package that contains the declaration. If `acme` exports a function of `acme-core`, that is `acme-core`, and the message names it. A package that is itself called `es`, `dom` or `node` can be approved only by the path of its declaration file.
+
+## Trust a function of your own
+
+Some functions cannot be proved, but the functions that call them need their contract. Write `@trusted` in the JSDoc comment of such a function. RattleScript then assumes its contract at each call and does not read its body.
+
+```ts
+/**
+ * @trusted
+ * @ensures typeof date !== 'number' || !Number.isInteger(date) || Math.abs(date) > 8.64e15 || result.getTime() === date
+ */
+export function toDate(date: Date | number | string): Date {
+  return Reflect.construct(Date, [date]);
+}
+
+/**
+ * @requires Number.isInteger(start) && 0 <= start && start <= 1e15
+ * @ensures result === start
+ */
+export function startTime(start: number): number {
+  return toDate(start).getTime();
+}
+```
+
+```text
+✓ startTime
+  May throw. Its postconditions hold whenever it returns
+  1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
+? toDate is trusted, not checked
+1 verified, 1 trusted, 0 diagnostics
+```
+
+A trusted function is never reported as verified. The JSON report lists it in `trusted`, and [`--assumptions`](#audit-the-inputs-to-a-proof) lists it for each function whose proof can depend on it. It does not change the exit code.
+
+**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`rts build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
+
+You trust the same things as for a [package function](#contracts-of-packages):
+
+- Each `@ensures` and the declared result type hold whenever the function returns. It [may throw](#a-package-function-may-throw).
+- It does not run forever, also when it calls the functions that call it.
+- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array that the caller changes later.
+
+RattleScript still proves each `@requires` at every call, and reports a call for which it finds that no result could satisfy the contract. Two calls with the same arguments can have different results.
+
+The function has to be a top-level function declaration with a body, or a `const` with an arrow function, in a TypeScript or JavaScript file. These are the rules:
+
+- It needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
+- Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`.
+- The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides. With `--isolated`, nothing reads the body.
+- `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
+- A method cannot have the tag, and a method cannot call a trusted function.
+
+With `--approved-contracts`, the function counts only if its file is named:
+
+```text
+Cannot trust toDate: the contracts of dates.ts are not approved
+```
 
 ## Contract packs
 
@@ -192,6 +248,6 @@ rts check --assumptions --types node buffer.rts
 
 The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@rattlescript/core` for the same data in memory.
 
-Each entry includes the source location, verification scope, effective numeric mode, default number sort, lowered parameters, reachable callees and trusted declarations with source text. A function from a package also has a `package` entry, such as `acme@1.2.0`, next to its file and line. A parameter with sort `number` assumes a safe integer. Array parameters require dense, stable elements. Isolated mode can represent fields as separate parameters.
+Each entry includes the source location, verification scope, effective numeric mode, default number sort, lowered parameters, reachable callees and trusted declarations with source text. A function from a package also has a `package` entry, such as `acme@1.2.0`, next to its file and line. A function with [`@trusted`](#trust-a-function-of-your-own) has only its file and line. A parameter with sort `number` assumes a safe integer. Array parameters require dense, stable elements. Isolated mode can represent fields as separate parameters.
 
 This is a conservative inventory. All declared object field ranges enter the proof, and calls on unreachable branches can appear. The checker follows dependencies through private functions and proofs. Review each callee's own entry for its numeric policy. The report does not establish that a contract describes the runtime correctly or enumerate the verifier's internal arithmetic rules. Use this option separately from test generation and contract review.

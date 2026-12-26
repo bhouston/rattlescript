@@ -1,9 +1,9 @@
 import ts from 'typescript';
-import { bodyTags, confusedLimit, limitName, operations } from './contract-expression.js';
+import { bodyTags, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from './error-budget.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, isFileVar, isGlobal } from './scopes.js';
-import { fail, replacesNames } from './unsupported.js';
+import { fail, replacesNames, Unsupported } from './unsupported.js';
 
 // A proof relies on the built-ins and on the methods of a class as they are declared. This finds the statements that
 // name what they change, such as `Math.max = f` and `Counter.prototype.next = f`. A property counts by its name, on any
@@ -33,6 +33,8 @@ export type ModuleWrites = {
   classes: ClassChange[];
   /** Properties of the global object, such as `one` in `window.one = f`. A function of a script is one of them. */
   globals: Map<string, ts.Node>;
+  /** The bodies of functions with `@trusted` that have code for which the whole file would be refused. */
+  refused: Map<ts.Node, Unsupported>;
 };
 
 /** Whether a change of a class can replace a member: a method, an accessor or a field. */
@@ -430,10 +432,16 @@ export const usesEval = (node: ts.Node): ts.Node | undefined =>
  * Code that can give a function or a constant of the module another value. The text that `Function` runs does not see
  * the names of a module, but it sees those of a script.
  */
-export const replacesDeclarations = (node: ts.Node, script: boolean): ts.Identifier | ts.WithStatement | undefined =>
-  ts.isWithStatement(node) || (ts.isIdentifier(node) && (script || node.text === 'eval') && runsText(node))
-    ? node
-    : ts.forEachChild(node, (child) => replacesDeclarations(child, script));
+export const replacesDeclarations = (
+  node: ts.Node,
+  script: boolean,
+  trusted: ReadonlySet<ts.Node>,
+): ts.Identifier | ts.WithStatement | undefined =>
+  trusted.has(node)
+    ? undefined
+    : ts.isWithStatement(node) || (ts.isIdentifier(node) && (script || node.text === 'eval') && runsText(node))
+      ? node
+      : ts.forEachChild(node, (child) => replacesDeclarations(child, script, trusted));
 
 // `eval` and `Function` run text that this package does not read.
 export function runsText(node: ts.Identifier) {
@@ -487,11 +495,18 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     redefined: new Set(),
     classes: [],
     globals: new Map(),
+    refused: new Map(),
   };
   const declared = new Set<string>();
 
+  // Code in a trusted body is no reason to refuse the file.
+  let trusted: ts.Node | undefined;
+  const reject = (node: ts.Node, message: string) => {
+    if (!trusted) fail(node, message);
+    if (!writes.refused.has(trusted)) writes.refused.set(trusted, new Unsupported(node, message));
+  };
   const refuse = (changed: ReturnType<typeof builtin>) => {
-    if (changed) fail(changed, replaced(changed.text));
+    if (changed) reject(changed, replaced(changed.text));
   };
   const store = (key: string, value: Stored) => writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
   function property(key: string, object: ts.Expression, value?: Stored) {
@@ -513,7 +528,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       isAccess(parent) && parent.expression !== name
         ? globalObject(parent.expression)
         : ts.isIdentifier(name) && !['exports', 'module'].includes(name.text) && isGlobal(name);
-    if (platform) fail(name, replaced(name.text));
+    if (platform) reject(name, replaced(name.text));
     writes.classes.push({ name, accessors });
   }
   /** A definition or a deletion, which can replace an accessor. It counts for one class if that is known. */
@@ -556,7 +571,7 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if (!name || !object) return;
     const change = (key: string | undefined, value?: Stored, accessor = false) => {
       if (!globalObject(object)) refuse(builtin(object));
-      else if (key === undefined || intrinsics.has(key)) fail(object, replaced(key ?? object.getText()));
+      else if (key === undefined || intrinsics.has(key)) reject(object, replaced(key ?? object.getText()));
       if (key === undefined) return unknownNames(object, accessor);
       if (name !== 'assign' || !isNewObject(object)) property(key, object, value);
     };
@@ -586,11 +601,11 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
   }
   function visit(node: ts.Node): void {
     // Any name in it may be a property: `with (Q.prototype) { a = f; }`.
-    if (ts.isWithStatement(node)) fail(node, replacesNames(node));
+    if (ts.isWithStatement(node)) reject(node, replacesNames(node));
     // The checks below go by name, so they also apply to every use of a local name.
     if (shadows(node) && unchecked(node)) return;
-    if (shadows(node)) fail(node, shadowed(node.text));
-    if (ts.isIdentifier(node) && runsText(node)) fail(node, replacesNames(node));
+    if (shadows(node)) reject(node, shadowed(node.text));
+    if (ts.isIdentifier(node) && runsText(node)) reject(node, replacesNames(node));
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))
@@ -621,7 +636,12 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
       !(node.parent.flags & ts.NodeFlags.BlockScoped)
     )
       variable(node.name);
-    ts.forEachChild(node, visit);
+    const body = trustedBody(node);
+    ts.forEachChild(node, (child) => {
+      if (child === body) trusted = body;
+      visit(child);
+      if (child === body) trusted = undefined;
+    });
   }
   const taken = contractName(file);
   if (taken) fail(file, confused(taken));

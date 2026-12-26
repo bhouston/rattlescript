@@ -65,6 +65,7 @@ The exit code is 0 when everything verifies, 1 when a check fails and 2 for a us
 | `Inconclusive solver result for ...`     | No answer. Neither a proof nor a bug                                              | Simplify the function or tighten realistic bounds. Rerun only if it ran out of time |
 | `Unsupported ...` or `Expected ...`      | The code is outside the [subset](supported.md)                                    | Move the logic into a small pure function, or say it was not checked                |
 | `unchecked`                              | Number of functions that were not checked                                         | Never describe these as verified                                                    |
+| `trusted`                                | Functions with `@trusted`, whose contracts were assumed and not checked           | Never describe these as verified. Name them, and test them                          |
 | `typesOnly`                              | Files with contracts that were not checked, because only their types are imported | Check these files too, or say that they were not checked                            |
 | `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns               |
 

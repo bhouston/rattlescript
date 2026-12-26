@@ -252,16 +252,18 @@ function checkTypes(
     if (native.has(file)) {
       const rts = file.slice(0, -3);
       const text = ts.sys.readFile(rts) ?? '';
-      const tag = /@(?:requires|ensures|decreases|invariant|assert)\b/;
+      const tag = /@(?:requires|ensures|decreases|invariant|assert|trusted)\b/;
       const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
       if (ignored) {
         const before = text.slice(0, ignored.index + ignored[0].search(tag));
+        const trusted = ignored[0].match(tag)![0] === '@trusted';
         diagnostics.push({
           file: rts,
           line: before.split('\n').length,
           column: before.length - before.lastIndexOf('\n'),
-          message:
-            'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body',
+          message: trusted
+            ? '@trusted is unsupported in .rts files. Move the function to a .ts or .js file'
+            : 'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body',
         });
       }
       for (const dropped of ignoredTags(source)) {
@@ -308,6 +310,8 @@ interface GroupResult {
   signatures: Map<string, CheckedSignature>;
   /** Names of the verified functions in `signatures`. */
   verified: string[];
+  /** Names of the functions with `@trusted`, in the same way. */
+  trusted: string[];
   /** Names of the functions that may throw. */
   throws: ReadonlySet<string>;
   /** Library types that the rejected code uses. */
@@ -317,6 +321,10 @@ interface GroupResult {
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
+
+/** Whether a function of the project has `@trusted`. The contract of a package names the package. */
+const ownTrusted = (signature: CheckedSignature | undefined) =>
+  !!signature?.trusted && signature.trusted.package === undefined;
 
 // Type check, lower and solve one group of connected modules.
 async function checkGroup(
@@ -343,6 +351,7 @@ async function checkGroup(
     functions: [],
     signatures: new Map(),
     verified: [],
+    trusted: [],
     throws: new Set(),
     unmodeled,
     patchedClasses,
@@ -442,6 +451,7 @@ async function checkGroup(
     functions,
     signatures,
     verified,
+    trusted: functions.filter(({ name }) => ownTrusted(signatures.get(name))).map(({ name }) => name),
     throws: mayThrow(functions),
     patchedClasses,
     unmodeled,
@@ -467,6 +477,11 @@ function describeProofs(
       column: loc.column,
       name: displayName(item.name, config),
       callees: item.callees.map((name) => displayName(name, config)),
+      trusted: item.trusted.map((declaration) => {
+        // Only the source of a function with `@trusted` is rewritten.
+        const at = parsedSource(declaration.file)?.original({ ...declaration, message: '' }) ?? declaration;
+        return { ...declaration, file: at.file, line: at.line, column: at.column };
+      }),
     };
     assumptions.push(inputs);
     if (goals)
@@ -527,6 +542,7 @@ function replayTests(
 interface Checked {
   /** Display names of the verified functions. */
   verified: string[];
+  trusted: string[];
   mayThrow: string[];
   diagnostics: Diagnostic[];
   unchecked: number;
@@ -569,6 +585,7 @@ async function checkProgram(
   });
   const result: Checked = {
     verified: [],
+    trusted: [],
     mayThrow: [],
     diagnostics: [],
     unchecked: 0,
@@ -614,6 +631,7 @@ async function checkProgram(
     groups.push(group);
     const shown = (names: string[]) => names.map((name) => displayName(name, config));
     result.verified.push(...shown(group.verified));
+    result.trusted.push(...shown(group.trusted));
     result.mayThrow.push(...shown(group.verified.filter((name) => group.throws.has(name))));
     result.unchecked += group.unchecked;
     for (const type of group.unmodeled) result.unmodeled.add(type);
@@ -919,6 +937,7 @@ export async function analyze(
   validate(paths, build, config);
   const {
     verified,
+    trusted,
     mayThrow: throws,
     diagnostics,
     unchecked,
@@ -970,6 +989,7 @@ export async function analyze(
   if (built) diagnostics.push(...built.diagnostics);
   return {
     verified,
+    ...(trusted.length && { trusted }),
     diagnostics,
     ...(throws.length && { mayThrow: throws }),
     ...(total && { unchecked: total }),
