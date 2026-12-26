@@ -144,3 +144,35 @@ test('a missing type that a function does not use, and a type with two declarati
     problems: [expect.stringContaining('Postcondition failed')],
   });
 });
+
+test('two declarations of the project that differ', async () => {
+  const f = (type: string, value: string, name: string) => `import type { ${name} } from './t.js';
+/** @ensures typeof result === 'number' */
+export function f(x: ${type}): number { return ${value}; }
+`;
+  for (const [files, declarations] of [
+    [f('V', 'x', 'V'), 'export type V = number;\nexport type V = string;'],
+    [f('typeof v', 'x', 'v'), 'export declare const v: number;\nexport declare const v: string;'],
+    [f('typeof v', 'x', 'v'), 'export declare var v: number;\nexport declare var v: string;'],
+    [f('P', 'x.a', 'P'), 'export interface P { readonly a: number }\nexport interface P { readonly a: string }'],
+  ] as const) {
+    const { verified, problems } = await check({ 'a.ts': files, 't.d.ts': declarations });
+    expect(verified, declarations).toEqual([]);
+    expect(problems, declarations).toEqual([
+      expect.stringMatching(/^a\.ts:3 The types that f uses are not known: .* TS2/),
+    ]);
+    // Each of them is fine alone.
+    const [first] = declarations.split('\n');
+    expect(await check({ 'a.ts': files, 't.d.ts': first! })).toEqual({ verified: ['f'], problems: [] });
+  }
+  const shader = (type: string) => `declare module '*.frag' { const value: ${type}; export default value; }\n`;
+  const pattern = (second: string) =>
+    check({
+      'a.ts': `/// <reference path="./s1.d.ts" />\n/// <reference path="./s2.d.ts" />\n${f('N', 'x', 'N')}`,
+      't.d.ts': "import shader from './x.frag';\nexport type N = typeof shader;",
+      's1.d.ts': shader('number'),
+      's2.d.ts': shader(second),
+    });
+  expect((await pattern('number')).verified).toEqual(['f']);
+  expect((await pattern('string')).verified).toEqual([]);
+});

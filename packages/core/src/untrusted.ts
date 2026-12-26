@@ -413,8 +413,20 @@ function usesOverload(
 /** Errors that the contract of a function in a declaration file causes. It stands in a body, which is not allowed there. */
 export const contractErrors = [1183, 2463, 18048];
 
-// Two declarations of one name, as in `@webgpu/types` and in the DOM library. TypeScript has both, so no type is missing.
-const duplicates = [2300, 2403, 2451, 2687, 2717, 6200];
+// Two declarations that can contradict each other. TypeScript uses the first one.
+const conflicts = [2300, 2323, 2403, 2451, 2528, 2687, 2717, 6200];
+
+/** Whether all declarations of a module, such as `*.frag` in two files, give the default export the same type. */
+function sameDefault(module: ts.Statement, start: number, checker: ts.TypeChecker): boolean {
+  if (!ts.isModuleDeclaration(module)) return false;
+  const all = (checker.getSymbolAtLocation(module.name)?.declarations ?? []).flatMap((d) =>
+    ts.isModuleDeclaration(d) && d.body && ts.isModuleBlock(d.body)
+      ? d.body.statements.filter(ts.isExportAssignment)
+      : [],
+  );
+  const [first, ...others] = all.map((d) => checker.getTypeAtLocation(d.expression));
+  return all.some((d) => d.pos <= start && start < d.end) && others.every((type) => type === first);
+}
 
 /** Why the types of a statement are not known: a declaration file has an error there, which nothing else reports. */
 const unknownType =
@@ -555,17 +567,29 @@ export function untrustedStatements(
   const readErrors = (source: ts.SourceFile) => {
     if (!source.isDeclarationFile || read.has(source)) return;
     read.add(source);
-    for (const { code, start = 0, messageText } of [
+    const external = program.isSourceFileFromExternalLibrary(source);
+    for (const { code, start = 0, messageText, relatedInformation = [] } of [
       ...program.getSyntacticDiagnostics(source),
       ...program.getSemanticDiagnostics(source),
     ]) {
       const statement = source.statements.find((s) => s.getStart() <= start && start < s.end);
-      if (!statement || contractErrors.includes(code) || duplicates.includes(code)) continue;
+      if (!statement || contractErrors.includes(code)) continue;
+      // The declarations of packages and of the platform are trusted, also if they differ, as `@webgpu/types` and the
+      // DOM library do. One of the project can be the wrong one.
+      if (
+        conflicts.includes(code) &&
+        (external
+          ? !relatedInformation.some(({ file }) => file && files.includes(file))
+          : sameDefault(statement, start, checker))
+      )
+        continue;
       const within = innerTypes(statement).find((s) => s.getStart() <= start && start < s.end) ?? statement;
       const { line } = source.getLineAndCharacterOfPosition(start);
       const text = ts.flattenDiagnosticMessageText(messageText, ' ');
       const place = `${relative(process.cwd(), source.fileName)}:${line + 1}`;
-      if (!unknown.has(within)) unknown.set(within, unknownType(`${place} TS${code} ${text}`));
+      // One error stands for all conflicts of a file with many.
+      for (const wrong of code === 6200 ? source.statements : [within])
+        if (!unknown.has(wrong)) unknown.set(wrong, unknownType(`${place} TS${code} ${text}`));
     }
   };
   const queue = files.flatMap((source) => [
