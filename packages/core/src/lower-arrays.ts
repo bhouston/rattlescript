@@ -290,7 +290,7 @@ function visited(
 /** A method of an array of records whose result is a scalar. Undefined if the receiver is no such array. */
 export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
   const callee = node.expression;
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
+  if (!ts.isPropertyAccessExpression(callee) || !lowering.isName(callee.expression)) return;
   const records = recordPath(lowering, callee.expression, scope, mode);
   if (!records?.array) return;
   if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
@@ -537,6 +537,19 @@ export function sliced(lowering: Lowering, node: ts.CallExpression, name: string
   return { kind: 'slice', loc: location(node), name, ...(from && { from }), ...(to && { to }) };
 }
 
+/** Refuse to read an array that has no name. */
+export function withoutName(array: ts.Expression, mode: Mode): never {
+  let node = array;
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  if (ts.isAsExpression(node)) fail(node, 'Read an array without as');
+  return fail(
+    array,
+    (mode.inContract && !mode.loopTest) || mode.inAssertion || mode.inCallback
+      ? 'An array cannot get a name in a contract or a callback. Of filter and slice, only the length can be read here, as in xs.filter(...).length'
+      : 'Give this array a name to read more of it, as in const kept = xs.filter(...)',
+  );
+}
+
 /** The length of `xs.filter(...)` or `xs.slice(...)` without a name for the new array. */
 export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const call = counted(node);
@@ -544,8 +557,7 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   const { expression: object, name: method } = call.expression;
   const source = receiver(lowering, object, scope, mode);
   if (!source) {
-    if (lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object)))
-      fail(object, 'Give this array a name to read more of it, as in const kept = xs.filter(...)');
+    if (lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object))) withoutName(object, mode);
     return;
   }
   const { name, records } = source;
@@ -558,12 +570,12 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
-interface Source {
+export interface Source {
   name: string;
   records?: RecordPath;
 }
 /** Gives an array without a name one. Undefined for an expression that is no array. See `chained`. */
-export type Naming = (node: ts.Expression) => Source | undefined;
+export type Naming = (node: ts.Expression, target?: ArraySort) => Source | undefined;
 
 /** The array that a method runs on. */
 function receiver(
@@ -572,9 +584,11 @@ function receiver(
   scope: Scope,
   mode: Mode,
   naming?: Naming,
+  target?: ArraySort,
 ): Source | undefined {
-  if (ts.isParenthesizedExpression(node)) return receiver(lowering, node.expression, scope, mode, naming);
-  if (!ts.isIdentifier(node)) return naming?.(node);
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
+    return receiver(lowering, node.expression, scope, mode, naming, target);
+  if (!lowering.isName(node)) return naming?.(node, target);
   const path = recordPath(lowering, node, scope, mode);
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
@@ -627,10 +641,12 @@ export function arrayValue(
     !node.expression.questionDotToken &&
     ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
-    const source = receiver(lowering, node.expression.expression, scope, mode, naming);
+    const method = node.expression.name.text;
+    // The elements of filter and slice are those of the array before it.
+    const from = method === 'map' ? undefined : target;
+    const source = receiver(lowering, node.expression.expression, scope, mode, naming, from);
     if (!source) return;
     const { name, records } = source;
-    const method = node.expression.name.text;
     const sort = scope.get(name);
     if (!isArray(sort)) return;
     if (records && method !== 'map') fail(node, unsupportedCall(method));
@@ -649,6 +665,10 @@ export function arrayValue(
       );
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
+  } else if (naming && ts.isConditionalExpression(node)) {
+    const source = naming(node, target);
+    if (!source) return;
+    result = { sort: scope.get(source.name) as ArraySort, expr: { kind: 'array', name: source.name, loc } };
   } else {
     result = splitArray(lowering, node, scope, mode);
     if (!result) return;

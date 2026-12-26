@@ -33,8 +33,9 @@ export class Sphere {
 }`;
 const box = `
 import {Vector,Sphere} from './shapes.js';
-/** @invariant this.min.x <= this.max.x */
+/** @invariant this.size >= 0 */
 class Box {
+  size = 0;
   constructor(){
     /** @type {Vector} */
     this.min = new Vector();

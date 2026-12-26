@@ -83,7 +83,7 @@ export function overloadResult(
   use: Use,
 ): Typed {
   const resolved = checker.getResolvedSignature(node)?.declaration;
-  if (target.trusted || !resolved || resolved === target.declaration) return value;
+  if (target.trusted?.package || !resolved || resolved === target.declaration) return value;
   const { name } = target.fn;
   for (const [i, arg] of node.arguments.entries()) {
     const parameter = target.declaration.parameters[i]!;

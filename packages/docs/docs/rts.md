@@ -220,6 +220,7 @@ export function none(): bigint {
 - Compare the object with `null` or `undefined`, or use it as a condition, as in `if (view)`. As a condition, its type needs a required field that strings and numbers do not have, because TypeScript accepts `''` for a type such as `{ length: number }` or `{ width?: bigint }`. Compare such an object with `null` instead.
 - The object has no other value. Comparing it with another object, `typeof view`, `view ?? other` and storing it in a local are rejected.
 - A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`, which is `undefined` if there is none. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`. The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
+- An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. RattleScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
 - A counterexample shows `view = null`, or `view = {…}` with the fields.
 - A nested record, an element of an array, a tagged union and a parameter of a package function cannot be missing in this way.
 
@@ -343,7 +344,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 - Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
 - An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
 - `every`, `some`, `find`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
-- `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. So does a chain, as in `items.filter(...).slice(0, 3)`. The result needs a `const` of its own, except in `items.filter(...).length` and `items.slice(...).length`, and before `filter`, `slice` or `map` in a value that is returned or gets a name.
+- `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. So does a chain, as in `items.filter(...).slice(0, 3)`. The result needs no name where a statement always reads it, as in `return items.filter(...)[0]`.
 - The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
 - A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. An alias can name the type, and without a type the inferred one counts if an array parameter has these elements. The value is an element, `undefined`, the array, `[]`, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
@@ -400,6 +401,8 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 - `[...xs, x]`, `[x, ...xs]` and `[...a, ...b]` copy each array in order. A spread can also be a `map`, `filter` or `slice` of a named array, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings, `Map` and `Set` cannot be spread.
 - JavaScript throws a `RangeError` for an array of more than 2<sup>32</sup> - 1 elements, so a spread is checked only on paths where it succeeds.
 - Bind the result of `slice` or a spread directly to a `const`, or return it. `filter`, `slice` and `map` can follow each other there, as in `return xs.filter((x) => x > 0).slice(0, 3)`. A local array that changes later must start as a literal without spreads.
+- The result of `filter`, `slice`, `map` or a checked function needs no name in a `return`, an `if` condition, an assignment, the value of a local or `for (const x of xs.filter(...))`. Read it by index, with `length` or with a method such as `some` or `reduce`. It needs a `const` where the read may not run, as after `&&` or in `test ? xs.slice(1)[0] : 0`, in the condition of a loop, and in a method outside `for...of`. It also needs one if the array calls a function and something to its left has a call or a check of its own, as in `ys[0] === xs.slice(from(n)).slice(1).length`, because JavaScript evaluates that first. A contract or a callback can read only the length, as in `xs.filter(...).length`.
+- A `const` can choose between two arrays with elements of the same type, as in `const shown = all ? xs : xs.filter((x) => x > 0)`. Either can be `[]`.
 
 ## Fold an array with reduce
 
@@ -608,7 +611,38 @@ export function strictIndexOf(array, value, fromIndex) {
 - `i++` and `i--` have the value before the update, which requires an integer or a `bigint` counter.
 - `while (n--)` runs until `n` was zero, and `while (n-- && ok)` also stops when `ok` is false. Such a loop is accepted only for an integer that starts at zero or above, so a function that takes any `n` needs `@requires n >= 0`. Every other condition must be a boolean.
 - Bounds and progress are inferred for `++i < limit`, `i++ < limit`, `--i >= 0`, `i-- > 0` and `i--`, alone or before `&&`. Other conditions need annotations.
-- Elsewhere, `++` and `--` cannot be used as values. That includes the right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts. Update the variable in its own statement.
+- Elsewhere, only an [index](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
+
+### Update a counter in an index
+
+An index can update a numeric `let` local or parameter, as in `result[count++] = value`, `const last = xs[--i]` or `return xs[i++]`:
+
+```js
+/**
+ * @param {readonly number[]} xs
+ * @returns {readonly number[]}
+ * @ensures result.length <= xs.length && forall(0, result.length, (k) => result[k] > 0)
+ */
+export function positives(xs) {
+  let count = 0;
+  /** @type {number[]} */
+  const result = [];
+  /**
+   * @invariant count === result.length && count <= i && i <= xs.length
+   * @invariant forall(0, count, (k) => result[k] > 0)
+   * @decreases xs.length - i
+   */
+  for (let i = 0; i < xs.length; i++) {
+    const value = xs[i];
+    if (value > 0) result[count++] = value;
+  }
+  return result;
+}
+```
+
+`xs[++i]` is checked as `i = i + 1` before the statement, and `xs[i++]` as `i = i + 1` after it. So the statement has to be an assignment, a declaration or a `return` that always evaluates the update and does not use the variable anywhere else. It cannot be in an argument of a call or in a `try` statement.
+
+A store in a local array has to be inside the array. `result[count++] = value` and `result[result.length] = value` can also add an element at the end, so `count` can be the length, but no more than that.
 
 ### Infer invariants for sums, counts, maxima and searches
 

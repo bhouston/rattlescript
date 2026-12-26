@@ -12,7 +12,7 @@ function save(source: string, ext = 'ts') {
   writeFileSync(path, source);
   return path;
 }
-const prelude = `import { decreases, ensures, forall, requires, type int, type uint8 } from '@rattlescript/core';
+const prelude = `import { decreases, ensures, forall, invariant, requires, type int, type uint8 } from '@rattlescript/core';
 interface S { readonly a: int; readonly b: int }
 interface Item { readonly price: int; readonly name: string; readonly on: boolean; readonly w: number; readonly pos: { readonly x: int }; readonly note?: string; readonly alt: int | null }
 function one(p: S): int { ensures((r: int) => r === p.a); return p.a; }
@@ -440,6 +440,18 @@ export function f(xs: readonly S[]): boolean {
   ]);
 });
 
+test('a counterexample shows what is read of a long array with a range for each element', async () => {
+  const report = await check(`export function f(xs: readonly { readonly a: uint8 }[], ns: readonly uint8[]): boolean {
+  requires(xs.length > 9 && ns.length > 9);
+  ensures((r: boolean) => r);
+  return ns.length > 20 ? ns[2] === 0 || true : xs[0].a !== 3 || ns[1] !== 4;
+}`);
+  expect(report.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { 'xs[0].a': '3', 'ns[1]': '4' } },
+  ]);
+  expect(report.diagnostics[0]!.counterexample).not.toHaveProperty('ns[2]');
+});
+
 test('a counterexample with elements that no objects can be is a solver model', async () => {
   const report = await check(`interface A { readonly a: int }
 export function apart(xs: readonly S[], zs: readonly A[]): boolean {
@@ -589,7 +601,13 @@ test.each([
   ['const ys = xs; return ys[0].a;', identity],
   ['let p = xs[0]; p = xs[1]; return p.a;', 'A name for an object in an array must be const'],
   ['return same(xs[0]).a;', 'Unsupported expression'],
-  ['return xs.filter((x) => x.a > 0)[0].a;', 'Array method filter is unsupported on an array of objects'],
+  ['return xs.filter((x) => x.a > 0)[0].a;', 'Array index out of bounds'],
+  ['return xs[0].a > 0 && xs.slice(1).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
+  ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1)).length;', 'Give this array a name'],
+  ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1))[0].a;', 'Give this array a name'],
+  ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1)).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
+  ['return xs.every((x) => !xs.slice(1).some((y) => y.a > x.a)) ? 1 : 2;', 'in a contract or a callback'],
+  ['requires(xs.slice(1).some((x) => x.a > 0)); return 1;', 'in a contract or a callback'],
   ['return xs.indexOf(xs[0]);', 'Array method indexOf is unsupported on an array of objects'],
   ['return [...xs].length;', 'Unsupported expression'],
   ['let p = xs.find((x) => x.a > 0); return p ? 1 : 2;', 'A name for an object in an array must be const'],
@@ -648,7 +666,7 @@ const array = 'Expected an array of objects by name, filter or slice on one, a c
 test.each([
   ['S', 'return { a: 1, b: 2 };', element],
   ['S', 'return p;', element],
-  ['S | undefined', 'return xs.find((x) => x.a === 1) ?? undefined;', element],
+  ['S', 'return xs[0] as S;', 'without as'],
   ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
   ['Pos', 'return items[0].pos;', element],
   ['readonly S[]', 'return [xs[0]];', array],
@@ -656,7 +674,6 @@ test.each([
   ['Many<S>', 'return xs;', 'An alias with type parameters is unsupported here'],
   ['{ readonly a: int; readonly b: int } | undefined', 'return { a: 1, b: 2 };', '{ readonly ok: false }'],
   ['{ readonly a: int; readonly b: int } | null', 'return null;', 'a bare false ok tag'],
-  ['int', 'return xs.filter((x) => x.a > 1).slice(1).length;', 'Give this array a name'],
   ['readonly S[]', 'return [...xs];', array],
   ['readonly S[]', 'return xs.map((x) => x);', array],
   ['S | null', 'return xs.length > 0 ? xs[0] : null;', 'Expected bigint, number, boolean or string beside null'],
@@ -744,6 +761,275 @@ test('filter, slice and map can run on an array without a name', async () => {
     cases.map(([name]) => name).filter((name) => name.startsWith('right')),
   );
   expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
+});
+
+test('a statement can read an array that has no name', async () => {
+  const xs = 'xs: readonly S[]';
+  const ns = 'ns: readonly number[]';
+  const cases: [name: string, params: string, result: string, ensures: string, body: string][] = [
+    // A mapped integer in an array of numbers.
+    ['right0', xs, 'readonly number[]', 'r.length <= xs.length', 'return xs.map((x) => x.a).slice(1);'],
+    ['wrong0', xs, 'readonly number[]', 'r.length < xs.length', 'return xs.map((x) => x.a).slice(1);'],
+    ['right1', xs, 'int', 'r === 0', 'for (const { a } of xs.filter((x) => x.a > 1)) if (a < 2) return 1; return 0;'],
+    ['wrong1', xs, 'int', 'r === 0', 'for (const { a } of xs.filter((x) => x.a > 1)) if (a < 3) return 1; return 0;'],
+    [
+      'right2',
+      ns,
+      'int',
+      'r === 0',
+      'for (const [i, n] of ns.slice(1).entries()) if (n !== ns[i + 1]) return n === n ? 1 : 0; return 0;',
+    ],
+    ['right3', xs, 'S | undefined', 'r === xs[1]', 'return xs.slice(1)[0];'],
+    ['wrong3', xs, 'S | undefined', 'r === xs[0]', 'return xs.slice(1)[0];'],
+    ['right4', xs, 'int', 'r <= xs.length', 'return xs.filter((x) => x.a > 1).filter((x) => x.b > 1).length;'],
+    ['wrong4', xs, 'int', 'r === 0', 'return xs.filter((x) => x.a > 1).filter((x) => x.a < 3).length;'],
+    ['right5', xs, 'boolean', 'r', 'const any = xs.filter((x) => x.a > 1).some((x) => x.a < 2); return !any;'],
+    ['wrong5', xs, 'boolean', 'r', 'const any = xs.filter((x) => x.a > 1).some((x) => x.a < 3); return !any;'],
+    [
+      'right6',
+      ns,
+      'int',
+      'r <= 2',
+      'return ns.slice(0, 2).reduce((n, _, i) => { invariant(n === i); return n + 1; }, 0);',
+    ],
+    [
+      'wrong6',
+      ns,
+      'int',
+      'r === 2',
+      'return ns.slice(0, 2).reduce((n, _, i) => { invariant(n === i); return n + 1; }, 0);',
+    ],
+    // The array has the value of the variable at the statement.
+    ['right7', ns, 'boolean', '!r', 'let k = 0; k = 5; if (ns.map((n) => k)[0] === 0) return true; return false;'],
+    ['right8', xs, 'S | undefined', 'r === undefined || r.a > 1', 'return xs.find((x) => x.a > 1) ?? undefined;'],
+    ['wrong8', xs, 'S | undefined', 'r === undefined || r.a > 2', 'return xs.find((x) => x.a > 1) ?? xs[0];'],
+    ['right9', ns, 'readonly number[]', 'r.length <= ns.length', 'return ns.length > 3 ? ns.slice(1).slice(1) : ns;'],
+    ['right10', ns, 'int', 'r <= ns.length', 'return right9(ns).length;'],
+    ['wrong9', ns, 'readonly number[]', 'r.length === ns.length', 'return ns.length > 3 ? ns.slice(1) : ns;'],
+  ];
+  const source = cases.map(([name, params, result, after, body]) => {
+    const before = name === 'right7' ? 'requires(ns.length > 0); ' : '';
+    return `export function ${name}(${params}): ${result} { ${before}ensures((r: ${result}) => ${after}); ${body} }`;
+  });
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+  expect(report.diagnostics.filter((d) => !d.message.startsWith('Postcondition failed'))).toEqual([]);
+});
+
+test('a const can choose between two arrays', async () => {
+  const xs = 'xs: readonly S[], b: boolean';
+  const ns = 'ns: readonly int[], b: boolean';
+  const big = 'xs.filter((x) => x.a > 1)';
+  const cases: [name: string, params: string, result: string, ensures: string, body: string][] = [
+    ['right0', xs, 'int', 'r <= xs.length', `const ys = b ? ${big}.slice(1) : xs; return ys.length;`],
+    ['wrong0', xs, 'int', 'r === xs.length', `const ys = b ? ${big}.slice(1) : xs; return ys.length;`],
+    ['right1', xs, 'boolean', 'r || !b', `const ys = b ? ${big} : xs; return ys.every((x) => x.a > 1);`],
+    ['wrong1', xs, 'boolean', 'r || b', `const ys = b ? ${big} : xs; return ys.every((x) => x.a > 1);`],
+    [
+      'right2',
+      xs,
+      'S | undefined',
+      'b ? r === undefined : r === xs[1]',
+      'const ys = b ? [] : xs.slice(1); return ys[0];',
+    ],
+    ['wrong2', xs, 'S | undefined', 'r === xs[1]', 'const ys = b ? [] : xs.slice(1); return ys[0];'],
+    ['right3', ns, 'int', 'r === (b ? 0 : ns.length)', 'const ks = b ? [] : ns; return ks.length;'],
+    ['wrong3', ns, 'int', 'r === ns.length', 'const ks = b ? ns.slice(0, 1) : ns; return ks.length;'],
+    ['right4', ns, 'readonly int[]', 'r.length <= 2', 'return (b ? ns.slice(1) : ns).slice(0, 2);'],
+    // Each array has its own path: `ns[0]` exists, and `none` may not return where `b` holds.
+    ['right5', ns, 'int', 'r === 1', 'const ks = ns.length > 0 ? [ns[0]] : [1]; return ks.length;'],
+    ['right6', 'n: int, b: boolean', 'int', 'n <= 0 || !b', 'const ks = b ? none(n) : [2]; return ks[0];'],
+    ['wrong6', 'n: int, b: boolean', 'int', 'n <= 0', 'const ks = b ? none(n) : [2]; return ks[0];'],
+  ];
+  const source = cases.map(
+    ([name, params, result, after, body]) =>
+      `export function ${name}(${params}): ${result} { ensures((r: ${result}) => ${after}); ${body} }`,
+  );
+  const report = await check(`function none(n: int): readonly int[] {
+  ensures((r: readonly int[]) => r.length === 1 && n <= 0);
+  if (n > 0) throw new Error();
+  return [n];
+}\n${source.join('\n')}`);
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual(
+    cases.map(([name]) => name).filter((name) => name.startsWith('right')),
+  );
+  expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
+});
+
+test('conditionals inside one another keep their own tests', async () => {
+  const flags = 'n: int, t: boolean, u: boolean, v: boolean, ';
+  const ns = flags + 'xs: readonly int[], ys: readonly int[], zs: readonly int[]';
+  const objects = flags + 'xs: readonly S[], ys: readonly S[], zs: readonly S[]';
+  const by = 't ? xs.length : u ? ys.length : zs.length';
+  const swapped = 't || u ? xs.length : zs.length';
+  const cases: [name: string, params: string, right: string, wrong: string, body: string][] = [
+    ['Else', ns, by, swapped, 'const c = t ? xs : u ? ys : zs; return c.length;'],
+    ['Paren', ns, by, swapped, 'const c = t ? xs : (u ? ys : zs); return c.length;'],
+    [
+      'Then',
+      ns,
+      't ? (u ? xs.length : ys.length) : zs.length',
+      'u ? xs.length : zs.length',
+      'const c = t ? u ? xs : ys : zs; return c.length;',
+    ],
+    ['Objects', objects, by, swapped, 'const c = t ? xs : u ? ys : zs; return c.length;'],
+    [
+      'Three',
+      ns,
+      'n === 1 ? xs.length : n === 2 ? ys.length : n === 3 ? zs.length : 0',
+      'n === 1 || n === 3 ? xs.length : n === 2 ? ys.length : 0',
+      'const c = n === 1 ? xs : n === 2 ? ys : n === 3 ? zs : []; return c.length;',
+    ],
+    [
+      'Test',
+      ns,
+      '(t ? u : v) ? xs.length : ys.length',
+      't ? xs.length : ys.length',
+      'const c = (t ? u : v) ? xs : ys; return c.length;',
+    ],
+    [
+      'TestElse',
+      ns,
+      '(t ? u : v) ? xs.length : (u ? v : t) || u ? ys.length : zs.length',
+      '(t ? u : v) || u ? xs.length : zs.length',
+      'const c = (t ? u : v) ? xs : (u ? v : t) ? ys : u ? ys : zs; return c.length;',
+    ],
+    ['Start', ns, by, swapped, 'const c = (t ? xs : u ? ys : zs).slice(0); return c.length;'],
+    ['StartObjects', objects, by, swapped, 'const c = (t ? xs : u ? ys : zs).slice(0); return c.length;'],
+    ['Arms', ns, by, swapped, 'const c = t ? xs.slice(0) : u ? ys.slice(0) : zs.slice(0); return c.length;'],
+  ];
+  const source = cases.flatMap(([name, params, right, wrong, body]) =>
+    [`right${name}`, `wrong${name}`].map(
+      (own, i) =>
+        `export function ${own}(${params}): int { ensures((r: int) => r === (${i ? wrong : right})); ${body} }`,
+    ),
+  );
+  for (const [own, after] of [
+    ['right', by],
+    ['wrong', swapped],
+  ])
+    source.push(
+      `export class ${own}Method {
+  private n = 0;
+  /** @ensures result === (${after}) */
+  f(${ns}): int { const c = t ? xs : u ? ys : zs; return c.length; }
+}`,
+    );
+  const report = await check(source.join('\n'));
+  expect(report.verified.filter((name) => /^(right|wrong)/.test(name))).toEqual([
+    ...cases.map(([name]) => `right${name}`),
+    'rightMethod.f',
+  ]);
+  expect(new Set(report.diagnostics.map((d) => d.message))).toEqual(new Set(['Postcondition failed']));
+});
+
+test('a call that a statement may not reach has no contract to rely on', async () => {
+  const report = await check(`function none(n: int): readonly int[] {
+  ensures((r: readonly int[]) => r.length === 1 && n <= 0);
+  if (n > 0) throw new Error();
+  return [n];
+}
+export function right(n: int): boolean { ensures((r: boolean) => n <= 0); return none(n)[0] > 0; }
+export function wrong(n: int): boolean { ensures((r: boolean) => n <= 0); return n > 5 || none(n)[0] > 0; }`);
+  expect(report.verified).toContain('right');
+  expect(report.verified).not.toContain('wrong');
+});
+
+const order = `interface R { readonly a: int }
+function g(y: int): int { requires(y >= 0); ensures((r: int) => r === y); return y; }
+function z(y: int): int { ensures((r: int) => y >= 0 && r === y); if (y < 0) throw new Error(); return y; }
+function pos(y: int): int { ensures((r: int) => y > 0 && r === y); if (y <= 0) throw new Error(); return y; }
+function add(a: int, b: int): int { requires(a >= 0 && a < 1000 && b >= 0 && b < 1000); ensures((r: int) => r === a + b); return a + b; }
+function there(xs: readonly int[], i: int): readonly int[] {
+  ensures((r: readonly int[]) => i >= 0 && i < xs.length && r.length === xs.length);
+  if (i < 0 || i >= xs.length) throw new Error();
+  return xs;
+}
+function down(n: int): int {
+  requires(n > 0);
+  let i = n;
+  while (i !== 1) { invariant(i >= 1); decreases(i); i = i - 1; }
+  return i;
+}`;
+const chain = 'xs.slice(z(y)).slice(0)';
+// The parts to the left of the array run first, so what `z(y)` ensures is no fact for them.
+test.each([
+  ['a comparison', 'boolean', '', `return g(y) === ${chain}.length;`],
+  ['some', 'boolean', '', 'return (g(y) === 1) === xs.slice(z(y)).some((x) => x > 0);'],
+  ['an argument', 'int', '', `return add(g(y), ${chain}.length);`],
+  ['a field', '{ readonly p: int; readonly q: int }', '', `return { p: g(y), q: ${chain}.length };`],
+  ['a template', 'string', '', `return \`\${g(y)} \${${chain}.length}\`;`],
+  ['a sum of strings', 'string', '', `return 'a' + g(y) + ${chain}.length;`],
+  ['the test of a returned choice', 'readonly int[]', '', `return g(y) === ${chain}.length ? xs.slice(1) : xs;`],
+  ['if', 'int', '', `if (g(y) === ${chain}.length) return 1; return 2;`],
+  ['an assignment', 'boolean', '', `let r = false; r = g(y) === ${chain}.length; return r;`],
+  ['a local', 'boolean', '', `const r = g(y) === ${chain}.length; return r;`],
+  ['the test of a choice', 'int', '', `const c = g(y) === ${chain}.length ? xs : xs.slice(1); return c.length;`],
+  ['a choice', 'boolean', '', 'return (g(y) === 1) === (y > 5 ? xs.slice(z(y)) : xs).slice(0).some((x) => x > 0);'],
+  ['a store', 'readonly int[]', '', `const o: int[] = [0]; o[g(y) - g(y)] = ${chain}.length; return o;`],
+  ['an index', 'boolean', '', 'return xs[y]! === there(xs, y).slice(0).length;'],
+  ['an index in a template', 'string', '', 'return `${xs[y]!}${there(xs, y)[0]!}`;'],
+  ['a loop that does not end', 'boolean', 'y > 0', 'return down(y) === xs.slice(pos(y)).slice(0).length;'],
+  ['a division', 'boolean', 'y !== 0', 'return 6n / BigInt(y) === BigInt(xs.slice(pos(y)).slice(0).length);'],
+  ['repeat', 'boolean', 'y < 100', "return 'x'.repeat(y).length === xs.slice(z(y)).slice(0).length;"],
+  [
+    'recursion',
+    'boolean',
+    'y >= 0',
+    'if (y === 0) return true; return f(xs, y - 1) === xs.slice(pos(y)).some((x) => x > 3);',
+    'decreases(y); ',
+  ],
+])('an array without a name does not run before %s', async (_, result, needs, body, measure = '') => {
+  const reads = /(?:xs\.slice\((?:z|pos)\(y\)\)|there\(xs, y\)|\(y > 5 \? xs\.slice\(z\(y\)\) : xs\))(?:\.slice\(0\))?/;
+  const f = (needed: string, text: string) =>
+    `${order}\nexport function f(xs: readonly int[], y: int): ${result} { ${needed}${measure}${text} }`;
+  const wrong = await check(f('', body));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.diagnostics.map((d) => d.message).join('\n')).toContain('JavaScript evaluates what is to the left of');
+  // The same with a name for the array, and with what the parts to the left need.
+  const named = `const kept = ${reads.exec(body)![0]}; ` + body.replace(reads, 'kept');
+  const right = await check(
+    f(`requires(y >= 0 && y < xs.length && xs.length < 1000${needs && ` && ${needs}`}); `, named),
+  );
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('f');
+});
+
+// Each function claims `y >= 0`, which holds only if every run evaluates `z(y)`.
+const always = (result: string, body: string) => `${order}
+export function f(xs: readonly int[], rs: readonly R[], n: int | null, y: int, b: boolean): ${result} { ensures((r) => y >= 0); ${body} }`;
+test.each([
+  ['R | undefined', 'return rs.slice(z(y))[0];'],
+  ['R | undefined', 'return rs.slice(z(y))[0] ?? rs[0];'],
+  ['boolean', 'const p = rs.slice(z(y))[0]; return p ? p.a > 0 : false;'],
+  ['boolean', 'return rs.slice(z(y)).some((x) => x.a > 0);'],
+  ['boolean', 'return (rs.slice(z(y))).some((x) => x.a > 0);'],
+  ['boolean', `return ${chain}.length > 0 && g(y) > 0;`],
+  ['boolean', `return (${chain}).length > 0 && g(y) > 0;`],
+  ['boolean', `return ${chain}.length > 0 ? g(y) > 0 : g(y) > 1;`],
+  ['boolean', `return (y > 3) === ${chain}.some((x) => x > 1);`],
+  ['boolean', 'const c = xs.slice(z(y)).slice(0).length > 0 ? xs : xs.slice(1); return c.length === g(y);'],
+  ['boolean', 'return (b ? xs.slice(z(y)) : xs.slice(z(y))).slice(0).some((x) => x > 1);'],
+])('an array without a name can run first: %s, %s', async (result, body) => {
+  const report = await check(always(result, body));
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toContain('f');
+});
+test.each([
+  [`return b ? ${chain}.length > 0 : true;`],
+  [`return b && ${chain}.length > 0;`],
+  [`return b || ${chain}.length > 0;`],
+  ['const c = b ? xs.slice(z(y)) : xs; return c.length > 0;', 'Postcondition failed'],
+  [`return (n ?? ${chain}.length) > 0;`],
+  [`return xs.some((x) => ${chain}.length > x);`],
+  [`return g(y) > 0 && ${chain}.length > 0;`],
+  [`return g(y) > 0 ? ${chain}.length > 0 : true;`],
+])('an array without a name does not run where it may be left out: %s', async (body, message = 'a name') => {
+  const report = await check(always('boolean', body));
+  expect(report.verified).not.toContain('f');
+  expect(report.diagnostics[0]!.message).toContain(message);
 });
 
 test('a checked export runs slice in a precondition', async () => {

@@ -6,6 +6,8 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
+  byPlace,
+  children,
   declaredName,
   elementSort,
   excluded,
@@ -21,7 +23,16 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { typedParameter } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
-import { checkFields, elementsArgument, nullableArgument, recordArgument, unbound } from './lower-records.js';
+import {
+  armOf,
+  checkFields,
+  dataFields,
+  elementsArgument,
+  hasObject,
+  nullableArgument,
+  recordArgument,
+  unbound,
+} from './lower-records.js';
 import { overloadResult } from './overloads.js';
 import type { CheckedFunction } from './module-scope.js';
 import {
@@ -358,6 +369,26 @@ function indexCall(lowering: Lowering, node: ts.Expression | undefined): ts.Expr
   return hasCall(node.argumentExpression, lowering.checker) ? node.argumentExpression : undefined;
 }
 
+/** `c ? a : b` or `a ?? b` as the argument for an object, without its parentheses. */
+function choice(node: ts.Expression | undefined): ts.ConditionalExpression | ts.BinaryExpression | undefined {
+  if (!node) return;
+  if (ts.isParenthesizedExpression(node)) return choice(node.expression);
+  const nullish = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
+  return nullish || ts.isConditionalExpression(node) ? node : undefined;
+}
+
+/** The expressions that give an object to an argument: the argument itself, or the ones in an object literal. */
+function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: Shape): ts.Expression[] {
+  if (!given) return [];
+  let node = armOf(lowering, given);
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  if (!ts.isObjectLiteralExpression(node)) return [given];
+  return dataFields(node).flatMap(([name, value]) => {
+    const field = shape.find((f) => f.name === name);
+    return field && typeof field.sort !== 'string' ? objectsIn(lowering, value, field.sort) : [];
+  });
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, declaration, fn, mutable } = lowering;
@@ -417,40 +448,74 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   )
     fail(
       node,
-      target.trusted
+      target.trusted?.package
         ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
         : given > inputs.length
           ? `The implementation of ${target.fn.name} takes fewer arguments, although an overload takes more`
           : 'Wrong argument count',
     );
+  const passedTo = (i: number) => {
+    const arg = node.arguments[offset + i];
+    return arg && armOf(lowering, arg);
+  };
+  // The call has to stay the outer expression for a result that is an object or an array.
+  const objects =
+    lowering.nullable && !target.fn.fields && !target.fn.recordResult && !target.fn.arrayResult
+      ? inputs.flatMap((input, i) => {
+          const shape = target.fn.records?.find((r) => r.name === input && !r.array);
+          return shape ? objectsIn(lowering, node.arguments[offset + i], shape.sort as Shape) : [];
+        })
+      : [];
   // Each field of an object is an input, and all of them read the same element. A method could change what is read
-  // before the index, and the call has to stay the outer expression for a result that is an object or an array.
-  const index =
-    lowering.nullable &&
-    !target.fn.fields &&
-    !target.fn.recordResult &&
-    !target.fn.arrayResult &&
-    inputs
-      .map((input, i) =>
-        target.fn.records?.some((r) => r.name === input && !r.array)
-          ? indexCall(lowering, node.arguments[offset + i])
-          : undefined,
-      )
-      .find(Boolean);
+  // before the index. An object literal keeps the index in its place.
+  const index = objects
+    .filter((given) => node.arguments.includes(given))
+    .map((given) => {
+      const arg = armOf(lowering, given);
+      const chosen = choice(arg);
+      return indexCall(lowering, chosen && ts.isBinaryExpression(chosen) ? chosen.left : arg);
+    })
+    .find(Boolean);
+  // Each arm of a choice gets the call, so what is in it counts by its own place.
+  const parts = (e: Expr): Expr[] =>
+    e.kind === 'binding' || byPlace(e.loc, loc) === 0 ? children(e).flatMap(parts) : [e];
+  const runFirst = (part: ts.Expression, value: Expr, name: string, result: Expr[]) => {
+    if (canRunFirst(part, node, { values: [value], name, result: result.flatMap(parts) })) return;
+    const text = part.getText();
+    fail(
+      part,
+      `JavaScript evaluates what is to the left of ${text} in this call first. Store ${text} in a const before the call`,
+    );
+  };
   if (index) {
     const value: Typed = { sort: 'number', expr: lowering.expected(index, scope, mode, 'number') };
     return once(lowering, value, (at) => {
       lowering.updates.set(index, at);
       const result = functionCall(lowering, node, scope, mode, use);
       lowering.updates.delete(index);
-      const name = at.expr.kind === 'var' ? at.expr.name : '';
-      if (!canRunFirst(index, node, { values: [value.expr], name, result: [result.expr] }))
-        fail(
-          index,
-          `JavaScript evaluates what is to the left of ${index.getText()} in this call first. Store ${index.getText()} in a const before the call`,
-        );
+      runFirst(index, value.expr, at.expr.kind === 'var' ? at.expr.name : '', [result.expr]);
       return result;
     });
+  }
+  // An object has no value of its own, so each arm gets a call.
+  for (const given of objects) {
+    const chosen = choice(armOf(lowering, given));
+    if (!chosen) continue;
+    const conditional = ts.isConditionalExpression(chosen);
+    const test = conditional
+      ? lowering.condition(chosen.condition, scope, mode)
+      : hasObject(lowering, chosen.left, scope, mode);
+    const outer = lowering.arms.get(given);
+    const call = (arm: ts.Expression) => {
+      lowering.arms.set(given, arm);
+      return functionCall(lowering, node, scope, mode, use);
+    };
+    const yes = call(conditional ? chosen.whenTrue : chosen.left);
+    const no = call(conditional ? chosen.whenFalse : chosen.right);
+    if (outer) lowering.arms.set(given, outer);
+    else lowering.arms.delete(given);
+    runFirst(conditional ? chosen.condition : chosen.left, test, '', [yes.expr, no.expr]);
+    return { sort: yes.sort, expr: { kind: 'conditional', test, yes: yes.expr, else: no.expr, loc } };
   }
   const callback = target.fn.callback
     ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
@@ -468,7 +533,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
   const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
-    const passed = node.arguments[offset + i];
+    const passed = passedTo(i);
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
@@ -490,7 +555,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       return values;
     }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);
-    if (target.trusted && optional[i]) {
+    if (target.trusted?.package && optional[i]) {
       // The contract of a package reads a parameter after its default, and a declaration does not show the default.
       const { base, null: nil } = sortParts(sort as Sort);
       if (!arg || !base)

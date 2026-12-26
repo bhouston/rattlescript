@@ -575,7 +575,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
       'xs.lastIndexOf(1) === 0',
       'Unsupported array method lastIndexOf. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce',
     ],
-    ['xs.map(x => x > 0)[0]', 'Unsupported expression: ElementAccessExpression'],
+    ['xs.map(x => x > 0)[0]', 'Array elements must be bigint or numeric'],
     ['xs.every(x => { return x > 0; })', ''],
   ];
   for (const [body, message] of cases) {
@@ -588,10 +588,6 @@ test('rejects callbacks outside the pure inline subset', async () => {
       `export function f(xs: readonly number[]): number { const ys = xs.map(x => x > 0); return ys.length; }`,
     ),
   ).toEqual(['Array elements must be bigint or numeric']);
-  expect(
-    await messages(`function g(xs: readonly number[]): readonly number[] { return xs; }
-    export function f(xs: readonly number[]): number { return g(xs).length; }`),
-  ).toEqual(['Unsupported expression: PropertyAccessExpression']);
   expect(
     await messages(`export function f(xs: readonly number[]): number { let ys = xs.map(x => x); return ys.length; }`),
   ).toEqual(['Array locals must be const']);

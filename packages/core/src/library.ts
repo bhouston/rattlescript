@@ -3,7 +3,7 @@ import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
-import { builtIn, declarationFile } from './extensions.js';
+import { builtIn, declarationFile, implementationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
 import type { Sort } from './ir.js';
 import { dirname, resolve, sep } from 'node:path';
@@ -51,14 +51,16 @@ export function contractFiles(name: string) {
   return [...files];
 }
 
-/** The approved contracts: files of the packs and names of the packages. Approving a pack approves the files it references. */
+/** The approved contracts: files of the packs, names of the packages and files with `@trusted`. Approving a pack approves the files it references. */
 export function approvals(names: string[]) {
   return new Set(
     names.flatMap((name) => {
       if (['es', 'dom', 'node'].includes(name) || declarationFile.test(name)) return contractFiles(name);
+      // A file of the project with `@trusted`. A package can have such a name too, as in big.js.
+      if (implementationFile(name)) return [name, resolve(name)];
       // An ambient module can have a longer name than a package, such as node:crypto or acme/math.
       if (!/^(?:@[^\s/]+\/)?[^\s./@\\][^\s\\]*$/.test(name))
-        throw new Error('Expected es, dom, node, a package name or a .d.ts path');
+        throw new Error('Expected es, dom, node, a package name or the path of a .d.ts or source file');
       return [name];
     }),
   );

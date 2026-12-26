@@ -129,7 +129,15 @@ export function lowerMethod(
 
 /** A field that a body reads or writes, by the path from a parameter. The path is unknown for some locals. */
 /** For an element of a view, the key is the field that holds the view. */
-type Access = { root?: string; key: string; kind: 'read' | 'write'; element?: true; type?: ClassRef };
+type Access = {
+  root?: string;
+  key: string;
+  kind: 'read' | 'write';
+  element?: true;
+  type?: ClassRef;
+  /** The field with the array, for a write of its length. */
+  field?: ObjectType['field'];
+};
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
 /** What an assignment writes. The id names its temporaries. */
@@ -383,63 +391,47 @@ function lowerWith(
   };
 
   /**
-   * The classes with an invariant that a write can break in an object that the method does not know: one that reads the
-   * field through another object, as `this.child.x` for a write to `x`.
+   * The classes with an invariant that a write to `x` can break in an object that the method does not know: one that
+   * reads `this.child.x`, or one that reads `this.x` where the written object may be of the class, as a subclass.
    */
   function unknownObjects(accesses: Access[], at: Callable) {
-    const writes = accesses.filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh);
+    const writes = accesses
+      .filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh)
+      // An invariant such as `boundedSequence(this.items, 9)` names the array and not its length.
+      .flatMap((write) => [write, ...(write.field ? [{ key: write.field.key, type: write.field.owner }] : [])]);
     if (!writes.length) return [];
-    const refOf = (cls: ts.ClassDeclaration) => ({ file: cls.getSourceFile(), name: cls.name!.text });
-    /** The class and field that the object at a path comes from. */
-    const origin = (path = '') => {
-      const [first, ...steps] = path.split('.');
-      const param = at.parameters.find(({ name }) => name.getText() === first);
-      let owner = first === 'this' ? type : param && declaredType(ts.getJSDocType(param))?.type;
-      for (const key of steps.slice(0, -1)) {
-        const next: ReturnType<Methods['field']> = owner && methods.field(owner, key);
-        owner = typeof next === 'object' ? next : undefined;
-      }
-      const cls = steps.length && owner ? methods.classDeclaration(owner) : undefined;
-      return cls && { cls, key: steps.at(-1)! };
-    };
     return methods.withInvariants().flatMap((cls) => {
       const { copy } = withContracts(sources, cls);
-      const other = refOf(cls);
-      const own = new Set<string>();
-      let breaks = false;
+      const other = { file: cls.getSourceFile(), name: cls.name!.text };
       const getters = new Set<ts.Node>();
-      const read = (node: ts.Node): boolean => {
+      const breaks = (node: ts.Node): boolean => {
         const path = fieldPath(node);
-        const getter = path?.length && methods.accessor(other, path[0]!);
-        if (getter && getter.body && !getters.has(getter)) {
+        if (!path) return false;
+        const getter = methods.accessor(other, path[0]!);
+        if (getter?.body && !getters.has(getter)) {
           getters.add(getter);
-          some(getter.body, read);
+          if (some(getter.body, breaks)) return true;
         }
-        if (!path || path.length < 2) return false;
-        const steps = path.length;
         let owner: ClassRef | undefined = other;
-        for (const key of path.slice(0, -1)) {
+        return path.some((key, i) => {
+          const holder = owner;
           const next: ReturnType<Methods['field']> = owner && methods.field(owner, key);
           owner = typeof next === 'object' ? next : undefined;
-        }
-        const keys = methods.dataKeys(path.at(-1)!);
-        // A getter can read the field of any object that it reaches.
-        const direct = keys.size === 1;
-        const owned = !getter && methods.ownsField(cls, path[0]!);
-        if (owned) own.add(path[0]!);
-        // Two objects never share one that each of them makes itself. The engine compares those of one class.
-        const elsewhere = (path?: string) => {
-          const from = owned && direct && steps === 2 ? origin(path) : undefined;
-          return !!from && !methods.mayBeSame(refOf(from.cls), other) && methods.ownsField(from.cls, from.key);
-        };
-        breaks ||= writes.some(
-          (write) => keys.has(write.key) && (!direct || methods.mayBeSame(write.type, owner)) && !elsewhere(write.root),
-        );
-        return false;
+          const keys = methods.dataKeys(key);
+          // The invariants of an object with this type are checked, but not those of one that may only be of the class.
+          if (!i)
+            return writes.some(
+              ({ key: written, type }) =>
+                keys.has(written) && !(type && methods.sameType(type, other)) && methods.mayBeSame(type, other),
+            );
+          // A getter can read the field of any object that it reaches.
+          return writes.some(
+            (write) => keys.has(write.key) && (keys.size > 1 || methods.mayBeSame(write.type, holder)),
+          );
+        });
       };
-      some((copy.members.at(-1) as ts.MethodDeclaration).body!, read);
-      const id = breaks && classOf(other, at);
-      return id ? [{ class: id, own: [...own] }] : [];
+      const id = some((copy.members.at(-1) as ts.MethodDeclaration).body!, breaks) && classOf(other, at);
+      return id ? [id] : [];
     });
   }
 
@@ -542,7 +534,7 @@ function lowerWith(
     if (stated === 'view' && annotation && written && !written.view && !unknown)
       fail(node, 'Expected Float64Array fields, but the type of ' + key + ' is ' + annotation.getText());
     const declared: Declared | undefined = sequence
-      ? { sort: 'object', array: true, sequence: true }
+      ? { sort: 'object', array: true, sequence: true, field: { owner: cls, key } }
       : capacity || (stated === 'integer' && isPlain(written))
         ? { sort: 'number' }
         : stated === 'view' ||
@@ -794,8 +786,9 @@ function lowerWith(
       // A postcondition can say what the method stores.
       const stored =
         object?.path === 'this' &&
-        (mode.inContract
-          ? mode.post && !mode.entry && setsField(declaration.body, key)
+        !mode.entry &&
+        (mode.inContract && !inLoop(node)
+          ? mode.post && setsField(declaration.body, key)
           : setsField(declaration.body, key, node));
       if (kind === 'read' && !stored)
         for (const cls of object?.union ?? [object?.type]) if (cls) needsValue(cls, key, node);
@@ -941,7 +934,7 @@ function lowerWith(
       if (name !== 'length' && moduleWrites(file).properties.has(name))
         fail(array, 'The array method ' + name + ' may be replaced in this file');
       resizes = array;
-      accesses.push({ root: target.object.path, key: 'length', kind: 'write' });
+      accesses.push({ root: target.object.path, key: 'length', kind: 'write', field: target.object.field });
       return sequenceEffect(lowering, array.parent as ts.Expression, target, name, args, scope, slot(array));
     }
 
@@ -1839,8 +1832,8 @@ function lowerWith(
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
     // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those.
     const stored = new Set(used.flatMap(({ key, kind }) => (kind === 'write' ? key : [])));
-    // A hidden field of an array changes only together with its length.
-    const visible = (key: string) => (key.startsWith('#') ? 'length' : key);
+    // A hidden field of an array changes only together with its length, and `n.kind` says whether `n` is null.
+    const visible = (key: string) => (key.startsWith('#') ? 'length' : key.replace('.kind', ''));
     const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).map(visible)));
     const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))

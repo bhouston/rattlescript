@@ -30,6 +30,14 @@ const n = (loc: Expr['loc']): Expr => ({ kind: 'var', name: 'n', loc });
 const sum =
   (left: (loc: Expr['loc']) => Expr) =>
   (at: Tools): Expr => ({ kind: 'binary', op: '+', left: left(at.left), right: at.read, loc: at.start });
+const some = ({ read, start }: Tools): Expr => ({
+  kind: 'iterate',
+  method: 'some',
+  name: 'xs',
+  element: 'x',
+  body: { kind: 'binary', op: '===', left: read, right: read, loc: read.loc },
+  loc: start,
+});
 
 describe('a part that runs before its statement', () => {
   const checks: [string, (loc: Expr['loc']) => Expr][] = [
@@ -91,5 +99,24 @@ describe('a part that runs before its statement', () => {
     });
     expect(movable('L && P;', call, and)).toBe(false);
     expect(movable('L && P;', n, and)).toBe(true);
+    expect(movable('L ?? P;', call, (at) => ({ ...and(at), op: '??' }) as Expr)).toBe(false);
+    expect(movable('L.some((x) => P);', call, some)).toBe(false);
+  });
+  test('passes an arm or a callback of the expression that reads the part', () => {
+    // A lowering tests whether there is an element, and a callback reads the elements of the part.
+    const inside = ({ read, start }: Tools): Expr => ({
+      kind: 'binary',
+      op: '&&',
+      left: { kind: 'literal', value: true, loc: start },
+      right: read,
+      loc: start,
+    });
+    expect(movable('P[0];', call, inside)).toBe(true);
+    expect(movable('P.some((x) => R);', call, some)).toBe(true);
+    // What is to the left of all of it still counts.
+    const after = (left: (loc: Expr['loc']) => Expr) => (at: Tools) =>
+      sum(left)({ ...at, read: inside({ ...at, start: at.read.loc }) });
+    expect(movable('L + P[0];', call, after(call))).toBe(false);
+    expect(movable('L + P[0];', call, after(n))).toBe(true);
   });
 });

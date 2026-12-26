@@ -507,10 +507,11 @@ export class Answering {
             for (const [array, name] of problem.inputs) {
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
               const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
-              // Long arrays list only the cells read on the failing path.
+              // Long arrays list only the cells read on the failing path. A quantifier in the path, such as the range
+              // of uint8 elements, can stay open in the model, so only a path that is false counts as another one.
               const cells = new Set<number>(length <= CELLS ? Array(length).keys() : []);
               for (const read of length <= CELLS ? [] : problem.reads) {
-                if (read.array !== array || !this.ctx.isTrue(model.eval(read.path, true))) continue;
+                if (read.array !== array || this.ctx.isFalse(model.eval(read.path, true))) continue;
                 const k = Number(display(this.ctx, model, { sort: 'number', z: read.index }));
                 if (Number.isInteger(k) && k >= 0 && k < length) cells.add(k);
               }

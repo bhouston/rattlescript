@@ -94,6 +94,8 @@ export function optionalPath(
   mode: Mode,
 ): RecordPath | undefined {
   const { checker, recordParams } = lowering;
+  const part = lowering.parts.get(node);
+  if (part) return part.records;
   // Neither changes the value. A read of a field still has to prove that the index is inside.
   if (ts.isParenthesizedExpression(node)) return recordPath(lowering, node.expression, scope, mode);
   if (ts.isNonNullExpression(node))
@@ -104,7 +106,7 @@ export function optionalPath(
   }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
-    const records = ts.isIdentifier(object) && recordPath(lowering, object, scope, mode);
+    const records = lowering.isName(object) && recordPath(lowering, object, scope, mode);
     if (!records || !records.array || ['every', 'some', 'findIndex', 'map', 'reduce'].includes(name.text)) return;
     if (name.text !== 'find' || ts.isOptionalChain(node)) return fail(node, unsupportedCall(name.text));
     // Without a match, the index is -1, where the array has no element.
@@ -332,6 +334,16 @@ export function hasElement(lowering: Lowering, node: ts.Expression, scope: Scope
   return withIndex(lowering, path, (at) => ({ sort: 'boolean', expr: inside({ ...path, index: at }, location(node)) }));
 }
 
+/** Whether the left operand of `??` is an object. */
+export function hasObject(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Expr {
+  const element = hasElement(lowering, node, scope, mode);
+  if (element) return element.expr;
+  const path = recordPath(lowering, node, scope, mode);
+  if (!path) return fail(node, 'Expected the name of an object or an element of an array to the left of ??');
+  const loc = location(node);
+  return path.nil ? present(whenOf(path)!, read(path.name, undefined, loc)) : { kind: 'literal', value: true, loc };
+}
+
 /** A read that obliges the element around an object to exist. */
 export const existing = ({ name, sort, index }: RecordPath, loc: Location) =>
   read(leaves(name, sort as Shape)[0]!.name, index, loc);
@@ -428,7 +440,7 @@ export function missingBinding(lowering: Lowering, id: ts.Identifier) {
   missing(id, field, checker);
 }
 
-const dataFields = (literal: ts.ObjectLiteralExpression) =>
+export const dataFields = (literal: ts.ObjectLiteralExpression) =>
   literal.properties.map((p): [name: string, value: ts.Expression] => {
     if (
       (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) ||
@@ -570,6 +582,9 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   return [lowering.expression(value, scope, mode).expr];
 }
 
+/** The arm that a call now passes, if the argument is one such as `c ? a : b`. */
+export const armOf = (lowering: Lowering, node: ts.Expression) => lowering.arms.get(node) ?? node;
+
 /** The fields with an input. An object in which the called function can read nothing has none. */
 const withInput = (shape: Shape) => shape.filter(({ sort }) => typeof sort === 'string' || leaves('', sort).length > 0);
 
@@ -651,7 +666,8 @@ export function recordArgument(
   }
   if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
   const values = new Map<string, Expr[]>();
-  for (const [name, value] of dataFields(arg)) {
+  for (const [name, given] of dataFields(arg)) {
+    const value = armOf(lowering, given);
     const field = shape.find((f) => f.name === name);
     // The default also replaces undefined.
     if (element(name)?.initializer && isUndefined(lowering, value, scope)) continue;

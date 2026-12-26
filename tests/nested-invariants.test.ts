@@ -52,7 +52,7 @@ export class ${name} {
 }
 `;
 const [v, b] = [{ v: 'number' }, { b: 'Inner' }];
-const broken = 'Precondition failed calling Outer invariant at exit';
+const broken = expect.stringContaining('This can break the invariant of another Outer, ');
 
 describe('an invariant that reads a field of another object', () => {
   test.each<[string, string, string]>([
@@ -93,6 +93,15 @@ describe('an invariant that reads a field of another object', () => {
       'Outer.m',
     ],
     [
+      'a method that compares the inner object with a field of its own',
+      inner() +
+        outer({
+          invariant: 'this.k.n <= this.max',
+          members: method({ params: v, requires: 'v <= this.max', body: 'this.k.n = v;' }),
+        }),
+      'Outer.m',
+    ],
+    [
       'an inner object that two objects can share',
       inner() +
         outer({
@@ -107,7 +116,7 @@ describe('an invariant that reads a field of another object', () => {
     for (const isolated of [true, false]) {
       const { verified, diagnostics } = await check(text, isolated);
       expect(verified).not.toContain(name);
-      expect(diagnostics.map(({ message }) => message)).toContain(broken);
+      expect(diagnostics.map(({ message }) => message)).toContainEqual(broken);
     }
   });
 
@@ -127,65 +136,144 @@ describe('an invariant that reads a field of another object', () => {
   ])('can be broken through a getter of a nested object by a write to %s', async (_, writer) => {
     const { verified, diagnostics } = await check(inner() + middle + byGetter + writer);
     expect(verified).not.toContain('User.m');
-    expect(diagnostics.map(({ message }) => message)).toContain(broken);
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(broken);
   });
 
-  test.each<[string, string]>([
-    ['a class with the same members', 'export class Same { constructor() { this.n = 0; this.other = 0; } }'],
-    ['a class with fewer members', 'export class Same { constructor() { this.n = 0; } }'],
-  ])('can be broken through a parameter of %s', async (_, same) => {
-    const { verified } = await check(inner() + outer() + same + user({ params: { b: 'Same' }, body: 'b.n = 100;' }));
-    expect(verified).not.toContain('User.m');
+  test('can be broken through an interface with an optional member', async () => {
+    const code = `export interface Like { n: number; z?: number }
+export class Inner { n: number; y: number; constructor() { this.n = 0; this.y = 0; } }
+/** @invariant this.k.n <= 5 */
+export class Outer { k: Inner; constructor() { this.k = new Inner(); } }
+export class User {
+  u: number;
+  constructor() { this.u = 0; }
+  /** @requires true
+   * @ensures true */
+  m(b: Like): number { b.n = VALUE; return 1; }
+}
+`;
+    const names = async (value: string) =>
+      (await checkFiles({ 'a.ts': code.replace('VALUE', value) }, ['a.ts'], false)).verified;
+    expect(await names('100')).not.toContain('User.m');
+    expect(await names('1')).toContain('User.m');
   });
 
-  const setter = {
-    invariant: 'this.k.n <= this.max',
-    members: method({ params: v, requires: 'v <= this.max', body: 'this.k.n = v;' }),
-  };
-  test.each<[string, string]>([
-    ['a chained store', 'export function share(o, x) { o.other = x.k = new Inner(); }'],
-    ['a store of another object', 'export function share(o, x) { o.k = x.k; }'],
-    ['a pattern', 'export function share(o, x) { ({ k: o.k } = x); }'],
-    ['a list pattern', 'export function share(o, x) { [o.k] = [x.k]; }'],
-    ['a loop', 'export function share(o, x) { for (o.k of [x.k]); }'],
-    ['a calculated key', 'export function share(o, x) { for (const key in x) o[key] = x[key]; }'],
-    ['a key that a pattern sets', "export function share(o, x) { let i = 0; [i] = ['k']; o[i] = x[i]; }"],
-    ['Object.assign', 'export function share(o, x) { Object.assign(o, x); }'],
-    [
-      'a constructor that returns another object',
-      'const one = {}; class One { constructor() { return one; } }\n' + 'export function share(o) { o.k = new One(); }',
-    ],
-    ['a class outside the program', 'export function share(o, x) { o.k = new Proxy(x.k, {}); }'],
-  ])('is not private to its object after %s', async (_, share) => {
-    const { verified } = await check(inner() + outer(setter) + share);
-    expect(verified).not.toContain('Outer.m');
+  test.each([
+    ['user.js', ['user.js', 'outer.js']],
+    ['user.js', ['outer.js', 'user.js']],
+    ['importer.js', ['importer.js']],
+    ['loader.js', ['loader.js']],
+  ])('looks for the class in every file of the run and its imports: %s in %s', async (name, checked) => {
+    const writer = "import { Inner } from './inner.js';" + user({ params: b, body: 'b.n = 100;' });
+    const files = {
+      'inner.js': inner(),
+      'outer.js': "import { Inner } from './inner.js';" + outer(),
+      'index.js': "export { Outer } from './outer.js';",
+      'user.js': writer,
+      'importer.js': writer + "export { Outer } from './index.js';",
+      'loader.js': writer + "export const load = () => /[/*]/.test('a') && import('./index.js');",
+    };
+    expect(Object.keys(files)).toContain(name);
+    for (const isolated of [true, false])
+      expect((await checkFiles(files, checked, isolated)).verified).not.toContain('User.m');
+    expect((await checkFiles(files, ['user.js'])).verified).toContain('User.m');
   });
 
-  test('stays private after stores of new objects and stores in arrays', async () => {
-    const other = `export function other(o, list) {
-  o.k = new Inner();
-  o.k = null;
-  for (let i = 0; i < 3; i++) list[i] = { ...o };
-}`;
-    expect((await check(inner() + outer(setter) + other)).verified).toEqual(['Outer.m']);
+  test.each([
+    ['the checked file', "/** @import { Inner } from './both.js' */\n"],
+    ['a file that it imports', "import { Inner } from './inner.js';\nimport './next.js';\n"],
+  ])('looks for the class in a file that only JSDoc of %s imports', async (_, start) => {
+    const files = (value: number) => ({
+      'inner.js': inner(),
+      'outer.js': "import { Inner } from './inner.js';\n" + outer(),
+      'both.js': inner() + outer(),
+      'next.js': "/** @import { Outer } from './outer.js' */\nexport const next = 1;\n",
+      'user.js': start + user({ params: b, body: `b.n = ${value};` }),
+    });
+    for (const isolated of [true, false]) {
+      expect((await checkFiles(files(100), ['user.js'], isolated)).verified).not.toContain('User.m');
+      expect((await checkFiles(files(5), ['user.js'], isolated)).verified).toContain('User.m');
+    }
   });
 
-  const files = {
-    'inner.js': inner(),
-    'outer.js': "import { Inner } from './inner.js';" + outer(setter),
-    'share.js': 'export function share(o, x) { o.k = x.k; }',
-    'user.js':
-      "import { Inner } from './inner.js';\nimport { Outer } from './outer.js';" +
-      user({ params: b, body: 'b.n = 100;' }) +
-      'export const keep = () => new Outer();',
-    'index.js': "export { share } from './share.js';\nexport { Outer } from './outer.js';",
-  };
-  test.each([true, false])('reads all files of the run and their imports (isolated: %s)', async (isolated) => {
-    const names = async (...checked: string[]) => (await checkFiles(files, checked, isolated)).verified;
-    expect(await names('outer.js')).toContain('Outer.m');
-    expect(await names('outer.js', 'share.js')).not.toContain('Outer.m');
-    expect(await names('outer.js', 'index.js')).not.toContain('Outer.m');
-    expect(await names('user.js')).not.toContain('User.m');
+  test('can be broken in a loop that reaches other objects', async () => {
+    const code = (value: string) => `/** @invariant this.n !== null */
+export class Node {
+  constructor() {
+    /** @type {number | null} */
+    this.n = 0;
+    /** @type {Node} */
+    this.next = this;
+  }
+  /** @param {Node} c
+   * @requires true
+   * @ensures true */
+  m(c) {
+    let o = c;
+    /** @invariant i >= 0 && i <= 3 && this.n !== null && c.n !== null */
+    for (let i = 0; i < 3; i++) {
+      o = o.next;
+      if (o !== this && o !== c) { o.n = ${value}; }
+    }
+  }
+}
+`;
+    for (const isolated of [true, false])
+      expect((await check(code('null'), isolated)).verified).not.toContain('Node.m');
+  });
+
+  test('can be broken by a new element of an array', async () => {
+    const code = (type: string, change: string) => `/** @invariant boundedSequence(this.items, this.capacity) */
+export class Queue {
+  /** @param {number} capacity
+   * @requires validCapacity(capacity) */
+  constructor(capacity) { this.items = []; this.capacity = capacity; }
+  /** @requires this.items.length < this.capacity
+   * @ensures true */
+  add() { this.items.push({ value: 1 }); }
+}
+/**
+ * @typedef {Object} Items
+ * @property {any[]} items
+ */
+export class User {
+  constructor() { this.u = 0; }
+  /** @param {${type}} b
+   * @requires writableRanges(b.items)
+   * @requires b.items.length < 9
+   * @ensures true */
+  m(b) { ${change} }
+}
+`;
+    for (const type of ['Items', 'Object']) {
+      const { verified, diagnostics } = await check(code(type, 'b.items.push({ value: 1 });'));
+      expect(verified).toEqual(['Queue.constructor', 'Queue.add']);
+      expect(diagnostics[0]!.message).toContain('another Queue');
+      expect((await check(code(type, 'b.items.length = 0;'))).verified).toContain('User.m');
+    }
+  });
+
+  const nested = `export class Middle {
+  constructor() {
+    /** @type {Inner} */
+    this.q = new Inner();
+  }
+}
+/** @invariant this.k.q.n <= 5 */
+export class Outer {
+  constructor() {
+    /** @type {Middle} */
+    this.k = new Middle();
+  }
+}
+`;
+  test.each<[string, Method, boolean]>([
+    ['another inner object', { params: { m: 'Middle', b: 'Inner' }, body: 'm.q = b;' }, false],
+    ['a fitting one', { params: { m: 'Middle', b: 'Inner' }, requires: 'b.n <= 5', body: 'm.q = b;' }, true],
+    ['a new one', { params: { m: 'Middle' }, body: 'm.q = new Inner();' }, true],
+  ])('finds a write to an object on the way: %s', async (_, writer, holds) => {
+    const { verified } = await check(inner() + nested + user({ ...writer, name: 'm' }));
+    expect(verified.includes('User.m')).toBe(holds);
   });
 
   test.each<[string, string, string]>([
@@ -193,15 +281,6 @@ describe('an invariant that reads a field of another object', () => {
       'a precondition says enough',
       inner(method({ params: v, requires: 'v <= 5', body: 'this.n = v;' })) + outer(),
       'Inner.m',
-    ],
-    [
-      'each object makes its inner object',
-      inner() +
-        outer({
-          invariant: 'this.k.n <= this.max',
-          members: method({ params: v, requires: 'v <= this.max', body: 'this.k.n = v;' }),
-        }),
-      'Outer.m',
     ],
     ['the method writes another field', inner() + outer() + user({ params: b, body: 'b.other = 100;' }), 'User.m'],
     [
@@ -211,21 +290,65 @@ describe('an invariant that reads a field of another object', () => {
     ],
     ['the object is new', inner() + outer() + user({ body: 'const b = new Inner(); b.n = 100;' }), 'User.m'],
     [
+      'the class of the object only has the same members',
+      inner() +
+        outer() +
+        'export class Same { constructor() { this.n = 0; this.other = 0; } }' +
+        user({ params: { b: 'Same' }, body: 'b.n = 100;' }),
+      'User.m',
+    ],
+    [
       'the class of the object is unrelated',
       inner() + outer() + user({ body: 'this.n = 100;' }, 'Other', 'this.n = 0;'),
       'Other.m',
     ],
-    [
-      'another class makes the object for itself',
-      inner() +
-        outer() +
-        user({ body: 'this.own.n = 100;' }, 'Other', '/** @type {Inner} */\n    this.own = new Inner();').replace(
-          'constructor() { /**',
-          'constructor() {\n    /**',
-        ),
-      'Other.m',
-    ],
   ])('holds if %s', async (_, text, name) => {
     expect(await check(text)).toMatchObject({ verified: [name], diagnostics: [] });
+  });
+});
+
+describe('an invariant of a class that an object may have', () => {
+  const base = (members = '') => `export class Base {
+  constructor() { this.n = 0; this.other = 0; }${members}
+}
+`;
+  const derived = (bound = 'this.max') => `
+/** @invariant this.n <= ${bound} */
+export class Derived extends Base {
+  constructor() { super(); this.max = 5; }
+}
+`;
+  const deeper = '\nexport class Deeper extends Derived { constructor() { super(); this.deep = 0; } }\n';
+  const missed = expect.stringContaining('This can break the invariant of another Derived, ');
+
+  test.each<[string, string, string]>([
+    ['a parameter of the base class', user({ params: { b: 'Base' }, body: 'b.n = 100;' }), 'User.m'],
+    ['a parameter of a subclass', deeper + user({ params: { b: 'Deeper' }, body: 'b.n = 100;' }), 'User.m'],
+    [
+      'an object in a field',
+      user({ body: 'this.b.n = 100;' }, 'User', '\n    /** @type {Base} */\n    this.b = new Base();\n  '),
+      'User.m',
+    ],
+    ['a loop', user({ params: { b: 'Base' }, body: '\n    for (let i = 0; i < 3; i++) b.n = 100;\n   ' }), 'User.m'],
+  ])('can be broken through %s', async (_, writer, name) => {
+    for (const isolated of [true, false])
+      expect((await check(base() + derived() + writer, isolated)).verified).not.toContain(name);
+  });
+
+  test('can be broken by a method of the base class', async () => {
+    const text = (value: string) => base(method({ body: `this.n = ${value};` })) + derived('5');
+    const { verified, diagnostics } = await check(text('100'));
+    expect(verified).not.toContain('Base.m');
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(missed);
+    expect((await check(text('3'))).verified).toContain('Base.m');
+  });
+
+  test.each<[string, Method]>([
+    ['the method writes another field', { params: { b: 'Base' }, body: 'b.other = 100;' }],
+    ['the object is new', { body: 'const b = new Base(); b.n = 100;' }],
+    ['the object is one of the class', { params: { b: 'Derived', ...v }, requires: 'v <= b.max', body: 'b.n = v;' }],
+    ['the object is one of a subclass', { params: { b: 'Deeper', ...v }, requires: 'v <= b.max', body: 'b.n = v;' }],
+  ])('holds if %s', async (_, writer) => {
+    expect((await check(base() + derived() + deeper + user(writer))).verified).toContain('User.m');
   });
 });

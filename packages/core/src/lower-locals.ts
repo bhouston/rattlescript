@@ -8,7 +8,7 @@ import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
-import { chained, createdLocal } from './record-results.js';
+import { chained, createdLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
@@ -21,7 +21,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   const flags = list.flags & ts.NodeFlags.BlockScoped;
   // A var here behaves like let. See `checkVars`.
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
-  return list.declarations.flatMap((d) => {
+  const lower = (d: ts.VariableDeclaration): Stmt[] => {
     const record = !ghost && d.initializer && (createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
@@ -126,7 +126,19 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       d,
       sort,
     );
-  });
+  };
+  return list.declarations.flatMap((d) =>
+    !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d),
+  );
+}
+
+/** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
+function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
+  return ts.isPostfixUnaryExpression(index)
+    ? index.operator === ts.SyntaxKind.PlusPlusToken
+    : ts.isPropertyAccessExpression(index) &&
+        index.name.text === 'length' &&
+        index.expression.getText() === expression.getText();
 }
 
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
@@ -155,7 +167,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
-    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value } }];
+    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
   }
   if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
   if (lowering.nullable && storedTypeof(left, checker))

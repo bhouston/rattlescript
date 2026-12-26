@@ -7,11 +7,15 @@ function load(text: string) {
   return loadLibraries([ts.createSourceFile('custom.d.ts', text, ts.ScriptTarget.ES2022, true)]);
 }
 
-test('approved contracts are packs, packages, ambient modules or declaration files', () => {
-  for (const name of ['./custom.ts', '/custom', '../acme', '@acme', '@/acme', 'two words', '', 'a\\b'])
-    expect(() => approvals([name]), name).toThrow('Expected es, dom, node, a package name or a .d.ts path');
-  const names = ['acme', '@acme/math', 'acme/math', 'node:crypto', 'big.js'];
+test('approved contracts are packs, packages, ambient modules or files', () => {
+  for (const name of ['./custom.txt', '/custom', '../acme', '@acme', '@/acme', 'two words', '', 'a\\b'])
+    expect(() => approvals([name]), name).toThrow(
+      'Expected es, dom, node, a package name or the path of a .d.ts or source file',
+    );
+  const names = ['acme', '@acme/math', 'acme/math', 'node:crypto'];
   expect([...approvals(names)]).toEqual(names);
+  // A file with trusted functions, or the package of this name.
+  expect([...approvals(['big.js', './a.ts'])]).toEqual(['big.js', resolve('big.js'), './a.ts', resolve('a.ts')]);
   expect([...approvals(['./a.d.ts', './b.d.mts'])]).toEqual([resolve('a.d.ts'), resolve('b.d.mts')]);
   expect([...approvals(['node'])]).toContainEqual(expect.stringMatching(/node.index\.d\.ts$/));
 });

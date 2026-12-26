@@ -52,7 +52,11 @@ export function canRunFirst(
     // The default of a parameter is a constant from another place.
     if (!reads(e)) return byPlace(e.loc, start) < 0 || byPlace(e.loc, end) >= 0 || unchecked(e);
     const maybe = uncertain(e);
-    const reached = !maybe.some(reads) || children(e).some((child) => !maybe.includes(child) && reads(child));
+    // What starts with `part` or after it has evaluated `part`, so only what starts before it can leave it out.
+    const reached =
+      byPlace(e.loc, end) >= 0 ||
+      !maybe.some(reads) ||
+      children(e).some((child) => !maybe.includes(child) && reads(child));
     return reached && children(e).every(keeps);
   };
   return result.every(keeps);
