@@ -124,6 +124,34 @@ export class Small {
 `;
 const load = (name: string) => `import { ${name} } from './a';\n${one}`;
 
+test('a mistake in a JSDoc type counts only where a proof depends on it', async () => {
+  const wrong = {
+    TS8024: '/** @param {number} y\n * @returns {number} */\nexport function h(x) { return 1; }\n',
+    TS1016:
+      '/** @param {number} [x]\n * @param {number} y\n * @returns {number} */\nexport function h(x, y) { return 1; }\n',
+  };
+  const contract = '/** @param {number} n\n * @returns {number}\n * @ensures result === 1 */\n';
+  const f = (body: string) => contract + `export function f(n) {\n  return ${body};\n}\n`;
+  const load = "import { h } from './h.js';\n";
+  for (const [code, h] of Object.entries(wrong)) {
+    // No proof needs it, or only the body of a trusted function does.
+    expect(await check({ 'a.js': f('1') + h })).toMatchObject({ verified: ['f'], problems: [] });
+    const trusted = f('h(n, n)').replace(' * @ensures', ' * @trusted\n * @ensures').replaceAll('f(n)', 't(n)');
+    expect(await check({ 'a.js': load + trusted + f('t(n)'), 'h.js': h })).toMatchObject({ problems: [] });
+    // A checked function has it, calls it or trusts it.
+    const own = h.replace(' * @returns', ' * @ensures result === 1\n * @returns');
+    for (const files of [
+      { 'a.js': own },
+      { 'a.js': load + f('h(n, n)'), 'h.js': h },
+      { 'a.js': own.replace('@ensures', '@trusted\n * @ensures') + f('h(n, n)') },
+    ])
+      expect(await check(files)).toMatchObject({
+        verified: [],
+        problems: expect.arrayContaining([contains(code)]),
+      });
+  }
+}, 60000);
+
 test('the functions of the next test verify without the code that is not checked', async () => {
   const files = { 'a.ts': max, 'b.ts': counter, 'c.ts': small, 'd.ts': plain.replace('Counter', 'Plain') };
   expect(await check(files)).toMatchObject({

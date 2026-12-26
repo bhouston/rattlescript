@@ -207,6 +207,9 @@ function typeErrors(program: ts.Program, source: ts.SourceFile) {
   );
 }
 
+// A required parameter after an optional one, and a `@param` whose name no parameter has. JavaScript runs such code.
+const onlyTypes = new Set([1016, 8024]);
+
 // With `contractsOnly`, a type error only matters to a proof that depends on the code with the error. `untrustedStatements`
 // finds those proofs, as it does for an error that a comment hides.
 function acceptErrors(program: ts.Program, files: string[]) {
@@ -217,8 +220,7 @@ function acceptErrors(program: ts.Program, files: string[]) {
     // TypeScript syntax in a JavaScript file has codes of its own, and stops the file from loading too. An error outside
     // of every statement, as in a reference comment, can matter to all of them.
     const matters = (error: ts.Diagnostic) =>
-      stopsLoading(error) ||
-      Math.floor(error.code / 1000) === 8 ||
+      (!onlyTypes.has(error.code) && (stopsLoading(error) || Math.floor(error.code / 1000) === 8)) ||
       !source.statements.some((s) => s.getStart(source, true) <= error.start! && error.start! < s.end);
     if (!errors.length || errors.some(matters)) continue;
     acceptedErrors.set(
