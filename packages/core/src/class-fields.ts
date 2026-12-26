@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { unwrap } from './constant-tables.js';
 import { nilOf } from './declared-sorts.js';
 import { platformFile } from './library.js';
 import { memberKey } from './module-writes.js';
@@ -24,6 +25,43 @@ export function memberName(node: ts.TypeElement | ts.ClassElement | ClassField):
 const programs = new WeakMap<ts.TypeChecker, ts.Program>();
 /** Give the files of a program, in which any class can derive from another. */
 export const registerClasses = (program: ts.Program) => programs.set(program.getTypeChecker(), program);
+
+/** Why a field can have no value, although its type does not say so. */
+interface MissingValues {
+  /** For a field of a class at the top level of a file. */
+  unset: (file: string, cls: string, key: string) => string | undefined;
+  /** For a member of an interface or of a type such as `{ x: number }`. */
+  member: (declaration: ts.Node) => string | undefined;
+}
+const missingValues = new WeakMap<ts.TypeChecker, MissingValues>();
+/** Give what the constructors of a program leave without a value. */
+export const registerMissing = (checker: ts.TypeChecker, found: MissingValues) => missingValues.set(checker, found);
+export const missingMember = (declaration: ts.Node, checker: ts.TypeChecker) =>
+  missingValues.get(checker)?.member(declaration);
+
+/** The values that an expression can have, one for each arm of a conditional. */
+export function arms(given: ts.Expression): ts.Expression[] {
+  const node = unwrap(given);
+  return ts.isConditionalExpression(node) ? [node.whenTrue, node.whenFalse].flatMap(arms) : [node];
+}
+
+/**
+ * Whether an expression such as `undefined!` or `null as any` hides that a value of the type is missing. TypeScript
+ * reports a plain `undefined` itself.
+ */
+export function hidesNil(value: ts.Expression, type: ts.Type, checker: ts.TypeChecker) {
+  const any = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
+  if (type.flags & any) return false;
+  const nil = nilOf(type);
+  const given = checker.getTypeAtLocation(value);
+  const seen = given.flags & any ? { null: false, undefined: false } : nilOf(given);
+  if ((seen.null && !nil.null) || (seen.undefined && !nil.undefined)) return false;
+  return arms(value).some((node) =>
+    node.kind === ts.SyntaxKind.NullKeyword
+      ? !nil.null
+      : !nil.undefined && (ts.isVoidExpression(node) || (ts.isIdentifier(node) && node.text === 'undefined')),
+  );
+}
 
 const derived = new WeakMap<ts.Program, ts.ClassLikeDeclaration[]>();
 function subclasses(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
@@ -157,7 +195,8 @@ export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeC
   const cls = ts.findAncestor(field, ts.isClassLike);
   const key = memberName(field)?.getText();
   if (!cls || !ts.isClassDeclaration(cls) || key === undefined) return 'Expected a field of a class declaration';
-  const problem = unset(field, cls, key, type);
+  const problem =
+    unset(field, cls, key, type) ?? missingValues.get(checker)?.unset(cls.getSourceFile().fileName, nameOf(cls), key);
   if (problem) return problem;
   const taken = (at: ts.ClassLikeDeclaration) =>
     at.members.some((m) => !ts.isPropertyDeclaration(m) && named(m, key, checker))
