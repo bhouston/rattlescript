@@ -2,6 +2,7 @@ import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
+import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   elementShape,
@@ -202,6 +203,19 @@ import type { TrustedDeclaration } from './assumptions.js';
 export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
   (ts.isCallExpression(node) && !!marker(checker, node)) ||
   !!ts.forEachChild(node, (child) => contracted(child, checker));
+
+// A numeric type of this package states a range, so a function with one in its signature has a contract too.
+const namesRange = (node: ts.Node, checker: ts.TypeChecker): boolean =>
+  (ts.isTypeNode(node) && !!numericAnnotationName(node, checker)) ||
+  !!ts.forEachChild(node, (child) => namesRange(child, checker));
+/** Whether a statement or function has a contract of its own. */
+export const statesContract = (node: ts.Node, checker: ts.TypeChecker) =>
+  contracted(node, checker) ||
+  hasContractTag(topLevel(node)) ||
+  ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
+    [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
+      (type) => type && namesRange(type, checker),
+    ));
 
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
@@ -955,6 +969,19 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   );
 }
 
+/** The parameters whose type is a plain `number` that can hold any number. */
+const plainNumbers = ({ fn, declaration }: Signature, checker: ts.TypeChecker) =>
+  new Set(
+    declaration.parameters.flatMap((parameter) => {
+      if (!ts.isIdentifier(parameter.name)) return [];
+      const name = parameter.name.text;
+      const input = fn.params.find((p) => p.name === name);
+      const annotation = parameter.type ?? ts.getJSDocType(parameter);
+      return input?.sort === 'float64' && !numericAnnotationName(annotation, checker) ? name : [];
+    }),
+  );
+const bodyExpressions = (body: Stmt[]) => [...statements(body)].flatMap((s) => expressions(s));
+
 /** The locals and parameters that code needs as an integer, for an index, a 32-bit operator or another conversion. */
 function neededIntegers(body: Stmt[]): Map<string, Location> {
   const uses = new Map<string, Location>();
@@ -1059,7 +1086,12 @@ export function lowerOnce(signature: Signature, environment: Environment, number
     const more = [...widened].filter((d) => !whole.has(d));
     const uses = more.length ? undefined : neededIntegers(signature.fn.body);
     const found = [...floats].filter((d) => uses?.has(names.get(d)!));
-    if (!more.length && !found.length) return false;
+    if (!more.length && !found.length) {
+      const { requires, ensures, body } = signature.fn;
+      const exprs = [...requires, ...ensures.map(({ expr }) => expr), ...bodyExpressions(body)];
+      suggestIntegers(exprs, plainNumbers(signature, environment.checker));
+      return false;
+    }
     for (const d of more) floats.add(d);
     for (const d of found) keep(d, uses!.get(names.get(d)!)!);
   } catch (e) {
@@ -1378,18 +1410,9 @@ export function lower(
   const assumed = new Set<string>();
   let fatal: Diagnostic | undefined;
   let owner: string | undefined;
-  // A numeric type of this package states a range, so a function with one in its signature has a contract too.
-  const namesRange = (node: ts.Node): boolean =>
-    (ts.isTypeNode(node) && !!numericAnnotationName(node, checker)) || !!ts.forEachChild(node, namesRange);
-  const states = (node: ts.Node) =>
-    contracted(node, checker) ||
-    hasContractTag(topLevel(node)) ||
-    ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
-      [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
-        (type) => type && namesRange(type),
-      ));
   /** Whether a statement or function is left out, unless a function with a contract uses it. */
-  const optional = (node: ts.Node) => contractsOnly && !isNative(node.getSourceFile()) && !states(node);
+  const optional = (node: ts.Node) =>
+    contractsOnly && !isNative(node.getSourceFile()) && !statesContract(node, checker);
   function attempt(action: () => void, external?: LibraryImport) {
     owner = undefined;
     try {

@@ -198,6 +198,8 @@ export function printReport(
       if (d.hint) console.error('  ' + d.hint);
       if (github) console.log(annotation(d));
     }
+    for (const d of report.warnings ?? [])
+      console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  Warning: ${d.message}`);
     for (const { file, contracts } of report.typesOnly ?? [])
       console.log(
         `${relative(process.cwd(), file)}: ${count(contracts, 'contract')} not checked. Only its types are imported`,
@@ -213,6 +215,12 @@ export function printReport(
         report.withoutContract === 1 ? ['has no contract and was', 'it'] : ['have no contract and were', 'them'];
       console.log(`${count(report.withoutContract, 'function')} ${verb} not checked (--all checks ${them} too)`);
     }
+    if (report.warnings)
+      console.log(
+        report.warnings.length
+          ? `${count(report.warnings.length, 'declaration')} without a numeric type`
+          : 'Every number has a numeric type',
+      );
     const calls = report.uncheckedCalls ?? [];
     if (calls.length) {
       const [{ name, file, line, column }] = calls as [(typeof calls)[number]];
