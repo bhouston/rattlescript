@@ -182,12 +182,14 @@ A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where the
 | `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                       |
 | `z.object({ ... })` inside an object                                                     | The facts of its fields, as in `order.address.zip`.                                                              |
 
+A base that is written with an imported `coerce`, as in `coerce.number().min(1)`, is read like `z.number().min(1)`. Its rules hold for the value after the conversion.
+
 A message after the value keeps the fact, as in `.min(1, 'Too small')` and `.min(1, { message: 'Too small' })`.
 
 These rules are accepted and give no fact. The value keeps its type:
 
 - `.multipleOf(n)` and `.step(n)`, which round in their own way.
-- `.refine(...)` and `.superRefine(...)` on a number, string, boolean or `bigint`.
+- `.refine(...)` on a number, string, boolean or `bigint`.
 - `.regex(...)`, `.startsWith(...)`, `.endsWith(...)` and `.includes(...)`.
 - `.describe(...)` and `.meta(...)`.
 - A rule whose limit is not a literal, as in `.min(limit)`, or that has other options.
@@ -203,6 +205,7 @@ The schema method .default() is unsupported. It can change the value or its type
 This includes `.optional()`, `.nullable()`, `.default()`, `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.coerce`, `z.array`, `z.union`, `z.enum`, `z.date` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
 
 - `.refine(...)` on an object is rejected, because its function gets the object and can change a field after the rules were checked.
+- `.superRefine(...)` is rejected. In Zod 4 its function can assign to `ctx.value`, so `z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; })` accepts 3 and returns -5.
 - `z.literal(0)` is rejected, because Zod accepts `-0` for it.
 - Store the result of `parse` in a `const` with one name. `safeParse`, `parseAsync`, a pattern such as `const { quantity } = Order.parse(input)` and `Order.parse(input).quantity` are unsupported.
 - A parameter of the type of a schema cannot be optional, destructured or an array, and a function cannot return one.
@@ -211,7 +214,7 @@ This includes `.optional()`, `.nullable()`, `.default()`, `.catch()`, `.transfor
 
 ### What is trusted
 
-For `parse`, RattleScript trusts that the installed library enforces its rules. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version:
+For `parse`, RattleScript trusts that the installed library enforces its rules. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
 
 ```json
 {
@@ -224,7 +227,7 @@ For `parse`, RattleScript trusts that the installed library enforces its rules. 
 }
 ```
 
-A parameter needs no such trust, because each checked caller proves the rules. Like any precondition, they are an assumption about callers that are not checked.
+A parameter needs no such trust, because each checked caller proves the rules. Like any precondition, they are an assumption about callers that are not checked. With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the rules of its parameter when it is called.
 
 RattleScript reads the schema as it is written. Code that changes a schema object after it is made, or that replaces `parse`, invalidates the proofs that use it.
 

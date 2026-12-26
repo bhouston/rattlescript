@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { z as zod4 } from 'zod';
@@ -383,6 +383,10 @@ const unsupported: [schema: string, message: string][] = [
   ['z.object({ x: z.string().min(3).toLowerCase() })', 'The schema method .toLowerCase() is unsupported'],
   ['z.object({ x: z.string().min(12).url() })', 'The schema method .url() is unsupported'],
   ['z.object({ x: z.string().email() })', 'The schema method .email() is unsupported'],
+  [
+    'z.object({ x: z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; }) })',
+    'The schema method .superRefine() is unsupported',
+  ],
   ['z.object({ x: z.number().brand<"Id">() })', 'Expected a schema made of z.object'],
   ['z.object({ x: z.coerce.number() })', 'z.coerce is unsupported'],
   ['z.object({ x: z.array(z.number()) })', 'z.array is unsupported in a schema'],
@@ -571,4 +575,110 @@ export function taken(order: Order): number { return order.quantity; }`);
     { name: 'order.total', sort: 'float64' },
     { name: 'order.quantity', sort: 'float64' },
   ]);
+});
+
+test('a superRefine that replaces the value in Zod 4 gives no proof, and a refine keeps the rule', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const Wrong = z.object({ n: z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; }) });
+const Right = z.object({ n: z.number().min(1).refine((n) => n !== 2) });
+/** @ensures result >= 1 */
+export function wrong(input: unknown): number { const v = Wrong.parse(input); return v.n; }
+/** @ensures result >= 1 */
+export function wrongOf(v: z.infer<typeof Wrong>): number { return v.n; }
+/** @ensures result >= 1 */
+export function right(input: unknown): number { const v = Right.parse(input); return v.n; }`);
+  expect(verified).toEqual(['right']);
+  // One message stands for both uses of the schema.
+  expect(messages).toEqual([expect.stringContaining('The schema method .superRefine() is unsupported')]);
+  // Node: Zod 4 accepts 3 and returns -5, which is not at least 1. Zod 3 has no ctx.value and returns 3.
+  const made = (z: typeof zod4) =>
+    z.object({
+      n: z
+        .number()
+        .min(1)
+        .superRefine((_, ctx) => {
+          (ctx as { value?: number }).value = -5;
+        }),
+    });
+  expect(made(zod4).parse({ n: 3 }).n).toBe(-5);
+  expect(made(zod3 as unknown as typeof zod4).parse({ n: 3 }).n).toBe(3);
+  for (const z of [zod4, zod3 as unknown as typeof zod4]) {
+    const Right = z.object({
+      n: z
+        .number()
+        .min(1)
+        .refine((n) => n !== 2),
+    });
+    for (const n of [-5, 0, 0.5, 1, 2, 3, NaN]) {
+      const result = Right.safeParse({ n });
+      if (result.success) expect(result.data.n).toBeGreaterThanOrEqual(1);
+    }
+  }
+});
+
+test('the assumptions show each schema that the schema of a parse names', async () => {
+  const file = fixture(`import { z } from 'zod';
+const Size = z.number().int().min(1);
+const Inner = z.object({ zip: z.string().min(5) });
+const Box = z.object({ size: Size, inner: Inner });
+/** @ensures result >= 1 */
+export function size(input: unknown): number { const box = Box.parse(input); return box.size; }`);
+  const report = await verifyWithAssumptions([file]);
+  expect(report.diagnostics).toEqual([]);
+  const [parse] = report.assumptions.find((a) => a.name === 'size')!.trusted.filter((one) => one.package);
+  expect(parse!.declaration).toBe(`const Box = z.object({ size: Size, inner: Inner });
+const Size = z.number().int().min(1);
+const Inner = z.object({ zip: z.string().min(5) });`);
+});
+
+test('a parse needs the approval of zod, and a parameter does not', async () => {
+  const text = `${order}
+/** @ensures result >= 1 */
+export function parsed(input: unknown): number { const order = Order.parse(input); return order.quantity; }
+/** @ensures result >= 1 */
+export function taken(order: Order): number { return order.quantity; }`;
+  const without = await check(text, { approvedContracts: ['es'] });
+  expect(without.verified).toEqual(['taken']);
+  expect(without.messages).toEqual(['Cannot use Order.parse: the contracts of zod are not approved']);
+  const approved = await check(text, { approvedContracts: ['es', 'zod'] });
+  expect(approved.messages).toEqual([]);
+  expect(approved.verified.toSorted()).toEqual(['parsed', 'taken']);
+});
+
+test('only a package that is named zod, in version 3 or 4, is read', async () => {
+  const declarations = `export declare namespace z {
+  interface Num { min(n: number): Num; }
+  interface Obj<T> { parse(x: unknown): T }
+  function number(): Num;
+  function object<T extends Record<string, Num>>(s: T): Obj<{ [K in keyof T]: number }>;
+  type infer<S> = S extends Obj<infer T> ? T : never;
+}`;
+  const use = `import { z } from 'zod';
+const S = z.object({ n: z.number().min(1) });
+/** @ensures result >= 1 */
+export function parsed(input: unknown): number { const v = S.parse(input); return v.n; }
+/** @ensures result >= 1 */
+export function taken(v: z.infer<typeof S>): number { return v.n; }`;
+  const installed = async (folder: string, manifest: object | undefined) => {
+    const root = join(dir, folder, 'node_modules', 'zod');
+    mkdirSync(root, { recursive: true });
+    if (manifest) writeFileSync(join(root, 'package.json'), JSON.stringify({ types: 'index.d.ts', ...manifest }));
+    writeFileSync(join(root, 'index.d.ts'), declarations);
+    const { verified, diagnostics } = await verify([fixture(use, join(folder, 'use.ts'))]);
+    return { verified: verified.toSorted(), messages: diagnostics.map((d) => d.message) };
+  };
+  const rejected = (found: string) => ({
+    verified: [],
+    messages: [`Only schemas of Zod 3 and Zod 4 are read. The installed package is ${found}`],
+  });
+  // Another package under the name zod, as with "zod": "npm:other@3.0.0", does not have the rules of Zod.
+  expect(await installed('other', { name: 'other', version: '3.0.0' })).toEqual(rejected('other@3.0.0'));
+  expect(await installed('two', { name: 'zod', version: '2.0.0' })).toEqual(rejected('zod@2.0.0'));
+  expect(await installed('thirty', { name: 'zod', version: '30.0.0' })).toEqual(rejected('zod@30.0.0'));
+  expect(await installed('unversioned', { name: 'zod' })).toEqual(rejected('zod@undefined'));
+  expect(await installed('bare', undefined)).toEqual(rejected('undefined@undefined'));
+  expect(await installed('three', { name: 'zod', version: '3.0.0' })).toEqual({
+    verified: ['parsed', 'taken'],
+    messages: [],
+  });
 });

@@ -41,14 +41,16 @@ const fromZod = (symbol: ts.Symbol | undefined) =>
 /** The installed package, as in `zod@4.1.0`. Only the versions whose rules were compared are read. */
 function zodPackage(symbol: ts.Symbol, at: ts.Node): string {
   const [, root] = inZod.exec(symbol.declarations![0]!.getSourceFile().fileName)!;
+  let name: unknown;
   let version: unknown;
   try {
-    ({ version } = JSON.parse(ts.sys.readFile(root + 'package.json') ?? '{}') as { version?: unknown });
+    ({ name, version } = JSON.parse(ts.sys.readFile(root + 'package.json') ?? '{}') as { [key: string]: unknown });
   } catch {
     // The message below says what is missing.
   }
-  if (typeof version !== 'string' || !/^[34]\./.test(version))
-    fail(at, `Only schemas of Zod 3 and Zod 4 are read. The installed version is ${String(version)}`);
+  // Another package can be installed under the name zod, as with `"zod": "npm:other@3.0.0"`.
+  if (name !== 'zod' || typeof version !== 'string' || !/^[34]\./.test(version))
+    fail(at, `Only schemas of Zod 3 and Zod 4 are read. The installed package is ${String(name)}@${String(version)}`);
   return 'zod@' + version;
 }
 
@@ -137,10 +139,10 @@ const order: { [method: string]: [op: string, count: number] } = {
   gt: ['>', 1],
   lt: ['<', 1],
 };
-// These only accept or reject a value. `.refine` and `.superRefine` get the value itself, which they cannot change if
-// it is not an object.
+// These only accept or reject a value. `.refine` gets the value itself, which it cannot change if it is not an object.
+// `.superRefine` is not one of them: in Zod 4 its function can assign to `ctx.value`, which replaces the value.
 const checksOnly = new Set(['describe', 'meta']);
-const scalarChecksOnly = new Set(['refine', 'superRefine']);
+const scalarChecksOnly = new Set(['refine']);
 // A format such as `.url()` is not one of them: Zod 4 trims the value there, after `.min` has measured it.
 const stringChecksOnly = new Set(['regex', 'startsWith', 'endsWith', 'includes']);
 
@@ -183,9 +185,11 @@ function rule(kind: Kind, method: string, call: ts.CallExpression): Test[] {
     }
   }
   const why =
-    kind === 'object' && scalarChecksOnly.has(method)
-      ? `Its function gets the object and can change the fields after their rules were checked`
-      : 'It can change the value or its type after the rules before it were checked';
+    method === 'superRefine'
+      ? 'In Zod 4 its function can replace the value through ctx.value after the rules before it were checked'
+      : kind === 'object' && scalarChecksOnly.has(method)
+        ? `Its function gets the object and can change the fields after their rules were checked`
+        : 'It can change the value or its type after the rules before it were checked';
   return fail(
     (call.expression as ts.PropertyAccessExpression).name,
     `The schema method .${method}() is unsupported. ${why}`,
@@ -321,6 +325,20 @@ function found(name: ts.Node, type: ts.Type, at: ts.Node, checker: ts.TypeChecke
   return { name: (declaration.name as ts.Identifier).text, schema, declaration };
 }
 
+/** The statement of a schema and those of the schemas that it names, which the report of assumptions shows. */
+function sources(declaration: ts.VariableDeclaration, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Node[] {
+  const statement = declaration.parent.parent;
+  if (seen.has(statement)) return [];
+  seen.add(statement);
+  const visit = (node: ts.Node): void => {
+    const named = schemaConst(node, checker);
+    if (named) sources(named, checker, seen);
+    else ts.forEachChild(node, visit);
+  };
+  visit(declaration.initializer!);
+  return [...seen];
+}
+
 const typeNames = ['infer', 'output', 'TypeOf'];
 
 /**
@@ -403,12 +421,13 @@ export function parsedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   const shape = shapeOf(schema, policy);
   const loc = location(call);
   const at = `${loc.line}:${loc.column}`;
-  const statement = declaration.parent.parent;
   const trusted: TrustedDeclaration = {
     ...location(declaration),
     package: zodPackage(symbol, call),
     name: `${schemaName}.parse (${basename(declaration.getSourceFile().fileName)})`,
-    declaration: statement.getText(),
+    declaration: sources(declaration, checker)
+      .map((statement) => statement.getText())
+      .join('\n'),
   };
   const fresh = (sort: Scalar): Expr => ({
     kind: 'external',

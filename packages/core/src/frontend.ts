@@ -1327,6 +1327,9 @@ export function lower(
     if (ts.isPropertySignature(node) && !readableField(node, checker)) return;
     ts.forEachChild(node, (child) => checkNames(child, seen));
     if (!ts.isIdentifier(node)) return;
+    // A proof that uses the result of `Schema.parse` trusts the library.
+    if (library && !library.approves('zod') && parsesWith(node, checker))
+      fail(node.parent, `Cannot use ${node.text}.parse: the contracts of zod are not approved`);
     const typeOf = (d: ts.Declaration | undefined) => {
       if (!d || seen.has(d)) return;
       const cls = ts.isClassDeclaration(d);

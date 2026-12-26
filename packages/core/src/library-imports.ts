@@ -426,7 +426,7 @@ export function libraryImports(
     );
     return error && `TS${error.code} ${ts.flattenDiagnosticMessageText(error.messageText, '\n')}`;
   }
-  /** Whether the contracts of a file of the project that have `@trusted` count. */
-  const approves = (file: string) => !approved || approved.has(resolve(file));
+  /** Whether the contracts of a file of the project that have `@trusted`, or those of a package by its name, count. */
+  const approves = (name: string) => !approved || approved.has(name) || approved.has(resolve(name));
   return { declaration, contract, typeProblem, types, verbatim, approves };
 }
