@@ -5,250 +5,215 @@
   "tsconfig": "pkgs/core/tsconfig.json",
   "source": "pkgs/core/src",
   "rattlescript": "325e0dd4",
+  "draft": "The contracts have explicit number types and are judged in Node. RattleScript has not checked them yet.",
   "functions": [
     {
       "file": "daysToWeeks/index.ts",
       "name": "daysToWeeks",
+      "types": {
+        "days": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 7 <= Math.abs(days) && Math.abs(days) - Math.abs(result) * 7 < 7",
-        "@ensures sign: implies(days >= 0, result >= 0) && implies(days <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(days)",
+        "@ensures wholePart: implies(Number.isFinite(days), Number.isInteger(result) && Math.abs(result) <= Math.abs(days / 7) && Math.abs(days / 7) - Math.abs(result) < 1)",
+        "@ensures sign: implies(days >= 0, result >= 0) && implies(days <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(days), Math.abs(result) * 7 <= Math.abs(days) && Math.abs(days) - Math.abs(result) * 7 < 7)"
       ],
       "wrong": "@ensures result * 7 <= days",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "result === 0 ? 0",
-          "result === 0 ? 1"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["result === 0 ? 0", "result === 0 ? 1"]
       ]
     },
     {
       "file": "millisecondsToHours/index.ts",
       "name": "millisecondsToHours",
+      "types": {
+        "milliseconds": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 3600000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 3600000 < 3600000",
-        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(milliseconds)",
+        "@ensures wholePart: implies(Number.isFinite(milliseconds), Number.isInteger(result) && Math.abs(result) <= Math.abs(milliseconds / 3600000) && Math.abs(milliseconds / 3600000) - Math.abs(result) < 1)",
+        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(milliseconds), Math.abs(result) * 3600000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 3600000 < 3600000)"
       ],
       "wrong": "@ensures result * 3600000 <= milliseconds",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "milliseconds /",
-          "(milliseconds + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["milliseconds /", "(milliseconds + 1) /"]
       ]
     },
     {
       "file": "millisecondsToMinutes/index.ts",
       "name": "millisecondsToMinutes",
+      "types": {
+        "milliseconds": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 60000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 60000 < 60000",
-        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(milliseconds)",
+        "@ensures wholePart: implies(Number.isFinite(milliseconds), Number.isInteger(result) && Math.abs(result) <= Math.abs(milliseconds / 60000) && Math.abs(milliseconds / 60000) - Math.abs(result) < 1)",
+        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(milliseconds), Math.abs(result) * 60000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 60000 < 60000)"
       ],
       "wrong": "@ensures result * 60000 <= milliseconds",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "milliseconds /",
-          "(milliseconds + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["milliseconds /", "(milliseconds + 1) /"]
       ]
     },
     {
       "file": "millisecondsToSeconds/index.ts",
       "name": "millisecondsToSeconds",
+      "types": {
+        "milliseconds": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 1000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 1000 < 1000",
-        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(milliseconds)",
+        "@ensures wholePart: implies(Number.isFinite(milliseconds), Number.isInteger(result) && Math.abs(result) <= Math.abs(milliseconds / 1000) && Math.abs(milliseconds / 1000) - Math.abs(result) < 1)",
+        "@ensures sign: implies(milliseconds >= 0, result >= 0) && implies(milliseconds <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(milliseconds), Math.abs(result) * 1000 <= Math.abs(milliseconds) && Math.abs(milliseconds) - Math.abs(result) * 1000 < 1000)"
       ],
       "wrong": "@ensures result * 1000 <= milliseconds",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "milliseconds /",
-          "(milliseconds + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["milliseconds /", "(milliseconds + 1) /"]
       ]
     },
     {
       "file": "minutesToHours/index.ts",
       "name": "minutesToHours",
+      "types": {
+        "minutes": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 60 <= Math.abs(minutes) && Math.abs(minutes) - Math.abs(result) * 60 < 60",
-        "@ensures sign: implies(minutes >= 0, result >= 0) && implies(minutes <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(minutes)",
+        "@ensures wholePart: implies(Number.isFinite(minutes), Number.isInteger(result) && Math.abs(result) <= Math.abs(minutes / 60) && Math.abs(minutes / 60) - Math.abs(result) < 1)",
+        "@ensures sign: implies(minutes >= 0, result >= 0) && implies(minutes <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(minutes), Math.abs(result) * 60 <= Math.abs(minutes) && Math.abs(minutes) - Math.abs(result) * 60 < 60)"
       ],
       "wrong": "@ensures result * 60 <= minutes",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "minutes /",
-          "(minutes + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["minutes /", "(minutes + 1) /"]
       ]
     },
     {
       "file": "monthsToQuarters/index.ts",
       "name": "monthsToQuarters",
+      "types": {
+        "months": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 3 <= Math.abs(months) && Math.abs(months) - Math.abs(result) * 3 < 3",
-        "@ensures sign: implies(months >= 0, result >= 0) && implies(months <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(months)",
+        "@ensures wholePart: implies(Number.isFinite(months), Number.isInteger(result) && Math.abs(result) <= Math.abs(months / 3) && Math.abs(months / 3) - Math.abs(result) < 1)",
+        "@ensures sign: implies(months >= 0, result >= 0) && implies(months <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(months), Math.abs(result) * 3 <= Math.abs(months) && Math.abs(months) - Math.abs(result) * 3 < 3)"
       ],
       "wrong": "@ensures result * 3 <= months",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "months /",
-          "(months + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["months /", "(months + 1) /"]
       ]
     },
     {
       "file": "monthsToYears/index.ts",
       "name": "monthsToYears",
+      "types": {
+        "months": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 12 <= Math.abs(months) && Math.abs(months) - Math.abs(result) * 12 < 12",
-        "@ensures sign: implies(months >= 0, result >= 0) && implies(months <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(months)",
+        "@ensures wholePart: implies(Number.isFinite(months), Number.isInteger(result) && Math.abs(result) <= Math.abs(months / 12) && Math.abs(months / 12) - Math.abs(result) < 1)",
+        "@ensures sign: implies(months >= 0, result >= 0) && implies(months <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(months), Math.abs(result) * 12 <= Math.abs(months) && Math.abs(months) - Math.abs(result) * 12 < 12)"
       ],
       "wrong": "@ensures result * 12 <= months",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "months /",
-          "(months + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["months /", "(months + 1) /"]
       ]
     },
     {
       "file": "quartersToYears/index.ts",
       "name": "quartersToYears",
+      "types": {
+        "quarters": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 4 <= Math.abs(quarters) && Math.abs(quarters) - Math.abs(result) * 4 < 4",
-        "@ensures sign: implies(quarters >= 0, result >= 0) && implies(quarters <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(quarters)",
+        "@ensures wholePart: implies(Number.isFinite(quarters), Number.isInteger(result) && Math.abs(result) <= Math.abs(quarters / 4) && Math.abs(quarters / 4) - Math.abs(result) < 1)",
+        "@ensures sign: implies(quarters >= 0, result >= 0) && implies(quarters <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(quarters), Math.abs(result) * 4 <= Math.abs(quarters) && Math.abs(quarters) - Math.abs(result) * 4 < 4)"
       ],
       "wrong": "@ensures result * 4 <= quarters",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "quarters /",
-          "(quarters + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["quarters /", "(quarters + 1) /"]
       ]
     },
     {
       "file": "secondsToHours/index.ts",
       "name": "secondsToHours",
+      "types": {
+        "seconds": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 3600 <= Math.abs(seconds) && Math.abs(seconds) - Math.abs(result) * 3600 < 3600",
-        "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(seconds)",
+        "@ensures wholePart: implies(Number.isFinite(seconds), Number.isInteger(result) && Math.abs(result) <= Math.abs(seconds / 3600) && Math.abs(seconds / 3600) - Math.abs(result) < 1)",
+        "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(seconds), Math.abs(result) * 3600 <= Math.abs(seconds) && Math.abs(seconds) - Math.abs(result) * 3600 < 3600)"
       ],
       "wrong": "@ensures result * 3600 <= seconds",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "seconds /",
-          "(seconds + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["seconds /", "(seconds + 1) /"]
       ]
     },
     {
       "file": "secondsToMinutes/index.ts",
       "name": "secondsToMinutes",
+      "types": {
+        "seconds": "float64",
+        "result": "float64"
+      },
       "contract": [
-        "@numeric int",
-        "@ensures wholePart: Math.abs(result) * 60 <= Math.abs(seconds) && Math.abs(seconds) - Math.abs(result) * 60 < 60",
-        "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)"
+        "@ensures nan: Number.isNaN(result) === Number.isNaN(seconds)",
+        "@ensures wholePart: implies(Number.isFinite(seconds), Number.isInteger(result) && Math.abs(result) <= Math.abs(seconds / 60) && Math.abs(seconds / 60) - Math.abs(result) < 1)",
+        "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)",
+        "@ensures exact: implies(Number.isSafeInteger(seconds), Math.abs(result) * 60 <= Math.abs(seconds) && Math.abs(seconds) - Math.abs(result) * 60 < 60)"
       ],
       "wrong": "@ensures result * 60 <= seconds",
       "changes": [
-        [
-          "Math.trunc(",
-          "Math.floor("
-        ],
-        [
-          "Math.trunc(",
-          "Math.round("
-        ],
-        [
-          "seconds /",
-          "(seconds + 1) /"
-        ]
+        ["Math.trunc(", "Math.floor("],
+        ["Math.trunc(", "Math.round("],
+        ["seconds /", "(seconds + 1) /"]
       ]
     },
     {
       "file": "hoursToMilliseconds/index.ts",
       "name": "hoursToMilliseconds",
+      "types": {
+        "hours": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(hours)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -256,23 +221,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(hours * millisecondsInHour)",
-          "hours * millisecondsInHour"
-        ],
-        [
-          "hours * ",
-          "hours + "
-        ],
-        [
-          "Math.trunc(",
-          "-Math.trunc("
-        ]
+        ["Math.trunc(hours * millisecondsInHour)", "hours * millisecondsInHour"],
+        ["hours * ", "hours + "],
+        ["Math.trunc(", "-Math.trunc("]
       ]
     },
     {
       "file": "hoursToMinutes/index.ts",
       "name": "hoursToMinutes",
+      "types": {
+        "hours": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(hours)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -281,23 +241,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(hours * minutesInHour)",
-          "hours * minutesInHour"
-        ],
-        [
-          "hours * ",
-          "hours + "
-        ],
-        [
-          "hours *",
-          "(hours + 1) *"
-        ]
+        ["Math.trunc(hours * minutesInHour)", "hours * minutesInHour"],
+        ["hours * ", "hours + "],
+        ["hours *", "(hours + 1) *"]
       ]
     },
     {
       "file": "hoursToSeconds/index.ts",
       "name": "hoursToSeconds",
+      "types": {
+        "hours": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(hours)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -306,23 +261,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(hours * secondsInHour)",
-          "hours * secondsInHour"
-        ],
-        [
-          "hours * ",
-          "hours + "
-        ],
-        [
-          "hours *",
-          "(hours + 1) *"
-        ]
+        ["Math.trunc(hours * secondsInHour)", "hours * secondsInHour"],
+        ["hours * ", "hours + "],
+        ["hours *", "(hours + 1) *"]
       ]
     },
     {
       "file": "minutesToMilliseconds/index.ts",
       "name": "minutesToMilliseconds",
+      "types": {
+        "minutes": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(minutes)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -330,23 +280,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(minutes * millisecondsInMinute)",
-          "minutes * millisecondsInMinute"
-        ],
-        [
-          "minutes * ",
-          "minutes + "
-        ],
-        [
-          "Math.trunc(",
-          "-Math.trunc("
-        ]
+        ["Math.trunc(minutes * millisecondsInMinute)", "minutes * millisecondsInMinute"],
+        ["minutes * ", "minutes + "],
+        ["Math.trunc(", "-Math.trunc("]
       ]
     },
     {
       "file": "minutesToSeconds/index.ts",
       "name": "minutesToSeconds",
+      "types": {
+        "minutes": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(minutes)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -355,23 +300,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(minutes * secondsInMinute)",
-          "minutes * secondsInMinute"
-        ],
-        [
-          "minutes * ",
-          "minutes + "
-        ],
-        [
-          "minutes *",
-          "(minutes + 1) *"
-        ]
+        ["Math.trunc(minutes * secondsInMinute)", "minutes * secondsInMinute"],
+        ["minutes * ", "minutes + "],
+        ["minutes *", "(minutes + 1) *"]
       ]
     },
     {
       "file": "quartersToMonths/index.ts",
       "name": "quartersToMonths",
+      "types": {
+        "quarters": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(quarters)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -380,23 +320,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(quarters * monthsInQuarter)",
-          "quarters * monthsInQuarter"
-        ],
-        [
-          "quarters * ",
-          "quarters + "
-        ],
-        [
-          "quarters *",
-          "(quarters + 1) *"
-        ]
+        ["Math.trunc(quarters * monthsInQuarter)", "quarters * monthsInQuarter"],
+        ["quarters * ", "quarters + "],
+        ["quarters *", "(quarters + 1) *"]
       ]
     },
     {
       "file": "weeksToDays/index.ts",
       "name": "weeksToDays",
+      "types": {
+        "weeks": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(weeks)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -405,23 +340,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(weeks * daysInWeek)",
-          "weeks * daysInWeek"
-        ],
-        [
-          "weeks * ",
-          "weeks + "
-        ],
-        [
-          "weeks *",
-          "(weeks + 1) *"
-        ]
+        ["Math.trunc(weeks * daysInWeek)", "weeks * daysInWeek"],
+        ["weeks * ", "weeks + "],
+        ["weeks *", "(weeks + 1) *"]
       ]
     },
     {
       "file": "yearsToMonths/index.ts",
       "name": "yearsToMonths",
+      "types": {
+        "years": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(years)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -430,23 +360,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(years * monthsInYear)",
-          "years * monthsInYear"
-        ],
-        [
-          "years * ",
-          "years + "
-        ],
-        [
-          "years *",
-          "(years + 1) *"
-        ]
+        ["Math.trunc(years * monthsInYear)", "years * monthsInYear"],
+        ["years * ", "years + "],
+        ["years *", "(years + 1) *"]
       ]
     },
     {
       "file": "yearsToQuarters/index.ts",
       "name": "yearsToQuarters",
+      "types": {
+        "years": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(years)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -455,23 +380,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(years * quartersInYear)",
-          "years * quartersInYear"
-        ],
-        [
-          "years * ",
-          "years + "
-        ],
-        [
-          "years *",
-          "(years + 1) *"
-        ]
+        ["Math.trunc(years * quartersInYear)", "years * quartersInYear"],
+        ["years * ", "years + "],
+        ["years *", "(years + 1) *"]
       ]
     },
     {
       "file": "yearsToDays/index.ts",
       "name": "yearsToDays",
+      "types": {
+        "years": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(years)",
         "@ensures whole: !Number.isFinite(result) || Number.isInteger(result)",
@@ -479,23 +399,18 @@
       ],
       "wrong": "@ensures Number.isInteger(result)",
       "changes": [
-        [
-          "Math.trunc(years * daysInYear)",
-          "years * daysInYear"
-        ],
-        [
-          "years * ",
-          "years + "
-        ],
-        [
-          "Math.trunc(",
-          "-Math.trunc("
-        ]
+        ["Math.trunc(years * daysInYear)", "years * daysInYear"],
+        ["years * ", "years + "],
+        ["Math.trunc(", "-Math.trunc("]
       ]
     },
     {
       "file": "secondsToMilliseconds/index.ts",
       "name": "secondsToMilliseconds",
+      "types": {
+        "seconds": "float64",
+        "result": "float64"
+      },
       "contract": [
         "@ensures nan: Number.isNaN(result) === Number.isNaN(seconds)",
         "@ensures sign: implies(seconds >= 0, result >= 0) && implies(seconds <= 0, result <= 0)",
@@ -504,19 +419,16 @@
       ],
       "wrong": "@ensures Number.isNaN(seconds) || seconds === 0 || Math.abs(result) > Math.abs(seconds)",
       "changes": [
-        [
-          "seconds *",
-          "seconds +"
-        ],
-        [
-          "seconds *",
-          "Math.trunc(seconds) *"
-        ]
+        ["seconds *", "seconds +"],
+        ["seconds *", "Math.trunc(seconds) *"]
       ]
     },
     {
       "file": "parse/_lib/utils.ts",
       "name": "dayPeriodEnumToHours",
+      "types": {
+        "result": "uint8"
+      },
       "contract": [
         "@ensures inDay: Number.isInteger(result) && 0 <= result && result < 24",
         "@ensures half: implies(dayPeriod === 'am', result === 0) && implies(dayPeriod === 'pm' || dayPeriod === 'noon', result === 12)",
@@ -524,67 +436,43 @@
       ],
       "wrong": "@ensures implies(result === 0, dayPeriod === 'am' || dayPeriod === 'midnight')",
       "changes": [
-        [
-          "return 4",
-          "return 12"
-        ],
-        [
-          "return 17",
-          "return 24"
-        ],
-        [
-          "case \"noon\":\n",
-          ""
-        ]
+        ["return 4", "return 12"],
+        ["return 17", "return 24"],
+        ["case \"noon\":\n", ""]
       ],
       "inputs": "['morning','evening','pm','noon','afternoon','am','midnight','night'].map(x=>[x])"
     },
     {
       "file": "parse/_lib/utils.ts",
       "name": "isLeapYearIndex",
-      "contract": [
-        "@numeric int",
-        "@ensures leap: result === (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0))"
-      ],
+      "types": {
+        "year": "float64"
+      },
+      "contract": ["@ensures leap: result === (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0))"],
       "wrong": "@ensures result === (year % 4 === 0)",
       "changes": [
-        [
-          "year % 400 === 0 ||",
-          ""
-        ],
-        [
-          "year % 100 !== 0",
-          "year % 200 !== 0"
-        ],
-        [
-          "&&",
-          "||"
-        ]
+        ["year % 400 === 0 ||", ""],
+        ["year % 100 !== 0", "year % 200 !== 0"],
+        ["&&", "||"]
       ]
     },
     {
       "file": "_lib/addLeadingZeros/index.ts",
       "name": "addLeadingZeros",
+      "types": {
+        "number": "int",
+        "targetLength": "uint32"
+      },
       "contract": [
-        "@numeric int",
         "@requires targetLength <= 100",
         "@ensures longEnough: result.length >= targetLength",
         "@ensures sign: implies(number < 0, result.startsWith('-'))"
       ],
       "wrong": "@ensures result.length === targetLength",
       "changes": [
-        [
-          "number < 0",
-          "number < -1"
-        ],
-        [
-          ".padStart(targetLength, \"0\")",
-          ""
-        ],
-        [
-          "sign + output",
-          "output"
-        ]
+        ["number < 0", "number < -1"],
+        [".padStart(targetLength, \"0\")", ""],
+        ["sign + output", "output"]
       ]
     }
   ],
