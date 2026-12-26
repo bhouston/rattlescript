@@ -49,6 +49,12 @@ Step 3 replaced nine marked functions. The value of each depends on something a 
 
 With `--every`, the script checks every function from step 1 instead, with `@ensures true`. This measures which code the checker can read. It says nothing about useful contracts.
 
+With `--coverage`, the script uses the contracts in `coverage/<project>.json` instead, which has a real contract for every function of the project that can have one. It adds all of them at once, because a caller needs the contracts of its helpers. Then it checks the file of each function, once as it is and once with the wrong postcondition of this function. The fields of such a file are:
+
+- `functions`: the contracts, in the format of `contracts.json`. `loops` has the tags of each loop of the function, in the order of the text.
+- `builtInOnly`: functions that verify, but have nothing to state about the result.
+- `blocked`: every other exported function with the first `cause` that stops it. `helper` is the function with this cause, if it is not the function itself. `suppression` marks a function that also reaches a `@ts-ignore` or `@ts-expect-error`. `then` is what stops it, or `verifies`, in a copy of the project where the common causes are replaced by code that RattleScript can read.
+
 An error counts for the function if it is on the lines of the function or its comment. When a file has TypeScript errors, the checker reports only those, so later causes in the same file are not counted.
 
 ## Reproduce
@@ -80,6 +86,12 @@ for p in date-fns pixijs hono es-toolkit recharts; do
   node studies/projects/run.mjs $p ../study/$p > ../study/$p.json
   node studies/projects/run.mjs $p ../study/$p --every > ../study/$p-every.json
 done
+```
+
+Check all contracts of a project that has a file in `coverage`:
+
+```sh
+node studies/projects/run.mjs es-toolkit ../study/es-toolkit --coverage > ../study/es-toolkit-coverage.json
 ```
 
 `summarize.mjs` prints the results and the messages. `stops.mjs` counts what stops the control function in each file:

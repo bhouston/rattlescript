@@ -1,0 +1,4065 @@
+{
+  "repository": "https://github.com/toss/es-toolkit",
+  "tag": "v1.54.0",
+  "commit": "7a60c332e2f5a69667d8d03661136350f3ed746f",
+  "tsconfig": "tsconfig.json",
+  "source": "src",
+  "rattlescript": "1bff5c98",
+  "functions": [
+    {
+      "file": "predicate/isNil.ts",
+      "name": "isNil",
+      "contract": [
+        "@ensures result === (x === null || x === undefined)"
+      ],
+      "wrong": "@ensures result === (x === null)"
+    },
+    {
+      "file": "compat/predicate/isNil.ts",
+      "name": "isNil",
+      "contract": [
+        "@ensures result === (x === null || x === undefined)"
+      ],
+      "wrong": "@ensures result === (x === null)"
+    },
+    {
+      "file": "predicate/isNotNil.ts",
+      "name": "isNotNil",
+      "contract": [
+        "@ensures result === (x !== null && x !== undefined)"
+      ],
+      "wrong": "@ensures result === (x !== null)"
+    },
+    {
+      "file": "predicate/isNull.ts",
+      "name": "isNull",
+      "contract": [
+        "@ensures result === (x === null)"
+      ],
+      "wrong": "@ensures result === (x === null || x === undefined)"
+    },
+    {
+      "file": "compat/predicate/isNull.ts",
+      "name": "isNull",
+      "contract": [
+        "@ensures result === (value === null)"
+      ],
+      "wrong": "@ensures result === (value === null || value === undefined)"
+    },
+    {
+      "file": "predicate/isUndefined.ts",
+      "name": "isUndefined",
+      "contract": [
+        "@ensures result === (x === undefined)"
+      ],
+      "wrong": "@ensures result === (x === undefined || x === null)"
+    },
+    {
+      "file": "compat/predicate/isUndefined.ts",
+      "name": "isUndefined",
+      "contract": [
+        "@ensures result === (x === undefined)"
+      ],
+      "wrong": "@ensures result === (x === undefined || x === null)"
+    },
+    {
+      "file": "predicate/isBoolean.ts",
+      "name": "isBoolean",
+      "contract": [
+        "@ensures result === (typeof x === 'boolean')",
+        "@ensures implies(x === true || x === false, result)"
+      ],
+      "wrong": "@ensures result === (x === true)"
+    },
+    {
+      "file": "predicate/isNumber.ts",
+      "name": "isNumber",
+      "contract": [
+        "@ensures result === (typeof x === 'number')",
+        "@ensures nan: implies(Number.isNaN(x), result)"
+      ],
+      "wrong": "@ensures result === (typeof x === 'number' && !Number.isNaN(x))"
+    },
+    {
+      "file": "predicate/isString.ts",
+      "name": "isString",
+      "contract": [
+        "@ensures result === (typeof value === 'string')"
+      ],
+      "wrong": "@ensures result === (typeof value === 'string' && value !== '')"
+    },
+    {
+      "file": "predicate/isSymbol.ts",
+      "name": "isSymbol",
+      "contract": [
+        "@ensures result === (typeof value === 'symbol')"
+      ],
+      "wrong": "@ensures result === (typeof value === 'symbol' || typeof value === 'string')"
+    },
+    {
+      "file": "predicate/isFunction.ts",
+      "name": "isFunction",
+      "contract": [
+        "@ensures result === (typeof value === 'function')"
+      ],
+      "wrong": "@ensures result === (typeof value === 'function' || typeof value === 'object')"
+    },
+    {
+      "file": "compat/predicate/isFunction.ts",
+      "name": "isFunction",
+      "contract": [
+        "@ensures result === (typeof value === 'function')"
+      ],
+      "wrong": "@ensures result === (typeof value === 'function' || typeof value === 'object')"
+    },
+    {
+      "file": "predicate/isLength.ts",
+      "name": "isLength",
+      "contract": [
+        "@ensures exact: result === (typeof value === 'number' && Number.isInteger(value) && 0 <= value && value <= Number.MAX_SAFE_INTEGER)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'number' && Number.isInteger(value) && 0 < value && value <= Number.MAX_SAFE_INTEGER)"
+    },
+    {
+      "file": "compat/predicate/isLength.ts",
+      "name": "isLength",
+      "contract": [
+        "@ensures exact: result === (typeof value === 'number' && Number.isInteger(value) && 0 <= value && value <= Number.MAX_SAFE_INTEGER)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'number' && Number.isInteger(value) && 0 < value && value <= Number.MAX_SAFE_INTEGER)"
+    },
+    {
+      "file": "predicate/isPrimitive.ts",
+      "name": "isPrimitive",
+      "contract": [
+        "@ensures objects: implies(result, value === null || typeof value !== 'object' && typeof value !== 'function')",
+        "@ensures scalars: implies(value === null || value === undefined || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'symbol' || typeof value === 'bigint', result)"
+      ],
+      "wrong": "@ensures result === (typeof value !== 'object' && typeof value !== 'function')"
+    },
+    {
+      "file": "compat/predicate/isObject.ts",
+      "name": "isObject",
+      "contract": [
+        "@ensures result === !(value === null || value === undefined || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'symbol' || typeof value === 'bigint')"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object')"
+    },
+    {
+      "file": "compat/predicate/isObjectLike.ts",
+      "name": "isObjectLike",
+      "contract": [
+        "@ensures exact: result === (typeof value === 'object' && value !== null)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object')"
+    },
+    {
+      "file": "predicate/isArrayBuffer.ts",
+      "name": "isArrayBuffer",
+      "contract": [
+        "@ensures result === (value instanceof ArrayBuffer)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "compat/predicate/isArrayBuffer.ts",
+      "name": "isArrayBuffer",
+      "contract": [
+        "@ensures result === (value instanceof ArrayBuffer)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isDate.ts",
+      "name": "isDate",
+      "contract": [
+        "@ensures result === (value instanceof Date)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "compat/predicate/isDate.ts",
+      "name": "isDate",
+      "contract": [
+        "@ensures result === (value instanceof Date)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isMap.ts",
+      "name": "isMap",
+      "contract": [
+        "@ensures result === (value instanceof Map)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "compat/predicate/isMap.ts",
+      "name": "isMap",
+      "contract": [
+        "@ensures result === (value instanceof Map)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isRegExp.ts",
+      "name": "isRegExp",
+      "contract": [
+        "@ensures result === (value instanceof RegExp)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "compat/predicate/isRegExp.ts",
+      "name": "isRegExp",
+      "contract": [
+        "@ensures result === (value instanceof RegExp)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isSet.ts",
+      "name": "isSet",
+      "contract": [
+        "@ensures result === (value instanceof Set)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "compat/predicate/isSet.ts",
+      "name": "isSet",
+      "contract": [
+        "@ensures result === (value instanceof Set)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isWeakMap.ts",
+      "name": "isWeakMap",
+      "contract": [
+        "@ensures result === (value instanceof WeakMap)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "compat/predicate/isWeakMap.ts",
+      "name": "isWeakMap",
+      "contract": [
+        "@ensures result === (value instanceof WeakMap)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isWeakSet.ts",
+      "name": "isWeakSet",
+      "contract": [
+        "@ensures result === (value instanceof WeakSet)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "compat/predicate/isWeakSet.ts",
+      "name": "isWeakSet",
+      "contract": [
+        "@ensures result === (value instanceof WeakSet)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isError.ts",
+      "name": "isError",
+      "contract": [
+        "@ensures result === (value instanceof Error)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isPromise.ts",
+      "name": "isPromise",
+      "contract": [
+        "@ensures result === (value instanceof Promise)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object' && value !== null)"
+    },
+    {
+      "file": "predicate/isBlob.ts",
+      "name": "isBlob",
+      "contract": [
+        "@ensures implies(result, x instanceof Blob)"
+      ],
+      "wrong": "@ensures result"
+    },
+    {
+      "file": "predicate/isFile.ts",
+      "name": "isFile",
+      "contract": [
+        "@ensures implies(result, x instanceof File)",
+        "@ensures implies(result, x instanceof Blob)"
+      ],
+      "wrong": "@ensures implies(x instanceof Blob, result)"
+    },
+    {
+      "file": "compat/predicate/isArray.ts",
+      "name": "isArray",
+      "contract": [
+        "@ensures result === Array.isArray(value)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'object')"
+    },
+    {
+      "file": "compat/predicate/isBoolean.ts",
+      "name": "isBoolean",
+      "contract": [
+        "@ensures result === (typeof value === 'boolean' || value instanceof Boolean)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'boolean')"
+    },
+    {
+      "file": "compat/predicate/isString.ts",
+      "name": "isString",
+      "contract": [
+        "@ensures result === (typeof value === 'string' || value instanceof String)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'string')"
+    },
+    {
+      "file": "compat/predicate/isSymbol.ts",
+      "name": "isSymbol",
+      "contract": [
+        "@ensures result === (typeof value === 'symbol' || value instanceof Symbol)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'symbol')"
+    },
+    {
+      "file": "compat/predicate/isFinite.ts",
+      "name": "isFinite",
+      "contract": [
+        "@ensures exact: result === (typeof value === 'number' && !Number.isNaN(value) && value > -Infinity && value < Infinity)"
+      ],
+      "wrong": "@ensures result === (typeof value === 'number' && !Number.isNaN(value))"
+    },
+    {
+      "file": "compat/predicate/isInteger.ts",
+      "name": "isInteger",
+      "contract": [
+        "@ensures onlyFinite: implies(result, typeof value === 'number' && Number.isFinite(value))",
+        "@ensures safe: implies(Number.isSafeInteger(value), result)",
+        "@ensures noFraction: implies(result, typeof value === 'number' && value % 1 === 0)"
+      ],
+      "wrong": "@ensures result === Number.isSafeInteger(value)"
+    },
+    {
+      "file": "compat/predicate/isSafeInteger.ts",
+      "name": "isSafeInteger",
+      "contract": [
+        "@ensures result === (typeof value === 'number' && Number.isInteger(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)"
+      ],
+      "wrong": "@ensures result === Number.isInteger(value)"
+    },
+    {
+      "file": "math/clamp.ts",
+      "name": "clamp",
+      "contract": [
+        "@ensures nan: implies(Number.isNaN(value) || Number.isNaN(bound1) || bound2 !== undefined && Number.isNaN(bound2), Number.isNaN(result))",
+        "@ensures atMostMaximum: implies(bound2 === undefined && !Number.isNaN(value) && !Number.isNaN(bound1), result <= bound1 && result <= value)",
+        "@ensures atMostUpper: implies(bound2 !== undefined && !Number.isNaN(value) && !Number.isNaN(bound1) && !Number.isNaN(bound2), result <= bound2)",
+        "@ensures atLeastLower: implies(bound2 !== undefined && bound1 <= bound2 && !Number.isNaN(value), result >= bound1)",
+        "@ensures unchanged: implies(bound2 === undefined ? value <= bound1 : bound1 <= value && value <= bound2, result === value)",
+        "@ensures oneOfInputs: result === value || result === bound1 || result === bound2 || Number.isNaN(result)"
+      ],
+      "wrong": "@ensures implies(bound2 !== undefined && !Number.isNaN(value) && !Number.isNaN(bound1) && !Number.isNaN(bound2), result >= bound1)"
+    },
+    {
+      "file": "bigint/clamp.ts",
+      "name": "clamp",
+      "contract": [
+        "@ensures atMostMaximum: implies(bound2 === undefined, result <= bound1 && result <= value)",
+        "@ensures atMostUpper: implies(bound2 !== undefined, result <= bound2)",
+        "@ensures atLeastLower: implies(bound2 !== undefined && bound1 <= bound2, result >= bound1)",
+        "@ensures unchanged: implies(bound2 === undefined ? value <= bound1 : bound1 <= value && value <= bound2, result === value)",
+        "@ensures oneOfInputs: result === value || result === bound1 || result === bound2"
+      ],
+      "wrong": "@ensures implies(bound2 !== undefined, result >= bound1)"
+    },
+    {
+      "file": "math/inRange.ts",
+      "name": "inRange",
+      "contract": [
+        "@ensures upTo: implies(maximum === undefined, result === (0 <= value && value < minimum))",
+        "@ensures between: implies(maximum !== undefined, result === (minimum <= value && value < maximum))",
+        "@ensures rejected: implies(maximum === undefined, !(minimum <= 0)) && implies(maximum !== undefined, !(minimum >= maximum))"
+      ],
+      "wrong": "@ensures implies(maximum !== undefined, result === (minimum <= value && value <= maximum))"
+    },
+    {
+      "file": "bigint/inRange.ts",
+      "name": "inRange",
+      "contract": [
+        "@ensures upTo: implies(maximum === undefined, result === (0n <= value && value < minimum))",
+        "@ensures between: implies(maximum !== undefined, result === (minimum <= value && value < maximum))",
+        "@ensures rejected: maximum === undefined ? minimum > 0n : minimum < maximum"
+      ],
+      "wrong": "@ensures implies(maximum !== undefined, result === (minimum <= value && value <= maximum))"
+    },
+    {
+      "file": "math/inverseLerp.ts",
+      "name": "inverseLerp",
+      "contract": [
+        "@ensures same: implies(start === stop, result === 0)",
+        "@ensures nan: implies(start !== stop && Number.isNaN(value), Number.isNaN(result))"
+      ],
+      "wrong": "@ensures implies(start === stop, result === 1)"
+    },
+    {
+      "file": "math/lerp.ts",
+      "name": "lerp",
+      "contract": [
+        "@ensures atStop: implies(fraction === 1, Object.is(result, stop))",
+        "@ensures atStart: implies(fraction === 0 && Number.isFinite(start) && Number.isFinite(stop - start), result === start)",
+        "@ensures nan: implies(Number.isNaN(fraction), Number.isNaN(result))"
+      ],
+      "wrong": "@ensures implies(fraction === 0, result === start)"
+    },
+    {
+      "file": "math/random.ts",
+      "name": "random",
+      "contract": [
+        "@ensures checked: maximum === undefined ? !(minimum <= 0) : !(minimum >= maximum)",
+        "@ensures notNegative: implies(maximum === undefined, 0 <= result || Number.isNaN(result))",
+        "@ensures unit: implies(maximum === undefined && minimum === 1, 0 <= result && result < 1)"
+      ],
+      "wrong": "@ensures implies(maximum === undefined && minimum === 1, 0 < result && result < 1)"
+    },
+    {
+      "file": "math/round.ts",
+      "name": "round",
+      "contract": [
+        "@ensures integerPrecision: Number.isInteger(precision)",
+        "@ensures nan: implies(Number.isNaN(value), Number.isNaN(result))",
+        "@ensures zero: implies(value === 0 && precision === 0, result === 0)"
+      ],
+      "wrong": "@ensures implies(value === 0 && precision === 0, result === 1)"
+    },
+    {
+      "file": "bigint/max.ts",
+      "name": "max",
+      "contract": [
+        "@ensures notEmpty: nums.length > 0",
+        "@ensures bound: nums.every((n) => result >= n)",
+        "@ensures member: nums.includes(result)"
+      ],
+      "wrong": "@ensures nums.every((n) => result > n)",
+      "loops": [
+        [
+          "@invariant 1 <= i && i <= nums.length",
+          "@invariant forall(0, i, (j) => result >= nums[j])",
+          "@invariant nums.includes(result)"
+        ]
+      ]
+    },
+    {
+      "file": "bigint/min.ts",
+      "name": "min",
+      "contract": [
+        "@ensures notEmpty: nums.length > 0",
+        "@ensures bound: nums.every((n) => result <= n)",
+        "@ensures member: nums.includes(result)"
+      ],
+      "wrong": "@ensures nums.every((n) => result < n)",
+      "loops": [
+        [
+          "@invariant 1 <= i && i <= nums.length",
+          "@invariant forall(0, i, (j) => result <= nums[j])",
+          "@invariant nums.includes(result)"
+        ]
+      ]
+    },
+    {
+      "file": "bigint/sum.ts",
+      "name": "sum",
+      "contract": [
+        "@ensures empty: implies(nums.length === 0, result === 0n)",
+        "@ensures single: implies(nums.length === 1, result === nums[0])",
+        "@ensures notNegative: implies(nums.every((n) => n >= 0n), result >= 0n)"
+      ],
+      "wrong": "@ensures implies(nums.length > 0, result >= nums[0])",
+      "loops": [
+        [
+          "@invariant 0 <= i && i <= nums.length",
+          "@invariant implies(i === 0, result === 0n)",
+          "@invariant implies(i === 1, result === nums[0])",
+          "@invariant implies(nums.every((n) => n >= 0n), result >= 0n)"
+        ]
+      ]
+    },
+    {
+      "file": "compat/_internal/doubled.ts",
+      "name": "doubled",
+      "contract": [
+        "@ensures implies(Number.isFinite(n), result === n + n)",
+        "@ensures implies(Number.isNaN(n), Number.isNaN(result))"
+      ],
+      "wrong": "@ensures result >= n"
+    },
+    {
+      "file": "compat/_internal/stubA.ts",
+      "name": "stubA",
+      "contract": [
+        "@ensures result === 'a'"
+      ],
+      "wrong": "@ensures result === 'b'"
+    },
+    {
+      "file": "compat/_internal/stubB.ts",
+      "name": "stubB",
+      "contract": [
+        "@ensures result === 'b'"
+      ],
+      "wrong": "@ensures result === 'c'"
+    },
+    {
+      "file": "compat/_internal/stubC.ts",
+      "name": "stubC",
+      "contract": [
+        "@ensures result === 'C'"
+      ],
+      "wrong": "@ensures result === 'c'"
+    },
+    {
+      "file": "compat/_internal/stubNaN.ts",
+      "name": "stubNaN",
+      "contract": [
+        "@ensures Number.isNaN(result)"
+      ],
+      "wrong": "@ensures result === 0"
+    },
+    {
+      "file": "compat/util/stubFalse.ts",
+      "name": "stubFalse",
+      "contract": [
+        "@ensures result === false"
+      ],
+      "wrong": "@ensures result"
+    },
+    {
+      "file": "compat/util/stubTrue.ts",
+      "name": "stubTrue",
+      "contract": [
+        "@ensures result === true"
+      ],
+      "wrong": "@ensures !result"
+    },
+    {
+      "file": "compat/util/stubString.ts",
+      "name": "stubString",
+      "contract": [
+        "@ensures result === ''"
+      ],
+      "wrong": "@ensures result === ' '"
+    },
+    {
+      "file": "compat/util/eq.ts",
+      "name": "eq",
+      "contract": [
+        "@ensures same: implies(value === other, result)",
+        "@ensures nan: implies(Number.isNaN(value) && Number.isNaN(other), result)",
+        "@ensures different: implies(result, value === other || Number.isNaN(value) && Number.isNaN(other))"
+      ],
+      "wrong": "@ensures result === (value === other)"
+    },
+    {
+      "file": "compat/function/identity.ts",
+      "name": "identity",
+      "contract": [
+        "@ensures Object.is(result, x)"
+      ],
+      "wrong": "@ensures result === undefined"
+    },
+    {
+      "file": "function/identity.ts",
+      "name": "identity",
+      "contract": [
+        "@ensures Object.is(result, x)"
+      ],
+      "wrong": "@ensures result === undefined"
+    },
+    {
+      "file": "string/lowerFirst.ts",
+      "name": "lowerFirst",
+      "contract": [
+        "@ensures rest: result.endsWith(str.substring(1))",
+        "@ensures empty: implies(str === '', result === '')",
+        "@ensures first: implies(str.length > 0, result === str.substring(0, 1).toLowerCase() + str.substring(1))"
+      ],
+      "wrong": "@ensures result === str"
+    },
+    {
+      "file": "string/upperFirst.ts",
+      "name": "upperFirst",
+      "contract": [
+        "@ensures rest: result.endsWith(str.substring(1))",
+        "@ensures empty: implies(str === '', result === '')",
+        "@ensures first: implies(str.length > 0, result === str.substring(0, 1).toUpperCase() + str.substring(1))"
+      ],
+      "wrong": "@ensures result === str"
+    },
+    {
+      "file": "string/escapeRegExp.ts",
+      "name": "escapeRegExp",
+      "contract": [
+        "@ensures unchanged: implies(!/[\\\\^$.*+?()[\\]{}|]/.test(str), result === str)"
+      ],
+      "wrong": "@ensures result === str"
+    },
+    {
+      "file": "server/colors/_internal/wrapAnsi.ts",
+      "name": "wrapAnsi",
+      "contract": [
+        "@ensures plain: implies(!text.includes(close), result === open + text + close)",
+        "@ensures framed: result.startsWith(open) && result.endsWith(close)"
+      ],
+      "wrong": "@ensures result === open + text + close"
+    },
+    {
+      "file": "server/colors/_internal/wrapAnsiBg.ts",
+      "name": "wrapAnsiBg",
+      "contract": [
+        "@ensures plain: implies(!text.includes(close) && !text.includes('\\n'), result === open + text + close)",
+        "@ensures framed: result.startsWith(open) && result.endsWith(close)"
+      ],
+      "wrong": "@ensures implies(!text.includes(close), result === open + text + close)"
+    },
+    {
+      "file": "server/colors/bgBlack.ts",
+      "name": "bgBlack",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[40m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[40m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[40m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgBlackBright.ts",
+      "name": "bgBlackBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[100m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[100m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[100m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgBlue.ts",
+      "name": "bgBlue",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[44m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[44m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[44m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgBlueBright.ts",
+      "name": "bgBlueBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[104m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[104m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[104m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgCyan.ts",
+      "name": "bgCyan",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[46m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[46m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[46m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgCyanBright.ts",
+      "name": "bgCyanBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[106m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[106m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[106m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgGreen.ts",
+      "name": "bgGreen",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[42m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[42m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[42m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgGreenBright.ts",
+      "name": "bgGreenBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[102m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[102m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[102m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgMagenta.ts",
+      "name": "bgMagenta",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[45m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[45m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[45m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgMagentaBright.ts",
+      "name": "bgMagentaBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[105m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[105m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[105m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgRed.ts",
+      "name": "bgRed",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[41m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[41m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[41m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgRedBright.ts",
+      "name": "bgRedBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[101m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[101m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[101m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgWhite.ts",
+      "name": "bgWhite",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[47m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[47m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[47m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgWhiteBright.ts",
+      "name": "bgWhiteBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[107m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[107m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[107m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgYellow.ts",
+      "name": "bgYellow",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[43m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[43m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[43m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/bgYellowBright.ts",
+      "name": "bgYellowBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[49m') && !text.includes('\\n'), result === '\\x1b[103m' + text + '\\x1b[49m')",
+        "@ensures framed: result.startsWith('\\x1b[103m') && result.endsWith('\\x1b[49m')"
+      ],
+      "wrong": "@ensures implies(!text.includes('\\x1b[49m'), result === '\\x1b[103m' + text + '\\x1b[49m')"
+    },
+    {
+      "file": "server/colors/black.ts",
+      "name": "black",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[30m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[30m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[30m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/blackBright.ts",
+      "name": "blackBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[90m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[90m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[90m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/blue.ts",
+      "name": "blue",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[34m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[34m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[34m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/blueBright.ts",
+      "name": "blueBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[94m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[94m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[94m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/bold.ts",
+      "name": "bold",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[22m'), result === '\\x1b[1m' + text + '\\x1b[22m')",
+        "@ensures framed: result.startsWith('\\x1b[1m') && result.endsWith('\\x1b[22m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[1m' + text + '\\x1b[22m'"
+    },
+    {
+      "file": "server/colors/cyan.ts",
+      "name": "cyan",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[36m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[36m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[36m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/cyanBright.ts",
+      "name": "cyanBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[96m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[96m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[96m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/dim.ts",
+      "name": "dim",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[22m'), result === '\\x1b[2m' + text + '\\x1b[22m')",
+        "@ensures framed: result.startsWith('\\x1b[2m') && result.endsWith('\\x1b[22m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[2m' + text + '\\x1b[22m'"
+    },
+    {
+      "file": "server/colors/green.ts",
+      "name": "green",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[32m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[32m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[32m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/greenBright.ts",
+      "name": "greenBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[92m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[92m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[92m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/hidden.ts",
+      "name": "hidden",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[28m'), result === '\\x1b[8m' + text + '\\x1b[28m')",
+        "@ensures framed: result.startsWith('\\x1b[8m') && result.endsWith('\\x1b[28m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[8m' + text + '\\x1b[28m'"
+    },
+    {
+      "file": "server/colors/inverse.ts",
+      "name": "inverse",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[27m'), result === '\\x1b[7m' + text + '\\x1b[27m')",
+        "@ensures framed: result.startsWith('\\x1b[7m') && result.endsWith('\\x1b[27m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[7m' + text + '\\x1b[27m'"
+    },
+    {
+      "file": "server/colors/italic.ts",
+      "name": "italic",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[23m'), result === '\\x1b[3m' + text + '\\x1b[23m')",
+        "@ensures framed: result.startsWith('\\x1b[3m') && result.endsWith('\\x1b[23m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[3m' + text + '\\x1b[23m'"
+    },
+    {
+      "file": "server/colors/magenta.ts",
+      "name": "magenta",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[35m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[35m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[35m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/magentaBright.ts",
+      "name": "magentaBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[95m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[95m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[95m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/red.ts",
+      "name": "red",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[31m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[31m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[31m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/redBright.ts",
+      "name": "redBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[91m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[91m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[91m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/reset.ts",
+      "name": "reset",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[0m'), result === '\\x1b[0m' + text + '\\x1b[0m')",
+        "@ensures framed: result.startsWith('\\x1b[0m') && result.endsWith('\\x1b[0m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[0m' + text + '\\x1b[0m'"
+    },
+    {
+      "file": "server/colors/strikethrough.ts",
+      "name": "strikethrough",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[29m'), result === '\\x1b[9m' + text + '\\x1b[29m')",
+        "@ensures framed: result.startsWith('\\x1b[9m') && result.endsWith('\\x1b[29m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[9m' + text + '\\x1b[29m'"
+    },
+    {
+      "file": "server/colors/underline.ts",
+      "name": "underline",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[24m'), result === '\\x1b[4m' + text + '\\x1b[24m')",
+        "@ensures framed: result.startsWith('\\x1b[4m') && result.endsWith('\\x1b[24m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[4m' + text + '\\x1b[24m'"
+    },
+    {
+      "file": "server/colors/white.ts",
+      "name": "white",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[37m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[37m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[37m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/whiteBright.ts",
+      "name": "whiteBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[97m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[97m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[97m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/yellow.ts",
+      "name": "yellow",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[33m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[33m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[33m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "server/colors/yellowBright.ts",
+      "name": "yellowBright",
+      "contract": [
+        "@ensures plain: implies(!text.includes('\\x1b[39m'), result === '\\x1b[93m' + text + '\\x1b[39m')",
+        "@ensures framed: result.startsWith('\\x1b[93m') && result.endsWith('\\x1b[39m')"
+      ],
+      "wrong": "@ensures result === '\\x1b[93m' + text + '\\x1b[39m'"
+    },
+    {
+      "file": "array/head.ts",
+      "name": "head",
+      "contract": [
+        "@requires arr.length > 0",
+        "@ensures first: Object.is(result, arr[0])"
+      ],
+      "wrong": "@ensures Object.is(result, arr[arr.length - 1])"
+    },
+    {
+      "file": "array/last.ts",
+      "name": "last",
+      "contract": [
+        "@requires arr.length > 0",
+        "@ensures last: Object.is(result, arr[arr.length - 1])"
+      ],
+      "wrong": "@ensures Object.is(result, arr[0])"
+    },
+    {
+      "file": "compat/string/startsWith.ts",
+      "name": "startsWith",
+      "contract": [
+        "@requires position === undefined || Number.isSafeInteger(position)",
+        "@ensures missing: implies(str === undefined || target === undefined, !result)",
+        "@ensures fromStart: implies(str !== undefined && target !== undefined && position === undefined, result === str.startsWith(target))"
+      ],
+      "wrong": "@ensures implies(str !== undefined && target !== undefined && position === undefined, result === str.endsWith(target))"
+    },
+    {
+      "file": "compat/string/endsWith.ts",
+      "name": "endsWith",
+      "contract": [
+        "@requires position !== undefined && Number.isSafeInteger(position)",
+        "@ensures missing: implies(str === undefined || target === undefined, !result)",
+        "@ensures empty: implies(str !== undefined && target === '', result)"
+      ],
+      "wrong": "@ensures implies(str !== undefined && target === '', !result)"
+    },
+    {
+      "file": "_internal/bigIntRangeLength.ts",
+      "name": "bigIntRangeLength",
+      "contract": [
+        "@requires step !== 0n && end - start <= 1000000000n && start - end <= 1000000000n",
+        "@ensures notNegative: result >= 0",
+        "@ensures empty: implies(start === end, result === 0)",
+        "@ensures byOne: implies(step === 1n && end > start, BigInt(result) === end - start)"
+      ],
+      "wrong": "@ensures implies(step === 1n && end > start, BigInt(result) === end - start + 1n)"
+    },
+    {
+      "file": "math/randomInt.ts",
+      "name": "randomInt",
+      "contract": [
+        "@requires maximum !== undefined",
+        "@ensures range: implies(maximum !== undefined, !(minimum >= maximum))",
+        "@ensures whole: implies(Number.isFinite(result), Number.isInteger(result))"
+      ],
+      "wrong": "@ensures implies(maximum !== undefined, minimum >= maximum)"
+    }
+  ],
+  "builtInOnly": [
+    {
+      "file": "function/noop.ts",
+      "name": "noop"
+    }
+  ],
+  "blocked": [
+    {
+      "file": "_internal/compareValues.ts",
+      "name": "compareValues",
+      "cause": "Unverified callee compareAscending"
+    },
+    {
+      "file": "_internal/isMergeableValue.ts",
+      "name": "isMergeableValue",
+      "cause": "Unsupported library method ObjectConstructor.getPrototypeOf",
+      "helper": "predicate/isPlainObject.ts"
+    },
+    {
+      "file": "_internal/isUnsafeProperty.ts",
+      "name": "isUnsafeProperty",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "verifies"
+    },
+    {
+      "file": "_internal/isUnsafeToWriteProperty.ts",
+      "name": "isUnsafeToWriteProperty",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "verifies"
+    },
+    {
+      "file": "array/at.ts",
+      "name": "at",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "array/cartesianProduct.ts",
+      "name": "cartesianProduct",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/chunk.ts",
+      "name": "chunk",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/chunkBy.ts",
+      "name": "chunkBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/combinations.ts",
+      "name": "combinations",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/compact.ts",
+      "name": "compact",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/countBy.ts",
+      "name": "countBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/difference.ts",
+      "name": "difference",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Annotate the element type, for example Set<string>"
+    },
+    {
+      "file": "array/differenceBy.ts",
+      "name": "differenceBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Annotate the element type, for example Set<string>"
+    },
+    {
+      "file": "array/differenceWith.ts",
+      "name": "differenceWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Array callbacks can only call specification functions in contracts"
+    },
+    {
+      "file": "array/drop.ts",
+      "name": "drop",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "verifies"
+    },
+    {
+      "file": "array/dropRight.ts",
+      "name": "dropRight",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "verifies"
+    },
+    {
+      "file": "array/dropRightWhile.ts",
+      "name": "dropRightWhile",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "verifies"
+    },
+    {
+      "file": "array/dropWhile.ts",
+      "name": "dropWhile",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected findIndex((x) => e) or findIndex((x, i) => e) with one inline arrow and no thisArg"
+    },
+    {
+      "file": "array/fill.ts",
+      "name": "fill",
+      "cause": "A type parameter can only be joined with null or undefined, found T | U"
+    },
+    {
+      "file": "array/filterAsync.ts",
+      "name": "filterAsync",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "array/flatMap.ts",
+      "name": "flatMap",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/flatMapAsync.ts",
+      "name": "flatMapAsync",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "array/flatMapDeep.ts",
+      "name": "flatMapDeep",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/flatten.ts",
+      "name": "flatten",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/flattenDeep.ts",
+      "name": "flattenDeep",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/forEachAsync.ts",
+      "name": "forEachAsync",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "array/forEachRight.ts",
+      "name": "forEachRight",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/groupBy.ts",
+      "name": "groupBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/initial.ts",
+      "name": "initial",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "verifies"
+    },
+    {
+      "file": "array/intersection.ts",
+      "name": "intersection",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Annotate the element type, for example Set<string>"
+    },
+    {
+      "file": "array/intersectionBy.ts",
+      "name": "intersectionBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Annotate the element type, for example Set<string>"
+    },
+    {
+      "file": "array/intersectionWith.ts",
+      "name": "intersectionWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Array callbacks can only call specification functions in contracts"
+    },
+    {
+      "file": "array/isSubset.ts",
+      "name": "isSubset",
+      "cause": "Unsupported expression: PropertyAccessExpression"
+    },
+    {
+      "file": "array/isSubsetWith.ts",
+      "name": "isSubsetWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Unsupported expression: PropertyAccessExpression"
+    },
+    {
+      "file": "array/keyBy.ts",
+      "name": "keyBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/mapAsync.ts",
+      "name": "mapAsync",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/maxBy.ts",
+      "name": "maxBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "verifies"
+    },
+    {
+      "file": "array/minBy.ts",
+      "name": "minBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "verifies"
+    },
+    {
+      "file": "array/orderBy.ts",
+      "name": "orderBy",
+      "cause": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "array/partition.ts",
+      "name": "partition",
+      "cause": "The checker cannot prove that the value has this type"
+    },
+    {
+      "file": "array/pull.ts",
+      "name": "pull",
+      "cause": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "array/pullAt.ts",
+      "name": "pullAt",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Array parameter arr is changed here, but a checked function can only read it"
+    },
+    {
+      "file": "array/reduceAsync.ts",
+      "name": "reduceAsync",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "array/remove.ts",
+      "name": "remove",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Array parameter arr can only be read here, or passed directly to a checked function"
+    },
+    {
+      "file": "array/sample.ts",
+      "name": "sample",
+      "cause": "Inconclusive solver result for Array index out of bounds"
+    },
+    {
+      "file": "array/sampleSize.ts",
+      "name": "sampleSize",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "array/shuffle.ts",
+      "name": "shuffle",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Assignment only supported for let locals and parameters"
+    },
+    {
+      "file": "array/sortBy.ts",
+      "name": "sortBy",
+      "cause": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "array/tail.ts",
+      "name": "tail",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "verifies"
+    },
+    {
+      "file": "array/take.ts",
+      "name": "take",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "verifies"
+    },
+    {
+      "file": "array/takeRight.ts",
+      "name": "takeRight",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "verifies"
+    },
+    {
+      "file": "array/takeRightWhile.ts",
+      "name": "takeRightWhile",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "verifies"
+    },
+    {
+      "file": "array/takeWhile.ts",
+      "name": "takeWhile",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Array length may exceed 2^32 - 1"
+    },
+    {
+      "file": "array/toFilled.ts",
+      "name": "toFilled",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "A type parameter can only be joined with null or undefined, found T | U"
+    },
+    {
+      "file": "array/union.ts",
+      "name": "union",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Expected the name of an array of scalars"
+    },
+    {
+      "file": "array/unionBy.ts",
+      "name": "unionBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/unionWith.ts",
+      "name": "unionWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected the name of an array of scalars"
+    },
+    {
+      "file": "array/uniq.ts",
+      "name": "uniq",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Expected to spread an array binding, literal, map, filter, slice or array-returning call"
+    },
+    {
+      "file": "array/uniqBy.ts",
+      "name": "uniqBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/uniqWith.ts",
+      "name": "uniqWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Array callbacks can only call specification functions in contracts"
+    },
+    {
+      "file": "array/unzip.ts",
+      "name": "unzip",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/unzipWith.ts",
+      "name": "unzipWith",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/windowed.ts",
+      "name": "windowed",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/without.ts",
+      "name": "without",
+      "cause": "Only simple required parameters are supported",
+      "then": "Annotate the element type, for example Set<string>"
+    },
+    {
+      "file": "array/xor.ts",
+      "name": "xor",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Expected the name of an array of scalars"
+    },
+    {
+      "file": "array/xorBy.ts",
+      "name": "xorBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "array/xorWith.ts",
+      "name": "xorWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected the name of an array of scalars"
+    },
+    {
+      "file": "array/zip.ts",
+      "name": "zip",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "array/zipObject.ts",
+      "name": "zipObject",
+      "cause": "Index signatures are unsupported here"
+    },
+    {
+      "file": "array/zipWith.ts",
+      "name": "zipWith",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "bigint/maxBy.ts",
+      "name": "maxBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "bigint/median.ts",
+      "name": "median",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "verifies"
+    },
+    {
+      "file": "bigint/medianBy.ts",
+      "name": "medianBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "bigint/minBy.ts",
+      "name": "minBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "bigint/percentile.ts",
+      "name": "percentile",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "Inconclusive solver result for Conversion to int requires a safe integer"
+    },
+    {
+      "file": "bigint/range.ts",
+      "name": "range",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "bigint/rangeRight.ts",
+      "name": "rangeRight",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "bigint/sumBy.ts",
+      "name": "sumBy",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/_internal/assignValue.ts",
+      "name": "assignValue",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/_internal/baseClone.ts",
+      "name": "baseClone",
+      "cause": "Expected unknown, got <T>"
+    },
+    {
+      "file": "compat/_internal/baseIsEqualWith.ts",
+      "name": "baseIsEqualWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "compat/_internal/basePull.ts",
+      "name": "basePull",
+      "cause": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "compat/_internal/baseToString.ts",
+      "name": "baseToString",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/compareValues.ts",
+      "name": "compareValues",
+      "cause": "Expected unknown, got <V>"
+    },
+    {
+      "file": "compat/_internal/copyArray.ts",
+      "name": "copyArray",
+      "cause": "Expected bigint, number, boolean or string, found ArrayLike",
+      "then": "Only a bigint, number, boolean, string or plain object parameter can be optional"
+    },
+    {
+      "file": "compat/_internal/createPadding.ts",
+      "name": "stringSize",
+      "cause": "regexMultiByte is an imported constant whose value is unknown here",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/createPadding.ts",
+      "name": "createPadding",
+      "cause": "regexMultiByte is an imported constant whose value is unknown here",
+      "then": "repeat needs a string literal to repeat, or a literal count of at most 100"
+    },
+    {
+      "file": "compat/_internal/decimalAdjust.ts",
+      "name": "decimalAdjust",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/_internal/flattenArrayLike.ts",
+      "name": "flattenArrayLike",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/_internal/getSymbols.ts",
+      "name": "getSymbols",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/_internal/getSymbolsIn.ts",
+      "name": "getSymbolsIn",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/_internal/getTag.ts",
+      "name": "getTag",
+      "cause": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "compat/_internal/hasOwn.ts",
+      "name": "hasOwn",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/_internal/isDeepKey.ts",
+      "name": "isDeepKey",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Unsupported regular expression /\\.|\\[(?:[^[\\]]*|([\"'])(?:(?!\\1)[^\\\\]|\\\\.)*?\\1)\\]/: lookaround, named groups and modifiers"
+    },
+    {
+      "file": "compat/_internal/isEven.ts",
+      "name": "isEven",
+      "cause": "% is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "then": "Unsupported float64 remainder"
+    },
+    {
+      "file": "compat/_internal/isIndex.ts",
+      "name": "isIndex",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Missing return"
+    },
+    {
+      "file": "compat/_internal/isIterateeCall.ts",
+      "name": "isIterateeCall",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Wrong argument count"
+    },
+    {
+      "file": "compat/_internal/isKey.ts",
+      "name": "isKey",
+      "cause": "regexIsPlainProp is a module constant whose value is unknown here",
+      "then": "Unsupported regular expression /\\.|\\[(?:[^[\\]]*|([\"'])(?:(?!\\1)[^\\\\]|\\\\.)*?\\1)\\]/: lookaround, named groups and modifiers"
+    },
+    {
+      "file": "compat/_internal/isPrototype.ts",
+      "name": "isPrototype",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/_internal/mapToEntries.ts",
+      "name": "mapToEntries",
+      "cause": "Map and Set keys and values of type any are unsupported"
+    },
+    {
+      "file": "compat/_internal/normalizeForCase.ts",
+      "name": "normalizeForCase",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/baseToString.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/normalizeZero.ts",
+      "name": "normalizeZero",
+      "cause": "Expected <T>, got number"
+    },
+    {
+      "file": "compat/_internal/objectValues.ts",
+      "name": "objectValues",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/_internal/setToEntries.ts",
+      "name": "setToEntries",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/_internal/stubFour.ts",
+      "name": "stubFour",
+      "cause": "Expected a contract tag on a top-level function or const arrow function",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/stubNull.ts",
+      "name": "stubNull",
+      "cause": "Expected a contract tag on a top-level function or const arrow function",
+      "then": "Expected bigint, number, boolean or string beside null"
+    },
+    {
+      "file": "compat/_internal/stubOne.ts",
+      "name": "stubOne",
+      "cause": "Expected a contract tag on a top-level function or const arrow function",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/stubThree.ts",
+      "name": "stubThree",
+      "cause": "Expected a contract tag on a top-level function or const arrow function",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/stubTwo.ts",
+      "name": "stubTwo",
+      "cause": "Expected a contract tag on a top-level function or const arrow function",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/stubZero.ts",
+      "name": "stubZero",
+      "cause": "Expected a contract tag on a top-level function or const arrow function",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/_internal/toArgs.ts",
+      "name": "toArgs",
+      "cause": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "compat/_internal/toArray.ts",
+      "name": "toArray",
+      "cause": "Expected bigint, number, boolean or string, found ArrayLike",
+      "then": "Expected an array binding, a dense literal, map, filter, slice or an array-returning call"
+    },
+    {
+      "file": "compat/_internal/toKey.ts",
+      "name": "toKey",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/_internal/unicodeSize.ts",
+      "name": "unicodeSize",
+      "cause": "regexUnicode is an imported constant whose value is unknown here"
+    },
+    {
+      "file": "compat/_internal/unicodeToArray.ts",
+      "name": "unicodeToArray",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "regexUnicode is an imported constant whose value is unknown here"
+    },
+    {
+      "file": "compat/_internal/words.ts",
+      "name": "lodashWords",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "reHasUnicodeWord is a module constant whose value is unknown here"
+    },
+    {
+      "file": "compat/array/castArray.ts",
+      "name": "castArray",
+      "cause": "A type parameter can only be joined with null or undefined, found T | readonly T[] | undefined"
+    },
+    {
+      "file": "compat/array/chunk.ts",
+      "name": "chunk",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/array/compact.ts",
+      "name": "compact",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "A type parameter can only be joined with null or undefined, found T | Falsey"
+    },
+    {
+      "file": "compat/array/concat.ts",
+      "name": "concat",
+      "cause": "Only simple required parameters are supported",
+      "then": "A type parameter can only be joined with null or undefined, found T | readonly T[]"
+    },
+    {
+      "file": "compat/array/countBy.ts",
+      "name": "countBy",
+      "cause": "Index signatures are unsupported here",
+      "suppression": true
+    },
+    {
+      "file": "compat/array/difference.ts",
+      "name": "difference",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/array/differenceBy.ts",
+      "name": "differenceBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/array/differenceWith.ts",
+      "name": "differenceWith",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "compat/array/drop.ts",
+      "name": "drop",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Precondition failed calling drop (src/array/drop.ts)"
+    },
+    {
+      "file": "compat/array/dropRight.ts",
+      "name": "dropRight",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Precondition failed calling dropRight (src/array/dropRight.ts)"
+    },
+    {
+      "file": "compat/array/dropRightWhile.ts",
+      "name": "dropRightWhile",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/array/dropWhile.ts",
+      "name": "dropWhile",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/array/every.ts",
+      "name": "every",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/fill.ts",
+      "name": "fill",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "A type parameter can only be joined with null or undefined, found T | U"
+    },
+    {
+      "file": "compat/array/filter.ts",
+      "name": "filter",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/find.ts",
+      "name": "find",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/findIndex.ts",
+      "name": "findIndex",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/array/findLast.ts",
+      "name": "findLast",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/findLastIndex.ts",
+      "name": "findLastIndex",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected local with initializer"
+    },
+    {
+      "file": "compat/array/flatMap.ts",
+      "name": "flatMap",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/array/flatMapDeep.ts",
+      "name": "flatMapDeep",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/array/flatMapDepth.ts",
+      "name": "flatMapDepth",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/array/flatten.ts",
+      "name": "flatten",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "A type parameter can only be joined with null or undefined, found T | readonly T[]"
+    },
+    {
+      "file": "compat/array/flattenDeep.ts",
+      "name": "flattenDeep",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/array/flattenDepth.ts",
+      "name": "flattenDepth",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "length belongs to a built-in object, so reading it can run a getter"
+    },
+    {
+      "file": "compat/array/forEach.ts",
+      "name": "forEach",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Record",
+      "then": "Expected bigint, number, boolean or string, found Record"
+    },
+    {
+      "file": "compat/array/forEachRight.ts",
+      "name": "forEachRight",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Record",
+      "then": "Expected bigint, number, boolean or string, found Record"
+    },
+    {
+      "file": "compat/array/groupBy.ts",
+      "name": "groupBy",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/head.ts",
+      "name": "head",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "The overload gives head (src/array/head.ts) the result type T | undefined, which the checker cannot prove"
+    },
+    {
+      "file": "compat/array/includes.ts",
+      "name": "includes",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found an array of unknown",
+      "then": "Expected bigint, number, boolean or string, found Record"
+    },
+    {
+      "file": "compat/array/indexOf.ts",
+      "name": "indexOf",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Unsupported loop"
+    },
+    {
+      "file": "compat/array/initial.ts",
+      "name": "initial",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "The overload gives initial (src/array/initial.ts) the result type readonly T[], which the checker cannot prove"
+    },
+    {
+      "file": "compat/array/intersection.ts",
+      "name": "intersection",
+      "cause": "Only simple required parameters are supported",
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/intersectionBy.ts",
+      "name": "intersectionBy",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/array/intersectionWith.ts",
+      "name": "intersectionWith",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/array/invokeMap.ts",
+      "name": "invokeMap",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/join.ts",
+      "name": "join",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/array/keyBy.ts",
+      "name": "keyBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/last.ts",
+      "name": "last",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "The overload gives last (src/array/last.ts) the result type T | undefined, which the checker cannot prove"
+    },
+    {
+      "file": "compat/array/lastIndexOf.ts",
+      "name": "lastIndexOf",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Unsupported loop"
+    },
+    {
+      "file": "compat/array/map.ts",
+      "name": "map",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found an array of any",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/nth.ts",
+      "name": "nth",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Inconclusive solver result for Conversion to int requires a safe integer"
+    },
+    {
+      "file": "compat/array/orderBy.ts",
+      "name": "orderBy",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "compat/array/partition.ts",
+      "name": "partition",
+      "cause": "A type parameter can only be joined with null or undefined, found T | ArrayLike<T> | null | undefined",
+      "suppression": true,
+      "then": "A type parameter can only be joined with null or undefined, found T | readonly T[]"
+    },
+    {
+      "file": "compat/array/pull.ts",
+      "name": "pull",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "compat/array/pullAll.ts",
+      "name": "pullAll",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Array parameter arr can only be read here, or passed directly to a checked function"
+    },
+    {
+      "file": "compat/array/pullAllBy.ts",
+      "name": "pullAllBy",
+      "cause": "Optional chaining is unsupported",
+      "suppression": true
+    },
+    {
+      "file": "compat/array/pullAllWith.ts",
+      "name": "pullAllWith",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/array/pullAt.ts",
+      "name": "pullAt",
+      "cause": "Expected bigint, number, boolean or string, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/array/reduce.ts",
+      "name": "reduce",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/reduceRight.ts",
+      "name": "reduceRight",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/reject.ts",
+      "name": "reject",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/remove.ts",
+      "name": "remove",
+      "cause": "Expected bigint, number, boolean or string, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/array/reverse.ts",
+      "name": "reverse",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found an array"
+    },
+    {
+      "file": "compat/array/sample.ts",
+      "name": "sample",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/sampleSize.ts",
+      "name": "sampleSize",
+      "cause": "A type parameter can only be joined with null or undefined, found T | Record<string, T> | Record<number, T> | null | undefined"
+    },
+    {
+      "file": "compat/array/shuffle.ts",
+      "name": "shuffle",
+      "cause": "A type parameter can only be joined with null or undefined, found T | ArrayLike<T> | null | undefined",
+      "suppression": true,
+      "then": "A type parameter can only be joined with null or undefined, found T | readonly T[]"
+    },
+    {
+      "file": "compat/array/size.ts",
+      "name": "size",
+      "cause": "regexMultiByte is an imported constant whose value is unknown here",
+      "then": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/array/slice.ts",
+      "name": "slice",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "compat/array/some.ts",
+      "name": "some",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "suppression": true,
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/sortBy.ts",
+      "name": "sortBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/array/sortedIndex.ts",
+      "name": "sortedIndex",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Arrays support only .length and indexed reads"
+    },
+    {
+      "file": "compat/array/sortedIndexBy.ts",
+      "name": "sortedIndexBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/array/sortedIndexOf.ts",
+      "name": "sortedIndexOf",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Optional chaining is unsupported"
+    },
+    {
+      "file": "compat/array/sortedLastIndex.ts",
+      "name": "sortedLastIndex",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Arrays support only .length and indexed reads"
+    },
+    {
+      "file": "compat/array/sortedLastIndexBy.ts",
+      "name": "sortedLastIndexBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/array/sortedLastIndexOf.ts",
+      "name": "sortedLastIndexOf",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Optional chaining is unsupported"
+    },
+    {
+      "file": "compat/array/tail.ts",
+      "name": "tail",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "The overload gives tail (src/array/tail.ts) the result type readonly T[], which the checker cannot prove"
+    },
+    {
+      "file": "compat/array/take.ts",
+      "name": "take",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Precondition failed calling take (src/array/take.ts)"
+    },
+    {
+      "file": "compat/array/takeRight.ts",
+      "name": "takeRight",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Precondition failed calling takeRight (src/array/takeRight.ts)"
+    },
+    {
+      "file": "compat/array/takeRightWhile.ts",
+      "name": "takeRightWhile",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "compat/array/takeWhile.ts",
+      "name": "takeWhile",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected findIndex((x) => e) or findIndex((x, i) => e) with one inline arrow and no thisArg"
+    },
+    {
+      "file": "compat/array/union.ts",
+      "name": "union",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/unionBy.ts",
+      "name": "unionBy",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/unionWith.ts",
+      "name": "unionWith",
+      "cause": "Only simple required parameters are supported",
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/uniq.ts",
+      "name": "uniq",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected to spread an array binding, literal, map, filter, slice or array-returning call"
+    },
+    {
+      "file": "compat/array/uniqBy.ts",
+      "name": "uniqBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected an array binding, a dense literal, map, filter, slice or an array-returning call"
+    },
+    {
+      "file": "compat/array/uniqWith.ts",
+      "name": "uniqWith",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string beside undefined, found Comparator"
+    },
+    {
+      "file": "compat/array/unzip.ts",
+      "name": "unzip",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/array/unzipWith.ts",
+      "name": "unzipWith",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found an array",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/array/without.ts",
+      "name": "without",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "Arrays support only .length and indexed reads"
+    },
+    {
+      "file": "compat/array/xor.ts",
+      "name": "xor",
+      "cause": "Only simple required parameters are supported",
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/xorBy.ts",
+      "name": "xorBy",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/xorWith.ts",
+      "name": "xorWith",
+      "cause": "Only simple required parameters are supported",
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/zip.ts",
+      "name": "zip",
+      "cause": "Only simple required parameters are supported",
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/array/zipObject.ts",
+      "name": "zipObject",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Index signatures are unsupported here"
+    },
+    {
+      "file": "compat/array/zipObjectDeep.ts",
+      "name": "zipObjectDeep",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found ArrayLike",
+      "then": "Expected bigint, number, boolean or string beside undefined, found an array"
+    },
+    {
+      "file": "compat/array/zipWith.ts",
+      "name": "zipWith",
+      "cause": "Only simple required parameters are supported",
+      "then": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
+    },
+    {
+      "file": "compat/function/after.ts",
+      "name": "after",
+      "cause": "typeof is unsupported on a value of the type parameter TFunc"
+    },
+    {
+      "file": "compat/function/ary.ts",
+      "name": "ary",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/attempt.ts",
+      "name": "attempt",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/before.ts",
+      "name": "before",
+      "cause": "typeof is unsupported on a value of the type parameter F"
+    },
+    {
+      "file": "compat/function/bind.ts",
+      "name": "bind",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/bindKey.ts",
+      "name": "bindKey",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/function/curry.ts",
+      "name": "curry",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/curryRight.ts",
+      "name": "curryRight",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/debounce.ts",
+      "name": "debounce",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls"
+    },
+    {
+      "file": "compat/function/defer.ts",
+      "name": "defer",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found Parameters"
+    },
+    {
+      "file": "compat/function/delay.ts",
+      "name": "delay",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/flip.ts",
+      "name": "flip",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/flow.ts",
+      "name": "flow",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/function/flowRight.ts",
+      "name": "flowRight",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/function/memoize.ts",
+      "name": "memoize",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/function/negate.ts",
+      "name": "negate",
+      "cause": "typeof is unsupported on a value of the type parameter F"
+    },
+    {
+      "file": "compat/function/noop.ts",
+      "name": "noop",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/function/nthArg.ts",
+      "name": "nthArg",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/once.ts",
+      "name": "once",
+      "cause": "The overload gives once (src/function/once.ts) the result type T, which the checker cannot prove"
+    },
+    {
+      "file": "compat/function/overArgs.ts",
+      "name": "overArgs",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "compat/function/partial.ts",
+      "name": "partial",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/function/partialRight.ts",
+      "name": "partialRight",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/function/rearg.ts",
+      "name": "rearg",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/rest.ts",
+      "name": "rest",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/spread.ts",
+      "name": "spread",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/throttle.ts",
+      "name": "throttle",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls"
+    },
+    {
+      "file": "compat/function/unary.ts",
+      "name": "unary",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/function/wrap.ts",
+      "name": "wrap",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/math/add.ts",
+      "name": "add",
+      "cause": "as is supported only on a value of type unknown or any",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/math/ceil.ts",
+      "name": "ceil",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/decimalAdjust.ts"
+    },
+    {
+      "file": "compat/math/clamp.ts",
+      "name": "clamp",
+      "cause": "as is supported only on a value of type unknown or any",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/math/divide.ts",
+      "name": "divide",
+      "cause": "as is supported only on a value of type unknown or any",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/math/floor.ts",
+      "name": "floor",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/decimalAdjust.ts"
+    },
+    {
+      "file": "compat/math/inRange.ts",
+      "name": "inRange",
+      "cause": "Expected float64, got a value that can have another type",
+      "helper": "compat/util/toFinite.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/math/max.ts",
+      "name": "max",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "typeof is unsupported on a value of the type parameter T"
+    },
+    {
+      "file": "compat/math/maxBy.ts",
+      "name": "maxBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/math/mean.ts",
+      "name": "mean",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/math/meanBy.ts",
+      "name": "meanBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/math/min.ts",
+      "name": "min",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "then": "typeof is unsupported on a value of the type parameter T"
+    },
+    {
+      "file": "compat/math/minBy.ts",
+      "name": "minBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/math/multiply.ts",
+      "name": "multiply",
+      "cause": "as is supported only on a value of type unknown or any",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/math/parseInt.ts",
+      "name": "parseInt",
+      "cause": "Unsupported library method NumberConstructor.parseInt"
+    },
+    {
+      "file": "compat/math/random.ts",
+      "name": "random",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/math/range.ts",
+      "name": "range",
+      "cause": "Expected bigint, number, boolean or string beside undefined",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "compat/math/rangeRight.ts",
+      "name": "rangeRight",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/math/round.ts",
+      "name": "round",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/decimalAdjust.ts"
+    },
+    {
+      "file": "compat/math/subtract.ts",
+      "name": "subtract",
+      "cause": "as is supported only on a value of type unknown or any",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/math/sum.ts",
+      "name": "sum",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/math/sumBy.ts",
+      "name": "sumBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found ArrayLike",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/object/assign.ts",
+      "name": "assign",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/assignIn.ts",
+      "name": "assignIn",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/assignInWith.ts",
+      "name": "assignInWith",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/assignWith.ts",
+      "name": "assignWith",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/at.ts",
+      "name": "at",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of unknown"
+    },
+    {
+      "file": "compat/object/clone.ts",
+      "name": "clone",
+      "cause": "Expected unknown, got <T>"
+    },
+    {
+      "file": "compat/object/cloneDeep.ts",
+      "name": "cloneDeep",
+      "cause": "Only direct calls to verified functions are supported",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/cloneDeepWith.ts",
+      "name": "cloneDeepWith",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found CloneDeepWithCustomizer",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/cloneWith.ts",
+      "name": "cloneWith",
+      "cause": "A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter"
+    },
+    {
+      "file": "compat/object/create.ts",
+      "name": "create",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/defaults.ts",
+      "name": "defaults",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/defaultsDeep.ts",
+      "name": "defaultsDeep",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/findKey.ts",
+      "name": "findKey",
+      "cause": "Expected bigint, number, boolean or string beside undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/findLastKey.ts",
+      "name": "findLastKey",
+      "cause": "Expected bigint, number, boolean or string beside undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/forIn.ts",
+      "name": "forIn",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/forInRight.ts",
+      "name": "forInRight",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/forOwn.ts",
+      "name": "forOwn",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/forOwnRight.ts",
+      "name": "forOwnRight",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/fromPairs.ts",
+      "name": "fromPairs",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/functions.ts",
+      "name": "functions",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "suppression": true,
+      "then": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/object/functionsIn.ts",
+      "name": "functionsIn",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "A local array that changes needs elements of a numeric or bigint type"
+    },
+    {
+      "file": "compat/object/get.ts",
+      "name": "get",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/object/has.ts",
+      "name": "has",
+      "cause": "The checker cannot prove that the value has this type",
+      "then": "Expected local with initializer"
+    },
+    {
+      "file": "compat/object/hasIn.ts",
+      "name": "hasIn",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/invert.ts",
+      "name": "invert",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/invertBy.ts",
+      "name": "invertBy",
+      "cause": "Expected bigint, number, boolean or string beside undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/keys.ts",
+      "name": "keys",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "suppression": true,
+      "then": "Expected an array binding, a dense literal, map, filter, slice or an array-returning call"
+    },
+    {
+      "file": "compat/object/keysIn.ts",
+      "name": "keysIn",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "suppression": true,
+      "then": "Expected an array binding, a dense literal, map, filter, slice or an array-returning call"
+    },
+    {
+      "file": "compat/object/mapKeys.ts",
+      "name": "mapKeys",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/mapValues.ts",
+      "name": "mapValues",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/merge.ts",
+      "name": "merge",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/mergeWith.ts",
+      "name": "mergeWith",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/object/omit.ts",
+      "name": "omit",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/object/omitBy.ts",
+      "name": "omitBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/pick.ts",
+      "name": "pick",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/object/pickBy.ts",
+      "name": "pickBy",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/property.ts",
+      "name": "property",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/propertyOf.ts",
+      "name": "propertyOf",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/result.ts",
+      "name": "result",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/set.ts",
+      "name": "set",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/setWith.ts",
+      "name": "setWith",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/toDefaulted.ts",
+      "name": "toDefaulted",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/toPairs.ts",
+      "name": "toPairs",
+      "cause": "Expected bigint, number, boolean or string beside undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/toPairsIn.ts",
+      "name": "toPairsIn",
+      "cause": "Expected bigint, number, boolean or string beside undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/transform.ts",
+      "name": "transform",
+      "cause": "A type parameter can only be joined with null or undefined, found T | readonly T[] | undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/unset.ts",
+      "name": "unset",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "compat/object/update.ts",
+      "name": "update",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/updateWith.ts",
+      "name": "updateWith",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/object/values.ts",
+      "name": "values",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "suppression": true
+    },
+    {
+      "file": "compat/object/valuesIn.ts",
+      "name": "valuesIn",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/conforms.ts",
+      "name": "conforms",
+      "cause": "Expected bigint, number, boolean or string, found ConformsPredicateObject",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/conformsTo.ts",
+      "name": "conformsTo",
+      "cause": "Expected bigint, number, boolean or string, found ConformsPredicateObject"
+    },
+    {
+      "file": "compat/predicate/isArguments.ts",
+      "name": "isArguments",
+      "cause": "A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter"
+    },
+    {
+      "file": "compat/predicate/isArrayLike.ts",
+      "name": "isArrayLike",
+      "cause": "The checker cannot prove that the value has this type",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/predicate/isArrayLikeObject.ts",
+      "name": "isArrayLikeObject",
+      "cause": "The checker cannot prove that the value has this type",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/predicate/isBuffer.ts",
+      "name": "isBuffer",
+      "cause": "globalThis is an imported constant whose value is unknown here",
+      "helper": "predicate/isBuffer.ts",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/isElement.ts",
+      "name": "isElement",
+      "cause": "Unsupported expression: PropertyAccessExpression",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/isEmpty.ts",
+      "name": "isEmpty",
+      "cause": "The checker cannot prove that the value has this type",
+      "suppression": true,
+      "then": "Unsupported expression: PropertyAccessExpression"
+    },
+    {
+      "file": "compat/predicate/isEqual.ts",
+      "name": "isEqual",
+      "cause": "Only direct calls to verified functions are supported",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/isEqualWith.ts",
+      "name": "isEqualWith",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found IsEqualCustomizer",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/isError.ts",
+      "name": "isError",
+      "cause": "A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/isMatch.ts",
+      "name": "isMatch",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/predicate/isMatchWith.ts",
+      "name": "isMatchWith",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/predicate/isMatchWith.ts",
+      "name": "isSetMatch",
+      "cause": "Map and Set keys and values of type any are unsupported"
+    },
+    {
+      "file": "compat/predicate/isNaN.ts",
+      "name": "isNaN",
+      "cause": "A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter",
+      "helper": "compat/predicate/isNumber.ts",
+      "then": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/predicate/isNative.ts",
+      "name": "isNative",
+      "cause": "globalThis is an imported constant whose value is unknown here"
+    },
+    {
+      "file": "compat/predicate/isNumber.ts",
+      "name": "isNumber",
+      "cause": "A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter"
+    },
+    {
+      "file": "compat/predicate/isPlainObject.ts",
+      "name": "isPlainObject",
+      "cause": "Unsupported library method ObjectConstructor.getPrototypeOf"
+    },
+    {
+      "file": "compat/predicate/isTypedArray.ts",
+      "name": "isTypedArray",
+      "cause": "Unsupported library method ArrayBufferConstructor.isView",
+      "helper": "predicate/isTypedArray.ts"
+    },
+    {
+      "file": "compat/predicate/matches.ts",
+      "name": "matches",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "compat/predicate/matchesProperty.ts",
+      "name": "matchesProperty",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "compat/string/camelCase.ts",
+      "name": "camelCase",
+      "cause": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "compat/string/capitalize.ts",
+      "name": "capitalize",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/string/deburr.ts",
+      "name": "deburr",
+      "cause": "deburredLetters is a module constant whose contents are unknown here"
+    },
+    {
+      "file": "compat/string/escape.ts",
+      "name": "escape",
+      "cause": "A function as the replacement is supported only as (match) => open + match + close, where each other part is a string literal or a variable",
+      "helper": "string/escape.ts"
+    },
+    {
+      "file": "compat/string/escapeRegExp.ts",
+      "name": "escapeRegExp",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/baseToString.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/string/kebabCase.ts",
+      "name": "kebabCase",
+      "cause": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "compat/string/lowerCase.ts",
+      "name": "lowerCase",
+      "cause": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "compat/string/lowerFirst.ts",
+      "name": "lowerFirst",
+      "cause": "The checker cannot prove that the value has this type"
+    },
+    {
+      "file": "compat/string/pad.ts",
+      "name": "pad",
+      "cause": "A parameter of type unknown or any cannot have a default"
+    },
+    {
+      "file": "compat/string/padEnd.ts",
+      "name": "padEnd",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/baseToString.ts",
+      "then": "repeat needs a string literal to repeat, or a literal count of at most 100"
+    },
+    {
+      "file": "compat/string/padStart.ts",
+      "name": "padStart",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/baseToString.ts",
+      "then": "repeat needs a string literal to repeat, or a literal count of at most 100"
+    },
+    {
+      "file": "compat/string/repeat.ts",
+      "name": "repeat",
+      "cause": "< is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/string/replace.ts",
+      "name": "replace",
+      "cause": "Expected bigint, number, boolean or string, found RegExp"
+    },
+    {
+      "file": "compat/string/snakeCase.ts",
+      "name": "snakeCase",
+      "cause": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "compat/string/split.ts",
+      "name": "split",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": ">>> is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "compat/string/startCase.ts",
+      "name": "startCase",
+      "cause": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "compat/string/template.ts",
+      "name": "template",
+      "cause": "Function runs text that is not checked"
+    },
+    {
+      "file": "compat/string/toLower.ts",
+      "name": "toLower",
+      "cause": "The checker cannot prove that the value has this type"
+    },
+    {
+      "file": "compat/string/toUpper.ts",
+      "name": "toUpper",
+      "cause": "The checker cannot prove that the value has this type"
+    },
+    {
+      "file": "compat/string/trim.ts",
+      "name": "trim",
+      "cause": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "compat/string/trimEnd.ts",
+      "name": "trimEnd",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/string/trimStart.ts",
+      "name": "trimStart",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/string/truncate.ts",
+      "name": "truncate",
+      "cause": "regexMultiByte is an imported constant whose value is unknown here",
+      "then": "Pass a record directly to a verified function or read its fields by name"
+    },
+    {
+      "file": "compat/string/unescape.ts",
+      "name": "unescape",
+      "cause": "Unsupported regular expression /&(?:amp|lt|gt|quot|#(0+)?39);/: a group",
+      "helper": "string/unescape.ts"
+    },
+    {
+      "file": "compat/string/upperCase.ts",
+      "name": "upperCase",
+      "cause": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "compat/string/upperFirst.ts",
+      "name": "upperFirst",
+      "cause": "The checker cannot prove that the value has this type"
+    },
+    {
+      "file": "compat/string/words.ts",
+      "name": "words",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found RegExp"
+    },
+    {
+      "file": "compat/util/bindAll.ts",
+      "name": "bindAll",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/util/cond.ts",
+      "name": "cond",
+      "cause": "Expected bigint, number, boolean or string, found an array of any",
+      "suppression": true
+    },
+    {
+      "file": "compat/util/constant.ts",
+      "name": "constant",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "compat/util/defaultTo.ts",
+      "name": "defaultTo",
+      "cause": "A type parameter can only be joined with null or undefined, found T | D"
+    },
+    {
+      "file": "compat/util/gt.ts",
+      "name": "gt",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/util/toNumber.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/gte.ts",
+      "name": "gte",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/util/toNumber.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/invoke.ts",
+      "name": "invoke",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/util/iteratee.ts",
+      "name": "iteratee",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined",
+      "suppression": true
+    },
+    {
+      "file": "compat/util/lt.ts",
+      "name": "lt",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/util/toNumber.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/lte.ts",
+      "name": "lte",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/util/toNumber.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/method.ts",
+      "name": "method",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/util/methodOf.ts",
+      "name": "methodOf",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "compat/util/now.ts",
+      "name": "now",
+      "cause": "Unsupported library method DateConstructor.now"
+    },
+    {
+      "file": "compat/util/over.ts",
+      "name": "over",
+      "cause": "Only simple required parameters are supported",
+      "suppression": true,
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "compat/util/overEvery.ts",
+      "name": "overEvery",
+      "cause": "The checker cannot prove that the value has this type",
+      "suppression": true
+    },
+    {
+      "file": "compat/util/overSome.ts",
+      "name": "overSome",
+      "cause": "The checker cannot prove that the value has this type",
+      "suppression": true
+    },
+    {
+      "file": "compat/util/stubArray.ts",
+      "name": "stubArray",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/util/stubObject.ts",
+      "name": "stubObject",
+      "cause": "Unsupported expression: ObjectLiteralExpression"
+    },
+    {
+      "file": "compat/util/times.ts",
+      "name": "times",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "compat/util/toArray.ts",
+      "name": "toArray",
+      "cause": "Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "compat/util/toFinite.ts",
+      "name": "toFinite",
+      "cause": "Expected float64, got a value that can have another type",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/toInteger.ts",
+      "name": "toInteger",
+      "cause": "Expected float64, got a value that can have another type",
+      "helper": "compat/util/toFinite.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/toLength.ts",
+      "name": "toLength",
+      "cause": "as is supported only on a value of type unknown or any",
+      "helper": "compat/math/clamp.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/toNumber.ts",
+      "name": "toNumber",
+      "cause": "Number(x) is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/toPath.ts",
+      "name": "toPath",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "Expected an array binding, a dense literal, map, filter, slice or an array-returning call"
+    },
+    {
+      "file": "compat/util/toPlainObject.ts",
+      "name": "toPlainObject",
+      "cause": "Only an array literal assigned to a local can be mutated with push or index assignment",
+      "suppression": true
+    },
+    {
+      "file": "compat/util/toSafeInteger.ts",
+      "name": "toSafeInteger",
+      "cause": "as is supported only on a value of type unknown or any",
+      "helper": "compat/math/clamp.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/toString.ts",
+      "name": "toString",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "compat/_internal/baseToString.ts",
+      "then": "verifies"
+    },
+    {
+      "file": "compat/util/uniqueId.ts",
+      "name": "uniqueId",
+      "cause": "idCounter is a module variable that can change"
+    },
+    {
+      "file": "function/after.ts",
+      "name": "after",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/ary.ts",
+      "name": "ary",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/asyncNoop.ts",
+      "name": "asyncNoop",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "function/before.ts",
+      "name": "before",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/curry.ts",
+      "name": "curry",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/curryRight.ts",
+      "name": "curryRight",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/debounce.ts",
+      "name": "debounce",
+      "cause": "Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "function/flow.ts",
+      "name": "flow",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "function/flowRight.ts",
+      "name": "flowRight",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "function/memoize.ts",
+      "name": "memoize",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/negate.ts",
+      "name": "negate",
+      "cause": "Unsupported expression: FunctionExpression"
+    },
+    {
+      "file": "function/once.ts",
+      "name": "once",
+      "cause": "Expected local with initializer"
+    },
+    {
+      "file": "function/partial.ts",
+      "name": "partial",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "function/partial.ts",
+      "name": "partialImpl",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "function/partialRight.ts",
+      "name": "partialRight",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "function/partialRight.ts",
+      "name": "partialRightImpl",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found an array of any"
+    },
+    {
+      "file": "function/rest.ts",
+      "name": "rest",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "then": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/retry.ts",
+      "name": "retry",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "function/spread.ts",
+      "name": "spread",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "function/throttle.ts",
+      "name": "throttle",
+      "cause": "Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "function/unary.ts",
+      "name": "unary",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "iterator/_internal/iterator.ts",
+      "name": "iterator",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "iterator/cartesianProduct.ts",
+      "name": "cartesianProduct",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found IteratorObject"
+    },
+    {
+      "file": "iterator/chunk.ts",
+      "name": "chunk",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/count.ts",
+      "name": "count",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/dropWhile.ts",
+      "name": "dropWhile",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/head.ts",
+      "name": "head",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/iterate.ts",
+      "name": "iterate",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "iterator/partition.ts",
+      "name": "partition",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/range.ts",
+      "name": "range",
+      "cause": "Expected bigint, number, boolean or string, found IteratorObject"
+    },
+    {
+      "file": "iterator/scan.ts",
+      "name": "scan",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/takeWhile.ts",
+      "name": "takeWhile",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/uniqBy.ts",
+      "name": "uniqBy",
+      "cause": "Expected bigint, number, boolean or string, found Iterator"
+    },
+    {
+      "file": "iterator/zip.ts",
+      "name": "zip",
+      "cause": "Only simple required parameters are supported",
+      "then": "Expected bigint, number, boolean or string, found IteratorObject"
+    },
+    {
+      "file": "map/countBy.ts",
+      "name": "countBy",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/every.ts",
+      "name": "every",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/filter.ts",
+      "name": "filter",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/findKey.ts",
+      "name": "findKey",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/findValue.ts",
+      "name": "findValue",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/forEach.ts",
+      "name": "forEach",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/hasValue.ts",
+      "name": "hasValue",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/keyBy.ts",
+      "name": "keyBy",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/mapKeys.ts",
+      "name": "mapKeys",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/mapValues.ts",
+      "name": "mapValues",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/reduce.ts",
+      "name": "reduce",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "map/some.ts",
+      "name": "some",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "math/mean.ts",
+      "name": "mean",
+      "cause": "verifies",
+      "helper": "bigint/sum.ts"
+    },
+    {
+      "file": "math/meanBy.ts",
+      "name": "meanBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Unsupported expression: ArrowFunction"
+    },
+    {
+      "file": "math/median.ts",
+      "name": "median",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "verifies"
+    },
+    {
+      "file": "math/medianBy.ts",
+      "name": "medianBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Array callbacks can only call specification functions in contracts"
+    },
+    {
+      "file": "math/percentile.ts",
+      "name": "percentile",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "Inconclusive solver result for Conversion to int requires a safe integer"
+    },
+    {
+      "file": "math/range.ts",
+      "name": "range",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "math/rangeRight.ts",
+      "name": "rangeRight",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "The Array constructor is unsupported, because Array(3) makes an array with holes"
+    },
+    {
+      "file": "math/sum.ts",
+      "name": "sum",
+      "cause": "Conversion to int requires a safe integer. result was inferred as an integer because it starts at 0",
+      "then": "verifies"
+    },
+    {
+      "file": "math/sumBy.ts",
+      "name": "sumBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "verifies"
+    },
+    {
+      "file": "object/clone.ts",
+      "name": "clone",
+      "cause": "Expected unknown, got <T>"
+    },
+    {
+      "file": "object/cloneDeep.ts",
+      "name": "cloneDeep",
+      "cause": "Only direct calls to verified functions are supported",
+      "suppression": true
+    },
+    {
+      "file": "object/cloneDeepWith.ts",
+      "name": "cloneDeepWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "object/cloneDeepWith.ts",
+      "name": "cloneDeepWithImpl",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "object/cloneDeepWith.ts",
+      "name": "copyProperties",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls",
+      "suppression": true,
+      "then": "Map and Set keys and values of type any are unsupported"
+    },
+    {
+      "file": "object/deepFreeze.ts",
+      "name": "deepFreeze",
+      "cause": "typeof is unsupported on a value of the type parameter T"
+    },
+    {
+      "file": "object/findKey.ts",
+      "name": "findKey",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected bigint, number, boolean or string beside undefined, found ObjectKeys"
+    },
+    {
+      "file": "object/flattenObject.ts",
+      "name": "flattenObject",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "object/invert.ts",
+      "name": "invert",
+      "cause": "Index signatures are unsupported here"
+    },
+    {
+      "file": "object/mapKeys.ts",
+      "name": "mapKeys",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "object/mapKeysAsync.ts",
+      "name": "mapKeysAsync",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "object/mapValues.ts",
+      "name": "mapValues",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "object/mapValuesAsync.ts",
+      "name": "mapValuesAsync",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "object/merge.ts",
+      "name": "merge",
+      "cause": "Index signatures are unsupported here"
+    },
+    {
+      "file": "object/mergeWith.ts",
+      "name": "mergeWith",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "object/omit.ts",
+      "name": "omit",
+      "cause": "Expected bigint, number, boolean or string, found Omit"
+    },
+    {
+      "file": "object/omitBy.ts",
+      "name": "omitBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected bigint, number, boolean or string, found Partial"
+    },
+    {
+      "file": "object/pick.ts",
+      "name": "pick",
+      "cause": "Expected bigint, number, boolean or string, found Pick"
+    },
+    {
+      "file": "object/pickBy.ts",
+      "name": "pickBy",
+      "cause": "Expected bigint, number, boolean or string",
+      "then": "Expected bigint, number, boolean or string, found Partial"
+    },
+    {
+      "file": "object/sortKeys.ts",
+      "name": "sortKeys",
+      "cause": "Expected bigint, number, boolean or string beside undefined",
+      "then": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "object/toCamelCaseKeys.ts",
+      "name": "toCamelCaseKeys",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found NonNullable"
+    },
+    {
+      "file": "object/toConstantCaseKeys.ts",
+      "name": "toConstantCaseKeys",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found NonNullable",
+      "suppression": true
+    },
+    {
+      "file": "object/toKebabCaseKeys.ts",
+      "name": "toKebabCaseKeys",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found NonNullable",
+      "suppression": true
+    },
+    {
+      "file": "object/toMerged.ts",
+      "name": "toMerged",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "object/toPascalCaseKeys.ts",
+      "name": "toPascalCaseKeys",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found NonNullable",
+      "suppression": true
+    },
+    {
+      "file": "object/toSnakeCaseKeys.ts",
+      "name": "toSnakeCaseKeys",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found NonNullable",
+      "suppression": true
+    },
+    {
+      "file": "predicate/isBrowser.ts",
+      "name": "isBrowser",
+      "cause": "window is a module variable that can change"
+    },
+    {
+      "file": "predicate/isBuffer.ts",
+      "name": "isBuffer",
+      "cause": "globalThis is an imported constant whose value is unknown here"
+    },
+    {
+      "file": "predicate/isEmptyObject.ts",
+      "name": "isEmptyObject",
+      "cause": "Unsupported expression: PropertyAccessExpression"
+    },
+    {
+      "file": "predicate/isEqual.ts",
+      "name": "isEqual",
+      "cause": "Only direct calls to verified functions are supported",
+      "suppression": true
+    },
+    {
+      "file": "predicate/isEqualWith.ts",
+      "name": "isEqualWith",
+      "cause": "Expected bigint, number, boolean or string",
+      "suppression": true
+    },
+    {
+      "file": "predicate/isIterable.ts",
+      "name": "isIterable",
+      "cause": "Unsupported expression: ElementAccessExpression"
+    },
+    {
+      "file": "predicate/isJSON.ts",
+      "name": "isJSON",
+      "cause": "Unsupported statement: ExpressionStatement"
+    },
+    {
+      "file": "predicate/isJSONValue.ts",
+      "name": "isJSONValue",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number",
+      "helper": "predicate/isJSONValue.ts"
+    },
+    {
+      "file": "predicate/isJSONValue.ts",
+      "name": "isJSONArray",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number"
+    },
+    {
+      "file": "predicate/isJSONValue.ts",
+      "name": "isJSONObject",
+      "cause": "Unsupported library method Reflect.ownKeys"
+    },
+    {
+      "file": "predicate/isNode.ts",
+      "name": "isNode",
+      "cause": "process is a module variable that can change"
+    },
+    {
+      "file": "predicate/isPlainObject.ts",
+      "name": "isPlainObject",
+      "cause": "Unsupported library method ObjectConstructor.getPrototypeOf"
+    },
+    {
+      "file": "predicate/isTypedArray.ts",
+      "name": "isTypedArray",
+      "cause": "Unsupported library method ArrayBufferConstructor.isView"
+    },
+    {
+      "file": "promise/allKeyed.ts",
+      "name": "allKeyed",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "promise/delay.ts",
+      "name": "delay",
+      "cause": "Expected bigint, number, boolean or string, found Promise"
+    },
+    {
+      "file": "promise/limitAsync.ts",
+      "name": "limitAsync",
+      "cause": "Import must resolve to a supplied function declaration or constant"
+    },
+    {
+      "file": "promise/timeout.ts",
+      "name": "timeout",
+      "cause": "Expected bigint, number, boolean or string, found Promise"
+    },
+    {
+      "file": "promise/withTimeout.ts",
+      "name": "withTimeout",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "query-string/stringify.ts",
+      "name": "stringify",
+      "cause": "A local array that changes needs elements of a numeric or bigint type"
+    },
+    {
+      "file": "server/colors/_internal/parseHex.ts",
+      "name": "parseHex",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "server/colors/ansi256.ts",
+      "name": "ansi256",
+      "cause": "Expected bigint, number, boolean or string, found ColorFunction"
+    },
+    {
+      "file": "server/colors/bgAnsi256.ts",
+      "name": "bgAnsi256",
+      "cause": "Expected bigint, number, boolean or string, found ColorFunction"
+    },
+    {
+      "file": "server/colors/bgHex.ts",
+      "name": "bgHex",
+      "cause": "Expected bigint, number, boolean or string, found ColorFunction"
+    },
+    {
+      "file": "server/colors/bgRgb.ts",
+      "name": "bgRgb",
+      "cause": "Expected bigint, number, boolean or string, found ColorFunction"
+    },
+    {
+      "file": "server/colors/hex.ts",
+      "name": "hex",
+      "cause": "Expected bigint, number, boolean or string, found ColorFunction"
+    },
+    {
+      "file": "server/colors/rgb.ts",
+      "name": "rgb",
+      "cause": "Expected bigint, number, boolean or string, found ColorFunction"
+    },
+    {
+      "file": "server/exec.ts",
+      "name": "exec",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "set/countBy.ts",
+      "name": "countBy",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/every.ts",
+      "name": "every",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/filter.ts",
+      "name": "filter",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/find.ts",
+      "name": "find",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/forEach.ts",
+      "name": "forEach",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/keyBy.ts",
+      "name": "keyBy",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/map.ts",
+      "name": "map",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/reduce.ts",
+      "name": "reduce",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "set/some.ts",
+      "name": "some",
+      "cause": "Map and Set keys and values must be bigint, number, boolean or string"
+    },
+    {
+      "file": "string/camelCase.ts",
+      "name": "camelCase",
+      "cause": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "string/capitalize.ts",
+      "name": "capitalize",
+      "cause": "Expected bigint, number, boolean or string, found Capitalize"
+    },
+    {
+      "file": "string/constantCase.ts",
+      "name": "constantCase",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unsupported expression: PropertyAccessExpression"
+    },
+    {
+      "file": "string/deburr.ts",
+      "name": "deburr",
+      "cause": "Unverified callee deburrChar"
+    },
+    {
+      "file": "string/dedent.ts",
+      "name": "dedent",
+      "cause": "Expected bigint, number, boolean or string, found TemplateStringsArray"
+    },
+    {
+      "file": "string/escape.ts",
+      "name": "escape",
+      "cause": "A function as the replacement is supported only as (match) => open + match + close, where each other part is a string literal or a variable"
+    },
+    {
+      "file": "string/kebabCase.ts",
+      "name": "kebabCase",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "verifies"
+    },
+    {
+      "file": "string/lowerCase.ts",
+      "name": "lowerCase",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "Unsupported expression: PropertyAccessExpression"
+    },
+    {
+      "file": "string/pad.ts",
+      "name": "pad",
+      "cause": "String method padEnd needs a string literal of one code unit to pad with"
+    },
+    {
+      "file": "string/pascalCase.ts",
+      "name": "pascalCase",
+      "cause": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "string/reverseString.ts",
+      "name": "reverseString",
+      "cause": "Unsupported expression: CallExpression",
+      "then": "String method reverse is unsupported"
+    },
+    {
+      "file": "string/sentenceCase.ts",
+      "name": "sentenceCase",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "String index out of bounds"
+    },
+    {
+      "file": "string/snakeCase.ts",
+      "name": "snakeCase",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "verifies"
+    },
+    {
+      "file": "string/startCase.ts",
+      "name": "startCase",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "String index out of bounds"
+    },
+    {
+      "file": "string/trim.ts",
+      "name": "trim",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found an array"
+    },
+    {
+      "file": "string/trimEnd.ts",
+      "name": "trimEnd",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found an array"
+    },
+    {
+      "file": "string/trimStart.ts",
+      "name": "trimStart",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found an array"
+    },
+    {
+      "file": "string/unescape.ts",
+      "name": "unescape",
+      "cause": "Unsupported regular expression /&(?:amp|lt|gt|quot|#(0+)?39);/: a group"
+    },
+    {
+      "file": "string/upperCase.ts",
+      "name": "upperCase",
+      "cause": "Only direct calls to verified functions are supported",
+      "then": "verifies"
+    },
+    {
+      "file": "string/words.ts",
+      "name": "words",
+      "cause": "Expected bigint, number, boolean or string, found an array",
+      "then": "verifies"
+    },
+    {
+      "file": "util/attempt.ts",
+      "name": "attempt",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "util/attemptAsync.ts",
+      "name": "attemptAsync",
+      "cause": "Unsupported top-level statement: an async function"
+    },
+    {
+      "file": "util/defer.ts",
+      "name": "defer",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "util/deferAsync.ts",
+      "name": "deferAsync",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "util/hash/browser.ts",
+      "name": "hash",
+      "cause": "K is a module constant whose value is unknown here",
+      "helper": "util/hash/sha256.ts"
+    },
+    {
+      "file": "util/hash/node.ts",
+      "name": "hash",
+      "cause": "Cannot use hash from 'node:crypto': it has no contract"
+    },
+    {
+      "file": "util/hash/sha256.ts",
+      "name": "sha256",
+      "cause": "K is a module constant whose value is unknown here"
+    },
+    {
+      "file": "util/invariant.ts",
+      "name": "invariant",
+      "cause": "Expected bigint, number, boolean or string, found Error"
+    },
+    {
+      "file": "util/serialize.ts",
+      "name": "serialize",
+      "cause": "Only direct calls to verified functions are supported"
+    }
+  ]
+}
