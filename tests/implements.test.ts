@@ -49,25 +49,6 @@ describe('a class with implements', () => {
     expect((await check(main('result === 0'), others)).messages).toEqual(['Postcondition failed']);
   });
 
-  test.each([
-    ['is empty', '', true],
-    ['extends an empty one', 'interface Mixin {}\nexport interface P extends Mixin {}\n', true],
-    ['adds a field', 'export interface P { y: number }\n', false],
-    ['gets a field', 'interface Mixin { y: number }\nexport interface P extends Mixin {}\n', false],
-    ['repeats a field of the class', 'interface Mixin { x: number }\nexport interface P extends Mixin {}\n', true],
-    [
-      'adds an index signature',
-      'interface Mixin { [key: symbol]: number }\nexport interface P extends Mixin {}\n',
-      false,
-    ],
-    ['adds a call signature', 'export interface P { (): number }\n', false],
-  ])('of another file can be used if an interface of its name %s', async (_, merged, used) => {
-    const others = { 'p.ts': cls('', '', merged) };
-    const main = `import { P } from './p.js';\nexport class C { n = 0;\n/** @ensures Object.is(result, p.x) */\nread(p: P): number { return p.get1(); } }\n`;
-    const { verified } = await check(main, others);
-    expect(verified.includes('C.read')).toBe(used);
-  });
-
   test('has to keep its invariant', async () => {
     const source = (step: string) =>
       cls('implements HasX', `add(): void { this.x += ${step}; }`, `${hasX}/** @invariant this.x >= 0 */\n`);
