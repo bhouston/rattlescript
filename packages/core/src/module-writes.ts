@@ -213,49 +213,43 @@ function isNewObject(given: ts.Expression) {
   return ts.isObjectLiteralExpression(unwrap((constant && declared.initializer) || node));
 }
 
-/** Whether an expression makes a new value, so that it is no built-in. `Object(Math)` gives its argument. */
-function isFresh(given: ts.Expression): boolean {
+/** Whether an expression is a primitive, a function or an array that is written out, or an object with only plain members. */
+function isWritten(given: ts.Expression): boolean {
   const node = unwrap(given);
-  if (ts.isNewExpression(node)) return !/^(?:Object|Proxy)$/.test(node.expression.getText());
-  return (
-    ts.isObjectLiteralExpression(node) ||
-    ts.isArrayLiteralExpression(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isClassExpression(node) ||
-    ts.isLiteralExpression(node)
-  );
+  if (ts.isObjectLiteralExpression(node))
+    return node.properties.every((p) => ts.isPropertyAssignment(p) && !/^(?:\[|['"]?__proto__)/.test(p.name.getText()));
+  if (ts.isArrayLiteralExpression(node)) return !node.elements.some(ts.isSpreadElement);
+  return ts.isLiteralExpression(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
 }
 
-/** Whether a name always holds one object that this file makes, as in `const settings = { Date: {} }`. */
-function isOwnObject(given: ts.Expression) {
-  const node = unwrap(given);
-  const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+const usesThis = (node: ts.Node): boolean =>
+  node.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(node, usesThis);
+
+/**
+ * Whether `settings.Date` is an object that the module writes out, as in `const settings = { Date: { format: 'iso' } }`.
+ * Nothing else reaches `settings`: the module only uses it as `settings.member`, and calls no such member.
+ */
+function isOwnMember(node: Access) {
+  const name = ts.isIdentifier(node.expression) ? bindingOf(node.expression) : undefined;
   const declared = name?.parent;
   if (!declared || !ts.isVariableDeclaration(declared) || !declared.initializer) return false;
+  if (!(ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) || ts.getCombinedModifierFlags(declared)) return false;
   const value = unwrap(declared.initializer);
-  const made = ts.isObjectLiteralExpression(value)
-    ? value.properties.every((p) => p.name && memberKey(p.name) !== undefined)
-    : ts.isNewExpression(value) && isFresh(value);
-  if (!made || ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) return made;
-  // Without `const`, code that only reads its members does not assign it. Another script could.
   const file = node.getSourceFile();
-  const onlyRead = (use: ts.Identifier) => use === name || (isAccess(use.parent) && use.parent.expression === use);
-  return ts.isExternalModule(file) && namesOf(file).get(name.text)!.every(onlyRead);
-}
-
-/** Whether a declaration or an object literal of the file gives a member with this name something that it did not make. */
-function declaresOther(node: ts.Node, key: string): boolean {
-  if (ts.isShorthandPropertyAssignment(node) && node.name.text === key) return true;
-  if (
-    (ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) &&
-    memberKey(node.name) === key &&
-    node.initializer &&
-    !isFresh(node.initializer)
-  )
-    return true;
-  if (ts.isGetAccessor(node) && memberKey(node.name) === key) return true;
-  return !!ts.forEachChild(node, (child) => declaresOther(child, key));
+  if (!ts.isObjectLiteralExpression(value) || !isWritten(value) || usesThis(value) || !ts.isExternalModule(file))
+    return false;
+  const key = accessKey(node)?.text;
+  const members = value.properties.filter((p) => memberKey(p.name!) === key) as ts.PropertyAssignment[];
+  const allowed = (use: ts.Identifier) => {
+    const member = use.parent;
+    if (use === name || (isAccess(member) && member.expression !== use)) return true;
+    if (!ts.isPropertyAccessExpression(member)) return false;
+    const user = member.parent;
+    if (ts.isCallExpression(user)) return user.expression !== member;
+    return member.name.text === key ? isAccess(user) : !ts.isTaggedTemplateExpression(user);
+  };
+  const uses = namesOf(file).get(name.text)!;
+  return members.length > 0 && members.every((p) => isWritten(p.initializer)) && uses.every(allowed);
 }
 
 // A data descriptor written out in full cannot run code on a read.
@@ -587,20 +581,8 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
     if (!trusted) fail(node, message);
     if (!writes.refused.has(trusted)) writes.refused.set(trusted, new Unsupported(node, message));
   };
-  const later: (() => void)[] = [];
   const refuse = (changed: ReturnType<typeof builtin>) => {
-    if (!changed) return;
-    const { parent } = changed;
-    const object = isAccess(parent) && parent.expression !== changed ? parent.expression : undefined;
-    if (!object || globalObject(object) || !isOwnObject(object)) return reject(changed, replaced(changed.text));
-    // The member is an own one too, unless the file stores something else there, as in `const g = { Math }`.
-    const body = trusted;
-    later.push(() => {
-      const values = writes.stores.get(changed.text) ?? [];
-      if (values.every((v) => v !== 'unseen' && isFresh(v)) && !declaresOther(file, changed.text)) return;
-      trusted = body;
-      reject(changed, replaced(changed.text));
-    });
+    if (changed && !(isAccess(changed.parent) && isOwnMember(changed.parent))) reject(changed, replaced(changed.text));
   };
   const store = (key: string, value: Stored) => writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
   function property(key: string, object: ts.Expression, value?: Stored) {
@@ -749,7 +731,6 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
   if (call) note(call.tag, ownCall(call.name));
   ownTypes(file, note);
   visit(file);
-  for (const check of later) check();
   cache.set(file, writes);
   return writes;
 }
