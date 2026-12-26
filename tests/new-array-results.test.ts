@@ -1,0 +1,139 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-new-arrays-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+async function check(code: string, ext = 'ts', isolated = false) {
+  const path = join(dir, `a${++id}.${ext}`);
+  writeFileSync(path, code);
+  const { verified, diagnostics } = await verify([path], { isolated });
+  return { verified, messages: diagnostics.map((d) => d.message), path };
+}
+
+const tail = `/** @ensures result.length <= xs.length */\nexport function tail<T>(xs: readonly T[]): T[] { return xs.slice(1); }\n`;
+const same = `export function same(xs: readonly number[]): readonly number[] { return xs; }\n`;
+
+describe('a function returns T[]', () => {
+  test.each([
+    'return [];',
+    'return [1, 2];',
+    'return [0, ...xs];',
+    'return xs.slice(1);',
+    'return xs.map((x) => x);',
+    'return xs.filter((x) => x > 1).slice(1);',
+    'return b ? xs.slice(1) : [];',
+    'const a = xs.slice(1); const c = a; return c;',
+    'const a = b ? xs.slice(1) : xs.slice(2); return a;',
+    '\n/** @type {number[]} */\nconst a = [1]; a.push(2); return a;',
+    'const a = g(xs); return a;',
+    'return g(xs);',
+  ])('that it made: %s', async (body) => {
+    const { verified, messages, path } = await check(
+      `/** @param {readonly number[]} xs\n * @param {boolean} b\n * @returns {number[]}\n * @ensures true */\nexport function f(xs, b) { ${body} }
+/** @param {readonly number[]} xs\n * @returns {number[]}\n * @ensures true */\nexport function g(xs) { return xs.slice(); }\n`,
+      'mjs',
+    );
+    expect(messages).toEqual([]);
+    expect(verified.sort()).toEqual(['f', 'g']);
+    // Two calls give two arrays, and neither is the argument.
+    const { f } = (await import(path)) as { f: (xs: number[], b: boolean) => number[] };
+    const xs = [3, 4, 5];
+    for (const b of [true, false]) {
+      const [one, two] = [f(xs, b), f(xs, b)];
+      expect(new Set([one, two, xs]).size).toBe(3);
+    }
+  });
+
+  test('with elements of other types', async () => {
+    const { verified, messages } = await check(`type Item = { readonly n: number };
+${tail}export function strings(s: string): string[] { return s.split(','); }
+export function parts(s: string): string[] { const p = s.split(','); return p; }
+export function nullable(xs: readonly (number | null)[]): (number | null)[] { return xs.slice(1); }
+export function items(xs: Item[]): Item[] { return xs.slice(1); }
+export function bound<T extends Item>(xs: T[]): T[] { return xs.slice(1); }
+export function named(xs: readonly bigint[]): Array<bigint> { return xs.slice(1); }`);
+    expect(messages).toEqual([]);
+    expect(verified).toEqual(['tail', 'strings', 'parts', 'nullable', 'items', 'bound', 'named']);
+  });
+
+  test('a wrong contract fails', async () => {
+    const code = (ensures: string) =>
+      `/** @ensures ${ensures} */\nexport function f(xs: readonly number[]): number[] { return xs.slice(1); }`;
+    expect((await check(code('result.length <= xs.length'))).verified).toEqual(['f']);
+    expect((await check(code('result.length === xs.length'))).messages).toEqual(['Postcondition failed']);
+  });
+
+  test.each([
+    ['(xs: number[]): number[] { return xs; }', 'copy it, as in [...xs], or declare it as readonly number[]'],
+    ['(xs: readonly number[]): number[] { return xs; }', 'TS4104'],
+    ['(xs: readonly number[]): number[] { return same(xs); }', 'TS4104'],
+    ['(xs: readonly number[]): number[] { return xs as number[]; }', 'Expected an array binding'],
+    ['(xs: number[]): number[] { const a = xs; return a; }', 'Array parameter xs can only be read here'],
+    ['(p: { readonly a: number[] }): number[] { return p.a; }', 'Expected an array binding'],
+    ['({ a }: { a: number[] }): number[] { return a; }', 'Expected an array binding'],
+    ['(): number[] { return cache; }', 'cache is a module constant whose contents are unknown here'],
+  ])('that something else can hold: %s', async (rest, message) => {
+    const { verified, messages } = await check(`${same}const cache = [1];\nexport function f${rest}`);
+    expect(verified).not.toContain('f');
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+
+  // The type of a cast in JavaScript does not say that the array is new.
+  test.each([
+    ['return /** @type {number[]} */ (xs);', false],
+    ['const a = b ? xs : xs.slice(); return /** @type {number[]} */ (a);', false],
+    ['return b ? xs.slice() : /** @type {number[]} */ (xs);', false],
+    ['{ const a = xs.slice(1); if (b) return a; } const a = xs; return /** @type {number[]} */ (a);', false],
+    ['const a = xs.slice(); return /** @type {number[]} */ (a);', true],
+  ])('in isolated mode: %s', async (body, made) => {
+    const { verified, messages } = await check(
+      `/** @param {readonly number[]} xs\n * @param {boolean} b\n * @returns {number[]}\n * @ensures true */\nexport function f(xs, b) { ${body} }\n`,
+      'js',
+      true,
+    );
+    expect(verified).toEqual(made ? ['f'] : []);
+    expect(messages).toEqual(made ? [] : [expect.stringContaining('f may not have made this array')]);
+  });
+});
+
+describe('a caller of a function with the result T[]', () => {
+  const user = (body: string, ensures = 'true') =>
+    check(`${tail}/** @ensures ${ensures} */\nexport function f(xs: readonly number[]): number { ${body} }`);
+
+  test('reads the result, which says nothing about the argument', async () => {
+    const twice = 'const a = tail(xs); const b = tail(xs); return a.length + b.length;';
+    expect((await user(twice, 'result <= 2 * xs.length')).verified).toEqual(['tail', 'f']);
+    expect((await user('const a = tail(xs); return a.length;', 'result === xs.length')).messages).toEqual([
+      expect.stringContaining('Postcondition failed'),
+    ]);
+  });
+
+  test.each([
+    ['const r = tail(xs); r.push(1); return r.length;', 'can only read the array that tail returns'],
+    ['const r = tail(xs); r[0] = 1; return r.length;', 'can only read the array that tail returns'],
+    ['const r = tail(xs); const q = r; q.push(1); return r.length;', 'Only an array literal assigned to a local'],
+    ['const r = tail(xs); r.sort(); return r.length;', 'Unsupported array method sort'],
+    ['const r = tail(xs); r.length = 0; return r.length;', 'Assignment only supported for let locals'],
+    ['tail(xs).push(1); return 0;', 'push is supported only on a local array'],
+    ['tail(xs)[0] = 1; return 0;', 'Index assignment is supported only on a local array'],
+    ['const a = [1]; const r = tail(a); a.push(2); return r.length;', 'cannot be passed to a function that returns'],
+  ])('cannot change it: %s', async (body, message) => {
+    const { verified, messages } = await user(body);
+    expect(verified).toEqual(['tail']);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+
+  test('cannot store it in a field', async () => {
+    const { verified, messages } = await check(
+      `/** @param {readonly number[]} xs\n * @returns {number[]}\n * @ensures true */\nexport function copy(xs) { return xs.slice(); }
+export class Q {\n  constructor() {\n    /** @type {Array<number>} */\n    this.a = [];\n  }\n  /** @param {readonly number[]} xs\n   * @ensures true */\n  set(xs) { this.a = copy(xs); }\n}\n`,
+      'js',
+    );
+    expect(verified).not.toContain('Q.set');
+    expect(messages).toEqual([expect.stringContaining('Expected [] as the new value of an array field')]);
+  });
+});

@@ -26,7 +26,7 @@ test.each([
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
   [
-    fn('number', 'number[]', 'result.length === 1', 'return [x];'),
+    fn('number', 'number[][]', 'result.length === 1', 'return [[x]];'),
     'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
   ],
   [

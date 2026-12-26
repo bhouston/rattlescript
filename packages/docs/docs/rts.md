@@ -693,7 +693,7 @@ Here `i` is that hidden index. On entry to each iteration it equals the number o
 
 ### Build an array with push
 
-A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it as a readonly array. In [build.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
+A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
 
 ```text
 export function range(n: int): readonly int[]
@@ -718,6 +718,22 @@ The checker treats the local as a fresh array with its own length. `push(a, b)` 
 - Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it.
 - The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. It can also be passed to a checked function that does not return an array, which reads its current state. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Only `push` and `r[i] = e` change the array. Other methods such as `pop`, compound assignment to an element and spread arguments are rejected. Array parameters stay readonly because the caller could hold another reference.
+
+### Return an array
+
+A function can return `readonly number[]` or `number[]`. The type decides what code that is not checked can do with the result:
+
+- With `readonly number[]`, the function can return any array, also a parameter.
+- With `number[]` or `Array<number>`, the caller can change the array, so each `return` needs a new one: an array literal, `[...xs]`, `map`, `filter`, `slice`, `split`, a local array that the function made, or a call of another checked function with such a result. To return a parameter, copy it, as in `[...xs]`.
+
+```ts
+/** @ensures result.length <= xs.length */
+export function tail<T>(xs: readonly T[]): T[] {
+  return xs.slice(1);
+}
+```
+
+Only the array is new. Objects in it are the same objects as in the array that they come from. Checked code can only read the result of a call, so `const r = tail(xs); r.push(1)` is rejected. A function with `@trusted` and a function that a class method calls need `readonly number[]`.
 
 ### Use Map and Set
 
