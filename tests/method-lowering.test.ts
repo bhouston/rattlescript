@@ -219,7 +219,7 @@ export class Node extends Root {
   touch() { ${body} }
 }`;
     expect(await check(text('return this.same;'), 'Node.touch')).toBeUndefined();
-    await expect(check(text('return this.child.same;'), 'Node.touch')).rejects.toThrow('cannot be expanded');
+    await expect(check(text('return this.child.same;'), 'Node.touch')).rejects.toThrow('does not read a field');
   });
 
   test('a field that can be null needs a check', async () => {
@@ -2659,7 +2659,7 @@ describe('a getter in a method', () => {
       uses,
       'get bad() { return 1 > 2 && this.count; }',
       '',
-      'Getter Cart.bad is not a single return of an expression over fields',
+      'Getter Cart.bad does not read a field on every path',
     ],
     [
       'a call',

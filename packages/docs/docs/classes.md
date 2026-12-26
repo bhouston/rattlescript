@@ -555,6 +555,7 @@ With `@ensures Object.is(result, old(this.total))` the check fails, because the 
 RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
 
 - A getter that does anything else, such as updating a counter or calling a method.
+- A getter that can give its result without reading a field, such as `get me() { return this; }`, on an object other than `this`. `null.me` throws, and the expression of the getter does not show that. Use a method instead.
 - A comparison with `===` or `!==` of a value whose type has a name that can also mean a number, `null` or `undefined`, as with `@typedef {Inner | null} Data`. Write `Inner | null` at the parameter or field.
 - A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.

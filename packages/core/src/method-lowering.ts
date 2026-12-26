@@ -1088,18 +1088,24 @@ function lowerWith(
         (ts.isBinaryExpression(n) && /^(&&|\|\||\?\?)$/.test(n.operatorToken.getText()))
           ? reads(n.getChildAt(0))
           : !!ts.forEachChild(n, reads));
+      const isThis = (n: ts.Node) => n.kind === ts.SyntaxKind.ThisKeyword;
       const required = ts.getJSDocTags(getter).some(({ tagName }) => ['requires', 'numeric'].includes(tagName.text));
       if (
         getters.has(getter) ||
         required ||
         !value ||
         some(value, named) ||
-        !reads(value) ||
+        (!reads(value) && !some(value, isThis)) ||
         hasMethodCall(node.expression)
       )
         fail(
           node,
           `Getter ${object.object!.type!.name}.${node.name.text} is not a single return of an expression over fields, so it cannot be expanded`,
+        );
+      if (!reads(value))
+        fail(
+          node,
+          `Getter ${object.object!.type!.name}.${node.name.text} does not read a field on every path, so it cannot show that the object is not null. Use a method instead of the getter`,
         );
       // A getter with a contract has a check of its own.
       const claim = hasContractTag(getter) ? undefined : numericClaim(returnType(getter));
