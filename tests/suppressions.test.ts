@@ -390,3 +390,21 @@ test.each([
   const { problems } = await check({ 'a.ts': text + added + same });
   expect(problems.filter((p) => /TS\d/.test(p))).toEqual([]);
 });
+
+test.each([
+  ['the type with the error', 'N.V'],
+  ['a type that leads to it', 'N.W'],
+  ['a type that leads to it from another namespace', 'M.X'],
+])('a hidden error in a namespace rejects a function that uses %s', async (_, type) => {
+  const code = `declare namespace N {
+interface B { m: number }
+// @ts-ignore
+interface V extends B { m: string }
+type W = V;
+}
+declare namespace M { interface X extends N.W {} type Y = number }`;
+  const files = { 'a.ts': reads(code, type), 'b.ts': one };
+  const { verified, problems } = await check(files);
+  expect(verified).toEqual(['one']);
+  expect(problems).toContain('a.ts:3 f');
+});
