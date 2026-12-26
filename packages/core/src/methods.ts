@@ -1109,6 +1109,12 @@ export class Methods {
       const checked = ts.isClassDeclaration(top) && kept.has(classPlace(top));
       return generated.includes(file) ? checked : !checked;
     };
+    // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
+    const isNew = (value: ts.Expression) =>
+      !contains(value, assigns) &&
+      results(value).every(
+        (v) => v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array'),
+      );
     // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
     const reflects = (node: ts.Node): ts.Node | undefined => {
       const call = reflected(node) ?? '';
@@ -1121,7 +1127,11 @@ export class Methods {
           ? objects.every(
               (object) =>
                 ts.isObjectLiteralExpression(object) &&
-                object.properties.every((p) => p.name && ![undefined, field].includes(memberKey(p.name))),
+                object.properties.every(
+                  (p) =>
+                    (p.name && ![undefined, field].includes(memberKey(p.name))) ||
+                    (ts.isPropertyAssignment(p) && isNew(p.initializer)),
+                ),
             )
           : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
         const receiver = (call === 'set' && rest[2]) || target;
@@ -1137,12 +1147,9 @@ export class Methods {
       .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
       .filter(({ object }) => this.mayHold(object, cls) !== false);
     if (!changes.length) return cls;
-    // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
-    const isNew = (value: ts.Expression) =>
-      value.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(value) && containerOf(value) === 'Array');
     const old = changes.find((change) => {
       const value = change.key === undefined ? undefined : placeValue(change);
-      return !value || contains(value, assigns) || !results(value).every(isNew);
+      return !value || !isNew(value);
     });
     if (old) return old.node;
     for (const statement of files.flatMap((file) => [...file.statements])) {
@@ -2073,7 +2080,7 @@ export class Methods {
   // The declared result of a function of the module or of a method.
   private callOrigins(node: ts.CallExpression, seen: ReadonlySet<ts.Node>): Origin[] {
     const callee = unwrapped(node.expression);
-    let found: ts.SignatureDeclaration[] | undefined;
+    let found: (ts.SignatureDeclaration | undefined)[] | undefined;
     if (ts.isIdentifier(callee)) {
       const name = bindingOf(callee);
       const parent = name?.parent;
@@ -2093,7 +2100,7 @@ export class Methods {
       }
     } else if (ts.isPropertyAccessExpression(callee)) found = this.members(callee.expression, callee.name.text, seen);
     if (!found?.length) return [{}];
-    return found.map((fn) => this.resultOrigin(fn));
+    return found.map((fn) => (fn ? this.resultOrigin(fn) : {}));
   }
 
   private resultOrigin(fn: ts.SignatureDeclaration): Origin {
@@ -2113,10 +2120,14 @@ export class Methods {
   private members(object: ts.Expression, key: string, seen: ReadonlySet<ts.Node>) {
     const owners = this.owners(object, seen);
     return owners?.flatMap((owner) => {
-      for (const cls of this.lineage(owner))
-        for (const m of cls.members)
-          if (m.name && !isStaticMember(m) && memberKey(m.name) === key)
-            return ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) ? [m] : [];
+      for (const cls of this.lineage(owner)) {
+        const named = cls.members.filter((m) => m.name && !isStaticMember(m) && memberKey(m.name) === key);
+        if (!named.length) continue;
+        const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
+        // A call can take any overload, so the result is known only if all declare the same one.
+        const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
+        return new Set(overloads.map((m) => m.type?.getText())).size > 1 ? [undefined] : overloads.slice(0, 1);
+      }
       return [];
     });
   }
@@ -2153,7 +2164,7 @@ export class Methods {
       );
     const owners = this.owners(node.expression, seen);
     if (!owners?.length) return [{}];
-    const getters = this.members(node.expression, key, seen)!.filter(ts.isGetAccessorDeclaration);
+    const getters = this.members(node.expression, key, seen)!.filter((m) => !!m && ts.isGetAccessorDeclaration(m));
     if (getters.length) return getters.map((getter) => this.resultOrigin(getter));
     return owners.flatMap((owner) => this.declaredOrigins(owner, key));
   }

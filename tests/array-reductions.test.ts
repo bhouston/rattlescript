@@ -93,7 +93,7 @@ test.each([
   [scan, 'if(data[j]>=65535)', 'if(!(data[j]<65535))', postcondition],
   [scan, 'data[j]', 'data[j-1]', bounds],
   [scan, 'let j', 'let data', 'TS'],
-  [scan, 'function large', 'async function large', 'TS2367'],
+  [scan, 'function large', 'async function large', 'Other code can change an object or an array'],
   [scan, 'data){', 'data=[]){', 'default'],
   [scan, 'Array<number>', 'Array<string>', 'TS2345'],
   [scan, 'Array<number>', 'Array<int>', 'Expected an array of float64 values'],

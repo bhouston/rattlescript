@@ -1,6 +1,6 @@
 import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
-import { registerClasses } from './class-fields.js';
+import { registerClasses, registerMissing } from './class-fields.js';
 import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
@@ -439,6 +439,7 @@ function inspectProgram(
       });
   if (!problems.length) acceptErrors();
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
+  if (walked) registerMissing(program.getTypeChecker(), walked);
   const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not

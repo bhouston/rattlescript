@@ -392,7 +392,7 @@ describe('unsupported forms', () => {
     [
       'a.ts',
       'export async function f(x: bigint): Promise<bigint> { return x; }',
-      'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
+      'Checked exports do not support async functions. Check it without --checked-exports',
     ],
     [
       'a.ts',

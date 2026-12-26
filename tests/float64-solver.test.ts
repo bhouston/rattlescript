@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import type { Bool, FP } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
 import { booleanContradiction, classify, floating, withinError } from '../packages/core/src/float64.js';
 import { resourceCount, resourceLimits } from '../packages/core/src/solver-limits.js';
+import { verify } from '../packages/core/src/verify.js';
 
 test('propositional relaxation preserves shared atoms across both conditional branches', async () => {
   const ctx = await getContext();
@@ -75,3 +79,24 @@ test('rejects unknown numeric predicates instead of manufacturing bounds', async
   expect(() => classify('isPositive', floating(x))).toThrow('Unknown Number predicate');
   expect(() => withinError('unknown', [x, x, x], 0)).toThrow('Unexpected error predicate');
 });
+
+test('x - x % 1 is the integral part of x', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rattle-integral-'));
+  const names = async (claim: string, body = 'return value - (value % 1);') => {
+    const file = join(dir, 'a.ts');
+    writeFileSync(file, `/** @ensures ${claim} */\nexport function whole(value: number): number { ${body} }\n`);
+    return (await verify([file])).verified;
+  };
+  try {
+    expect(await names('Number.isNaN(result) || Number.isInteger(result)')).toEqual(['whole']);
+    expect(await names('!Object.is(result, -0)')).toEqual(['whole']);
+    // The infinities give NaN, and -0.5 gives 0.
+    expect(await names('Number.isInteger(result)')).toEqual([]);
+    expect(await names('Number.isNaN(result) || Object.is(result, Math.trunc(value))')).toEqual([]);
+    // Another value keeps its fraction.
+    const other = 'return value - ((value / 2) % 1);';
+    expect(await names('Number.isNaN(result) || Number.isInteger(result)', other)).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
