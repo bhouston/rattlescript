@@ -33,7 +33,6 @@ import {
   castType,
   changed,
   fieldChanges,
-  elementType,
   foreignName,
   placesOf,
   replaces,
@@ -129,17 +128,26 @@ export const supportedClass =
   'In TypeScript, a method can only use a class without decorators, computed names, ' +
   'static blocks, parameter properties and optional fields';
 
+/** The name of a type if it is a global one, such as that of a built-in object, and none that its file declares. */
+const globalName = ({ file, name, hidden }: ClassRef) =>
+  hidden ||
+  typedef({ file, name }) ||
+  file.statements.some((s) => declares(s, name) || (ts.isImportDeclaration(s) && importsName(s.importClause, name))) ||
+  importTags(file).some((tag) => importsName(tag.importClause, name))
+    ? undefined
+    : name;
+
+/** The type of the elements, if the type is an array. */
+function elementType(type: ts.TypeNode) {
+  if (ts.isArrayTypeNode(type)) return type.elementType;
+  if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array' || type.typeArguments?.length !== 1) return;
+  const ref = { file: type.getSourceFile(), name: 'Array' };
+  return hides(type, 'Array') || !globalName(ref) ? undefined : type.typeArguments[0];
+}
+
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
-  if (
-    type &&
-    ts.isTypeReferenceNode(type) &&
-    ts.isIdentifier(type.typeName) &&
-    type.typeName.text === 'Array' &&
-    type.typeArguments?.length === 1
-  ) {
-    const element = namedType(type.typeArguments[0]);
-    if (element) return { file: type.getSourceFile(), name: 'Array', element };
-  }
+  const element = type && ts.isTypeReferenceNode(type) && namedType(elementType(type));
+  if (element) return { file: type.getSourceFile(), name: 'Array', element };
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
   const file = type.getSourceFile();
   const { text } = type.typeName;
@@ -207,10 +215,9 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
 
 /** The type of the elements of `Array<number>` or of an array of a numeric type. */
 export function numberElement(type: ts.TypeNode | undefined): string | undefined {
-  if (!type || !ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array') return;
-  const [element, ...rest] = type.typeArguments ?? [];
-  if (rest.length) return;
-  return element?.kind === ts.SyntaxKind.NumberKeyword ? 'number' : jsdocNumericName(element);
+  const element = type && ts.isTypeReferenceNode(type) && elementType(type);
+  if (!element) return;
+  return element.kind === ts.SyntaxKind.NumberKeyword ? 'number' : jsdocNumericName(element);
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
@@ -356,8 +363,8 @@ function containerOf(node: ts.Expression): string | undefined {
 
 function containerType(type: ts.TypeNode | undefined) {
   if (type && ts.isArrayTypeNode(type)) return 'Array';
-  const name = namedType(type)?.name ?? '';
-  return container.test(name) ? name.replace('Readonly', '') : undefined;
+  const ref = namedType(type);
+  return ref && container.test(ref.name) ? globalName(ref)?.replace('Readonly', '') : undefined;
 }
 
 function enclosingParameter(name: ts.Identifier) {
@@ -586,11 +593,11 @@ const browserProperty = (name: string, key: string): boolean =>
 // Whether a type that is not imported and no class still says that `key` is data:
 // a list of properties in its file, or a built-in or browser type. JavaScript has
 // no global `TypedArray`, but its specification gives all typed arrays that name.
-const declaresData = (type: ClassRef, key: string) =>
-  ['Object', key === 'length' && 'TypedArray'].includes(type.name) ||
-  !!builtin(type.name) ||
-  !!typedef(type) ||
-  browserProperty(type.name, key);
+const declaresData = (type: ClassRef, key: string) => {
+  const name = globalName(type);
+  if (!name) return !!typedef(type);
+  return ['Object', key === 'length' && 'TypedArray'].includes(name) || !!builtin(name) || browserProperty(name, key);
+};
 
 /**
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
@@ -1409,7 +1416,7 @@ export class Methods {
         if (value !== 'unseen') this.plainValue(value, key, false);
     if (type?.record) return;
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
-    if (type && holdsSize(type.name, key)) return;
+    if (type && holdsSize(globalName(type) ?? '', key)) return;
     const cls = type && this.classDeclaration(type);
     if (!cls) {
       const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
@@ -1763,7 +1770,8 @@ export class Methods {
   // declared type, a declaration that creates an array literal says the same.
   arrayField(type: ClassRef, key: string) {
     const declared = this.fieldTypeNode(type, key);
-    if (declared) return ts.isArrayTypeNode(declared) || namedType(declared)?.name === 'Array';
+    const ref = namedType(declared);
+    if (declared) return ts.isArrayTypeNode(declared) || (!!ref && globalName(ref) === 'Array');
     const cls = this.classDeclaration(type);
     const value = cls && this.fieldDeclaration(cls, key)?.value;
     return !!value && ts.isArrayLiteralExpression(value);
@@ -1919,7 +1927,10 @@ export class Methods {
   // The class that a type names, or the kind of value it holds, if it is known.
   private kindOf(type: Member): ts.ClassDeclaration | string | undefined {
     if (typeof type === 'string') return type;
-    if (jsdocNumericName(type)) return 'number';
+    // A type of TypeScript under a numeric name says nothing about the value, and is no error in a file that is not checked.
+    const own = (s: ts.Statement) =>
+      (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && s.name.text === type.getText();
+    if (!type.getSourceFile().statements.some(own) && jsdocNumericName(type)) return 'number';
     const kind = literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
     if (kind) return kind;
     if (elementType(type)) return 'Array';
@@ -1938,7 +1949,8 @@ export class Methods {
     }
     // Any object of its shape may stand for an interface.
     if (cls) return ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural') ? undefined : cls;
-    return this.imported(ref) ? undefined : builtin(ref.name);
+    const name = globalName(ref);
+    return name && builtin(name);
   }
 
   // The class or function that a name denotes, or undefined if its module
@@ -2011,8 +2023,7 @@ export class Methods {
   }
 
   private numericName(ref: ClassRef, members: 'every' | 'some' = 'every', seen: readonly ts.Node[] = []): boolean {
-    if ((ref.name === 'Object' && !this.bound(ref)) || ref.name === 'Function' || this.classDeclaration(ref))
-      return false;
+    if (['Object', 'Function'].includes(globalName(ref) ?? '') || this.classDeclaration(ref)) return false;
     const alias = typedef(ref);
     if (
       !alias ||
