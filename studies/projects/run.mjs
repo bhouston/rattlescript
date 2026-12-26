@@ -38,6 +38,8 @@ const parsed = ts.getParsedCommandLineOfConfigFile(
   { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} },
 );
 const program = ts.createProgram(parsed.fileNames, parsed.options);
+// Declarations of the project, such as an overload of `filter`. Other files need them without an import.
+const ambient = parsed.fileNames.filter((file) => /\.d\.[cm]?ts$/.test(file));
 const checker = program.getTypeChecker();
 const scalar = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike | ts.TypeFlags.BigIntLike;
 
@@ -101,7 +103,7 @@ function retype(path, text, types, find) {
     }
   else {
     parameters(node);
-    set('result', node.type, node.body?.getFullStart());
+    set('result', node.type, (node.equalsGreaterThanToken ?? node.body)?.getFullStart());
   }
   return edits
     .toSorted((a, b) => b[0] - a[0])
@@ -171,7 +173,10 @@ function check(path, original, text, name) {
   try {
     writeFileSync(path, text);
     if (config !== tsconfig)
-      writeFileSync(config, JSON.stringify({ extends: `./${basename(tsconfig)}`, files: [path], include: [] }));
+      writeFileSync(
+        config,
+        JSON.stringify({ extends: `./${basename(tsconfig)}`, files: [path, ...ambient], include: [] }),
+      );
     run = spawnSync(process.execPath, [cli, 'check', '--json', '--project', config], {
       cwd: checkout,
       encoding: 'utf8',
