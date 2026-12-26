@@ -41,7 +41,13 @@ export const uncheckedFile = (source: ts.SourceFile) => source.text.search(/@ts-
  * The type errors of a file that a run accepts because it checks only some functions. Each one counts like an error that
  * a comment on the line before it hides: no proof may depend on that code.
  */
-export const acceptedErrors = new WeakMap<ts.SourceFile, readonly { start: number; problem: Diagnostic }[]>();
+export const acceptedErrors = new WeakMap<ts.SourceFile, readonly AcceptedError[]>();
+export interface AcceptedError {
+  start: number;
+  problem: Diagnostic;
+  /** Whether the project itself has no such error, because it turns `strictNullChecks` off. */
+  onlyNull: boolean;
+}
 
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
   const { line, character } = source.getLineAndCharacterOfPosition(pos);
@@ -74,8 +80,8 @@ const directives = (source: ts.SourceFile) =>
 export const suppresses = (source: ts.SourceFile) =>
   directives(source).length > 0 || uncheckedFile(source) >= 0 || acceptedErrors.has(source);
 
-// The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error.
-function suppressedLines(source: ts.SourceFile): Map<number, number> {
+// The lines on which TypeScript hides errors, with the position of the comment.
+function commentedLines(source: ts.SourceFile): Map<number, number> {
   const lines = new Map<number, number>();
   const starts = source.getLineStarts();
   for (const { range } of directives(source)) {
@@ -83,6 +89,12 @@ function suppressedLines(source: ts.SourceFile): Map<number, number> {
     do lines.set(++line, range.pos);
     while (line < starts.length && /^\s*(?:\/\/.*)?$/.test(source.text.slice(starts[line], starts[line + 1]).trim()));
   }
+  return lines;
+}
+
+// The same, with the lines that have an accepted error.
+function suppressedLines(source: ts.SourceFile): Map<number, number> {
+  const lines = commentedLines(source);
   for (const { start } of acceptedErrors.get(source) ?? []) {
     const { line } = source.getLineAndCharacterOfPosition(start);
     if (!lines.has(line)) lines.set(line, start);
@@ -111,8 +123,12 @@ function suppressedStatements(source: ts.SourceFile): Map<ts.Node, number> {
 
 // The body or value of a declaration if TypeScript takes the type from the declaration alone.
 function typedCode(d: ts.Node, checker: ts.TypeChecker): ts.Node | undefined {
-  if (ts.isFunctionLike(d) && 'body' in d)
-    return d.type || ts.isSetAccessorDeclaration(d) || ts.isConstructorDeclaration(d) ? d.body : undefined;
+  if (ts.isFunctionLike(d) && 'body' in d) {
+    // TypeScript infers void from a body that gives no value, whatever else is wrong in it.
+    const result = d.type ? undefined : checker.getSignatureFromDeclaration(d)?.getReturnType();
+    const known = d.type || ts.isSetAccessorDeclaration(d) || ts.isConstructorDeclaration(d);
+    return known || (result && result.flags & ts.TypeFlags.Void) ? d.body : undefined;
+  }
   if (!ts.isPropertyDeclaration(d) && !ts.isVariableDeclaration(d)) return;
   if (!d.type) return d.initializer && typedCode(d.initializer, checker);
   // With `const x: A | B = value`, `typeof x` can be the member that the value has.
@@ -135,6 +151,18 @@ function privateCode(node: ts.Node, checker: ts.TypeChecker): ts.Node[] {
   return node.members.flatMap((m) => (inferred && ts.isConstructorDeclaration(m) ? [] : (typedCode(m, checker) ?? [])));
 }
 
+/** Whether a line has a part of a statement. */
+function touches(node: ts.Node, line: number) {
+  const source = node.getSourceFile();
+  const starts = [...source.getLineStarts(), source.end];
+  return starts[line]! < node.end && starts[line + 1]! > node.getStart(source, true);
+}
+
+/** Whether a statement itself can contain a hidden error. */
+export const hidesError = (node: ts.Node) =>
+  uncheckedFile(node.getSourceFile()) >= 0 ||
+  [...suppressedLines(node.getSourceFile()).keys()].some((line) => touches(node, line));
+
 /** Whether a hidden error in a statement can make its type wrong, and not only what its code does. */
 function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   const source = node.getSourceFile();
@@ -142,13 +170,32 @@ function hidesType(node: ts.Node, checker: ts.TypeChecker) {
   const code = privateCode(node, checker);
   const starts = [...source.getLineStarts(), source.end];
   // The whole line must be inside the code, because the comment hides every error of the line.
-  return [...suppressedLines(source).keys()].some(
-    (line) =>
-      starts[line]! < node.end &&
-      starts[line + 1]! > node.getStart(source, true) &&
-      !code.some((c) => c.getStart(source) < starts[line]! && starts[line + 1]! < c.end),
+  return (
+    [...commentedLines(source).keys()].some(
+      (line) =>
+        touches(node, line) && !code.some((c) => c.getStart(source) < starts[line]! && starts[line + 1]! < c.end),
+    ) ||
+    (acceptedErrors.get(source) ?? []).some(
+      ({ start }) =>
+        node.getStart(source, true) <= start &&
+        start < node.end &&
+        !code.some((c) => c.getStart(source) <= start && start < c.end),
+    )
   );
 }
+
+/**
+ * Whether the only errors of a class are in the code of its members, and only about null. The check of the class finds
+ * the member with the error, and `wrongStores` the fields that it breaks, so the other members can be checked. No proof
+ * covers a call that gives null for a parameter in a project without `strictNullChecks`.
+ */
+const onlyInMembers = (node: ts.Node, checker: ts.TypeChecker) =>
+  ts.isClassDeclaration(node) &&
+  ![...commentedLines(node.getSourceFile()).keys()].some((line) => touches(node, line)) &&
+  !acceptedErrors
+    .get(node.getSourceFile())
+    ?.some(({ start, onlyNull }) => !onlyNull && node.pos <= start && start < node.end) &&
+  !hidesType(node, checker);
 
 /** The functions and classes that an isolated check of this file must leave out, by name. */
 export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.Node; problem: Diagnostic }> {
@@ -499,10 +546,11 @@ export function untrustedStatements(
   const checker = program.getTypeChecker();
   // What can be wrong: the statement itself, the types that it declares, or anything that its names lead to.
   // An error in a body with a declared result makes the function or class wrong, but not the types.
-  type Part = ts.Node | { types: ts.Node } | { reach: ts.Node };
-  const parts = new Map<ts.Node, { types: Part; reach: Part }>();
+  // An error in the members of a class makes only the code wrong that uses the class.
+  type Part = ts.Node | { types: ts.Node } | { reach: ts.Node } | { members: ts.Node };
+  const parts = new Map<ts.Node, { types: Part; reach: Part; members: Part }>();
   const partsOf = (node: ts.Node) => {
-    const known = parts.get(node) ?? { types: { types: node }, reach: { reach: node } };
+    const known = parts.get(node) ?? { types: { types: node }, reach: { reach: node }, members: { members: node } };
     parts.set(node, known);
     return known;
   };
@@ -527,7 +575,8 @@ export function untrustedStatements(
   const symbolOf = (node: ts.Node) => symbolAt(node, checker);
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source))
-      add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker));
+      if (onlyInMembers(node, checker)) mark(partsOf(node).members, within(source, pos), usedBy(source, pos));
+      else add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker));
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
     // hidden line may contain one. Then the function or the base class is not what its declaration says.
     const lines = suppressedLines(source);
@@ -541,9 +590,12 @@ export function untrustedStatements(
         if (ts.isClassLike(node) || ts.isInterfaceDeclaration(node)) {
           const pos = node.heritageClauses ? hidden(node) : -1;
           if (pos < 0) return;
+          const inMembers = onlyInMembers(node, checker);
           const inTypes = hidesType(node, checker);
           for (const d of baseClasses(node, checker))
-            if (files.includes(d.getSourceFile())) add(topLevel(d), usedBy(source, pos), usedBy(source, pos), inTypes);
+            if (!files.includes(d.getSourceFile())) continue;
+            else if (inMembers) mark(partsOf(topLevel(d)).members, usedBy(source, pos), usedBy(source, pos));
+            else add(topLevel(d), usedBy(source, pos), usedBy(source, pos), inTypes);
         }
         if (!ts.isIdentifier(node) || !assigned(node)) return;
         const pos = hidden(node);
@@ -662,13 +714,20 @@ export function untrustedStatements(
             queued.add(statement);
             queue.push(statement);
           }
-          const { types, reach } = partsOf(statement);
+          const { types, reach, members } = partsOf(statement);
           const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
           edge(reach, own.reach);
+          // The check of a class with contracts looks at each member that it uses, but not at the stores of a generic class.
+          const generic = ts.isClassDeclaration(statement) && !!statement.typeParameters;
+          const runsCode = !onlyType && (!follows || generic);
+          if (runsCode) edge(members, own.reach);
           if (!exports) edge(follows ? reach : onlyType ? types : statement, user);
+          if (!exports && runsCode) edge(members, user);
           if (!inTypes) return;
           edge(types, own.types);
-          if (!onlyType) edge(statement, own.types);
+          if (onlyType) return;
+          edge(statement, own.types);
+          if (runsCode) edge(members, own.types);
         };
         // The type comes from a statement of this file that can have an error, or call code that has one.
         if (narrowed(node, user, checker))

@@ -157,6 +157,8 @@ export function selectGap(state: State): number {
 
 RattleScript reports the class, and verifies `selectGap`, because the body of `update` cannot change the type `View`. As for every parameter, callers must pass an object of the declared type. The function is rejected if it calls a method of `View`, reads a member of it or creates one. So is a function with a type that names a member, such as `View['size']` or `ReturnType<View['update']>`.
 
+In a project without `strictNullChecks`, TypeScript reports some errors only because RattleScript turns the option on. Such an error in the body of a method, as in `this.data = null`, does not reject the class. RattleScript rejects that method if a contract needs it, the methods that [read a field with a wrong value](classes.md#when-a-method-is-rejected), and the functions that use the class for more than its type. A field without a value counts like `x!: number`.
+
 The function is also rejected if the comment affects a line outside such a body, or code from which TypeScript infers a type. To avoid that, declare the result of each method and function, and the type of each field and constant. This is not enough in these places:
 
 - In a JavaScript file, TypeScript can find the type of a class in any body.

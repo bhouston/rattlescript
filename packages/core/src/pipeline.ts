@@ -212,7 +212,8 @@ const onlyTypes = new Set([1016, 8024]);
 
 // With `contractsOnly`, a type error only matters to a proof that depends on the code with the error. `untrustedStatements`
 // finds those proofs, as it does for an error that a comment hides.
-function acceptErrors(program: ts.Program, files: string[]) {
+function acceptErrors(program: ts.Program, files: string[], withoutNullChecks: (() => ts.Program) | undefined) {
+  let project: ts.Program | undefined;
   for (const file of files) {
     const source = program.getSourceFile(file);
     if (!source || source.isDeclarationFile) continue;
@@ -223,9 +224,16 @@ function acceptErrors(program: ts.Program, files: string[]) {
       (!onlyTypes.has(error.code) && (stopsLoading(error) || Math.floor(error.code / 1000) === 8)) ||
       !source.statements.some((s) => s.getStart(source, true) <= error.start! && error.start! < s.end);
     if (!errors.length || errors.some(matters)) continue;
+    const own = new Set(
+      withoutNullChecks && typeErrors((project ??= withoutNullChecks()), source).map(({ start }) => start),
+    );
+    const onlyNull = ({ start }: ts.Diagnostic) => !!withoutNullChecks && !own.has(start);
     acceptedErrors.set(
       source,
-      errors.map((error) => ({ start: error.start!, problem: typeError(error) })),
+      errors
+        // A field without a value makes no type wrong. `earlyReads` follows it, as it does for `x!: number`.
+        .filter((error) => !(error.code === 2564 && onlyNull(error)))
+        .map((error) => ({ start: error.start!, problem: typeError(error), onlyNull: onlyNull(error) })),
     );
   }
 }
@@ -665,9 +673,14 @@ async function checkProgram(
     keepOriginals: !!tests,
     ...(config.contractsOnly &&
       !config.projected && {
-        acceptErrors: (program, files) => {
+        acceptErrors: (program, files, withoutNullChecks) => {
+          const { strictNullChecks, strict } = config.compilerOptions ?? {};
           connection = connect(program, files);
-          acceptErrors(program, connection.groups.flat());
+          acceptErrors(
+            program,
+            connection.groups.flat(),
+            (strictNullChecks ?? strict) === false ? withoutNullChecks : undefined,
+          );
         },
       }),
   });

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
@@ -19,10 +20,10 @@ function project(files: Record<string, string>) {
   return dir;
 }
 
-async function check(files: Record<string, string>, contractsOnly = true) {
+async function check(files: Record<string, string>, contractsOnly = true, options: ts.CompilerOptions = {}) {
   const dir = project(files);
   const { files: paths, compilerOptions } = loadProject([], { project: dir });
-  const report = await verify(paths, { compilerOptions, contractsOnly });
+  const report = await verify(paths, { compilerOptions: { ...compilerOptions, ...options }, contractsOnly });
   return {
     verified: report.verified.toSorted(),
     problems: report.diagnostics.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.message}`),
@@ -624,6 +625,91 @@ test('a class with a static field that has a value is checked', async () => {
       problems: [contains('Postcondition failed')],
     });
   }
+}, 60000);
+
+// Errors that only strict null checks give: a field without a value, and code in a method, a constructor or a getter.
+test('a project without strict null checks verifies what --all verifies', async () => {
+  const store = (body: string) => `import type { Label } from './label';
+import { run } from './hook';
+export class Shape {
+  size: number = 1;
+  name: string = 'a';
+  label: Label = null!;
+  private cache: Label;
+  start(): void { run(this); }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return this.size; }
+  /** @ensures result === this.name */
+  title(): string { return this.name; }
+  ${body}
+}
+/** @ensures result === 1 */
+export function named(shape: Shape): number { return 1; }
+/** @ensures result !== result || result <= 0 || result > 0 */
+export function reads(shape: Shape): number { return shape.size; }
+`;
+  const label = `import type { Shape } from './shape';
+export class Label {
+  owner: Shape;
+  width: number = 1;
+  constructor(owner: Shape) { this.owner = owner; }
+  /** @ensures result === 1 */
+  one(shape: Shape): number { return 1; }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  far(): number { return this.owner.size; }
+}
+`;
+  const hook =
+    "import type { Shape } from './shape';\ndeclare global { var SHAPE_HOOK: undefined | ((shape: Shape) => void); }\n" +
+    'export const run = (shape: Shape) => SHAPE_HOOK?.(shape);\n';
+  const verified = async (body: string, contractsOnly: boolean, strictNullChecks = false) => {
+    const files = { 'a.ts': one, 'shape.ts': store(body), 'label.ts': label, 'hook.ts': hook };
+    return check(files, contractsOnly, { strictNullChecks });
+  };
+  const all = ['Label.far', 'Label.one', 'Shape.read', 'Shape.title', 'named', 'one', 'reads'];
+  expect(await verified('', true)).toMatchObject({ verified: all, problems: [] });
+  const local = 'const text: string = null; }';
+  for (const [body, broken] of [
+    [`clear(): void { ${local}`, []],
+    [`clear() { ${local}`, []],
+    [`constructor() { ${local}`, []],
+    ['clear(): void { this.size = null; }', ['Label.far', 'Shape.read']],
+    ['clear() { this.size = null; }', ['Label.far', 'Shape.read']],
+    ['constructor() { this.size = null; }', ['Label.far', 'Shape.read']],
+    ['get empty(): boolean { this.size = null; return true; }', ['Label.far', 'Shape.read']],
+    ['clear(): void { const size: number = null; this.size = size; }', ['Label.far', 'Shape.read']],
+    ['clear(): void { [this.size] = [null]; }', ['Label.far', 'Shape.read']],
+  ] as const) {
+    const report = await verified(body, true);
+    const expected = all.filter((name) => name !== 'reads' && !(broken as readonly string[]).includes(name));
+    expect([body, report.verified]).toEqual([body, expected]);
+    expect(report.problems).toContainEqual(contains('reads uses code with a type error. TS2322'));
+    for (const name of (await verified(body, false)).verified)
+      expect([body, report.verified]).toEqual([body, expect.arrayContaining([name])]);
+  }
+  // An error that the project has too rejects the class, and so does each error in a project with null checks. There, a
+  // field without a value also rejects what names the class.
+  expect((await verified("clear(): void { this.size = 'a'; }", true)).verified).toEqual(['named', 'one']);
+  expect((await verified(`clear(): void { ${local}`, true, true)).verified).toEqual(['one']);
+}, 120000);
+
+test('a global variable stops only the functions that use it', async () => {
+  const shape = "export class Shape {\n  size(): number {\n    return 'a';\n  }\n}\n";
+  const hook = (code: string) =>
+    `import { Shape } from './shape';\nexport const s = Shape;\ndeclare global { ${code} }\n`;
+  const use =
+    "import { s } from './hook';\nexport const shape = () => s;\n" +
+    '/** @ensures result === 1 */\nexport function use(hook: typeof HOOK): number { return 1; }\n';
+  const verified = async (code: string) =>
+    (await check({ 'a.ts': one, 'b.ts': use, 'shape.ts': shape, 'hook.ts': hook(code) })).verified;
+  // Its type is known, so naming it is fine. The value of a class with an error is not.
+  expect(await verified('var HOOK: undefined | ((shape: Shape) => void)')).toEqual(['one', 'use']);
+  expect(await verified('var HOOK: typeof s')).toEqual(['one']);
+  expect(await verified("var HOOK: number; interface Array<T> { shape: ReturnType<Shape['size']> & Missing }")).toEqual(
+    [],
+  );
+  // An error in the block itself can be about a built-in.
+  expect(await verified('var HOOK: Missing')).toEqual([]);
 }, 60000);
 
 test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
