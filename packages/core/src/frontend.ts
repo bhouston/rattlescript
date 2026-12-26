@@ -1201,6 +1201,8 @@ export function lower(
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
+  // The functions with types that are not known.
+  const unknownTypes = new Map<string, Diagnostic>();
   // A failure inside one function only removes that function. Its callers
   // then fail as unverified callees. Anything else makes the module unusable.
   const unsupported = new Set<string>();
@@ -1401,12 +1403,15 @@ export function lower(
           (owner !== undefined || relative || ts.isExportDeclaration(node) || ts.isExportAssignment(node))
         ) {
           const name = ts.isVariableDeclaration(item) ? item.name : ts.isFunctionDeclaration(node) && node.name;
-          // Each overload is a declaration of the same function.
-          if (owner === undefined || !unsupported.has(owner))
-            diagnostics.push(distrust(name ? name.getText() : 'this statement', name || node));
-          if (owner === undefined) fatal = true;
-          else unsupported.add(owner);
-          return;
+          const problem = distrust(name ? name.getText() : 'this statement', name || node);
+          if (owner !== undefined && distrust.last) unknownTypes.set(owner, problem);
+          else {
+            // Each overload is a declaration of the same function.
+            if (owner === undefined || !unsupported.has(owner)) diagnostics.push(problem);
+            if (owner === undefined) fatal = true;
+            else unsupported.add(owner);
+            return;
+          }
         }
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
         if (
@@ -1845,6 +1850,10 @@ export function lower(
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
       lowerBody(entry, environment);
     }, externals.get(entry.declaration));
+  }
+  for (const [name, problem] of unknownTypes) {
+    if (!unsupported.has(name)) diagnostics.push(problem);
+    unsupported.add(name);
   }
   // A lowered function changes nothing outside itself. Any other code can replace a built-in object or method.
   for (const [declaration, name] of names)

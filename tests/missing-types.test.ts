@@ -30,6 +30,13 @@ const use = (from: string) => `import type { N } from '${from}';
 ${other}/** @ensures typeof result === 'number' */
 export function f(x: N): N { return x; }
 `;
+// `N` is `string | number` if o.d.ts exports zone.
+const exported = (o: string, p: string) => ({
+  't.d.ts':
+    "import type * as o from './o.js';\nexport type N = 'zone' extends keyof typeof o ? string | number : number;",
+  'o.d.ts': o,
+  'p.d.ts': p,
+});
 const lib = (name: string, text: string) => ({
   [`node_modules/${name}/package.json`]: `{ "name": "${name}", "version": "1.0.0", "types": "index.d.ts" }`,
   [`node_modules/${name}/index.d.ts`]: text,
@@ -66,6 +73,18 @@ test.each<[string, Record<string, string>]>([
       't.d.ts': `import { key } from 'none';\ninterface Zoned { [key]: 1 }\nexport type N = 'zone' extends keyof Zoned ? string | number : number;`,
     },
   ],
+  [
+    'a module, through export * and typeof',
+    { 'a.ts': use('./t.js'), ...exported("export * from './p.js';", "export * from 'none';") },
+  ],
+  [
+    'a module, through export { } and typeof',
+    { 'a.ts': use('./t.js'), ...exported("export * from './p.js';", "export { b as c } from 'none';") },
+  ],
+  [
+    'a module, through export * as and typeof',
+    { 'a.ts': use('./t.js'), ...exported("export * as p from './p.js';", "export * from 'none';") },
+  ],
   ['a module, in a package', { 'a.ts': use('lib'), ...lib('lib', zoned('none')) }],
   [
     'a module, in a package behind a package',
@@ -93,8 +112,20 @@ test.each<[string, Record<string, string>]>([
   const { verified, problems } = await check(files);
   expect(verified).toEqual(['other']);
   expect(problems).toEqual([
-    expect.stringMatching(/^a\.ts:\d+ The types that f uses are not known: .*(?:cannot be found|Cannot find)/),
+    expect.stringMatching(
+      /^a\.ts:\d+ (?:The types that f uses are not known: .*(?:cannot be found|Cannot find)|Cannot use .* from 'none': it has no type declaration$)/,
+    ),
   ]);
+});
+
+test('a declaration file with a syntax error', async () => {
+  // TypeScript reads Zoned as empty, and reports the error at the next statement.
+  const broken = `interface Clock { zone: string }\ninterface Zoned exends Clock { }\nexport type N = Zoned ${decide}`;
+  const { verified, problems } = await check({ 'a.ts': use('./t.js'), 't.d.ts': broken });
+  expect(verified).toEqual(['other']);
+  expect(problems).toEqual([expect.stringMatching(/^a\.ts:\d+ The types that f uses are not known: .*TS1005/)]);
+  const fixed = await check({ 'a.ts': use('./t.js'), 't.d.ts': broken.replace('exends', 'extends') });
+  expect(fixed).toEqual({ verified: ['other'], problems: [expect.stringContaining('Postcondition failed')] });
 });
 
 test('JavaScript files, also in isolated mode', async () => {
@@ -111,7 +142,7 @@ export function other(x) { return x; }
   for (const isolated of [false, true]) {
     expect(await check({ 'a.js': js, 't.d.ts': zoned('none') }, { isolated })).toEqual({
       verified: ['other'],
-      problems: ['a.js:5 The types that f uses are not known: Clock cannot be found'],
+      problems: ["a.js:5 Cannot use Clock from 'none': it has no type declaration"],
     });
     const clock = 'export interface Clock { a: number }';
     expect(await check({ 'a.js': js, 't.d.ts': zoned('./c.js'), 'c.d.ts': clock }, { isolated })).toEqual({
@@ -128,6 +159,14 @@ test('a missing type that a function does not use, and a type with two declarati
   const cases: Record<string, string>[] = [
     { 'a.ts': use('./t.js'), 't.d.ts': unused },
     { 'a.ts': use('lib'), ...lib('lib', unused) },
+    { 'a.ts': use('./t.js'), ...exported("export * from './p.js';", 'export declare const other: number;') },
+    // Nothing asks for all exports of a module, so the missing one does not count.
+    {
+      'a.ts': use('./t.js'),
+      't.d.ts': "export type { N } from './o.js';",
+      'o.d.ts': "export * from './p.js';\nexport * from 'none';",
+      'p.d.ts': 'export type N = number;',
+    },
     { 'a.ts': use('lib'), ...lib('lib', zoned('none')), ...lib('none', 'export interface Clock { a: number }') },
     {
       'a.ts': `/// <reference path="./s1.d.ts" />\n/// <reference path="./s2.d.ts" />\n${use('./t.js')}`,
