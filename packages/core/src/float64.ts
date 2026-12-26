@@ -206,6 +206,19 @@ export function choose(ctx: Context, choices: NonNullable<FloatTerm['choices']>,
   return { ...floating(z), choices: made };
 }
 
+/** The test and the two values of a conditional. */
+export function arms(x: FP): [Bool, FP, FP] | undefined {
+  return x.ctx.isApp(x) && x.decl().kind() === Op.Z3_OP_ITE ? (x.children() as [Bool, FP, FP]) : undefined;
+}
+
+/** `f` of a value, applied to the arms of a conditional. The depth is limited, because arms can share terms. */
+export function each<T extends Arith | Bool>(x: FP, f: (x: FP) => T, depth = 4): T {
+  const found = depth ? arms(x) : undefined;
+  if (!found) return f(x);
+  const [test, yes, no] = found;
+  return x.ctx.If(test, each(yes, f, depth - 1), each(no, f, depth - 1)) as T;
+}
+
 /** The values of an integer that a conditional picks from literals, as in `x < 0 ? -1 : 1`. */
 export function literals(x: Arith): FloatTerm['choices'] {
   const { ctx } = x;
