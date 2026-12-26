@@ -115,6 +115,10 @@ If the project needs a built-in type of a later version, TypeScript reports the 
 
 A `@ts-ignore` or `@ts-expect-error` comment hides a type error, so a type near it can be wrong. RattleScript rejects a function that contains such a comment or a line that it affects. It also rejects a function that uses such code, directly or through other functions, types, constants, classes and imports. The error points at the comment. The other functions of the file are checked.
 
+## Types that are not found
+
+If a declaration file imports from a module that is not installed, or uses a name that does not exist, TypeScript often leaves that part out of a type without an error in your code. RattleScript rejects a function whose types depend on an error in a declaration file, also in the file of a package, and names what is missing. Install the missing package, or declare the type. The other functions of the file are checked, and a missing type that no checked function uses does not matter.
+
 A function that only names a type can still be checked if the error is in the code behind the type:
 
 ```ts

@@ -413,6 +413,9 @@ function usesOverload(
 /** Errors that the contract of a function in a declaration file causes. It stands in a body, which is not allowed there. */
 export const contractErrors = [1183, 2463, 18048];
 
+// Two declarations of one name, as in `@webgpu/types` and in the DOM library. TypeScript has both, so no type is missing.
+const duplicates = [2300, 2403, 2451, 2687, 2717, 6200];
+
 /** Why the types of a statement are not known: a declaration file has an error there, which nothing else reports. */
 const unknownType =
   (reason: string): Distrust =>
@@ -557,7 +560,7 @@ export function untrustedStatements(
       ...program.getSemanticDiagnostics(source),
     ]) {
       const statement = source.statements.find((s) => s.getStart() <= start && start < s.end);
-      if (!statement || contractErrors.includes(code)) continue;
+      if (!statement || contractErrors.includes(code) || duplicates.includes(code)) continue;
       const within = innerTypes(statement).find((s) => s.getStart() <= start && start < s.end) ?? statement;
       const { line } = source.getLineAndCharacterOfPosition(start);
       const text = ts.flattenDiagnosticMessageText(messageText, ' ');

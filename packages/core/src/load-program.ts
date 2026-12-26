@@ -25,14 +25,7 @@ import { annotate, type Rejection } from './jsdoc.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
-import {
-  noReplacement,
-  fileSuppression,
-  uncheckedFile,
-  untrustedNames,
-  untrustedStatements,
-  type Untrusted,
-} from './untrusted.js';
+import { noReplacement, fileSuppression, uncheckedFile, untrustedNames, untrustedStatements } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
 import { usedClasses } from './patches.js';
