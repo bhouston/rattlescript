@@ -725,6 +725,8 @@ const [spanAtExit, spanAtCall, leafAtExit, leafAtCall] = ['Span', 'Leaf'].flatMa
   ['exit', 'call'].map((at) => `Precondition failed calling ${name} invariant at ${at}`),
 );
 
+const otherSpan = expect.stringContaining('This can break the invariant of another Span, ');
+
 describe('class invariants', () => {
   const bounds = { params: '@param {number} v', contract: '@requires v === v\n@ensures true' };
   const other = { params: '@param {Span} o' };
@@ -774,8 +776,8 @@ describe('class invariants', () => {
     ['a read after a write to an alias', 'f.x = -1; return this.leaf.x;', { ...free, ...size }, 'Postcondition failed'],
     ['a stored reference', 'this.next = o; this.next.lo = 1; this.next.hi = 0;', other, spanAtExit],
     ['a nullable field', 'if (this.link !== null) { this.link.lo = 1; this.link.hi = 0; }', {}, spanAtExit],
-    ['a field of an object in a field', 'this.leaf.x = 4;', small, spanAtExit],
-    ['an alias of an object in a field', 'p.x = 4;', { ...small, params: '@param {Leaf} p' }, spanAtExit],
+    ['a field of an object in a field', 'this.leaf.x = 4;', small, otherSpan],
+    ['an alias of an object in a field', 'p.x = 4;', { ...small, params: '@param {Leaf} p' }, otherSpan],
     ['a replaced object', 'this.leaf = p;', { ...small, params: '@param {Leaf} p' }, spanAtExit],
     ['a loop that does not state it', thrice('this.lo = this.hi;'), {}, spanAtExit],
     [
