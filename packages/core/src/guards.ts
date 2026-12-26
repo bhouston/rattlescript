@@ -339,6 +339,11 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports cannot destructure a parameter. Name it and read its fields'));
       continue;
     }
+    // A guard would have to check each object that the function reaches, and keep the values of `old`.
+    if (fn.heap) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
+      continue;
+    }
     const root = (p: Param) => p.name.split(/[.[]/)[0]!;
     const inputs = parameters.map((p) => p.name.getText());
     // An object from which the function reads no key has no input.

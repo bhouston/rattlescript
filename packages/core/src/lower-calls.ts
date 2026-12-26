@@ -20,6 +20,7 @@ import {
 } from './ir.js';
 import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
+import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
 import { typedParameter } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
@@ -410,6 +411,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const applied = parameterCall(lowering, node, scope, mode, use.statement);
   if (applied) return applied;
   const target = lowering.signatureOf(node.expression);
+  if (isEntryCall(node, checker)) fail(node, entryOnly);
   if (!target)
     return (
       aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')

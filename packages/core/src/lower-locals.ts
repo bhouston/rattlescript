@@ -129,7 +129,13 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     }
     scope.set(name, sort);
     return lowering.write(
-      { loc: location(d), kind: flags === ts.NodeFlags.Const ? 'const' : 'let', name, expr },
+      {
+        loc: location(d),
+        kind: flags === ts.NodeFlags.Const ? 'const' : 'let',
+        name,
+        expr,
+        ...(ghost && { ghost: true as const }),
+      },
       annotation,
       name,
       d,
