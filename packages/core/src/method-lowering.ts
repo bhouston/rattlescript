@@ -935,7 +935,10 @@ function lowerWith(
     function refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean {
       const inner = (child: ts.Expression) => refers(lowering, child, scope, mode);
       if (ts.isParenthesizedExpression(node) || isAccess(node)) return inner(node.expression);
-      if (ts.isIdentifier(node)) return scope.get(lowering.irName(node)) === 'object' || !!global(node, mode);
+      if (ts.isIdentifier(node)) {
+        const name = lowering.irName(node);
+        return scope.get(name) === 'object' || !!objects.get(name)?.missing || !!global(node, mode);
+      }
       if (ts.isNewExpression(node)) return !!made(node);
       if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword;
       const entry = entryValue(node, mode);

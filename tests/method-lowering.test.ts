@@ -1746,7 +1746,7 @@ test.each([
 test('a class and a method must be there and be supported', async () => {
   const source = pair(same, 'return this;');
   await expect(check(source, 'Other.change')).rejects.toThrow('No class Other');
-  for (const type of ['Pair|null', 'any', '0|1'])
+  for (const type of ['Pair|number', 'any', '0|1'])
     await expect(check(source.replace('@return {Pair}', `@return {(${type})}`), 'Pair.change')).rejects.toThrow(
       'Expected a supported @return type',
     );
