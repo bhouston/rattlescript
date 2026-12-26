@@ -122,7 +122,7 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
 export const otherClass = 'class without a JavaScript form';
 export const supportedClass =
   'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
-  'initialized static fields, parameter properties and optional members';
+  'initialized static fields, parameter properties and optional fields';
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
@@ -907,30 +907,40 @@ export class Methods {
   }
 
   /**
-   * The class of a default such as `v = new Vector3()`. To the method, the new object is like any other of its class if
-   * making it has no effect, cannot throw and gives every field a value of the kind that its constructor declares.
+   * The class of a default such as `v = new Vector3()` or `v ||= new Vector3()`. To the method, the new object is like
+   * any other of its class if making it has no effect, cannot throw and gives every field a value of the kind that its
+   * constructor declares.
    */
-  freshDefault({ initializer: value, parent }: ts.ParameterDeclaration): ClassRef | undefined {
+  freshDefault(value: ts.Expression | undefined, method: ts.SignatureDeclaration): ClassRef | undefined {
     if (!value || !ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return;
     const { text } = value.expression;
     const type = { file: value.getSourceFile(), name: text };
     // A parameter can hide the class.
-    if (value.arguments?.length || parent.parameters.some(({ name }) => name.getText() === text)) return;
+    if (value.arguments?.length || method.parameters.some(({ name }) => name.getText() === text)) return;
     return this.known(() => (this.invariants(type).length || !this.storesOnly(type) ? undefined : type));
   }
 
   /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
   private storesOnly(type: ClassRef) {
     const creator = this.creator(type, false) as ts.ConstructorDeclaration;
-    // Without a type, a parameter has that of its default.
     const plain = (p: ts.ParameterDeclaration) =>
-      scalarDefault(p) || (!ts.getJSDocType(p) && !!p.initializer && ts.isNumericLiteral(p.initializer));
+      scalarDefault(p) || (!!p.initializer && ts.isNumericLiteral(p.initializer));
     if (hasContractTag(creator) || !creator.parameters.every(plain)) return false;
     const params = new Set(creator.parameters.map(({ name }) => name.getText()));
+    // A parameter, or its value as a number in `Number(x)`.
+    const given = (node: ts.Expression): boolean =>
+      ts.isIdentifier(node)
+        ? params.has(node.text)
+        : ts.isCallExpression(node) &&
+          node.expression.getText() === 'Number' &&
+          isGlobal(node.expression as ts.Identifier) &&
+          node.arguments.length === 1 &&
+          ts.isIdentifier(node.arguments[0]!) &&
+          given(node.arguments[0]!);
     const simple = (node: ts.Expression): boolean =>
       ts.isLiteralExpression(node) ||
       [syntax.TrueKeyword, syntax.FalseKeyword, syntax.NullKeyword].includes(node.kind) ||
-      (ts.isIdentifier(node) && params.has(node.text)) ||
+      given(node) ||
       (ts.isPrefixUnaryExpression(node) && node.operator === syntax.MinusToken && ts.isNumericLiteral(node.operand));
     // Nothing compares a parameter with a narrower type of the field, such as uint8.
     const wide = (field?: ts.TypeNode) =>
@@ -945,7 +955,7 @@ export class Methods {
         node.left.expression.kind === syntax.ThisKeyword &&
         !this.accessor(type, node.left.name.text) &&
         simple(node.right) &&
-        (!ts.isIdentifier(node.right) || wide(this.fieldTypeNode(type, node.left.name.text)))
+        (!given(node.right) || wide(this.fieldTypeNode(type, node.left.name.text)))
       );
     };
     const idle = (member: ts.ClassElement) =>

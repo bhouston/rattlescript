@@ -88,6 +88,106 @@ export function first(): Date { return new Date(1); }
   }
 });
 
+// The types of date-fns.
+const generic = `declare const made: unique symbol; interface Made extends Date { [made]: (x: number) => Date }
+type DateArg<D extends Date> = D | number | string;
+type Context<R extends Date> = (value: DateArg<Date> & {}) => R;
+interface Options<R extends Date = Date> { in?: Context<R> | undefined; week?: number }
+/** @trusted
+ * @ensures typeof x !== 'number' || !Number.isInteger(x) || Math.abs(x) > 8.64e15 || result.getTime() === x */
+export function toDate<D extends Date | Made, R extends Date = D>(x: DateArg<D>, context?: Context<R> | undefined): R {
+  return (context ? context(x) : new Date(x)) as R;
+}
+/** @trusted
+ * @ensures result === d */
+export function same(d: Date, options?: Options): Date { return d; }
+`;
+
+test('a trusted function can have type parameters for dates', async () => {
+  const cases: [string, string, string[]][] = [
+    ['Number.isNaN(result) || (result >= 0 && result <= 6)', '(d: DateArg<Date> & {}) => toDate(d).getDay()', []],
+    ['result >= 0 && result <= 6', '(d: DateArg<Date> & {}) => toDate(d).getDay()', ['13 Postcondition failed']],
+    ['result === 5', '() => toDate(5).getTime()', []],
+    ['result === 6', '() => toDate(5).getTime()', ['13 Postcondition failed']],
+    ['Object.is(result, +d)', '<D extends Date>(d: D) => +same(d)', []],
+    // The caller chooses the type of the result, and nothing proves what it says beyond Date.
+    ['true', '(d: Date) => toDate<Date, never>(d)', [expect.stringMatching(/^14 Expected float64, got a value that/)]],
+    ['true', '(d: Date) => { toDate(d).setTime(1); return 1; }', [expect.stringMatching(/^14 Date.setTime is/)]],
+  ];
+  for (const [ensures, code, problems] of cases) {
+    const use = `/** @ensures ${ensures} */\nexport const use = ${code.replace(' =>', ': number =>')};\n`;
+    expect((await check(generic + use)).problems, code).toEqual(problems);
+  }
+  const claim = `interface Nine extends Date { getDay(): 9 }
+/** @ensures true */
+export function nine(d: Date): 9 { return toDate<Date, Nine>(d).getDay(); }
+`;
+  expect((await check(generic + claim)).verified).toEqual([]);
+});
+
+test('a function that only passes a parameter on to a trusted function does not read it', async () => {
+  const unread = (name: string, f: string) =>
+    `16 No check reads ${name} of ${f}. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
+  const field = '16 Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record';
+  const cases: [string, string[]][] = [
+    ['+toDate(d, options?.in)', []],
+    ['+toDate(d, context) + +toDate(d, undefined)', []],
+    ['+toDate(d, options?.in) + (options?.week ?? 1)', []],
+    ['+pass(d, context)', []],
+    ['+same(d)', []],
+    ['+same(d, options)', [unread('options', 'same')]],
+    ['+toDate(d, (x) => new Date(x))', [unread('context', 'toDate')]],
+    ['options?.in ? +toDate(d) : 1', [field]],
+    ['context ? +toDate(d) : 1', ['15 Expected bigint, number, boolean or string beside undefined, found Context']],
+  ];
+  const pass = `/** @ensures true */ function pass<R extends Date>(d: Date, context?: Context<R>): R | Date { return toDate(d, context); }
+`;
+  for (const [value, problems] of cases) {
+    const use = `/** @ensures true */
+export const use = (d: Date, options?: Options, context?: Context<Date>): number =>
+  ${value};
+`;
+    expect((await check(generic + pass + use)).problems, value).toEqual(problems);
+  }
+  // The contract would need a value of it.
+  const mention = generic.replace('@ensures result === d', '@ensures options === undefined');
+  expect((await check(mention)).problems).toEqual([expect.stringMatching(/^4 Cannot trust same: /)]);
+});
+
+test('the order of two functions does not change whether a parameter is read', async () => {
+  const head = (ensures: string) => `/** @decreases n
+ * @requires n >= 0n
+ * @ensures ${ensures} */
+export function `;
+  const files = (ensures: string) => {
+    const reads =
+      head(ensures) + 'a(n: bigint, d?: F): number { return n > 0n ? b(n - 1n, d) : d === undefined ? 1 : 2; }';
+    const passes = head(ensures) + 'b(n: bigint, d?: F): number { return n > 0n ? a(n - 1n, d) : 1; }';
+    const type = 'interface F { (): void; readonly k: number }';
+    return [[type, reads, passes].join('\n'), [type, passes, reads].join('\n')];
+  };
+  for (const code of files('result === 1 || result === 2'))
+    expect(await check(code)).toMatchObject({ verified: expect.arrayContaining(['a', 'b']), problems: [] });
+  for (const code of files('result === 1'))
+    expect(await check(code)).toMatchObject({
+      verified: [],
+      problems: [expect.stringMatching(/Postcondition failed$/)],
+    });
+});
+
+test('a parameter that many functions pass on is judged once', async () => {
+  const levels = 25;
+  const chain = (last: string) =>
+    Array.from({ length: levels }, (_, i) => {
+      const next = `f${i + 1}(x, c)`;
+      return `/** @ensures result === 1 */
+export function f${i}(x: number, c?: () => void): number { return ${i + 1 < levels ? `x > 0 ? ${next} : ${next}` : last}; }`;
+    }).join('\n');
+  expect(await check(chain('1'))).toMatchObject({ verified: { length: levels }, problems: [] });
+  // One function that reads it makes it a function that has to be known in each.
+  expect((await check(chain('c ? 1 : 1'))).verified).toEqual([]);
+});
+
 test('a caller proves the requirements', async () => {
   const call = (n: number) => `/** @ensures result > 0 */\nexport function f(): number { return next(${n}); }\n`;
   expect(await check(next + call(0))).toEqual({ verified: ['f'], trusted: ['next'], problems: [] });
@@ -195,7 +295,11 @@ test('the declared types follow the rules for the function of a package', async 
   const cases: [string, string][] = [
     ['(xs: number[]): number', 'it can change the array xs. Only readonly array parameters are supported'],
     ['(o: { a: number }): number', 'it can change the field o.a. Only readonly fields are supported'],
-    ['<T>(x: T): number', 'generic functions are unsupported'],
+    ['<T>(x: T): number', 'only type parameters with a constraint such as D extends Date are supported'],
+    [
+      '<D extends Date | null>(x: D): number',
+      'only type parameters with a constraint such as D extends Date are supported',
+    ],
     ['(x: unknown): x is string', 'type predicates are unsupported. Return a boolean instead'],
     [
       '(): number[]',
