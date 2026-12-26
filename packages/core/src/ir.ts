@@ -132,7 +132,7 @@ export interface Diagnostic extends Location {
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'inferred-integer' | 'other';
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -185,7 +185,7 @@ export type Expr = { loc: Location } & (
       floating?: boolean;
       intrinsic?: string;
     }
-  // `message` explains that a variable was inferred as an integer, or why a value can be null.
+  // `message` names the place that needs an integer, or explains why a value can be null.
   // A 'bigint' is an integer without a limit, for layouts in contracts.
   // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string }

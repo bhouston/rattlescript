@@ -6,9 +6,9 @@ title: 'Three.js: when the output is also an input'
 
 Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. We wrote contracts for part of the library and asked RattleScript what happens when that vector is one the method is still reading.
 
-The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/bf289493465eea25af1ca42b78dc121c314b41d7). No fix has been accepted upstream, and we do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target.
+The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/bf289493465eea25af1ca42b78dc121c314b41d7). We proposed [one correction upstream](https://github.com/mrdoob/three.js/pull/36146), described [below](#parameters-that-only-look-optional). No fix has been accepted there, and we do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target.
 
-The solver results and counts on this page are from RattleScript 0.0.11.
+The solver results and counts on this page are from RattleScript 0.0.11. The section on optional parameters needs a version after 0.0.12.
 
 ## Two results you can reproduce
 
@@ -117,12 +117,50 @@ $ pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
 
 That output is trimmed to one of the eleven methods the command verifies.
 
+## Parameters that only look optional
+
+Our contract for `Matrix3.set` says that each argument ends up in its element of the matrix. It looks trivial, but it does not verify with the original JSDoc of the method. We had to correct the JSDoc first, and that is how we found this mistake.
+
+The Three.js documentation marks all nine arguments of `Matrix3.set` and all sixteen of `Matrix4.set` as optional. In JSDoc, the brackets around a name mean that a caller may leave the argument out:
+
+```js
+/**
+ * @param {number} [n11] - 1-1 matrix element.
+ * ...
+ */
+set( n11, n12, n13, n21, n22, n23, n31, n32, n33 ) {
+
+	const te = this.elements;
+
+	te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
+```
+
+The method has no defaults and stores whatever it gets. A caller who trusts the documentation gets a broken matrix, and nothing throws:
+
+```js
+const m = new Matrix3().set();
+console.log(m.elements[0], m.determinant()); // undefined NaN
+```
+
+RattleScript reads the brackets as they are written, so an argument can be `undefined`. The contract fails at the first store:
+
+```text
+Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
+  114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
+      | 		          ^
+```
+
+Seven other methods of `Matrix3` that call `set`, such as `invert` and `identity`, are then rejected too, because their proofs depend on it.
+
+Without the brackets, the contract verifies, and so do the seven methods. The code stays as it is. We proposed it in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors keep their optional arguments, because they test whether the first one is there.
+
 ## Who found what
 
 A checker that confirms a known problem is less impressive than one that finds it, so here is the split.
 
 - **Seen at runtime or in review first.** Both `at` methods above, which the solver confirms. Also an [animation error on Bézier tracks with flat time handles](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) and `Object3D.add` accepting an ancestor as a child, which can disconnect a subtree.
 - **Found by the solver first.** The setters and copies on lines, rays, triangles and boxes, and several box operations.
+- **Found by writing a contract.** The parameters of `Matrix3.set` and `Matrix4.set` that are wrongly marked as optional. Their contracts verify only with the corrected JSDoc. The type rules report this, not the solver: a value that may be missing does not fit an array of numbers.
 - **Not recorded.** For some findings, such as `Ray.closestPointToPoint`, our notes do not establish which came first.
 
 Here is one the solver found first. Reversing a segment looks harmless:
