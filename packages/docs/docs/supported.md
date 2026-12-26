@@ -51,6 +51,7 @@ These problems reject every function of the file, and of the files that it is co
 Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in the files that imports connect to it:
 
 - If it changes a built-in object, as `Math.max = f` and `Object.assign(Math, mine)` do, functions that use a built-in object are errors.
+- If a script, a file without imports and exports, declares a name such as `Math`, functions that use a built-in object are errors. The names that a module declares or imports, such as its own `isNaN`, change nothing in other files, and neither does an assignment to a local variable.
 - If it writes a property called `every`, functions that read or call a built-in member of that name are errors.
 - If it changes a class, as `Counter.prototype.next = f` and `Object.assign(Counter.prototype, methods)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of the changed class.
 - If it has a subclass that overrides a method, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. A subclass that only adds other members is accepted.
@@ -840,7 +841,7 @@ Plain `number` includes NaN. A hint under the counterexample says when only NaN,
 
 ### `Unsafe integer arithmetic`
 
-`a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`.
+`a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`. A local without a type, such as `let total = 0`, is [checked as a `float64`](numbers.md#select-a-default-for-each-function) then, unless the code needs an integer of it, for example as an index or a result of type `int`.
 
 ### `Unsupported loop`
 
