@@ -24,6 +24,7 @@ import { binary, compoundOperator, numeric, type ObjectType, type Typed } from '
 import { resolveSymbol } from './module-scope.js';
 import { trustedBody } from './contract-expression.js';
 import { isEntryCall } from './entry-value.js';
+import { handedOver } from './read-keys.js';
 import { isLemma, proofOnly } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
@@ -380,7 +381,20 @@ export class ObjectWrites {
     ): Typed | undefined => {
       const passed = node.arguments.filter((arg) => isReference(lowering, arg, scope));
       const callee = calleeOf(node, checker);
-      if (!this.changing.has(callee!) && !passed.length) return;
+      if (!this.changing.has(callee!) && !passed.length) {
+        // The callee could keep an object or return it, and a write would then change what the caller knows of it.
+        const refersTo = (at: ts.Node): boolean => ts.isExpression(at) && isReference(lowering, at, scope);
+        for (const arg of node.arguments) {
+          const held = handedOver(arg);
+          const found = held ? held.find(refersTo) : some(arg, refersTo) ? arg : undefined;
+          if (found)
+            fail(
+              found,
+              `${found.getText()} is an object that this function or its callers can change, so it can be passed only as an argument of its own`,
+            );
+        }
+        return;
+      }
       const source = callee && declaredFunction(resolveSymbol(node.expression, checker), this.names);
       const cannotPass = (arg: ts.Expression) =>
         `${arg.getText()} is an object that this function or its callers can change, and ${node.expression.getText()} is not a checked function of this project that could take it. Pass the values of its fields`;
