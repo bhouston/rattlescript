@@ -63,13 +63,16 @@ export function bindingsOf(use: ts.Identifier): ts.Identifier[] {
 function findBindings(use: ts.Identifier): ts.Identifier[] {
   const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
   let child: ts.Node = use;
+  // The function that has the decorator which contains the use. The decorator runs outside it.
+  let decorated: ts.Node | undefined;
   for (let node: ts.Node = use; node; node = node.parent) {
+    if (ts.isDecorator(node)) decorated = ts.isParameter(node.parent) ? node.parent.parent : node.parent;
     // The parameters of a function do not see the variables of its body, and a computed name sees neither.
     const seen = (name: ts.Identifier) =>
       !ts.isFunctionLike(node) ||
       name === use ||
       child === (node as ts.FunctionLikeDeclaration).body ||
-      (!ts.isComputedPropertyName(child) && !ts.isDecorator(child) && name.end <= node.parameters.end);
+      (!ts.isComputedPropertyName(child) && node !== decorated && name.end <= node.parameters.end);
     const here = declared.filter((name) => scopeOf(name) === node && seen(name));
     if (here.length) return here;
     child = node;

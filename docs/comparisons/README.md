@@ -31,7 +31,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | `join` on strings, as in `path.split('/').slice(0, -1).join('')` | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
 | Iterating `Map` and `Set`                                        | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
 | Linear loop invariants                                           | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
-| Suggested contracts                                              | Theorem                                                              | [#499](https://github.com/bhouston/rattlescript/issues/499) |
 | Zod schemas as contracts                                         | Theorem                                                              | [#501](https://github.com/bhouston/rattlescript/issues/501) |
 | Lemmas outside `.rts` files                                      | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504) |
 | Proofs checked by a small kernel                                 | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |

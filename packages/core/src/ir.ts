@@ -132,7 +132,7 @@ export interface Diagnostic extends Location {
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'other';
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -425,6 +425,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
       update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
+      /** The candidates about an array that the loop fills, which get fewer solver steps. */
+      filled?: Set<Expr>;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.
@@ -584,6 +586,8 @@ export interface Fn {
   expanded?: boolean;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
+  /** Whether the object that a method returns can be null. */
+  nullable?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.

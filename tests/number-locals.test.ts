@@ -2,15 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { createVerificationSession, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-number-locals-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-async function check(code: string) {
+async function check(code: string, options = {}) {
   const file = join(dir, `case${id++}.ts`);
   writeFileSync(file, `import { invariant, type int } from '@rattlescript/core';\n${code}`);
-  const { verified, diagnostics } = await verify([file]);
+  const { verified, diagnostics } = await verify([file], options);
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
@@ -172,4 +172,134 @@ export function safe(xs: readonly number[], y: number): number {
         'A loop with an invariant and a decreases clause accepts any number',
     },
   ]);
+});
+
+const unsafe = `
+    /** @ensures result === 9007199254740992 */
+    export function two(): number { let r = 9007199254740991; r += 1; r += 1; return r; }`;
+
+test('an integer that can leave the safe range is a float64', async () => {
+  const report = await check(`${unsafe}
+    /** @ensures result === 9007199254740992 */
+    export function caller(): number { return two(); }
+    /** @ensures true */
+    export function product(xs: readonly int[]): number {
+      let p = 1;
+      for (let i = 0; i < xs.length; i++) p *= xs[i]!;
+      return p;
+    }
+    /** @ensures true */
+    export function sum(xs: readonly int[]): number { return xs.reduce((a, x) => a + x, 0); }
+    /** @ensures result === n */
+    export function counter(n: int): number { let i = 0; let t = 9007199254740991; while (i < 3) { t++; i++; } return n; }
+  `);
+  expect(report).toEqual({ verified: ['two', 'caller', 'product', 'sum', 'counter'], messages: [] });
+});
+
+test('claims about such a local are about the float64, also in callers', async () => {
+  const report = await check(`${unsafe}
+    /** @ensures result === 9007199254740994 */
+    export function wrong(): number { let r = 9007199254740991; r += 1; r += 1; return r; }
+    /** @ensures result === 9007199254740994 */
+    export function caller(): number { return two(); }
+    /** @ensures !Object.is(result, -0) */
+    export function product(xs: readonly int[]): number {
+      let p = 1;
+      for (let i = 0; i < xs.length; i++) p *= xs[i]!;
+      return p;
+    }
+  `);
+  expect(report.verified).toEqual(['two']);
+  expect(report.messages).toHaveLength(3);
+  for (const message of report.messages) expect(message).toMatch(/^Postcondition failed/);
+});
+
+test('an integer that the code or a type needs has to stay in the safe range', async () => {
+  const report = await check(`
+    /** @ensures true */
+    export function whole(xs: readonly int[]): int { let s = 0; for (const x of xs) s += x; return s; }
+    /** @ensures true */
+    export function index(xs: readonly int[]): number {
+      let at = 0;
+      for (const x of xs) at += x;
+      return xs.length > 0 ? xs[at]! : 0;
+    }
+    /** @ensures true */
+    export function declared(x: int): number { let r: int = x; r += 1; return r; }
+  `);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toEqual(Array.from({ length: 3 }, () => expect.stringMatching(/^Unsafe integer arithmetic/)));
+});
+
+test('a session uses the version that was proved', async () => {
+  const session = createVerificationSession();
+  const file = join(dir, 'session.ts');
+  const run = async (claim: number) => {
+    writeFileSync(
+      file,
+      `${unsafe}\n/** @ensures result === ${claim} */\nexport function caller(): number { return two(); }`,
+    );
+    const { verified, checked, reused } = await session.verify([file]);
+    return { verified, checked, reused };
+  };
+  expect(await run(2 ** 53)).toEqual({ verified: ['two', 'caller'], checked: 2, reused: 0 });
+  expect(await run(2 ** 53)).toEqual({ verified: ['two', 'caller'], checked: 0, reused: 2 });
+  expect(await run(2 ** 53 + 2)).toEqual({ verified: ['two'], checked: 1, reused: 1 });
+});
+
+// Each edit leaves the version with integers as it is, also its positions.
+const int = `import type { int } from '@rattlescript/core';`;
+test.each([
+  [
+    'edit.js',
+    ['// the value     ', '/** @type {int} */'],
+    (text: string) => `/** @returns {number}\n * @ensures result === 9007199254740992 */
+export function two() {
+  ${text}
+  let r = 9007199254740991;
+  r += 1; r += 1; return r;
+}
+/** @returns {number}\n * @ensures result === 9007199254740992 */
+export function caller() { return two(); }`,
+  ],
+  [
+    'edit.ts',
+    ['let r     ', 'let r: int'],
+    (text: string) => `${int}\n/** @ensures result === 9007199254740992 */
+export function two(): number { ${text} = 9007199254740991; r += 1; r += 1; return r; }
+/** @ensures result === 9007199254740992 */
+export function caller(): number { return two(); }`,
+  ],
+  [
+    'reduce.ts',
+    ['a     ', 'a: int'],
+    (text: string) => `${int}\n/** @ensures true */
+export function sum(xs: readonly int[]): number { return xs.reduce((${text}, x) => a + x, 0); }
+/** @ensures true */
+export function caller(xs: readonly int[]): number { return sum(xs); }`,
+  ],
+] as const)('a session checks again after an edit of a type alone in %s', async (name, [plain, typed], code) => {
+  const session = createVerificationSession();
+  const file = join(dir, name);
+  const run = async (text: string) => {
+    writeFileSync(file, code(text));
+    const { verified, reused, diagnostics } = await session.verify([file]);
+    const fresh = await verify([file]);
+    expect({ verified, diagnostics }).toEqual({ verified: fresh.verified, diagnostics: fresh.diagnostics });
+    return [verified.length, reused];
+  };
+  expect(await run(plain)).toEqual([2, 0]);
+  expect(await run(plain)).toEqual([2, 2]);
+  expect(await run(typed)).toEqual([0, 0]);
+  expect(await run(plain)).toEqual([2, 0]);
+});
+
+test('the range of a number is checked where a number is an integer by default', async () => {
+  const code = (tag: string) => `
+    /** ${tag}\n * @ensures true */
+    export function sum(xs: readonly number[]): number { let s = 0; for (const x of xs) s += x; return 0; }`;
+  const wrong = { verified: [], messages: [expect.stringMatching(/^Unsafe integer arithmetic/)] };
+  expect(await check(code('@numeric int'))).toEqual(wrong);
+  expect(await check(code(''), { numericMode: 'safe-integer' })).toEqual(wrong);
+  expect(await check(code(''))).toEqual({ verified: ['sum'], messages: [] });
 });
