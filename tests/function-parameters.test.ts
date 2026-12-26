@@ -92,7 +92,7 @@ test.each([
     'f(xs: readonly number[], g: (n: number) => boolean): boolean { return xs.every(g); }',
     'one inline arrow',
   ],
-  ['@pure g', 'f(g: (n: number) => boolean): boolean { return g.call(null, 1); }', 'Unsupported'],
+  ['@pure g', 'f(g: (n: number) => boolean): boolean { return g.call(null, 1); }', 'call is unsupported on a function'],
   [
     '@pure g',
     'f(g: (n: readonly number[]) => boolean): boolean { return g([1]); }',

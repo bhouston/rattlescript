@@ -2228,7 +2228,7 @@ export class Methods {
     const own = this.ownTypeNode(cls, key);
     const base = this.base(cls);
     const inherited = base && this.initialTypeNode(base, key);
-    if (own && inherited && !this.sameDeclaredType(own, inherited))
+    if (own && inherited && !(this.covers(own, inherited) && this.covers(inherited, own)))
       throw new Error(
         `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
           'Declare one type',
