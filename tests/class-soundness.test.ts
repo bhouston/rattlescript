@@ -1613,7 +1613,8 @@ export class C {
     return this.e;
   }
 }`,
-    message: 'Cannot compare a value whose type may name a number by identity',
+    message:
+      'Cannot compare a value whose type may name a number, null or undefined by identity. Write its type here, such as Box | null',
   },
   {
     name: 'js brace',

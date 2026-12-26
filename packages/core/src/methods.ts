@@ -550,6 +550,18 @@ const importTags = (file: ts.SourceFile) =>
       .flatMap((doc) => [...(doc.tags ?? [])].filter((tag) => ts.isJSDocImportTag(tag))),
   );
 
+// The types without a name whose values are objects, functions or symbols.
+const objectTypes = new Set([
+  ts.SyntaxKind.TypeLiteral,
+  ts.SyntaxKind.JSDocTypeLiteral,
+  ts.SyntaxKind.FunctionType,
+  ts.SyntaxKind.ConstructorType,
+  ts.SyntaxKind.JSDocFunctionType,
+  ts.SyntaxKind.TupleType,
+  ts.SyntaxKind.ObjectKeyword,
+  ts.SyntaxKind.SymbolKeyword,
+]);
+
 // `new source.constructor()` creates an object of the class of `source`.
 const cloned = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && node.name.text === 'constructor';
 
@@ -1705,18 +1717,22 @@ export class Methods {
     });
   }
 
-  // Whether a type names a number.
+  // Whether a type names a number. With `some`, whether a value of the type may be a number, null or undefined.
   private numeric(type: Member, members?: 'every' | 'some', seen?: readonly ts.Node[]): boolean {
-    if (typeof type === 'string') return false;
+    const some = members === 'some';
     const kind = this.kindOf(type);
-    if (kind) return kind === 'number';
-    if (!ts.isTypeReferenceNode(type) || type.typeArguments) return false;
+    if (kind)
+      return (typeof type !== 'string' && kind === 'number') || (some && (kind === 'null' || kind === 'undefined'));
+    if (typeof type === 'string') return false;
+    if (some && ts.isIntersectionTypeNode(type)) return type.types.some((t) => this.numeric(t, members, seen));
+    if (!ts.isTypeReferenceNode(type)) return some && !objectTypes.has(type.kind);
+    if (type.typeArguments && !some) return false;
     const ref = namedType(type);
-    if (typeParameter(type)) return members === 'some';
-    return !!ref && this.numericName(ref, members, seen);
+    if (typeParameter(type)) return some;
+    return ref ? this.numericName(ref, members, seen) : some;
   }
 
-  // Whether a value of a named type may be a number.
+  // Whether a value of a named type may be a number, null or undefined.
   mayBeNumber(ref: ClassRef) {
     if (ref.record || ref.element) return false;
     const kind = this.kindOfName(ref);
@@ -1735,9 +1751,11 @@ export class Methods {
       const inner = target && !ts.isJSDocTypeLiteral(target) ? target.type : undefined;
       if (!inner || /\bimport\s*\(/.test(inner.getText()))
         return members === 'some' || this.shownNumber(ref, inner, seen);
-      return !seen.includes(inner) && unionMembers(inner)[members]((m) => this.numeric(m, members, [...seen, inner]));
+      if (seen.includes(inner)) return members === 'some';
+      return unionMembers(inner)[members]((m) => this.numeric(m, members, [...seen, inner]));
     }
-    return false;
+    // A `@typedef` without a type can be anything.
+    return members === 'some' && ts.isJSDocTypedefTag(alias) && !alias.typeExpression;
   }
 
   // Whether a name that is no class and no type of its file is a numeric constant or a numeric type. A module that the
