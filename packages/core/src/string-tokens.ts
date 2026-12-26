@@ -34,6 +34,7 @@ export function isStringType(type: ts.TypeNode | undefined) {
 export function declaredType(node: ts.Node) {
   const type = ts.getJSDocType(node) ?? (ts.isExpressionStatement(node) ? ts.getJSDocType(node.expression) : undefined);
   if (type) return type;
+  if (ts.isPropertyDeclaration(node) && node.type) return node.type;
   const { text } = node.getSourceFile();
   const before = [
     ...(ts.getTrailingCommentRanges(text, node.pos) ?? []),

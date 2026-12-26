@@ -627,7 +627,7 @@ class Execution {
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
   /** Those that the method does not know. See `Fn.others`. */
-  private others: ObjectTerm[] = [];
+  private others = new Map<ObjectTerm, { shared?: string }>();
   /** What the methods that run now preserve. */
   private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
   /** The objects whose constructor runs now. Their invariants need not hold yet. */
@@ -718,8 +718,10 @@ class Execution {
             ? `The constructor of ${type} does not establish the class invariant`
             : at === 'throw'
               ? `The class invariant of ${type} can be broken where this throws`
-              : this.others.includes(object)
-                ? `This can break the invariant of another ${type}, because an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, or keep the numbers that it compares in ${type} itself`
+              : this.others.has(object)
+                ? `This can break the invariant of another ${type}, because ` +
+                  (this.others.get(object)!.shared ??
+                    `an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, store a new object instead of changing this one, or keep the numbers that it compares in ${type} itself`)
                 : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });
@@ -3696,7 +3698,9 @@ class Execution {
         fields.map(([field, value]) => [field, this.expr(value, new Map(), path)]),
       );
     this.invariants = fn.invariants ?? [];
-    this.others = (fn.others ?? []).map((type) => this.heap!.object('another ' + type, type));
+    this.others = new Map(
+      (fn.others ?? []).map((other) => [this.heap!.object('another ' + other.class, other.class), other]),
+    );
     // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
     // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in
     // the terms: any more work in this context changes how Z3 searches, and can end a proof at its limit.

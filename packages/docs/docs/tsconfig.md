@@ -170,6 +170,12 @@ The comment stops more than that in these places:
 
 `@ts-nocheck` rejects the whole file.
 
+## Types that are not found
+
+If a declaration file imports from a module that is not installed, or uses a name that does not exist, TypeScript often leaves that part out of a type without an error in your code. RattleScript rejects a function whose types depend on an error in a declaration file, also in the file of a package, and names what is missing. Two declarations of one name that differ, in the files of your project, count as an error too. Install the missing package, or declare the type. The other functions of the file are checked, and a missing type that no checked function uses does not matter.
+
+A missing file that would only add to global types is not reported, because no name in your code leads to it. Examples are `/// <reference types="not-installed" />` and `import 'not-installed'` in a declaration file. If a contract depends on such an addition, make sure that the package is installed.
+
 ## Declarations that are rejected
 
 Declaration files in a project can add global types. The check stops if one of them changes something that proofs rely on:

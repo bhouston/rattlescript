@@ -11,6 +11,7 @@ import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { withoutAliases } from './project.js';
+import { contractErrors } from './untrusted.js';
 
 // Contracts of external libraries. TypeScript resolves the package and its
 // declaration files. This module gives each declared function a body made of
@@ -401,7 +402,7 @@ export function libraryImports(
         .getSemanticDiagnostics(source)
         // The body that holds the contract is not ambient. A pattern can be optional without one, and a call gives a
         // value to every parameter and field that can be undefined.
-        .find((d) => ![1183, 2463, 18048].includes(d.code) && node.getStart() <= d.start! && d.start! < node.end);
+        .find((d) => !contractErrors.includes(d.code) && node.getStart() <= d.start! && d.start! < node.end);
     if (issue) reject(`TS${issue.code} ${ts.flattenDiagnosticMessageText(issue.messageText, '\n')}`);
     const { line, character } = original.getSourceFile().getLineAndCharacterOfPosition(original.getStart());
     return {

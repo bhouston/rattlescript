@@ -9,7 +9,8 @@ import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 const maxLength = 0xffffffff;
-const declarations = ['writableRanges', 'boundedSequence'];
+/** The contract functions that say something about the length of their first argument. */
+export const declarations = ['writableRanges', 'boundedSequence'];
 /** The contract functions that compare an array with its state at entry, so they have no meaning at run time. */
 export const sequenceRelations = ['appended', 'appendedRange', 'shifted'];
 const facts = [...declarations, ...sequenceRelations];
