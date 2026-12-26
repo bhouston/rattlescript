@@ -1096,7 +1096,7 @@ export class Methods {
     }
   }
 
-  // Whether a class in the same file or a checked file derives from `cls` and
+  // Whether a class in the file of `cls` or of a base class, or in a checked file, derives from `cls` and
   // declares `key`.
   private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
     return this.derived(cls, ({ members }) =>
@@ -1118,7 +1118,7 @@ export class Methods {
         return other;
       return ts.forEachChild(other, visit);
     };
-    for (const file of new Set([cls.getSourceFile(), ...this.roots])) {
+    for (const file of this.filesOf(cls)) {
       const found = visit(file);
       if (found) return found;
     }
@@ -1150,7 +1150,7 @@ export class Methods {
       if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
-    const derived = above ? undefined : this.override(cls, key, () => true);
+    const derived = above ? undefined : this.override(receiver, key, () => true);
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
   }
