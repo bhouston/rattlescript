@@ -116,3 +116,160 @@ test.each([
     expect(result.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
   }
 });
+
+const base = (size: number, head = 'export class Base') => `${head} {
+  constructor() {
+    /** @type {number} */
+    this.size = ${size};
+  }
+  /** @ensures result === ${size}
+   * @returns {number} */
+  get1() { return ${size}; }
+}
+`;
+const derived = `import { Base } from './index.js';
+export default class Derived extends Base {
+  /** @ensures result === 3
+   * @returns {number} */
+  getOwn() { return this.get1() + 2; }
+}
+export class User {
+  /** @param {Base} base
+   * @ensures Object.is(result, base.size)
+   * @returns {number} */
+  read(base) { return base.size; }
+  /** @ensures result === 1
+   * @returns {number} */
+  make() { return new Base().size; }
+}`;
+const all = ['Derived.getOwn', 'User.read', 'User.make'];
+
+test.each<[string, string, Record<string, string>?]>([
+  ['a name', `export { Base } from './base.js';`],
+  ['an import that the module exports', `import { Base } from './base.js';\nexport { Base };`],
+  ['another name', `export { One as Base } from './one.js';`, { 'one.js': `export { Base as One } from './base.js';` }],
+  [
+    'another name of a class',
+    `export { One as Base } from './one.js';`,
+    { 'one.js': base(1, 'class Own').replace(/$/, 'export { Own as One };') },
+  ],
+  [
+    'a default export',
+    `export { default as Base } from './one.js';`,
+    { 'one.js': base(1, 'export default class Base') },
+  ],
+  [
+    'the default export of an import',
+    `import Base from './one.js';\nexport { Base };`,
+    { 'one.js': `import { Base } from './base.js';\nexport default Base;` },
+  ],
+  ['export *', `export * from './other.js';\nexport * from './base.js';`, { 'other.js': 'export const other = 1;' }],
+  [
+    'a chain',
+    `export * from './one.js';`,
+    { 'one.js': `export { Base } from './two.js';`, 'two.js': `export * from './base.js';` },
+  ],
+  [
+    'two ways to one class',
+    `export * from './one.js';\nexport * from './base.js';`,
+    { 'one.js': `export { Base } from './base.js';` },
+  ],
+  [
+    'a cycle beside the class',
+    `export * from './one.js';\nexport * from './base.js';`,
+    { 'one.js': `export * from './index.js';` },
+  ],
+  ['a class of the module in place of export *', `export * from './one.js';\n` + base(1), { 'one.js': base(5) }],
+])('finds a class through a re-export by %s', async (_, index, others = {}) => {
+  const files = { 'base.js': base(1), ...others, 'index.js': index, 'main.js': derived };
+  expect(await check(files)).toEqual({ verified: all, diagnostics: [] });
+  // The class is the right one, so a contract with the values of another one fails.
+  const wrong = await check({ ...files, 'main.js': derived.replace('=== 3', '=== 7').replace('=== 1', '=== 5') });
+  expect(wrong.verified).toEqual(['User.read']);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test.each<[string, string, Record<string, string>?]>([
+  ['two classes of export *', `export * from './base.js';\nexport * from './one.js';`, { 'one.js': base(5) }],
+  ['a class and a package', `export * from './base.js';\nexport * from 'some-package';`],
+  [
+    'a constant in place of export *',
+    `export * from './base.js';\nconst mixin = (C) => class extends C {};\nexport const Base = mixin(Object);`,
+  ],
+  [
+    'a part of an object in place of export *',
+    `export * from './base.js';\nexport const { a: [Base] } = { a: [Object] };`,
+  ],
+  ['a function in place of export *', `export * from './base.js';\nexport function Base() {}`],
+  [
+    'a namespace in place of export *',
+    `export * from './base.js';\nexport * as Base from './one.js';`,
+    { 'one.js': '' },
+  ],
+  [
+    'a default export of export *',
+    `export * from './one.js';\nexport { default as Base } from './two.js';`,
+    { 'one.js': base(1), 'two.js': `export * from './three.js';`, 'three.js': base(1, 'export default class') },
+  ],
+  [
+    'a call',
+    `export { default as Base } from './one.js';`,
+    { 'one.js': `import { Base } from './base.js';\nexport default ((C) => C)(Base);` },
+  ],
+  ['a cycle', `export { Base } from './one.js';`, { 'one.js': `export { Base } from './index.js';` }],
+  ['a class that is assigned again', `export { Base } from './one.js';`, { 'one.js': base(1) + 'Base = class {};' }],
+  ['a name that is not there', `export * from './one.js';`, { 'one.js': base(1, 'class Base') }],
+])('does not find a class through %s', async (_, index, others = {}) => {
+  const { verified } = await check({ 'base.js': base(1), ...others, 'index.js': index, 'main.js': derived });
+  expect(verified).toEqual([]);
+});
+
+test('two classes with one name from two re-exports are different', async () => {
+  const main = (one: number, five: number) => `import { Base, Other } from './index.js';
+export class User {
+  /** @ensures result === ${one}
+   * @returns {number} */
+  first() { return new Base().size; }
+  /** @ensures result === ${five}
+   * @returns {number} */
+  second() { return new Other().size; }
+}`;
+  const files = {
+    'base.js': base(1),
+    'other.js': base(5),
+    'index.js': `export * from './base.js';\nexport { Base as Other } from './other.js';`,
+  };
+  expect((await check({ ...files, 'main.js': main(1, 5) })).verified).toEqual(['User.first', 'User.second']);
+  expect((await check({ ...files, 'main.js': main(5, 1) })).verified).toEqual([]);
+});
+
+test('a class of a re-export can be replaced where the program can say so', async () => {
+  const files = { 'base.js': base(1), 'index.js': `export { Base as Renamed } from './base.js';` };
+  const main = (change: string) => `import { Renamed } from './index.js';
+${change}
+export class User {
+  /** @param {Renamed} base
+   * @ensures result === 1
+   * @returns {number} */
+  call(base) { return base.get1(); }
+}`;
+  expect((await check({ ...files, 'main.js': main('') })).verified).toEqual(['User.call']);
+  for (const change of ['Renamed.prototype.get1 = () => 2;', 'class Sub extends Renamed { get1() { return 2; } }'])
+    expect((await check({ ...files, 'main.js': main(change) })).verified).toEqual([]);
+});
+
+test('finds a helper through a re-export', async () => {
+  const files = (by: number) => ({
+    'one.js': `/** @param {number} x\n * @returns {number} */\nexport function twice(x) { return x * ${by}; }`,
+    'index.js': `export { twice as double } from './one.js';`,
+    'main.js': `import { double } from './index.js';
+export class User {
+  /** @param {number} x
+   * @ensures Object.is(result, x * 2)
+   * @returns {number} */
+  call(x) { return double(x); }
+}`,
+  });
+  expect((await check(files(2))).verified).toEqual(['User.call']);
+  expect((await check(files(3))).verified).toEqual([]);
+});

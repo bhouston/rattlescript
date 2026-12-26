@@ -392,7 +392,7 @@ class Pair {
 
 ## Follow calls between methods
 
-An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and imports from relative `.js` files, also with `@import`. An import can leave out the extension if [no tool could load another file](tsconfig.md#relative-imports). A re-exported class is not found. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
+An isolated check starts at each tagged top-level function or instance method in the input files. When a method calls another method, RattleScript resolves the receiver from its JSDoc type, including local classes and imports from relative `.js` files, also with `@import`. An import can leave out the extension if [no tool could load another file](tsconfig.md#relative-imports). A class or a top-level helper is also found through re-exports from such files, such as `export * from './point.js'`, unless a file exports something else under that name or takes `export *` from a package. Use `@type {Point}` on a class field or its constructor assignment for an object member such as `this.start`.
 
 ```js
 class Span {
@@ -557,7 +557,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A field that the module gives, by its name, a value of another type, as in `this.count = names` with `@param {Array<string>} names`, `this.visible++` in a `boolean` field or `this.sizes.push('a')` in an array of numbers. RattleScript compares the declared types itself, also those from other files, and uses the [type errors of TypeScript](#when-a-method-is-rejected). A check such as `if (typeof value === 'number')` does not narrow a declared type like `number | string`, but a cast does. A value stored through an object whose class is unknown, as in `data.count = names`, is accepted and assumed to fit the field. So is [whatever is stored under a calculated key](verification.md#what-you-still-have-to-trust), as in `Object.assign(this, options)`.
 - A field of type `(Once|Repeat)` that is read as a number, unless each name is a constant with a numeric value, or a type for numbers. The constants can be in the same file or in one that it imports with a relative path. Import them with `import`, or with `/** @import { Once, Repeat } from './constants.js' */` if only comments use them.
 - An object literal or a value of another type in place of an instance of a class, as described in [objects of a class](#objects-of-a-class). So is an instance of an unrelated class that the module stores in a field declared with a class, and an object literal or an instance of a class that it stores in a field that holds an array, a `Map` or a `Set`.
-- A base class that cannot be resolved, such as a mixin call. Export the base class from the module that declares it, since re-exports are not followed.
+- A base class that cannot be resolved, such as a mixin call.
 - A function or class that is assigned or declared a second time.
 - A declaration that has the name of a JavaScript built-in, such as `String` or `Map`, including a type in a comment such as `@typedef {Q} Array`. A parameter or variable of a function without a contract can have such a name, unless a method calls that function or a type comment next to it uses the name.
 - An assignment to a built-in or one of its members, as in `Math.max = ...` and `window.String = ...`.
