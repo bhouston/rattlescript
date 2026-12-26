@@ -42,7 +42,7 @@ function subclasses(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
     .filter((other) => other !== cls && (mayDerive(other, cls, checker) || baseClasses(other, checker).has(cls)));
 }
 
-const nameOf = (cls: ts.ClassLikeDeclaration) => cls.name?.text ?? 'a class without a name';
+export const nameOf = (cls: ts.ClassLikeDeclaration) => cls.name?.text ?? 'a class without a name';
 const has = (node: ts.Node, kind: ts.SyntaxKind) =>
   ts.canHaveModifiers(node) && !!node.modifiers?.some((m) => m.kind === kind);
 const decorated = (node: ts.Node) => ts.canHaveDecorators(node) && !!ts.getDecorators(node)?.length;
