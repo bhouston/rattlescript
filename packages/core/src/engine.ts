@@ -4296,15 +4296,36 @@ async function solveAlone(
         readsLength = false;
         const answer = await each(widened);
         if (needs || !answer || !readsLength || !limitable) return answer;
-        for (const fn of members)
-          forEachLoop(fn.body, (loop) => loop.candidates?.forEach((guess) => dropped.delete(guess)));
-        limits = new Set([...limited, ...names]);
-        try {
-          const second = await each(widened);
-          if (!second?.message.startsWith(inconclusive())) return second;
-        } catch (error) {
-          if (!(error instanceof Unsupported)) throw error;
+        const guesses = () => {
+          const all: Expr[] = [];
+          for (const fn of members) forEachLoop(fn.body, (loop) => all.push(...(loop.candidates ?? [])));
+          return all;
+        };
+        const again = async (known?: Set<string>) => {
+          for (const guess of guesses()) dropped.delete(guess);
+          limits = known;
+          try {
+            return await each(widened);
+          } catch (error) {
+            if (!(error instanceof Unsupported)) throw error;
+            return { ...error.loc, message: inconclusive(), kind: 'other' as const };
+          }
+        };
+        const known = new Set([...limited, ...names]);
+        const { size } = widened;
+        const second = await again(known);
+        // The float64 form alone can be enough. Then an assertion can still call the function.
+        if (!second && widened.size > size) {
+          const kept = guesses().filter((guess) => !dropped.has(guess));
+          const proved = [...goals];
+          if (!(await again())) return;
+          limits = known;
+          for (const guess of guesses()) dropped.add(guess);
+          for (const guess of kept) dropped.delete(guess);
+          for (const [name, items] of proved) goals.set(name, items);
+          return;
         }
+        if (!second?.message.startsWith(inconclusive())) return second;
         // The context of the first answer is gone.
         simplify = undefined;
         return answer;

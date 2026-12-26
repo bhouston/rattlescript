@@ -260,6 +260,19 @@ describe('a string that is too long', () => {
       function ignores(): number { limited(2 ** 40); return 1; }`);
     expect(verified).toEqual(['dashes', 'limited', 'free', 'needs']);
     expect(messages).toEqual([never, never]);
+    // A number that leaves the integers does not need it either.
+    const float = (claim: string, requires = '') => `function size(s: string): int { return s.length; }
+export function f(s: string): number
+  ${requires}
+  ensures result === 9007199254740992${claim};
+{ let n = 9007199254740991; n += 1; n += 1; return size(s) >= 0 && s.length >= 0 ? n : 0; }
+export function asserts(s: string): number
+  ${requires}
+{ const m = 1; assert f(s) >= 0; return m; }`;
+    const run = async (code: string) => (await check(code, 'rts')).verified;
+    expect(await run(float(''))).toEqual(['size', 'f', 'asserts']);
+    expect(await run(float('', 'requires s.length < 10;'))).toEqual(['size', 'f', 'asserts']);
+    expect(await run(float(' && s.length < 4294967296'))).toEqual(['size', 'f']);
   });
   test('is found again in a session', async () => {
     const path = join(root, 'session.ts');
