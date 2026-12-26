@@ -2770,7 +2770,7 @@ export class C {
 }`,
     verified: ['d'],
     message:
-      'Cannot resolve I, so c may be an accessor. In TypeScript, a method can only use a class without extends, decorators, computed names, initialized static fields, parameter properties and optional fields',
+      'Cannot resolve I, so c may be an accessor. In TypeScript, a method can only use a class without extends, decorators, computed names, static blocks, parameter properties and optional fields',
   },
   {
     name: 'ts default and namespace',
