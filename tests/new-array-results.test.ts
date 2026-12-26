@@ -100,6 +100,30 @@ export function named(xs: readonly bigint[]): Array<bigint> { return xs.slice(1)
   });
 });
 
+describe('the result type in an .rts file', () => {
+  const code = (type: string, ensures: string) =>
+    `export function f(xs: readonly int[]): ${type}\n  ensures short: result.length <= 100;\n  ensures ${ensures};\n{ return xs.slice(1, 9); }`;
+
+  test.each(['int[]', 'readonly int[]', '(int)[]', 'Array<int>', 'ReadonlyArray<int>'])('%s', async (type) => {
+    expect(await check(code(type, 'result.length <= xs.length'), 'rts')).toMatchObject({
+      verified: ['f'],
+      messages: [],
+    });
+    const { verified, messages } = await check(code(type, 'result.length === xs.length'), 'rts');
+    expect(verified).toEqual([]);
+    expect(messages).toEqual(['Postcondition failed']);
+  });
+
+  test.each([
+    ['int[][]', 'Expected a function contract after an explicit return type'],
+    ['Array<Array<int>>', 'Expected a function contract after an explicit return type'],
+  ])('%s is rejected', async (type, message) => {
+    const { verified, messages } = await check(code(type, 'true'), 'rts');
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([expect.stringContaining(message)]);
+  });
+});
+
 describe('an array of objects', () => {
   const cast = (value: string) => `return /** @type {Item[]} */ (${value});`;
   test.each([
