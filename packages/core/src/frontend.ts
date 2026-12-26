@@ -972,25 +972,44 @@ function neededIntegers(body: Stmt[]): Map<string, Location> {
  */
 function inferNumbers(signature: Signature, environment: Environment): () => Wider | undefined {
   const start = copyBody(signature.fn);
-  const numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set(), folds: false };
+  const numbers = noNumbers();
   lowerNumbers(signature, environment, numbers);
-  const { floats, whole, names } = numbers;
-  const integers = [...names.keys()].filter((d) => !floats.has(d) && !whole.has(d));
   return () => {
     // Where a number is an integer by default, the range is part of its type.
     if (signature.policy.defaultSort !== 'float64') return undefined;
     const fn = copyBody(start);
-    const wide = { ...numbers, floats: new Set([...floats, ...integers]), whole: new Map(whole), folds: true };
     try {
-      lowerNumbers({ ...signature, fn }, environment, wide);
+      lowerNumbers({ ...signature, fn }, environment, withoutIntegers(numbers));
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
       return undefined;
     }
-    // The playground has no `isDeepStrictEqual`.
-    const text = (body: Stmt[]) => JSON.stringify(body, (_, v) => (typeof v === 'bigint' ? `${v}n` : v));
-    return text(fn.body) === text(signature.fn.body) ? undefined : [[signature.fn, fn]];
+    return sameBodies([fn], [signature.fn]) ? undefined : [[signature.fn, fn]];
   };
+}
+
+export const noNumbers = (): Numbers => ({
+  floats: new Set(),
+  whole: new Map(),
+  names: new Map(),
+  widened: new Set(),
+  folds: false,
+});
+
+/** The same locals, where only those that code needs as an integer are one. */
+export function withoutIntegers({ floats, whole, names }: Numbers): Numbers {
+  const integers = [...names.keys()].filter((d) => !whole.has(d));
+  return { ...noNumbers(), floats: new Set([...floats, ...integers]), whole: new Map(whole), folds: true };
+}
+
+export function sameBodies(some: Fn[], others: Fn[]): boolean {
+  // The playground has no `isDeepStrictEqual`.
+  const text = (functions: Fn[]) =>
+    JSON.stringify(
+      functions.map(({ body }) => body),
+      (_, v) => (typeof v === 'bigint' ? `${v}n` : v),
+    );
+  return text(some) === text(others);
 }
 
 const copyBody = ({ params, requires, ensures, body, ...rest }: Fn): Fn => ({
@@ -1004,54 +1023,55 @@ const copyBody = ({ params, requires, ensures, body, ...rest }: Fn): Fn => ({
 function lowerNumbers(signature: Signature, environment: Environment, numbers: Numbers) {
   const { fn, preconditions } = signature;
   const start = copyBody(fn);
-  const { floats, whole, names, widened } = numbers;
-  const keep = (d: ts.VariableDeclaration, loc: Location, loop?: boolean) => {
-    whole.set(d, { loc, ...(loop && { loop }) });
-    floats.delete(d);
-  };
-  for (;;) {
-    names.clear();
-    widened.clear();
-    try {
-      lowerBody(signature, environment, numbers);
-      const more = [...widened].filter((d) => !whole.has(d));
-      const uses = more.length ? undefined : neededIntegers(fn.body);
-      const found = [...floats].filter((d) => uses?.has(names.get(d)!));
-      if (!more.length && !found.length) return;
-      for (const d of more) floats.add(d);
-      for (const d of found) keep(d, uses!.get(names.get(d)!)!);
-    } catch (e) {
-      if (!(e instanceof Unsupported)) throw e;
-      // Only an integer has a remainder, and only one can count the passes of a loop.
-      const loop = ts.isWhileStatement(e.node) || ts.isForStatement(e.node);
-      const at = ts.isWhileStatement(e.node)
-        ? e.node.expression
-        : ts.isForStatement(e.node)
-          ? e.node.condition
-          : e.node;
-      const found = [...names.keys()].filter(
-        (d) =>
-          !whole.has(d) &&
-          (floats.has(d) || d.type || ts.getJSDocType(d)) &&
-          at &&
-          mention(at, d.name, environment.checker),
-      );
-      if (!found.length) throw e;
-      for (const d of found) keep(d, location(at!), loop);
-    }
+  while (lowerOnce(signature, environment, numbers)) {
     for (const key of Object.keys(fn)) delete fn[key as keyof Fn];
     Object.assign(fn, copyBody(start));
     signature.preconditions = preconditions;
   }
 }
 
-export function lowerBody(signature: Signature, environment: Environment, numbers?: Numbers) {
+/** Lower a body. Returns true if locals turned out to be of the other kind, so that it has to be lowered again. */
+export function lowerOnce(signature: Signature, environment: Environment, numbers: Numbers): boolean {
+  const { floats, whole, names, widened } = numbers;
+  const keep = (d: ts.VariableDeclaration, loc: Location, loop?: boolean) => {
+    whole.set(d, { loc, ...(loop && { loop }) });
+    floats.delete(d);
+  };
+  names.clear();
+  widened.clear();
+  try {
+    lowerBody(signature, environment, numbers);
+    const more = [...widened].filter((d) => !whole.has(d));
+    const uses = more.length ? undefined : neededIntegers(signature.fn.body);
+    const found = [...floats].filter((d) => uses?.has(names.get(d)!));
+    if (!more.length && !found.length) return false;
+    for (const d of more) floats.add(d);
+    for (const d of found) keep(d, uses!.get(names.get(d)!)!);
+  } catch (e) {
+    if (!(e instanceof Unsupported)) throw e;
+    // Only an integer has a remainder, and only one can count the passes of a loop.
+    const loop = ts.isWhileStatement(e.node) || ts.isForStatement(e.node);
+    const at = ts.isWhileStatement(e.node) ? e.node.expression : ts.isForStatement(e.node) ? e.node.condition : e.node;
+    const found = [...names.keys()].filter(
+      (d) =>
+        !whole.has(d) &&
+        (floats.has(d) || d.type || ts.getJSDocType(d)) &&
+        at &&
+        mention(at, d.name, environment.checker),
+    );
+    if (!found.length) throw e;
+    for (const d of found) keep(d, location(at!), loop);
+  }
+  return true;
+}
+
+function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement);
-  if (numbers) lowering.numbers = numbers;
+  lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)

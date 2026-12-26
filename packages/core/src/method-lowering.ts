@@ -18,7 +18,7 @@ import { hasContractTag } from './contract-expression.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { lowerBody } from './frontend.js';
+import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
 import { declaredName, fieldsRead, isArray, isCollection, isNullable } from './ir.js';
 import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -39,7 +39,7 @@ import {
 } from './lower-sequences.js';
 import { builtInText } from './lower-strings.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
-import { convert, marker, type Lowering, type Mode, type ObjectForms } from './lowering.js';
+import { convert, marker, type Lowering, type Mode, type Numbers, type ObjectForms } from './lowering.js';
 import type { MethodSources } from './method-source.js';
 import {
   overloadDefault,
@@ -64,7 +64,7 @@ import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, type ObjectType, type Typed } from './scalar.js';
 import { listedValues, stringDefault } from './string-tokens.js';
-import { fail, location } from './unsupported.js';
+import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 import { validLoopCount, validMatrixIndex } from './verified-es.js';
 
@@ -100,7 +100,12 @@ export interface LoweredMethod {
   returnsVoid: boolean;
   /** How the method reads numbers. Integer literals are integers if a numeric type is in use. */
   policy: Policy;
+  /** The same functions with fewer integers. See `inferNumbers`. */
+  wider: () => Fn[] | undefined;
 }
+
+/** Locals turned out to be of the other kind, so the method has to be lowered again. */
+class Again extends Error {}
 
 /** Lower `Class.method` or `Class.constructor`. Throws if anything in the method or its callees is unsupported. */
 export function lowerMethod(
@@ -114,20 +119,40 @@ export function lowerMethod(
 ): LoweredMethod {
   // Whether the method uses a numeric type shows only while it is lowered.
   const found = { numeric: false, loop: false };
+  const numbers = noNumbers();
+  const attempt = (mixed: boolean, known = numbers) => {
+    for (;;)
+      try {
+        known.names.clear();
+        return lowerWith(source, name, mixed, sources, methods, found, integers, known);
+      } catch (e) {
+        if (!(e instanceof Again)) throw e;
+      }
+  };
   let lowered: ReturnType<typeof lowerWith> | undefined;
   try {
-    lowered = lowerWith(source, name, false, sources, methods, found, integers);
+    lowered = attempt(false);
   } catch (e) {
     // A counter that starts at 0 is an integer only if numeric types are in use.
     if (!found.numeric && !found.loop) throw e;
     found.numeric = true;
   }
-  if (!lowered || found.numeric) lowered = lowerWith(source, name, true, sources, methods, found, integers);
+  if (!lowered || found.numeric) lowered = attempt(true);
   const { accesses, ...method } = lowered;
   if (usage) accesses.save(usage, method.functions[0]!.name);
   return {
     ...method,
     policy: { mixed: found.numeric, floating: !integers, defaultSort: integers ? 'number' : 'float64' },
+    wider: () => {
+      if (integers || !found.numeric) return undefined;
+      try {
+        const { functions } = attempt(true, withoutIntegers(numbers));
+        return sameBodies(functions, method.functions) ? undefined : functions;
+      } catch (e) {
+        if (!(e instanceof Unsupported)) throw e;
+        return undefined;
+      }
+    },
   };
 }
 
@@ -273,6 +298,7 @@ function lowerWith(
   methods: Methods,
   found: { numeric: boolean; loop: boolean },
   integers: boolean,
+  numbers: Numbers,
 ) {
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
@@ -1835,7 +1861,8 @@ function lowerWith(
     };
     const constants = moduleConstants(declaration.getSourceFile(), checker);
     refuseFeatures(declaration, checker);
-    lowerBody(
+    const locals = { ...noNumbers(), floats: numbers.floats, whole: numbers.whole, folds: numbers.folds };
+    const again = lowerOnce(
       { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: new Map() },
       {
         signatures: new Map(),
@@ -1846,7 +1873,10 @@ function lowerWith(
         predicates: new Map(),
         projected: false,
       },
+      locals,
     );
+    if (again) throw new Again();
+    for (const [local, id] of locals.names) numbers.names.set(local, id);
     const slots = ts.getJSDocTags(method).filter(({ tagName }) => tagName.text === 'preserves');
     if (slots.length) fn.preserves = slots.flatMap(({ comment }) => permittedPaths(String(comment)).map(preserved));
     if (constructs) fn.body.push({ kind: 'return', expr: self.expr, loc: location(declaration) });

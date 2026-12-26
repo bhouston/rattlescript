@@ -394,13 +394,16 @@ async function checkGroup(
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
-    for (const { declaration, functions: found, returnsVoid, policy } of methods) {
+    for (const { declaration, functions: found, returnsVoid, policy, wider } of methods) {
       const [method, ...callees] = found;
       const fn = { ...method!, name: names.get(declaration)! };
       for (const each of [fn, ...callees])
         signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
       functions.push(fn);
       expanded.push(...callees);
+      lowered.wider.set(fn, () =>
+        wider()?.map((version, i) => (i ? [callees[i - 1]!, version] : [fn, { ...version, name: fn.name }])),
+      );
     }
     // Report in the order of the source.
     const place = ({ loc }: Fn) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
