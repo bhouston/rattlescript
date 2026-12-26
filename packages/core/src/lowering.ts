@@ -8,6 +8,7 @@ import {
   isAny,
   literalValues,
   nilOf,
+  hasDate,
   scalarUnion,
   primitive,
   refuseFalsy,
@@ -509,7 +510,7 @@ export class Lowering {
     const given = this.checker.getTypeFromTypeNode(type);
     const value = array ? this.checker.getIndexTypeOfType(given, ts.IndexKind.Number) : given;
     // A type parameter such as T extends 0 | 1 has at most the values of its constraint.
-    const known = value && (this.checker.getBaseConstraintOfType(value) ?? value);
+    const known = value && (hasDate(value) ? value : (this.checker.getBaseConstraintOfType(value) ?? value));
     if (!known) return;
     // The annotation of an optional parameter leaves undefined out.
     const parameter = this.declaration.parameters.find((p) => (p.type ?? ts.getJSDocType(p)) === type);
