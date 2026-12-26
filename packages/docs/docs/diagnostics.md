@@ -147,7 +147,7 @@ For numbers, `n >= 0` is stricter than the guard `if (n < 0) throw`: the guard l
 
 The checker stops at the first failure in a function. After a precondition removes one failure, the command checks again with it and reports the next one, so the suggestions for a function are meant to be added together, in order.
 
-A suggestion is a proposal for you to review. A guard can be the way a function handles input that callers are allowed to pass, and then the precondition is wrong. The command writes no file, and no proof ever uses a suggestion as a fact.
+A suggestion describes what the code does, not what it should do, so it is a proposal for you to review. A precondition for a failure is checked: with it, the checker no longer reports that failure. A precondition from a guard is only read from the code. A guard can be the way a function handles input that callers are allowed to pass, and then the precondition is wrong. The command writes no file, and no proof ever uses a suggestion as a fact.
 
 The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
 
