@@ -47,14 +47,14 @@ const isLiteralText = (node: ts.Node) =>
 // A complete literal is inert text, unless it could end the comment or start
 // another tag. Blank the others, so that their contents are not read as syntax.
 // The braces of an object literal or a pattern are a pair like any other. Those of a block stay.
-function blankLiterals(text: string): string {
+function blankLiterals(text: string, all = false): string {
   const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
   let output = text;
   const replace = (node: ts.Node, blank: string) => {
     output = output.slice(0, node.getStart() - 1) + blank + output.slice(node.end - 1);
   };
   (function visit(node: ts.Node) {
-    if (isLiteralText(node) && !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText()))
+    if (isLiteralText(node) && (all || !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())))
       replace(node, '0'.repeat(node.end - node.getStart()));
     if (ts.isObjectLiteralExpression(node) || ts.isObjectBindingPattern(node)) {
       const [open, close] = [node.getFirstToken(), node.getLastToken()];
@@ -69,6 +69,12 @@ function blankLiterals(text: string): string {
   return output;
 }
 
+/** The syntax tree of a text without syntax errors. */
+function parses(text: string): ts.SourceFile | undefined {
+  const source = ts.createSourceFile('predicate.ts', text, ts.ScriptTarget.ES2022);
+  return (source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length ? undefined : source;
+}
+
 /** Whether `text` can follow a contract tag. */
 export function tagExpression(text: string): boolean {
   return singleExpression(blankLiterals(text)) && parsesAsExpression(text);
@@ -77,8 +83,8 @@ export function tagExpression(text: string): boolean {
 // Prose after an expression, such as `x > 0 must be positive` or `x > 0, always`,
 // would otherwise surface as several TypeScript errors in the generated call.
 function parsesAsExpression(text: string): boolean {
-  const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022);
-  if ((source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length) return false;
+  const source = parses('(' + text + ')');
+  if (!source) return false;
   // singleExpression has balanced the delimiters, so the outer parentheses match.
   const { expression } = (source.statements[0] as ts.ExpressionStatement).expression as ts.ParenthesizedExpression;
   return !ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.CommaToken;
@@ -138,6 +144,12 @@ export function bodyClause(tag: ts.JSDocTag): string {
   return text !== raw && broken(ts.createSourceFile('clause.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true))
     ? raw
     : text;
+}
+
+/** The code after the name of a tag, with every literal blank. Only the code in the `${…}` of a template stays. */
+export function clauseCode(tag: ts.JSDocTag): string {
+  const text = bodyClause(tag);
+  return parses('(' + text + ')') ? blankLiterals(text, true) : text;
 }
 
 /** The first problem in a comment before a loop or a statement. The tags of a misplaced comment stay unbound. */

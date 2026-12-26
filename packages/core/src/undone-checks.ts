@@ -160,7 +160,9 @@ function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts
         ? undefined
         : ts.forEachChild(node, visit);
   if (!ts.isBlock(fn.body)) return wrong(fn.body);
-  return visit(fn.body) ?? (endsWithout(fn, checker) ? 'undefined' : undefined);
+  // TypeScript also asks for a `return` if the declared result includes undefined.
+  const fits = !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), target);
+  return visit(fn.body) ?? (!fits && endsWithout(fn, checker) ? 'undefined' : undefined);
 }
 
 /** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
