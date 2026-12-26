@@ -168,14 +168,14 @@ export function f(x: number): { readonly start: number; readonly end: number } {
   expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
 });
 
-test('suggests the time value for a new Date as a result', async () => {
+test('suggests the time value for a new Date in another value', async () => {
   expect(
     await messages(fixture(fn('Date', 'number', 'result !== result || result <= 6', 'return x.getDay();'))),
   ).toEqual([]);
   expect(
     await messages(fixture(fn('Date', 'number', 'result !== result || result <= 5', 'return x.getDay();'))),
   ).toEqual([expect.stringMatching(/^Postcondition failed/)]);
-  expect(await messages(fixture(fn('number', 'Date', 'true', 'return new Date(x);')))).toEqual([
+  expect(await messages(fixture(fn('number', 'number', 'true', 'return new Date(x) === null ? 1 : 0;')))).toEqual([
     expect.stringMatching(/^new Date\(x\) is supported only as/),
   ]);
 });

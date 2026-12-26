@@ -22,7 +22,7 @@ import { calledParameter, functionType } from './function-parameters.js';
 import { commonJs, commonJsUnsupported, standardCalls } from './isolated.js';
 import { contractClass, inert } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
-import { changes, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
+import { changes, freshTag, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
 import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
 import {
   either,
@@ -100,7 +100,7 @@ import { functionCall, rangedParameters } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
-import { dateUse, dateUpdate, dateValue } from './lower-dates.js';
+import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { known, typeTest } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import {
@@ -561,7 +561,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
     if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
-    if (lowering.dates.has(name)) fail(node, dateUse(node.text));
+    if (lowering.dates.has(name)) {
+      if (!isResult(lowering, node)) fail(node, dateUse(node.text));
+      return madeDate({ kind: 'date', of: 'own', operand: { kind: 'var', name, loc }, loc });
+    }
     if (isCollection(sort))
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
@@ -708,6 +711,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     const fields = recordValues(value, fn.fields, (e, sort) => lowering.expected(e, scope, executable, sort), fail);
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
+  if (fn.fresh) refuseShared(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
 
@@ -790,6 +794,11 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
     if (used) fail(used, `The caught value is unknown. The only use of it is throw ${caught.text}`);
   }
   const last = finallyBlock && branch(lowering, finallyBlock, scope);
+  // The result is the Date itself, so it would change with it.
+  if (last && fn.sort === 'unknown')
+    for (const s of statements(last))
+      if (s.kind === 'assign' && lowering.dates.has(s.name))
+        fail(finallyBlock, 'A finally block cannot change a Date in a function that can return it');
   // The result is the array itself, so it would change with it.
   if (last && fn.arrayResult)
     for (const s of statements(last))
@@ -1735,6 +1744,8 @@ export function lower(
                   numericPolicy,
                   !external && !proofOnly(node),
                 );
+        const fresh = !external && freshTag(node);
+        if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
@@ -1755,6 +1766,7 @@ export function lower(
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
             ...(trusted && { trusted: true }),
+            ...(fresh && { fresh: true as const }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),
             name,
