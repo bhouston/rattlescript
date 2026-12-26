@@ -117,8 +117,14 @@ test.each([
   [
     'without a value',
     'for (var i = 0; i < 3; i++) { var x; if (i === 0) x = 1; } return 1;',
-    'Expected local with init',
+    'keeps the value of the previous round',
   ],
+  [
+    'without a value in a for loop inside a loop',
+    'for (var i = 0; i < 3; i++) { for (var j = 0, x; j < 1; j++) x = 1; } return 1;',
+    'keeps the value of the previous round',
+  ],
+  ['with a parameter of its name', 'var xs; return 1;', 'xs'],
   ['declared twice', 'var x = 1; var x = 2; return x;', 'The var x is declared again'],
   ['declared twice in a list', 'for (var x = 0, x = 1; x < 3; x++) {} return 1;', 'The var x is declared again'],
   ['declared again inside its loop', 'for (var x = 0; x < 3; x++) { { var x = 5; } } return 1;', 'is declared again'],
