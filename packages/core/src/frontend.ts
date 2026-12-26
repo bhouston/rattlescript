@@ -191,7 +191,6 @@ import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
 import { basename, relative } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
 import { hasContractTag, readParts, trustedBody, unreadCode } from './contract-expression.js';
@@ -987,7 +986,9 @@ function inferNumbers(signature: Signature, environment: Environment): () => Fn 
       if (!(e instanceof Unsupported)) throw e;
       return undefined;
     }
-    return isDeepStrictEqual(fn.body, signature.fn.body) ? undefined : fn;
+    // The playground has no `isDeepStrictEqual`.
+    const text = (body: Stmt[]) => JSON.stringify(body, (_, v) => (typeof v === 'bigint' ? `${v}n` : v));
+    return text(fn.body) === text(signature.fn.body) ? undefined : fn;
   };
 }
 
