@@ -86,6 +86,12 @@ export function yellow(text: string): string {
 
 A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
 
+An assertion cannot call a function with postconditions that makes strings longer, itself or in a call, because a build erases assertions. Store the result in a `const` and use that in the assertion:
+
+```text
+An assertion cannot call label, which throws if a string gets too long. Store the result in a const first
+```
+
 ### Computed replacements
 
 A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. RattleScript then knows only that:

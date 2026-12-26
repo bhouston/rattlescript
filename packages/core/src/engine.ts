@@ -37,6 +37,7 @@ import {
   reference,
   safe,
   slicePosition,
+  stringIn,
   stringLiteral,
   classTest,
   isDate,
@@ -349,15 +350,10 @@ const lengthBound = (term: StringTerm) => term.z.length().le(Number.MAX_SAFE_INT
 const engineBound = (z: Seq) =>
   z
     .length()
-    .div(2 ** 32)
-    .le(0);
+    .div(2 ** 16)
+    .lt(2 ** 16);
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
-/** The string that a value can be. */
-function stringIn(term: AnyTerm | Coll): StringTerm | undefined {
-  const value = term.sort === 'nullable' ? term.value : term.sort === 'unknown' ? term.views.string : term;
-  return value?.sort === 'string' ? value : undefined;
-}
 
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
@@ -1380,6 +1376,14 @@ class Execution {
     };
     visit(z);
     return facts.values();
+  }
+
+  /** Where the guarantees of a function hold. They are proved for strings that exist, and a clause can pass others. */
+  private proved(fn: Fn, args: (AnyTerm | Coll)[], path: Bool): Bool {
+    if (!this.inClause) return path;
+    const texts = args.flatMap((arg) => stringIn(arg)?.z ?? []);
+    for (const z of fn.lemma ? [] : texts) for (const assume of this.limits(z, path)) this.queries.push({ assume });
+    return this.ctx.And(path, ...texts.map((z) => (fn.lemma ? lengthBound({ sort: 'string', z }) : engineBound(z))));
   }
 
   /** Evaluate a part of a contract, an invariant, a measure, an assertion or a ghost. */
@@ -3492,10 +3496,6 @@ class Execution {
         output.push(term);
       }
       const symbol = 'result' + this.fresh++;
-      // A lemma is proved for strings that are not too long, and a call can pass others.
-      const proved = fn.lemma
-        ? this.ctx.And(path, ...args.flatMap((arg) => stringIn(arg) ?? []).map(lengthBound))
-        : path;
       let result: AnyTerm;
       if (isMixed(fn.sort)) {
         const { term, domain } = this.arbitrary(fn.sort, symbol);
@@ -3534,7 +3534,10 @@ class Execution {
           library: path,
         });
       for (const test of facts)
-        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: proved.implies(test) });
+        this.queries.push({
+          source: { kind: 'callee', name: fn.name },
+          assume: this.proved(fn, args, path).implies(test),
+        });
       return { result, output, arrays, path };
     }
     const exits: Exit[] = [];
@@ -3592,7 +3595,8 @@ class Execution {
           if (other !== map) map = this.heap!.merge(taken, other, map, { yes });
         caller.set('.' + name, map);
       }
-    for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
+    if (!this.inClause)
+      for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     if (!call && throws && fn.ensures.length)
       this.queries.push({
@@ -3608,7 +3612,8 @@ class Execution {
       // Keep those guarantees when nested calls revert to weaker summaries.
       if (inline) {
         const test = predicate(this.clause(post.expr, common, this.ctx.Bool.val(false)), post.expr.loc);
-        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(test) });
+        const holds = this.proved(fn, args, path);
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: holds.implies(test) });
         continue;
       }
       // Keep expensive floating-point arithmetic on its own return path.
@@ -3966,16 +3971,51 @@ function escaping(body: Stmt[]): Stmt[] {
  * function is one of them, because its contract does not say that it returns.
  */
 export function mayThrow(functions: Fn[]): Set<string> {
-  const throws = new Set<string>();
-  for (const { name, body, trusted } of functions)
-    if (trusted || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
-  if (!throws.size) return throws;
-  const calls = functions.map(({ name, body }) => [name, [...calledIn(escaping(body)).keys()]] as const);
-  for (let size = 0; size !== throws.size;) {
-    ({ size } = throws);
-    for (const [name, callees] of calls) if (callees.some((callee) => throws.has(callee))) throws.add(name);
+  return withCallers(
+    functions.filter(({ body, trusted }) => trusted || [...statements(escaping(body))].some((s) => s.kind === 'throw')),
+    functions,
+    escaping,
+  );
+}
+
+/** The names of some functions, and of those that call one of them in the part of the body given. */
+function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body): Set<string> {
+  const found = new Set(some.map(({ name }) => name));
+  if (!found.size) return found;
+  const calls = functions.map(({ name, body }) => [name, [...calledIn(part(body)).keys()]] as const);
+  for (let size = 0; size !== found.size;) {
+    ({ size } = found);
+    for (const [name, callees] of calls) if (callees.some((callee) => found.has(callee))) found.add(name);
   }
-  return throws;
+  return found;
+}
+
+/**
+ * The functions whose guarantees can hold only because a string that is too long throws, and those that call them. The
+ * sort of a sum is not known here, so a sum in a function with any text counts unless an operand is a number.
+ */
+function mayLengthen(functions: Fn[]): Set<string> {
+  const isNumber = (e: Expr): boolean => {
+    if (e.kind === 'literal') return typeof e.value !== 'string';
+    if (e.kind === 'string') return /(?:length|ndexOf|CodeAt)$/.test(e.method);
+    return e.kind === 'binary' && e.op === '+' ? isNumber(e.left) || isNumber(e.right) : e.kind === 'length';
+  };
+  const lengthens = ({ params, body }: Fn) => {
+    let text = params.some(({ sort }) => /string|unknown/.test(sort));
+    let sum = false;
+    let grows = false;
+    dependencies({ requires: [], ensures: [], body }, (e) => {
+      text ||= /^(?:string|field|call|external|apply)$/.test(e.kind) || (e.kind === 'literal' && !isNumber(e));
+      sum ||= e.kind === 'binary' && e.op === '+' && !isNumber(e);
+      grows ||= e.kind === 'string' && /^(?:replace|pad|repeat|to.*Case)/.test(e.method);
+    });
+    return grows || (text && sum);
+  };
+  const all = withCallers(functions.filter(lengthens), functions);
+  return withCallers(
+    functions.filter((fn) => all.has(fn.name) && fn.ensures.length && !fn.spec && !fn.lemma),
+    functions,
+  );
 }
 
 // Every run shares one Z3 module, which is not thread safe: while a check
@@ -4014,6 +4054,7 @@ async function solveAlone(
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const throws = mayThrow(functions);
+  let lengthens: Set<string> | undefined;
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
   // Running out of memory or stack space, or a crash, leaves this function without an answer. Nothing from
@@ -4137,9 +4178,14 @@ async function solveAlone(
           }
         }
         // A build erases assertions, so the code after one runs even where the call would throw.
-        if (throws.size)
-          for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert')))
-            if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
+        for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert'))) {
+          if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
+          if ((lengthens ??= mayLengthen(functions)).has(name))
+            throw new Unsupported(
+              loc,
+              `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`,
+            );
+        }
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
           if (!target)

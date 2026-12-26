@@ -207,6 +207,32 @@ describe('a string that is too long', () => {
       export function returned(s: string, b: boolean): string { if (b) return s + s; return ''; }`;
     expect((await check(code, 'ts', quick)).verified).toEqual(['after']);
   });
+  test('says nothing where an assertion calls a function', async () => {
+    const code = `function id(s: string): string ensures result === s; { return s; }
+      function same(s: string): string { return s; }
+      function sum(n: int, s: string): int requires 0 <= n && n < 9; ensures result === s.length + n + 1; { return s.length + n + 1; }
+      export function known(s: string): int { assert id(s) === s; assert sum(2, s) === s.length + 3; return 1; }
+      export function summary(s: string): int ensures s.length <= ${short}; { assert id(s.repeat(100)).length >= 0; return 1; }
+      export function inlined(s: string): int ensures s.length <= ${short}; { assert same(s.repeat(100)).length >= 0; return 1; }`;
+    const { verified, messages } = await check(code, 'rts');
+    expect(verified).toEqual(['id', 'same', 'sum', 'known']);
+    expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+    const longer = `function dup(s: string): string ensures result === s.repeat(100); { return s.repeat(100); }
+      function size(s: string): int ensures result >= 0; { return dup(s).length; }
+      function join(s: string, t: string): string ensures result === s + t; { return s + t; }
+      function upper(s: string): int ensures result >= 0; { return s.toUpperCase().length; }
+      function mark(s: string): string { return s + '!'; }
+      export function a(s: string): int { assert dup(s).length >= 0; return 1; }
+      export function b(s: string): int { assert size(s) >= 0; return 1; }
+      export function c(s: string): int { assert join(s, s).length >= 0; return 1; }
+      export function d(s: string): int { assert upper(s) >= 0; return 1; }
+      export function e(s: string): int { assert mark(s).length > 0; const t = dup(s); assert t.length >= 0; return 1; }`;
+    const report = await check(longer, 'rts');
+    expect(report.verified).toEqual(['dup', 'size', 'join', 'upper', 'mark', 'e']);
+    const refused = (name: string) =>
+      `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`;
+    expect(report.messages).toEqual(['dup', 'size', 'join', 'upper'].map(refused));
+  });
   test('says nothing about a string of which a contract makes one', async () => {
     const { verified, messages } = await check(
       `spec function long(s: string): boolean { return s.repeat(100).length >= 0; }
