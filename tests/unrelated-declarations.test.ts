@@ -602,10 +602,10 @@ export function set(this: any, x: any) { this.Math = x; }
 
   test.each([
     `const settings = { Math: { abs: 'x' } };\nsettings.Math.abs = 'y';`,
-    `const settings: any = { Math: {}, other: 1 };\nsettings.Math.abs = settings.other;\nsettings.other = 2;`,
+    `const settings: any = { Math: {}, other: 1 };\nsettings.Math.abs = settings.other;`,
     `const schema = { Math: { abs: 0 } };\nschema.Math.abs += 1;`,
-    `const types: any = { Math: function () {}, 'a-b': 1 };\nObject.assign(types.Math, { abs: 1 });`,
-    `const g: any = { Math: { abs: (x: number) => x } };\ng.Math.abs = ${seven};`,
+    `const types: any = { Math: {}, 'a-b': [-1, 2n, \`x\`, null, { c: true }] };\nObject.assign(types.Math, { abs: 1 });`,
+    `const g: any = { Math: { abs: 'x' }, other: 1 };\ng.Math.abs = ${seven};\ng.Math.abs(-g.other, [g.other], { x: g.other });`,
     `export function set() { const o: any = { Math: {} }; o.Math.abs = ${seven}; return o.Math.abs; }`,
   ])('a member of an object that the module writes out: %s', async (code) => {
     expect(await written(code)).toContain('abs');
@@ -654,6 +654,50 @@ export function set(this: any, x: any) { this.Math = x; }
     'const g: any = { Math: {}, set: function (this: any, x: any) { this.Math = x; } };\ng.set(Math);',
     'const g: any = { Math: {}, set: c.set };\ng.set(Math);',
     'const g: any = { Math: {}, set: c.set };\ng.set`${Math}`;',
+    'const g: any = { Math: {}, set() { return this; } };',
+    'const g: any = { Math: {}, set: () => 1 };',
+    'const g: any = { Math: { set() {} } };',
+    'const g: any = { Math: [m.isNaN] };',
+    'const g: any = { Math: {}, C: class {} };',
+    'const g: any = { Math: {}, x: new c.C() };',
+    'const g: any = { Math: {}, x: undefined };',
+    // A call that has the object as `this`.
+    ...['(g.init)(Math)', '(g.init as any)(Math)', '(g.init)`${Math}`', 'g.init!(Math)', '(g?.init)?.(Math)'].map(
+      (call) => `const init: any = c.set;\nconst g: any = { Math: {}, init: init };\n${call};`,
+    ),
+    "const g: any = { Math: {} };\ng.__defineGetter__('Math', () => Math);",
+    'const g: any = { Math: {} };\ng.valueOf().Math = Math;',
+    // Another prototype.
+    'const g: any = { Math: {} };\ng.__proto__ = c.table;\ng.x;',
+    'const g: any = { Math: {} };\ng.__proto__ = c.table;\ng.w = 1;',
+    "const g: any = { Math: {}, '__proto__': c.table };",
+    "const g: any = { Math: {}, '\\x5f_proto__': c.table };",
+    "const g: any = { Math: {}, '\\x5f_proto__': {} };",
+    'const g: any = { Math: { \\u005f_proto__: {} } };',
+    // Another value for the member.
+    'const g: any = { Math: {} };\n(g.Math) = Math;',
+    'const g: any = { Math: {} };\n(g.Math as any) = Math;',
+    'const g: any = { Math: {} };\n(g.Math!) = Math;',
+    'const g: any = { Math: {} };\n(<any>g.Math) = Math;',
+    'const g: any = { Math: {} };\ng.Math &&= Math;',
+    'const g: any = { Math: 0 };\ng.Math ||= Math;',
+    'const g: any = { Math: null };\ng.Math ??= Math;',
+    'const g: any = { Math: 0 };\ng.Math++;',
+    'const g: any = { Math: {} };\ndelete g.Math;',
+    'const g: any = { Math: {} };\n[(g.Math as any)] = [Math];',
+    'const g: any = { Math: {}, other: 1 };\ng.other = 2;',
+    'const g: any = { Math: {} };\n[...g.Math] = [Math];',
+    'const g: any = { Math: {} };\n[g.Math = Math] = [];',
+    'const g: any = { Math: {} };\n({ a: [g.Math] } = { a: [Math] });',
+    'const g: any = { Math: {} };\n({ ...g.Math } = Math as any);',
+    'const g: any = { Math: {} };\nfor ((g.Math) of [Math]);',
+    'const g: any = { Math: {} };\nfor ([g.Math] of [[Math]]);',
+    'const g: any = { Math: {} };\nfor (g.Math in { a: 1 });',
+    // Another use of the object.
+    "const g: any = { Math: {} };\ng['Math'];",
+    'const g: any = { Math: {} };\ng.other = 1;',
+    'const g: any = { Math: {} };\nexport default g;',
+    'const g: any = { Math: {} };\nexport const h = { g };',
     'let g: any = { Math: {} };\ng = globalThis;',
   ])('a member that can be the built-in: %s', async (code) => {
     expect(await written(code, `g.Math.abs = ${seven};`)).not.toContain('abs');

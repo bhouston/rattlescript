@@ -213,43 +213,65 @@ function isNewObject(given: ts.Expression) {
   return ts.isObjectLiteralExpression(unwrap((constant && declared.initializer) || node));
 }
 
-/** Whether an expression is a primitive, a function or an array that is written out, or an object with only plain members. */
-function isWritten(given: ts.Expression): boolean {
+/** Whether a value is written out with literals only, so that no code and no built-in is in it. */
+function isData(given: ts.Expression): boolean {
   const node = unwrap(given);
-  if (ts.isObjectLiteralExpression(node))
-    return node.properties.every((p) => ts.isPropertyAssignment(p) && !/^(?:\[|['"]?__proto__)/.test(p.name.getText()));
-  if (ts.isArrayLiteralExpression(node)) return !node.elements.some(ts.isSpreadElement);
-  return ts.isLiteralExpression(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.every(isData);
+  if (ts.isPrefixUnaryExpression(node)) return ts.isNumericLiteral(node.operand) || ts.isBigIntLiteral(node.operand);
+  if (!ts.isObjectLiteralExpression(node))
+    return (
+      (ts.isLiteralExpression(node) && !ts.isRegularExpressionLiteral(node)) ||
+      [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind)
+    );
+  return node.properties.every(
+    (p) =>
+      ts.isPropertyAssignment(p) &&
+      !ts.isComputedPropertyName(p.name) &&
+      memberKey(p.name) !== '__proto__' &&
+      isData(p.initializer),
+  );
 }
 
-const usesThis = (node: ts.Node): boolean =>
-  node.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(node, usesThis);
+/** Whether code assigns to an expression or deletes it. A pattern can hold it, also in a cast. */
+function isStored(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.kind;
+    return parent.left === node && op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment;
+  }
+  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
+  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
+    return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
+  const inside =
+    wrapper(parent) ||
+    ts.isArrayLiteralExpression(parent) ||
+    ts.isObjectLiteralExpression(parent) ||
+    ts.isPropertyAssignment(parent) ||
+    ts.isSpreadElement(parent) ||
+    ts.isSpreadAssignment(parent);
+  return ts.isDeleteExpression(parent) || (inside && isStored(parent));
+}
 
 /**
- * Whether `settings.Date` is an object that the module writes out, as in `const settings = { Date: { format: 'iso' } }`.
- * Nothing else reaches `settings`: the module only uses it as `settings.member`, and calls no such member.
+ * Whether `settings.Date` is data that the file writes out, as in `const settings = { Date: { format: 'iso' } }`. Every
+ * use of the name reads one of these members, so no other code gets the object, not even as `this`.
  */
-function isOwnMember(node: Access) {
-  const name = ts.isIdentifier(node.expression) ? bindingOf(node.expression) : undefined;
+function isOwnMember({ expression }: Access) {
+  const name = ts.isIdentifier(expression) ? bindingOf(expression) : undefined;
   const declared = name?.parent;
   if (!declared || !ts.isVariableDeclaration(declared) || !declared.initializer) return false;
   if (!(ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) || ts.getCombinedModifierFlags(declared)) return false;
   const value = unwrap(declared.initializer);
-  const file = node.getSourceFile();
-  if (!ts.isObjectLiteralExpression(value) || !isWritten(value) || usesThis(value) || !ts.isExternalModule(file))
-    return false;
-  const key = accessKey(node)?.text;
-  const members = value.properties.filter((p) => memberKey(p.name!) === key) as ts.PropertyAssignment[];
-  const allowed = (use: ts.Identifier) => {
-    const member = use.parent;
-    if (use === name || (isAccess(member) && member.expression !== use)) return true;
-    if (!ts.isPropertyAccessExpression(member)) return false;
-    const user = member.parent;
-    if (ts.isCallExpression(user)) return user.expression !== member;
-    return member.name.text === key ? isAccess(user) : !ts.isTaggedTemplateExpression(user);
-  };
-  const uses = namesOf(file).get(name.text)!;
-  return members.length > 0 && members.every((p) => isWritten(p.initializer)) && uses.every(allowed);
+  if (!ts.isObjectLiteralExpression(value) || !isData(value)) return false;
+  const keys = new Set(value.properties.map((p) => memberKey(p.name!)));
+  return namesOf(name.getSourceFile())
+    .get(name.text)!
+    .every(
+      (use) =>
+        use === name ||
+        (ts.isPropertyAccessExpression(use.parent) &&
+          (use.parent.name === use || (keys.has(use.parent.name.text) && !isStored(use.parent)))),
+    );
 }
 
 // A data descriptor written out in full cannot run code on a read.
