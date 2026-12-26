@@ -198,3 +198,52 @@ export function chain(xs: readonly int[], y: int): number {
   expect((await check(code('result <= 1'))).verified).toEqual(['chain']);
   expect((await check(code('result <= 0'))).verified).toEqual([]);
 }, 60_000);
+
+test('a call that returns its integer argument gives that integer', async () => {
+  const verified = async (claim: string, given = 'Number.isInteger(x)') =>
+    (
+      await check(`/** @trusted
+ * @ensures implies(${given}, result === x) */
+function whole(x: number): number { return x || -0; }
+/** @ensures ${claim} */
+export function count(n: int, all: boolean): number {
+  const kept = all ? 1 : whole(n);
+  return kept > 0 ? kept : whole(0);
+}`)
+    ).verified;
+  expect(await verified('result === (all ? 1 : Math.max(0, n))')).toEqual(['count']);
+  expect(await verified('Number.isSafeInteger(result) && result >= 0')).toEqual(['count']);
+  expect(await verified('result === (all ? 0 : Math.max(0, n))')).toEqual([]);
+  // The contract leaves the sign of a zero open.
+  expect(await verified('!Object.is(result, -0)')).toEqual([]);
+  expect(await verified('Object.is(result, all ? 1 : Math.max(0, n))')).toEqual([]);
+  // It says nothing about an integer here.
+  expect(await verified('result === (all ? 1 : Math.max(0, n))', 'Number.isNaN(x)')).toEqual([]);
+}, 60_000);
+
+test('an index from such a call reads the same element', async () => {
+  const report = (requires: string, value: string) =>
+    check(`/** @trusted
+ * @ensures Number.isInteger(result)
+ * @ensures implies(Number.isSafeInteger(x), Number.isSafeInteger(result) && result === x) */
+function toInteger(x: number): number { return Math.trunc(x); }
+/** ${requires}
+ * @ensures result.length === Math.min(xs.length, n === undefined ? 1 : Math.max(0, n))
+ * @ensures forall(0, result.length, (i) => Object.is(result[i], xs[Math.max(0, xs.length - (n === undefined ? 1 : Math.max(0, n))) + i])) */
+export function takeRight(xs: readonly number[], n?: int): readonly number[] {
+  ${value}
+  return xs.slice(from < 0 ? 0 : from);
+}`);
+  const small = '@requires n === undefined || n >= xs.length - 9007199254740991';
+  for (const value of [
+    'const from: int = xs.length - (n === undefined ? 1 : toInteger(n));',
+    'const from = n === undefined ? xs.length - 1 : xs.length - toInteger(n);',
+  ]) {
+    const { verified, diagnostics } = await report(small, value);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toEqual(['takeRight']);
+    // The difference can pass 2^53, and then it is rounded.
+    expect((await report('', value)).verified).toEqual([]);
+    expect((await report(small.replace('991', '992'), value)).verified).toEqual([]);
+  }
+}, 60_000);

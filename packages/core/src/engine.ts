@@ -542,7 +542,16 @@ function select(
     const limit = x && y && Math.max(x.limit, y.limit);
     if (limit && limit <= Number.MAX_SAFE_INTEGER && !x.minusZero && !y.minusZero)
       return fp.fromWhole({ valid: ctx.If(test, x!.valid, y!.valid), z: ctx.If(test, x!.z, y!.z), limit });
-    return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
+    const integer =
+      a.integer?.sort === 'number' && b.integer?.sort === 'number' && select(ctx, test, a.integer, b.integer, loc);
+    const [p, q] = [a, b].map((x) => x.sum ?? (x.integer && fp.part(x.integer.z)));
+    return {
+      ...fp.floating(ctx.If(test, a.z, b.z)),
+      ...fp.unitBounds(ctx, 'select', [a, b]),
+      ...(integer
+        ? { integer }
+        : p && q && { sum: { z: ctx.If(test, p.z, q.z), nonnegative: p.nonnegative && q.nonnegative } }),
+    };
   }
   if ((a.sort === 'number' || a.sort === 'bigint') && a.sort === b.sort) {
     return {
@@ -1439,6 +1448,31 @@ class Execution {
     return this.ctx.And(path, ...texts.map((z) => (fn.lemma ? lengthBound({ sort: 'string', z }) : engineBound(z))));
   }
 
+  /**
+   * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
+   * an integer. With only the equality, the solver has to go through the bits of the result to get that integer back.
+   */
+  private sameInteger(e: Expr, name: string, result: fp.FloatTerm, env: Env, symbol: string): fp.FloatTerm | undefined {
+    if (e.kind !== 'binary') return;
+    const { op, left, right } = e;
+    const within = (part: Expr) => this.sameInteger(part, name, result, env, symbol);
+    if (op === '&&') return within(left) ?? within(right);
+    const value = (part: Expr) => this.clause(part, new Map(env).set(name, result), this.ctx.Bool.val(false));
+    if (op === '||')
+      return left.kind === 'unary' && left.op === '!' && this.ctx.isTrue(predicate(value(left.operand), left.loc))
+        ? within(right)
+        : undefined;
+    if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
+    if ((right.kind === 'convert' ? right.operand : right).kind !== 'var') return;
+    const same = value(right);
+    if (same.sort !== 'float64' || !same.integer) return;
+    if (op === 'is') return same;
+    const { z } = same.integer;
+    // The two zeros are equal.
+    const negativeZero = z.eq(0).and(this.ctx.Bool.const(symbol + 'MinusZero'));
+    return { ...fp.floating(fp.promote(z, negativeZero)), integer: { sort: 'number', z, negativeZero } };
+  }
+
   /** Evaluate a part of a contract, an invariant, a measure, an assertion or a ghost. */
   private clause(e: Expr, env: Env, path: Bool): Term {
     return this.unexecuted(() => this.expr(e, env, path));
@@ -2159,6 +2193,19 @@ class Execution {
             });
             return { sort: 'number', z, original: source.z, negativeZero };
           }
+          const negativeZero = value.isZero().and(value.isNegative());
+          if (source.sort === 'float64' && source.sum) {
+            // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
+            const { z } = source.sum;
+            this.queries.push({
+              loc,
+              kind: e.message ? 'needed-integer' : undefined,
+              message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
+              formula: path.and(safe(z).not()),
+            });
+            return { sort: 'number', original: value, z, negativeZero };
+          }
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
           const guard =
             product &&
@@ -2191,7 +2238,7 @@ class Execution {
             sort: 'number',
             original: value,
             z: projected,
-            negativeZero: value.isZero().and(value.isNegative()),
+            negativeZero,
           };
         }
         if (e.target === 'float32') {
@@ -3574,6 +3621,8 @@ class Execution {
         result = term;
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(domain) });
       } else result = this.symbol(this.termSort(fn.sort), symbol);
+      if (result.sort === 'float64' && !this.inClause)
+        for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
       if (parts.length && result.sort === 'number') {
         const { z } = result;
         arrays = parts.map(({ name, sort }) => freshArray(this.ctx, sort, symbol + name, z));
