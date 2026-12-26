@@ -16,7 +16,7 @@ import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { isNative, proofOnly } from './syntax.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
-import { varProblem } from './var-scope.js';
+import { contains, isModule, varProblem } from './var-scope.js';
 
 // Top-level constants and parameter defaults. Every operand is a literal,
 // an earlier constant or a global Math or Number member, so evaluation is
@@ -66,6 +66,55 @@ const scalarKeywords = new Set([
 const initialize =
   'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
 
+/** The regular expression literal that a top-level constant holds. */
+export function regexOf(node: ts.Node, checker: ts.TypeChecker, constants: Constants) {
+  if (ts.isRegularExpressionLiteral(node)) return node;
+  const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
+  const value = d && ts.isVariableDeclaration(d) && constants.has(d) && d.initializer;
+  return value && ts.isRegularExpressionLiteral(value) ? value : undefined;
+}
+
+const isRegex = (d: ts.Declaration): boolean =>
+  ts.isVariableDeclaration(d) &&
+  ts.isIdentifier(d.name) &&
+  !!d.initializer &&
+  ts.isRegularExpressionLiteral(d.initializer);
+
+const readers = new Set(['replace', 'replaceAll', 'split']);
+
+/** Why a regular expression can be another one, or match in another way, than its literal says. */
+function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const file = d.getSourceFile();
+  const name = d.name as ts.Identifier;
+  // In JavaScript, `re.x = 1` counts as a declaration of `re` too.
+  const means = (node: ts.Identifier) => {
+    if (node === name || node.text !== name.text) return false;
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    return ts.isExportSpecifier(node.parent) || !!symbol?.declarations?.includes(d);
+  };
+  // A call of any other function could change the object.
+  const reads = (use: ts.Node) => {
+    const { parent } = use;
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
+      return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    return (
+      ts.isCallExpression(parent) &&
+      parent.arguments[0] === use &&
+      ts.isPropertyAccessExpression(parent.expression) &&
+      readers.has(parent.expression.name.text) &&
+      !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike)
+    );
+  };
+  return (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) !== 0 ||
+    // Another script can use the names of a script.
+    !isModule(file, checker) ||
+    contains(file, (node) => ts.isIdentifier(node) && (node.text === 'eval' || (means(node) && !reads(node))))
+    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.test(s), s.replace(${name.text}, t) and s.split(${name.text}), and cannot be exported`
+    : undefined;
+}
+
 /** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
 export function moduleValue(
   name: string,
@@ -86,6 +135,8 @@ export function moduleValue(
   const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostConstantType(statement);
   if (lost) return lost;
   const table = kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && tableOf(declaration);
+  const regex = isRegex(declaration) && regexProblem(declaration as ts.VariableDeclaration, checker);
+  if (regex) return regex;
   const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
   if (contents) return `${name} is ${a} constant whose contents are unknown here. ${contents}`;
   const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
@@ -362,7 +413,11 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (table && ts.isIdentifier(d.name)) {
+    else if (isRegex(d)) {
+      const problem = regexProblem(d, checker);
+      if (problem) unknown(d, problem);
+      else constants.add(d);
+    } else if (table && ts.isIdentifier(d.name)) {
       const problem = unknownTable(d, table, checker, constants);
       if (problem) unknown(d, problem);
       else constants.add(d);
