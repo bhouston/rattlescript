@@ -29,6 +29,7 @@ import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
+import { resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
 
 /**
@@ -536,9 +537,7 @@ export class Lowering {
     }
     const { declaration } = this;
     const returned = ts.isReturnStatement(parent) ? ts.findAncestor(at, ts.isFunctionLike) : parent;
-    return (
-      returned === declaration && this.restricts(declaration.type ?? ts.getJSDocReturnType(declaration), this.fn.sort)
-    );
+    return returned === declaration && this.restricts(resultAnnotation(declaration), this.fn.sort);
   }
 
   restricts(type: ts.TypeNode | undefined, sort: Param['sort']) {

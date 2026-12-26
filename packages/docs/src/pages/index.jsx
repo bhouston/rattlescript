@@ -105,7 +105,7 @@ const comparison = [
       ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
       ['Writes to object parameters', 490, 'No', 'No', 'Yes', 'No', 'No', 'Yes'],
       ['Classes', 505, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
-      ['await', 496, 'No', 'No', 'Partial', 'No', 'No', 'No'],
+      ['await', 894, 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
     ],
   ],
 ];
@@ -267,8 +267,9 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>async</code> or
-              for writes to object parameters. <Link to="/docs/supported">See what is supported</Link>
+              <strong>It does not cover all of JavaScript.</strong> There is no support yet for writes to object
+              parameters, and an <code>async</code> function can hold only numbers, strings and booleans.{' '}
+              <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>
               <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate

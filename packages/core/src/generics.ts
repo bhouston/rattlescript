@@ -20,6 +20,9 @@ export interface GenericTerm {
 export const special = { undefined: -1, null: -2, NaN: -3, 0: -4, '-0': -5 } as const;
 export const isValue = ({ z }: GenericTerm, value: keyof typeof special): Bool => z.eq(special[value]);
 
+/** The name of the type parameter of a sort such as `<T without null>|undefined`. */
+export const parameterOf = (type: Sort) => type.replace(/^<(\S+?)(?: .*)?>.*$/, '$1');
+
 /** What a sort says about its values. */
 export function admitted(type: Sort, z: Arith): Bool {
   const { base, ...nil } = sortParts(type);
