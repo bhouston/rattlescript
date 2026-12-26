@@ -537,6 +537,8 @@ export interface FunctionType {
   params: (Sort | ArraySort)[];
   sort: Sort;
   void?: true;
+  /** The parameter is a `Promise<T>` of an async function, and the function without arguments is its value. */
+  promise?: true;
 }
 
 export interface Fn {

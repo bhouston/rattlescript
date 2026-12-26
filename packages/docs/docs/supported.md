@@ -463,7 +463,8 @@ export function escapeChar(char: string): string {
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).                                                                                          |
 | `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                                                                                                          |
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                                                                                               |
-| `async`, `await` and generators     | Unsupported | Checked functions must be synchronous.                                                                                                                                                                            |
+| `async` and `await`                 | Partial     | [Async functions](#async-functions) that hold numbers, bigints, booleans and strings, and take promises of them.                                                                                                  |
+| Generators                          | Unsupported | Checked functions return one value.                                                                                                                                                                               |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                              |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported.                                                                             |
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                            |
@@ -670,7 +671,7 @@ export function truncate(s: string, n: int): string {
   May throw. Its postconditions hold whenever it returns
 ```
 
-- **The report names the functions that may throw,** because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them. A function is on the list if it contains a `throw`, or calls a function on the list or a [function of a package](contracts.md#a-package-function-may-throw), even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
+- **The report names the functions that may throw,** because their contracts do not say for which inputs they return. With `--json` and in the API, `mayThrow` lists them. A function is on the list if it contains a `throw`, takes a [promise](#async-functions), or calls a function on the list or a [function of a package](contracts.md#a-package-function-may-throw), even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
 - **A call that throws ends the caller too.** After the call, the caller knows the postconditions of the callee. The postconditions of the caller also hold only when it returns.
 - **Some permitted input must return.** If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
 - **What can be thrown.** Only `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds. Options such as `{ cause }`, other values and other classes are rejected.
@@ -708,6 +709,36 @@ The checker follows each way out of the block with the locals and fields as they
 - **Outside every `try`,** a program that runs out of stack or memory is [outside the model](verification.md).
 
 One form is rejected. A function that returns an array cannot write to an array in a `finally` block.
+
+### Async functions
+
+The contract of an `async` function describes the value that its promise is fulfilled with. A rejection is a `throw`.
+
+```ts
+/** @ensures result >= 0n */
+export async function balance(p: Promise<bigint>): Promise<bigint> {
+  const raw = await p;
+  return raw > 0n ? raw : 0n;
+}
+```
+
+```text
+✓ balance
+  May throw. Its postconditions hold whenever it returns
+```
+
+In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@returns {Promise<bigint>}`.
+
+- **`await p` gives any value of the type of the promise.** Here `raw` is any bigint. A promise settles once, so each `await` of the same parameter gives the same value. Two parameters can hold different values.
+- **A rejected promise throws at the `await`.** A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](#functions-that-throw).
+- **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`.
+- **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise.
+- **`await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.**
+- **Other code runs while the function waits.** So an async function can hold nothing that other code can change. Each parameter and local is a number, a bigint, a boolean or a string, which can be `null` or `undefined`, and a parameter can also be a `Promise` of one of the four. Objects, arrays, `Map`, `Set`, `Date`, function parameters, type parameters and values of type `unknown` are rejected. A module variable declared with `let` is rejected in every checked function.
+- **A promise is a parameter, and a call is awaited where it is written.** `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.all`, `Promise.race`, `new Promise`, thenables, a promise that can be `null`, and a call of a function that takes a promise are rejected. So is `await` in a loop condition.
+- **Loops need a measure as in any function.** RattleScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
+
+These are not checked: async arrow functions, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files and with `@trusted`, overloads of an async function, and functions of a package that return a promise. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) and `--gen-tests` skip async functions.
 
 ### Calls as statements
 
@@ -799,7 +830,7 @@ export function shareText(cents, people) {
 }
 ```
 
-`rts check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code: await the data in one function and compute in another.
+`rts check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code that is [outside the subset](#async-functions): await the data in one function and compute in another.
 
 ### `Expected bigint, number, boolean or string`
 

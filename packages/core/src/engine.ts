@@ -3885,8 +3885,11 @@ function escaping(body: Stmt[]): Stmt[] {
  */
 export function mayThrow(functions: Fn[]): Set<string> {
   const throws = new Set<string>();
-  for (const { name, body, trusted } of functions)
-    if (trusted || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
+  for (const { name, body, trusted, functions: called = {} } of functions) {
+    // A promise can be rejected. Nothing but the function that takes it reads it.
+    const waits = Object.values(called).some(({ promise }) => promise);
+    if (trusted || waits || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
+  }
   if (!throws.size) return throws;
   const calls = functions.map(({ name, body }) => [name, [...calledIn(escaping(body)).keys()]] as const);
   for (let size = 0; size !== throws.size;) {

@@ -43,8 +43,11 @@ test.each([
   ],
   [fn('number', 'number', 'result === old(x)', 'return x;'), 'old() is available only in @ensures of class methods'],
   [
-    fn('number', 'Promise<number>', 'true', 'return x;').replace('export function', 'export async function'),
-    'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
+    fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
+      'export function',
+      'export async function',
+    ),
+    'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of a checked async function, or a value that is not an object',
   ],
   [fn('number', 'number', 'result === x', 'do { return x; } while (true);'), 'Unsupported statement: DoStatement'],
 ])('explains unsupported input %#', async (code, message) => {

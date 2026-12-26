@@ -189,6 +189,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import { checkVars, isModule } from './var-scope.js';
+import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './lower-await.js';
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
@@ -212,7 +213,7 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
       if (node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))
-        return 'an async function. Checked functions must be synchronous, so move the calculation to one';
+        return 'an async function in a .rts file. Declare it in a .ts or .js file';
       return node.name
         ? 'a function without a body. ' +
             (native
@@ -220,13 +221,14 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
               : 'Expected its implementation')
         : 'a function without a name. Expected a named function';
     }
-    if (ts.isArrowFunction(node))
-      return 'an async function. Checked functions must be synchronous, so move the calculation to one';
+    if (ts.isArrowFunction(node)) return 'an async arrow function. Declare it as async function with a name';
     if (ts.isModuleDeclaration(node)) return 'a namespace. Declare its functions at the top level of a file';
     if (ts.isEnumDeclaration(node)) return 'an enum. Declare a constant for each value';
     if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
       return 'a type that is neither a record nor an alias of an array, bigint, number, boolean or string';
     if (ts.isExportAssignment(node)) return 'the export of an expression. Export a named function or constant';
+    if (ts.isExpressionStatement(node) && ts.isAwaitExpression(node.expression))
+      return 'await at the top level. It runs when the module loads and is not checked. Move it to another file';
     return `${ts.SyntaxKind[node.kind]}. It runs when the module loads and is not checked. Move it to another file`;
   };
   return `Unsupported top-level statement: ${kind()}`;
@@ -392,7 +394,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const updated = lowering.updates.get(node);
   if (updated) return updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
-  const own = methods?.expression(lowering, node, scope, mode);
+  const own = methods?.expression(lowering, node, scope, mode) ?? awaited(lowering, node, scope, mode, use);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -892,6 +894,11 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  // The value of `await e;` is dropped, like that of a call.
+  if (update && ts.isAwaitExpression(update)) {
+    const { expr } = lowering.expression(update, scope, executable, { statement: true });
+    return [{ loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr }];
+  }
   let assigned: Stmt[] | undefined;
   const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
   const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
@@ -971,9 +978,9 @@ export function lowerBody(signature: Signature, environment: Environment) {
   }
   const resultName = '#return';
   const guarantee = lowering.obligation(
-    declaration.type ?? ts.getJSDocReturnType(declaration),
+    resultAnnotation(declaration),
     resultName,
-    declaration.type ?? declaration,
+    resultAnnotation(declaration) ?? declaration,
     fn.arrayResult ?? fn.sort,
   );
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
@@ -1509,7 +1516,10 @@ export function lower(
           node.asteriskToken ||
           (!external &&
             node.modifiers?.some(
-              (m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword,
+              (m) =>
+                m.kind !== ts.SyntaxKind.ExportKeyword &&
+                m.kind !== ts.SyntaxKind.DefaultKeyword &&
+                !(m.kind === ts.SyntaxKind.AsyncKeyword && ts.isFunctionDeclaration(node) && !isNative(file)),
             ))
         ) {
           return fail(node, unsupportedStatement(node, isNative(file)));
@@ -1521,6 +1531,10 @@ export function lower(
         if (trusts) {
           assumed.add(name);
           checkTrusted(node, checker, library);
+        }
+        if (isAsync(node)) {
+          if (trusts) fail(node, '@trusted is unsupported on an async function');
+          checkAsync(node, checker);
         }
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
@@ -1629,7 +1643,9 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
-          const called = trusted ? undefined : functionType(param, checker, general);
+          const called = trusted
+            ? undefined
+            : (promiseType(param, checker, general) ?? functionType(param, checker, general));
           if (called) {
             firstOrder(param, 'Function parameters');
             functions[id] = called;
@@ -1725,7 +1741,8 @@ export function lower(
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
-        const result = checker.getReturnTypeOfSignature(signature);
+        const declared = checker.getReturnTypeOfSignature(signature);
+        const result = (isAsync(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (
@@ -1738,7 +1755,7 @@ export function lower(
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
         const fields = uncallable ? undefined : recordFields(node.type, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
-        const written = node.type ?? ts.getJSDocReturnType(node);
+        const written = resultAnnotation(node);
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
@@ -1766,14 +1783,7 @@ export function lower(
             ? 'number'
             : returnsVoid || fields
               ? 'boolean'
-              : scalarSort(
-                  result,
-                  node,
-                  node.type ?? ts.getJSDocReturnType(node),
-                  checker,
-                  numericPolicy,
-                  !external && !proofOnly(node),
-                );
+              : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         signatures.set(name, {
