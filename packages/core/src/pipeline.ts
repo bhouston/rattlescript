@@ -302,8 +302,11 @@ function checkTypes(
         diagnostics.push({ file, line: line + 1, column: character + 1, message: dropped.message });
       }
     }
-    const { others = [], ...annotationError } = annotationErrors.get(file) ?? { message: '' };
-    if ('file' in annotationError) diagnostics.push(annotationError, ...others);
+    const rejection = annotationErrors.get(file);
+    if (rejection) {
+      const { others, ...first } = rejection;
+      diagnostics.push(...(others ? [first, ...others] : [rejection]));
+    }
     if (acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;
@@ -699,6 +702,7 @@ async function checkProgram(
   const suppressed = [...loaded.suppressions.values()].flat();
   const original = found.map((d): ProofDiagnostic => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
+    if (loaded.placed.has(d)) return { ...d, file };
     return parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
   });
   original.push(...suppressed);
