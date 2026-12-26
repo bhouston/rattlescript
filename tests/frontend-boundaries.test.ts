@@ -83,7 +83,7 @@ test.each([
   ['function f():number{return missing;}', 'Unknown or unsupported variable'],
   [
     'function f():void{let x=0;let y=0;y=x++;}',
-    'Unsupported ++ as a value, except at the start of a while condition. Update x in its own statement',
+    'Unsupported ++ as a value, except at the start of a while condition or in an index. Update x in its own statement',
   ],
   ['function f():void{while(true) return;}', 'Unsupported loop'],
   ['function f():void{while(true){invariant();}}', 'Expected one loop annotation argument'],

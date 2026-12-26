@@ -1,3 +1,4 @@
+import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
 import { boundNames, lostType, numericAnnotationName } from './jsdoc-numeric.js';
@@ -791,7 +792,10 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
   };
 }
 
-function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
+const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] =>
+  withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope));
+
+function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
   const { checker, returnsVoid, methods, unreachable } = lowering;
   const loc = location(node);
   const end = unreachable.get(node.parent);

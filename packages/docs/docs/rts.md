@@ -608,7 +608,38 @@ export function strictIndexOf(array, value, fromIndex) {
 - `i++` and `i--` have the value before the update, which requires an integer or a `bigint` counter.
 - `while (n--)` runs until `n` was zero, and `while (n-- && ok)` also stops when `ok` is false. Such a loop is accepted only for an integer that starts at zero or above, so a function that takes any `n` needs `@requires n >= 0`. Every other condition must be a boolean.
 - Bounds and progress are inferred for `++i < limit`, `i++ < limit`, `--i >= 0`, `i-- > 0` and `i--`, alone or before `&&`. Other conditions need annotations.
-- Elsewhere, `++` and `--` cannot be used as values. That includes the right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts. Update the variable in its own statement.
+- Elsewhere, only an [index](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
+
+### Update a counter in an index
+
+An index can update a numeric `let` local or parameter, as in `result[count++] = value`, `const last = xs[--i]` or `return xs[i++]`:
+
+```js
+/**
+ * @param {readonly number[]} xs
+ * @returns {readonly number[]}
+ * @ensures result.length <= xs.length && forall(0, result.length, (k) => result[k] > 0)
+ */
+export function positives(xs) {
+  let count = 0;
+  /** @type {number[]} */
+  const result = [];
+  /**
+   * @invariant count === result.length && count <= i && i <= xs.length
+   * @invariant forall(0, count, (k) => result[k] > 0)
+   * @decreases xs.length - i
+   */
+  for (let i = 0; i < xs.length; i++) {
+    const value = xs[i];
+    if (value > 0) result[count++] = value;
+  }
+  return result;
+}
+```
+
+`xs[++i]` is checked as `i = i + 1` before the statement, and `xs[i++]` as `i = i + 1` after it. So the statement has to be an assignment, a declaration or a `return` that always evaluates the update and does not use the variable anywhere else. It cannot be in an argument of a call or in a `try` statement.
+
+A store in a local array has to be inside the array. `result[count++] = value` and `result[result.length] = value` can also add an element at the end, so `count` can be the length, but no more than that.
 
 ### Infer invariants for sums, counts, maxima and searches
 

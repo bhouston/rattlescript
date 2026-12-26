@@ -124,7 +124,7 @@ test.each([
   [
     'a side effect',
     count('/** @invariant i++ >= 0n */'),
-    'Unsupported ++ as a value, except at the start of a while condition. Update i in its own statement',
+    'Unsupported ++ as a value, except at the start of a while condition or in an index. Update i in its own statement',
   ],
   [
     'the element of a for...of loop',

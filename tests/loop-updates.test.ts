@@ -309,7 +309,7 @@ export function f(n) { let i = -1n; while (++i < n) {} return i; }`;
 });
 
 const value = (op: string, name: string) =>
-  `Unsupported ${op} as a value, except at the start of a while condition. Update ${name} in its own statement`;
+  `Unsupported ${op} as a value, except at the start of a while condition or in an index. Update ${name} in its own statement`;
 test.each([
   ['a conditional update in &&', 'while (i < n && ++j < n) {}', value('++', 'j')],
   ['a conditional update in ||', 'while (i < n || j--) {}', value('--', 'j')],
@@ -323,7 +323,7 @@ test.each([
   ['the test of a loop with an update', 'for (let k = 0; ++k < n; k++) {}', value('++', 'k')],
   ['an if', 'if (++i < n) return 1;', value('++', 'i')],
   ['an initializer', 'const k = i++;', value('++', 'i')],
-  ['an index', 'return xs[i++];', value('++', 'i')],
+  ['an index in &&', 'return i < 1 && xs[i++] > 0 ? 1 : 0;', value('++', 'i')],
   ['a return', 'return --i;', value('--', 'i')],
   ['do...while', 'do {} while (++i < n);', 'Unsupported statement: DoStatement'],
   ['a const', 'const k = 0; while (++k < n) {}', 'Cannot assign to'],
