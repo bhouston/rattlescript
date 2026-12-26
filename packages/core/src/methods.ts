@@ -598,7 +598,8 @@ const declaresData = (type: ClassRef, key: string) =>
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
  * neither a node nor its position identifies a class.
  */
-const classPlace = (cls: ts.ClassLikeDeclaration) =>
+/** A name for a class that is the same in each program of a run. */
+export const classPlace = (cls: ts.ClassLikeDeclaration) =>
   resolve(cls.getSourceFile().fileName).replace(/(\.[cm]?tsx?)\.js$/, '$1') +
   ':' +
   (ts.isClassDeclaration(cls) && cls.name && ts.isSourceFile(cls.parent) ? cls.name.text : cls.pos);
@@ -1135,7 +1136,7 @@ export class Methods {
             )
           : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
         const receiver = (call === 'set' && rest[2]) || target;
-        if (!other && (!receiver || this.mayHold(receiver, cls) !== false)) return node;
+        if (!other && (!receiver || this.mayBe(receiver, cls))) return node;
       }
       return ts.forEachChild(node, reflects);
     };
@@ -1145,7 +1146,7 @@ export class Methods {
       // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
       .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
       .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
-      .filter(({ object }) => this.mayHold(object, cls) !== false);
+      .filter(({ object, node }) => this.mayBe(object, cls, node));
     if (!changes.length) return cls;
     const old = changes.find((change) => {
       const value = change.key === undefined ? undefined : placeValue(change);
@@ -1798,6 +1799,17 @@ export class Methods {
     if (ts.isClassLike(object)) return this.related(object, cls);
     const classes = this.classesOf(object);
     return classes ? classes.some((c) => this.related(c, cls)) : 'unknown';
+  }
+
+  /** The same, also if the code gives the object the type of another class with the same shape. */
+  private mayBe(object: TypedPlace['object'], cls: ts.ClassDeclaration, node?: ts.Node) {
+    if (this.mayHold(object, cls) !== false) return true;
+    const classes = ts.isClassLike(object) ? [object] : (this.classesOf(object) ?? []);
+    // These run only for a new object of the other class.
+    const creates = node && ts.findAncestor(node, (n) => ts.isConstructorDeclaration(n) || ts.isPropertyDeclaration(n));
+    if (creates && classes.includes(creates.parent as ts.ClassLikeDeclaration)) return false;
+    const seen = this.checked?.seenAs?.(classPlace(cls));
+    return classes.some((c) => seen?.has(classPlace(c)));
   }
 
   private related(other: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) {

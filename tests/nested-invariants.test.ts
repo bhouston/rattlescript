@@ -626,6 +626,15 @@ export function g(h: Holder, _k: number | string): any { return h; }
         '',
         'const { assign } = { assign: (_h: unknown, _v: unknown) => 1 };\nexport function f(h: Holder, l: List) { assign(h, { xs: l.a }); }',
       ],
+      ...[
+        ['another class of the same shape', 'export function f(z: Z, l: List) { z.xs = l.a; }'],
+        ['a copy through one', 'export function f(h: Holder, l: List) { const z: Z = h; z.xs = [...l.a]; }'],
+        [
+          'the constructor of one',
+          'class Y { xs: Array<number>; constructor(xs: Array<number>) { this.xs = xs; } }\nexport function f(h: Holder, l: List) { const y: Y = h; return [y, new Y(l.a)]; }',
+        ],
+        ['an object literal as one', 'export function f(l: List) { const z: Z = { xs: [] }; z.xs = l.a; }'],
+      ].map(([name, code]) => [name!, '', 'class Z { xs: Array<number> = []; }\n' + code]),
     ])('holds with %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([true, true, true]);
     });
@@ -669,6 +678,15 @@ export function g(h: Holder, _k: number | string): any { return h; }
         ['const R = Reflect;', "R.set(h, 'xs', l.a)"],
         ['const lib = { O: globalThis.Object };', 'const Object = lib.O; Object.assign(h, { xs: l.a })'],
       ].map(([name, call]) => [name!, '', `${name}\nexport function f(h: Holder, l: List) { ${call}; }`]),
+      // TypeScript accepts a `Holder` as an object of another class of the same shape.
+      ...[
+        'export function f(h: Holder, l: List) { const z: Z = h; z.xs = l.a; }',
+        'function g(h: Holder): Z { return h; }\nexport function f(h: Holder, l: List) { g(h).xs = l.a; }',
+        'function g(z: Z, l: List) { Object.assign(z, { xs: l.a }); }\nexport function f(h: Holder, l: List) { g(h, l); }',
+        'interface I { xs: Array<number> }\nexport function f(h: Holder, l: List) { const i: I = h; const z: Z = i; z.xs = l.a; }',
+        'class Y { xs: Array<number> = []; }\nexport function f(h: Holder, l: List) { const z: Z = h; const y: Y = z; y.xs = l.a; }',
+        'export function f(h: Holder[], l: List) { const zs: Z[] = h; zs[0]!.xs = l.a; }',
+      ].map((code) => [`another class: ${code}`, '', 'class Z { xs: Array<number> = []; }\n' + code]),
     ])('can be broken by a store in %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([false, false, false]);
     });
