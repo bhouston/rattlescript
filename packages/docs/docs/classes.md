@@ -37,7 +37,23 @@ A write can also break the invariant of an object that the method does not know,
 - **An object of a subclass.** If `Limited extends Counter` has `@invariant this.count <= this.max`, a method with the parameter `counter: Counter` may get a `Limited` object. So `counter.count = 100` is rejected, also in a method of `Counter` itself.
 - **An object that holds the written one.** An invariant can read a field of a nested object, as in `@invariant this.k.n <= 5`. A method that gets just the nested object must keep the invariant too, so `reset(k) { k.n = 100; }` is rejected.
 
-The counterexample calls the unknown object `another X`. State what the method needs in its `@requires`, as in `@requires v <= 5` for `k.n = v`. A limit in a field, as in `@invariant this.k.n <= this.max`, is only for a nested object that no checked method changes later, because another object with a lower limit may hold it as well. Otherwise use a constant limit, or keep the number in the object itself. RattleScript looks for the invariants in the files that you check and all files that they import, so check the files of a program together.
+The counterexample calls the unknown object `another X`. State what the method needs in its `@requires`, as in `@requires v <= 5` for `k.n = v`. RattleScript looks for the invariants in the files that you check and those that they import by a relative path, so check the files of a program together.
+
+**A box with two corners.** An invariant that compares two nested objects, or a nested object with a field, holds only as long as no checked method changes the nested ones:
+
+```js
+/** @invariant this.min.x <= this.max.x */
+class Box {
+  constructor() {
+    /** @type {Vector} */
+    this.min = new Vector();
+    /** @type {Vector} */
+    this.max = new Vector();
+  }
+}
+```
+
+A method that sets `x` of any `Vector` is rejected here, also `Box` methods that set `this.min.x`, because the vector may be a corner of another box too. Keep the numbers in the box itself, as in `@invariant this.minX <= this.maxX`, or leave the invariant out and state the order in the `@requires` of the methods that need it. A constant limit, as in `@invariant this.min.x >= 0`, works if each method keeps it for the vectors that it changes.
 
 `--isolated` checks only annotated functions and methods in JavaScript files, and treats each file as a projection of those declarations. It assumes that every existing instance satisfies its class invariants, so it does not check field initializers, and checks a constructor only if it has a contract such as `@requires`. A method without a contract can break an invariant there unnoticed. Use it for files that would otherwise fail the ordinary checker, such as Three.js sources.
 

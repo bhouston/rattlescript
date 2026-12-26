@@ -129,7 +129,15 @@ export function lowerMethod(
 
 /** A field that a body reads or writes, by the path from a parameter. The path is unknown for some locals. */
 /** For an element of a view, the key is the field that holds the view. */
-type Access = { root?: string; key: string; kind: 'read' | 'write'; element?: true; type?: ClassRef };
+type Access = {
+  root?: string;
+  key: string;
+  kind: 'read' | 'write';
+  element?: true;
+  type?: ClassRef;
+  /** The field with the array, for a write of its length. */
+  field?: ObjectType['field'];
+};
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
 /** What an assignment writes. The id names its temporaries. */
@@ -387,7 +395,10 @@ function lowerWith(
    * reads `this.child.x`, or one that reads `this.x` where the written object may be of the class, as a subclass.
    */
   function unknownObjects(accesses: Access[], at: Callable) {
-    const writes = accesses.filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh);
+    const writes = accesses
+      .filter(({ root: path, kind, element }) => kind === 'write' && !element && path !== fresh)
+      // An invariant such as `boundedSequence(this.items, 9)` names the array and not its length.
+      .flatMap((write) => [write, ...(write.field ? [{ key: write.field.key, type: write.field.owner }] : [])]);
     if (!writes.length) return [];
     return methods.withInvariants().flatMap((cls) => {
       const { copy } = withContracts(sources, cls);
@@ -523,7 +534,7 @@ function lowerWith(
     if (stated === 'view' && annotation && written && !written.view && !unknown)
       fail(node, 'Expected Float64Array fields, but the type of ' + key + ' is ' + annotation.getText());
     const declared: Declared | undefined = sequence
-      ? { sort: 'object', array: true, sequence: true }
+      ? { sort: 'object', array: true, sequence: true, field: { owner: cls, key } }
       : capacity || (stated === 'integer' && isPlain(written))
         ? { sort: 'number' }
         : stated === 'view' ||
@@ -922,7 +933,7 @@ function lowerWith(
       if (name !== 'length' && moduleWrites(file).properties.has(name))
         fail(array, 'The array method ' + name + ' may be replaced in this file');
       resizes = array;
-      accesses.push({ root: target.object.path, key: 'length', kind: 'write' });
+      accesses.push({ root: target.object.path, key: 'length', kind: 'write', field: target.object.field });
       return sequenceEffect(lowering, array.parent as ts.Expression, target, name, args, scope, slot(array));
     }
 
@@ -1820,8 +1831,8 @@ function lowerWith(
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
     // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those.
     const stored = new Set(used.flatMap(({ key, kind }) => (kind === 'write' ? key : [])));
-    // A hidden field of an array changes only together with its length.
-    const visible = (key: string) => (key.startsWith('#') ? 'length' : key);
+    // A hidden field of an array changes only together with its length, and `n.kind` says whether `n` is null.
+    const visible = (key: string) => (key.startsWith('#') ? 'length' : key.replace('.kind', ''));
     const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).map(visible)));
     const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))

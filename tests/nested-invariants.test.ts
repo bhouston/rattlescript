@@ -52,7 +52,7 @@ export class ${name} {
 }
 `;
 const [v, b] = [{ v: 'number' }, { b: 'Inner' }];
-const broken = 'Precondition failed calling Outer invariant at exit';
+const broken = expect.stringContaining('This can break the invariant of another Outer, ');
 
 describe('an invariant that reads a field of another object', () => {
   test.each<[string, string, string]>([
@@ -116,7 +116,7 @@ describe('an invariant that reads a field of another object', () => {
     for (const isolated of [true, false]) {
       const { verified, diagnostics } = await check(text, isolated);
       expect(verified).not.toContain(name);
-      expect(diagnostics.map(({ message }) => message)).toContain(broken);
+      expect(diagnostics.map(({ message }) => message)).toContainEqual(broken);
     }
   });
 
@@ -136,7 +136,7 @@ describe('an invariant that reads a field of another object', () => {
   ])('can be broken through a getter of a nested object by a write to %s', async (_, writer) => {
     const { verified, diagnostics } = await check(inner() + middle + byGetter + writer);
     expect(verified).not.toContain('User.m');
-    expect(diagnostics.map(({ message }) => message)).toContain(broken);
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(broken);
   });
 
   test('can be broken through an interface with an optional member', async () => {
@@ -179,17 +179,78 @@ export class User {
     expect((await checkFiles(files, ['user.js'])).verified).toContain('User.m');
   });
 
-  test.each([true, false])('looks for the class in a file that only JSDoc imports, isolated: %s', async (isolated) => {
-    const verified = async (value: number) => {
-      const writer = user({ params: b, body: `b.n = ${value};` });
-      const files = {
-        'outer.js': inner() + outer(),
-        'user.js': `/** @import { Inner } from './outer.js' */\n${writer}`,
-      };
-      return (await checkFiles(files, ['user.js'], isolated)).verified;
-    };
-    expect(await verified(100)).not.toContain('User.m');
-    expect(await verified(5)).toContain('User.m');
+  test.each([
+    ['the checked file', "/** @import { Inner } from './both.js' */\n"],
+    ['a file that it imports', "import { Inner } from './inner.js';\nimport './next.js';\n"],
+  ])('looks for the class in a file that only JSDoc of %s imports', async (_, start) => {
+    const files = (value: number) => ({
+      'inner.js': inner(),
+      'outer.js': "import { Inner } from './inner.js';\n" + outer(),
+      'both.js': inner() + outer(),
+      'next.js': "/** @import { Outer } from './outer.js' */\nexport const next = 1;\n",
+      'user.js': start + user({ params: b, body: `b.n = ${value};` }),
+    });
+    for (const isolated of [true, false]) {
+      expect((await checkFiles(files(100), ['user.js'], isolated)).verified).not.toContain('User.m');
+      expect((await checkFiles(files(5), ['user.js'], isolated)).verified).toContain('User.m');
+    }
+  });
+
+  test('can be broken in a loop that reaches other objects', async () => {
+    const code = (value: string) => `/** @invariant this.n !== null */
+export class Node {
+  constructor() {
+    /** @type {number | null} */
+    this.n = 0;
+    /** @type {Node} */
+    this.next = this;
+  }
+  /** @param {Node} c
+   * @requires true
+   * @ensures true */
+  m(c) {
+    let o = c;
+    /** @invariant i >= 0 && i <= 3 && this.n !== null && c.n !== null */
+    for (let i = 0; i < 3; i++) {
+      o = o.next;
+      if (o !== this && o !== c) { o.n = ${value}; }
+    }
+  }
+}
+`;
+    for (const isolated of [true, false])
+      expect((await check(code('null'), isolated)).verified).not.toContain('Node.m');
+  });
+
+  test('can be broken by a new element of an array', async () => {
+    const code = (type: string, change: string) => `/** @invariant boundedSequence(this.items, this.capacity) */
+export class Queue {
+  /** @param {number} capacity
+   * @requires validCapacity(capacity) */
+  constructor(capacity) { this.items = []; this.capacity = capacity; }
+  /** @requires this.items.length < this.capacity
+   * @ensures true */
+  add() { this.items.push({ value: 1 }); }
+}
+/**
+ * @typedef {Object} Items
+ * @property {any[]} items
+ */
+export class User {
+  constructor() { this.u = 0; }
+  /** @param {${type}} b
+   * @requires writableRanges(b.items)
+   * @requires b.items.length < 9
+   * @ensures true */
+  m(b) { ${change} }
+}
+`;
+    for (const type of ['Items', 'Object']) {
+      const { verified, diagnostics } = await check(code(type, 'b.items.push({ value: 1 });'));
+      expect(verified).toEqual(['Queue.constructor', 'Queue.add']);
+      expect(diagnostics[0]!.message).toContain('another Queue');
+      expect((await check(code(type, 'b.items.length = 0;'))).verified).toContain('User.m');
+    }
   });
 
   const nested = `export class Middle {
@@ -258,7 +319,7 @@ export class Derived extends Base {
 }
 `;
   const deeper = '\nexport class Deeper extends Derived { constructor() { super(); this.deep = 0; } }\n';
-  const missed = 'Precondition failed calling Derived invariant at exit';
+  const missed = expect.stringContaining('This can break the invariant of another Derived, ');
 
   test.each<[string, string, string]>([
     ['a parameter of the base class', user({ params: { b: 'Base' }, body: 'b.n = 100;' }), 'User.m'],
@@ -278,7 +339,7 @@ export class Derived extends Base {
     const text = (value: string) => base(method({ body: `this.n = ${value};` })) + derived('5');
     const { verified, diagnostics } = await check(text('100'));
     expect(verified).not.toContain('Base.m');
-    expect(diagnostics.map(({ message }) => message)).toContain(missed);
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(missed);
     expect((await check(text('3'))).verified).toContain('Base.m');
   });
 
