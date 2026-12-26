@@ -173,7 +173,7 @@ The function reads the value that a field has when it is called. No checked func
 A field has to be plain data in every object of the class. These are errors where a function reads them, and other functions can still read the rest:
 
 - **Getters, setters, methods and `accessor` fields,** and a field with a decorator, because reading it can run code. Pass the value of `view.pixels` as a parameter of its own.
-- **A field that a new object may not have,** such as `width!: number`, `declare width: number`, or one that the constructor only assigns in an `if`. Give it an initializer, assign it in the constructor outside of `if`, or add `undefined` to its type.
+- **A field that a new object may not have,** such as `width!: number`, `declare width: number`, `width: number = undefined!`, or one that the constructor deletes or only assigns in an `if`. Give it an initializer, assign it in the constructor outside of `if`, or add `undefined` to its type.
 - **A field that a subclass or base class replaces** with an accessor or a method, or that a subclass declares again without a value. An abstract field and one that a built-in base class has too, such as `message` in a subclass of `Error`, count here.
 - **[Parameter properties](unsupported.md#parameter-properties).** Declare the field, and assign it in the constructor.
 
@@ -232,6 +232,17 @@ In a constructor, a read that only tests the value is accepted, as in `if (this.
 - code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
 
 Set each field at the top of the constructor, before `this` goes to other code.
+
+**A value can hide that it is missing.** RattleScript treats `undefined!`, `null as any` and the like as no value where a class field or a constructor stores them. In a method they count as a [value of another type](#when-a-method-is-rejected).
+
+**An interface can stand for such an object.** With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. RattleScript looks for the places where the code uses an object of a class as an interface or as a type such as `{ start: number }`: arguments, results, stores, casts, and elements of an array. It rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
+
+RattleScript assumes that a constructor does none of these:
+
+- call a method that other code replaces, through `Object.assign(this, options)` with `options: any`, in a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, or in a subclass of another object that it passes `this` to
+- write a field through a setter that `Object.defineProperty` hides on the object
+- copy `undefined` from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
+- set a field that the class does not declare only with `this.start ??= value` in JavaScript
 
 ### `throw` in a method
 

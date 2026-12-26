@@ -682,3 +682,98 @@ export function read(${parameter}): number { ${body} }`;
     expect(messages).toEqual(expect.arrayContaining([expect.stringMatching(early)]));
   });
 });
+
+describe('a value that TypeScript does not see is missing', () => {
+  const claim = '/** @ensures result !== result || result <= 0 || result > 0 */\n';
+  const member = claim + 'read(): number { return this.y; }\n';
+  const reader = claim + 'export function get(c: C): number { return c.y; }\n';
+  const cls = (code: string) => `export class C { ${code}\n${member}}\n${reader}`;
+  test.each([
+    ['undefined!', cls('y: number = undefined!;')],
+    ['undefined as any', cls('y: number = undefined as any;')],
+    ['null!', cls('y: number = null!;')],
+    ['two casts', cls('y: number = undefined as unknown as number;')],
+    ['void 0', cls('y: number = void 0 as any;')],
+    ['a store in the constructor', cls('y: number; constructor() { this.y = undefined!; }')],
+    ['one arm', cls('y: number; constructor(a: boolean) { this.y = a ? 1 : undefined!; }')],
+    ['a later store in the constructor', cls('y: number = 1; constructor() { this.y = undefined!; }')],
+    ['a field that the constructor deletes', cls('y: number = 1; constructor() { delete (this as any).y; }')],
+  ])('rejects %s', async (_, source) => {
+    const { verified, diagnostics } = await check(source, { ext: 'ts' });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/hides that the value is missing|y can be undefined in a new C/),
+    );
+  });
+
+  test.each([
+    ['a store that follows', cls('y: number = undefined!; constructor() { this.y = 1; }')],
+    ['another field', cls('y: number = 1; z: number = undefined!;')],
+  ])('accepts %s', async (_, source) => {
+    expect((await check(source, { ext: 'ts' })).verified.toSorted()).toEqual(['C.read', 'get']);
+  });
+
+  test('rejects a method after a store in another method, and not one that reads another field', async () => {
+    const other = claim + 'other(): number { return this.z; }\n';
+    const code = (value: string) => `export class C { y: number = 1; z: number = 1; stop() { this.y = ${value}; }
+${member}${other}}\n`;
+    expect((await check(code('undefined!'), { ext: 'ts' })).verified).toEqual(['C.other']);
+    expect((await check(code('2'), { ext: 'ts' })).verified).toEqual(['C.read', 'C.other']);
+  });
+
+  const shape = 'export interface S { y: number }\n';
+  const get = claim + 'export function get(s: S): number { return s.y; }\n';
+  const box = 'export class Box { s: S = new C();\n' + claim + 'read(): number { return this.s.y; } }\n';
+  const uses: [name: string, code: string, name: string][] = [
+    ['an argument', shape + get + 'export const v = get(new C());\n', 'get'],
+    ['a field of a class', shape + box, 'Box.read'],
+    ['an alias of a type', 'type S = { y: number };\n' + box, 'Box.read'],
+    [
+      'a type without a name',
+      claim + 'export function get(s: { y: number }): number { return s.y; }\nexport const v = get(new C());\n',
+      'get',
+    ],
+    ['a result', shape + get + 'export const make = (): S => new C();\n', 'get'],
+    ['an array', shape + get + 'const all: C[] = [];\nexport const v = (f: (s: S[]) => void) => f(all);\n', 'get'],
+    ['a cast', shape + get + 'export const v = (c: C) => c as S;\n', 'get'],
+    [
+      'two steps',
+      shape +
+        'interface T { y: number; z: number }\nexport const t: T = new C();\n' +
+        get +
+        'export const v = get(t);\n',
+      'get',
+    ],
+    [
+      'an interface that extends it',
+      shape + 'interface T extends S { z: number }\nexport const t: T = new C();\n' + get,
+      'get',
+    ],
+  ];
+  test.each(uses)('an object behind an interface: %s', async (_, code, name) => {
+    const verdict = async (field: string) =>
+      (await check(`class C { ${field}; z: number = 1 }\n${code}`, { ext: 'ts' })).verified;
+    expect(await verdict('y!: number')).toEqual([]);
+    expect(await verdict('y: number = 1')).toEqual([name]);
+  });
+
+  test('an interface that no such object gets', async () => {
+    const code = `class C { y!: number }\nexport const c = new C();\n${shape}${get}export const v = get({ y: 1 });\n`;
+    expect((await check(code, { ext: 'ts' })).verified).toEqual(['get']);
+  });
+
+  test('an imported interface', async () => {
+    const verdict = async (field: string) => {
+      const folder = join(directory, String(++count));
+      mkdirSync(folder);
+      writeFileSync(join(folder, 's.ts'), shape);
+      writeFileSync(
+        join(folder, 'm.ts'),
+        `import type { S as T } from './s.js';\nclass C { ${field} }\n${box.replace('s: S', 's: T')}`,
+      );
+      return (await verify([join(folder, 'm.ts')])).verified;
+    };
+    expect(await verdict('y!: number')).toEqual([]);
+    expect(await verdict('y: number = 1')).toEqual(['Box.read']);
+  });
+});
