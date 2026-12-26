@@ -102,8 +102,9 @@ const builtinName = (type: ts.Type) =>
 const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isSourceFile(n));
 
 /**
- * The stores in code outside the classes with contracts. With `contractsOnly` nothing else reports such code, so a store
- * that can break what a checked method assumes about an object has to stop that method.
+ * The stores in code outside the classes with contracts. No other check covers all such code: a project check leaves
+ * out the functions without a contract, and no check reads the initializer of a constant, a class expression or a
+ * static member. So a store that can break what a checked method assumes about an object has to stop that method.
  */
 export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
   /** Whether code is in a method that is checked: one with a contract, or any of a class with an invariant. */
