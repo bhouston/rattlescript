@@ -198,7 +198,7 @@ A contract about the case of a non-ASCII letter, such as `'é'.toUpperCase() ===
 
 ## Regular expressions
 
-`/pattern/flags.test(s)` is checked exactly when the receiver is a regular-expression literal and the pattern is regular. As in JavaScript, the pattern matches UTF-16 code units, and without anchors it succeeds if any substring matches. `/[0-9]+/.test(s)` therefore does not imply `/^[0-9]+$/.test(s)`.
+`/pattern/flags.test(s)` is checked exactly when the receiver is a regular-expression literal, or a [constant](#name-a-regular-expression) that holds one, and the pattern is regular. As in JavaScript, the pattern matches UTF-16 code units, and without anchors it succeeds if any substring matches. `/[0-9]+/.test(s)` therefore does not imply `/^[0-9]+$/.test(s)`.
 
 ```ts
 export function joinSlug(a: string, b: string): string {
@@ -221,6 +221,21 @@ The supported flags are:
 Everything else is rejected with `Unsupported regular expression`: the `g` and `y` flags, which make `test` depend on `lastIndex`, the `u`, `v` and `d` flags, backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`. A regular expression stored in a variable, `exec`, `match`, `matchAll` and `search` are unsupported.
 
 Mixing membership with other string operations can exceed the solver budget, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`. The checker then reports an inconclusive result. JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.rts` contracts accept any supported pattern.
+
+### Name a regular expression
+
+A top-level function can use a constant of its file:
+
+```ts
+const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** @ensures !result || !s.includes(' ') */
+export function isSlug(s: string): boolean {
+  return slug.test(s);
+}
+```
+
+The constant stands for its literal in `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)` and `s.split(slug)`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
 
 ### Replace and split with a regular expression
 

@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { isPattern, memberKey, moduleWrites, reflected, storing, wrapper } from './module-writes.js';
+import { foreignWrites, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
@@ -155,12 +155,6 @@ export const anyType = (type: ts.TypeNode) =>
   ts.isJSDocAllType(type) ||
   ts.isJSDocUnknownType(type);
 
-export function elementType(type: ts.TypeNode) {
-  if (ts.isArrayTypeNode(type)) return type.elementType;
-  if (ts.isTypeReferenceNode(type) && type.typeName.getText() === 'Array')
-    return type.typeArguments?.length === 1 ? type.typeArguments[0] : undefined;
-}
-
 // Any assignment, including one that computes the stored value, such as `+=`.
 function modifies(node: ts.Node): node is ts.BinaryExpression {
   if (!ts.isBinaryExpression(node)) return false;
@@ -208,7 +202,7 @@ export function castType(node: ts.Expression) {
 // variable of its name is written again.
 export function reassigned(name: ts.Identifier): ts.Expression[] | undefined {
   const file = name.getSourceFile();
-  if (!moduleWrites(file).bindings.has(name.text)) return;
+  if (!foreignWrites(file).bindings.has(name.text)) return;
   return namesOf(file)
     .get(name.text)!
     .flatMap(({ parent }) =>

@@ -31,7 +31,7 @@ const reads = new Set([
 const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
 
 // Whether an assignment, ++, -- or delete changes this expression.
-function written(node: ts.Expression): boolean {
+export function written(node: ts.Expression): boolean {
   const { parent } = node;
   return (
     ts.isDeleteExpression(parent) ||
