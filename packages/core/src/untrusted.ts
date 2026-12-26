@@ -212,14 +212,18 @@ function visitAll(node: ts.Node, visit: (node: ts.Node) => void, unread: readonl
   ts.forEachChild(node, (child) => visitAll(child, visit, unread));
 }
 
-/** `N` in the type `N.T` or `N.M.T`. The name `T` leads to all that the type means. */
-function qualifiesType(node: ts.Node, checker: ts.TypeChecker): boolean {
+/**
+ * `N` in the type `N.T` or `N.M.T`. The name `T` leads to all that the type means, if the given files declare it. Nothing
+ * follows the names in a package, and a file can add members to the base of an interface there.
+ */
+function qualifiesType(node: ts.Node, checker: ts.TypeChecker, files: ReadonlySet<ts.SourceFile>): boolean {
   const { parent } = node;
   if (!ts.isQualifiedName(parent) && !ts.isPropertyAccessExpression(parent)) return false;
   const name = ts.isQualifiedName(parent) ? parent.right : parent.name;
   return (
-    (name !== node && !!checker.getSymbolAtLocation(name)?.declarations?.every(innerType)) ||
-    qualifiesType(parent, checker)
+    (name !== node &&
+      !!checker.getSymbolAtLocation(name)?.declarations?.every((d) => innerType(d) && files.has(d.getSourceFile()))) ||
+    qualifiesType(parent, checker, files)
   );
 }
 
@@ -533,6 +537,7 @@ export function untrustedStatements(
       );
   if (!found.size && !classes.size) return new Map();
   const users = new Map<Part, Set<Part>>();
+  const followed = new Set(files);
   for (const source of files)
     for (const user of [...source.statements.flatMap((s) => [s, ...innerTypes(s)]), source.endOfFileToken]) {
       // Each imported or exported name leads to its own declaration.
@@ -564,7 +569,7 @@ export function untrustedStatements(
           const symbol = symbolOf(node);
           const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
           for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
-            if (ts.isModuleDeclaration(d) && qualifiesType(node, checker)) continue;
+            if (ts.isModuleDeclaration(d) && qualifiesType(node, checker, followed)) continue;
             if (!ts.isSourceFile(d)) use(ts.findAncestor(d, innerType) ?? topLevel(d));
             else if (!namesMember(node)) for (const statement of d.statements) use(statement);
           }
