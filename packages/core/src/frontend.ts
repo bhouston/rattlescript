@@ -47,6 +47,7 @@ import {
   Lowering,
   marker,
   narrowTo,
+  nothing,
   neverMissing,
   postcondition,
   parameterName,
@@ -243,11 +244,6 @@ function increasingCallback(type: ts.TypeNode | undefined, checker: ts.TypeCheck
 function complete(loc: Location): Stmt {
   return { kind: 'return', loc, expr: { kind: 'literal', loc, value: true } };
 }
-
-const nothing = (value: null | undefined, loc: Location): Typed => ({
-  sort: value === null ? 'null' : 'undefined',
-  expr: { kind: 'literal', loc, value },
-});
 
 /** A value of type unknown, which the engine has to prove to be one of a type such as `number|string`. */
 function oneOf(lowering: Lowering, value: Expr, type: string, message: string): Typed {

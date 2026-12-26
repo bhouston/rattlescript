@@ -255,7 +255,7 @@ test.each([
   ["const r = type === 'number'; var type = typeof x; return r;", 'used before being assigned'],
   ["const r = type === 'number'; const type = typeof x; return r;", 'used before its declaration'],
   ["if (y === 1) { var type = typeof x; } return type === 'number';", 'used before being assigned'],
-  ["let type; type = typeof x; return type === 'number';", 'Expected local with initializer'],
+  ["let type; type = typeof x; return type === 'number';", 'typeof is supported only'],
   ["const type: string = typeof x; return type === 'number';", 'typeof is supported only'],
   ["const type = typeof x; return type === 'nothing';", 'no overlap'],
   ["const type = typeof x; return type === 'number' && x > 0;", untested('>')],

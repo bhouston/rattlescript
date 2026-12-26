@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { elementSort, isArray } from './ir.js';
+import { elementSort, isArray, statements as allStatements } from './ir.js';
 import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { assign, variables } from './lower-locals.js';
@@ -102,7 +102,7 @@ function loop(
   const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => lowering.statement(s, inner)), ...tail];
   lowering.loops--;
   const inferred: { invariant?: string; decreases?: string } = {};
-  let candidates: Expr[] | undefined;
+  const candidates: Expr[] = [];
   // Unique, so that no loop inside this one changes it.
   const start = '#start' + node.pos;
   const before: Stmt[] = [];
@@ -121,7 +121,7 @@ function loop(
     if (!invariants.length) {
       const { index, sort, limit, guesses } = candidate;
       inferred.invariant = candidate.bounds;
-      candidates = guess(index, sort, limit, scope, body, fn, candidate.down, guesses);
+      candidates.push(...guess(index, sort, limit, scope, body, fn, candidate.down, guesses));
       const loc = location(node);
       if (candidate.start) before.push({ kind: 'const', name: start, expr: { kind: 'var', name: index, loc }, loc });
     }
@@ -131,6 +131,16 @@ function loop(
       inferred.decreases = candidate.distance;
     }
   }
+  // A local that starts without a value often has one before the loop, and then keeps one.
+  for (const name of new Set([...allStatements(body)].map((s) => (s.kind === 'assign' ? s.name : ''))))
+    if (lowering.unset.has(name) && scope.has(name)) {
+      const loc = location(node);
+      const [left, right]: Expr[] = [
+        { kind: 'var', name, loc },
+        { kind: 'literal', value: undefined, loc },
+      ];
+      candidates.unshift({ kind: 'binary', op: '!==', left: left!, right: right!, loc });
+    }
   // The value before a postfix update is a safe integer, so the test can compute it from the value after.
   if (update && ts.isPostfixUnaryExpression(update)) {
     const loc = location(update);
@@ -151,7 +161,7 @@ function loop(
       inferred,
       body,
       update: tail,
-      ...(candidates?.length && { candidates }),
+      ...(candidates.length && { candidates }),
     },
   ];
 }

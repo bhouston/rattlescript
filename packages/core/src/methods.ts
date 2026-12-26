@@ -114,7 +114,7 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
 /** The module of a class that the JavaScript form of a TypeScript file cannot show. */
 export const otherClass = 'class without a JavaScript form';
 export const supportedClass =
-  'In TypeScript, a method can only use a class without extends or implements, decorators, computed names, ' +
+  'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
   'initialized static fields, parameter properties and optional members';
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
@@ -174,7 +174,8 @@ export function inert(node: ts.Node) {
   if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
   return (
     ts.isClassDeclaration(node) &&
-    !node.heritageClauses &&
+    // `implements` has no effect at run time.
+    !node.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword) &&
     !ts.getDecorators(node) &&
     node.members.every(
       (m) =>
