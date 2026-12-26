@@ -185,6 +185,8 @@ export interface ObjectForms {
   /** The parameters and locals that are references, by IR name. */
   known: Map<string, ObjectType>;
   result?: ObjectType;
+  /** Whether a parameter can be undefined. */
+  nullable: boolean;
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
@@ -385,7 +387,7 @@ export class Lowering {
     } = signature);
     this.mixed = this.policy.mixed;
     this.float64 = this.policy.floating;
-    this.nullable = !this.methods;
+    this.nullable = this.methods?.nullable ?? true;
     this.scan(this.declaration);
     for (const entry of this.fn.records ?? []) {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
