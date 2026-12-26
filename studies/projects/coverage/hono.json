@@ -4,7 +4,12 @@
   "commit": "10314ab3bf8d90105a520dda1090aebeafc322e8",
   "tsconfig": "tsconfig.build.json",
   "source": "src",
-  "rattlescript": "325e0dd4",
+  "rattlescript": "0.0.13",
+  "fork": {
+    "repository": "https://github.com/bhouston/hono",
+    "branch": "rattlescript-contracts",
+    "commit": "4bda5de"
+  },
   "functions": [
     {
       "file": "client/utils.ts",
@@ -15,43 +20,56 @@
       ],
       "wrong": "@ensures result.startsWith(protocol)",
       "changes": [
-        ["/^http/", "/http/"],
-        ["/^http/", "/^https/"],
-        ["'ws')", "'wss')"]
+        [
+          "/^http/",
+          "/http/"
+        ],
+        [
+          "/^http/",
+          "/^https/"
+        ],
+        [
+          "'ws')",
+          "'wss')"
+        ]
       ],
       "inputs": "['','http://a','https://a/http','ws://b','wss://b','/http','http','ws','ftp://x'].flatMap(a=>[[a,'ws'],[a,'http']])"
     },
     {
       "file": "jsx/jsx-runtime.ts",
       "name": "jsxEscape",
-      "contract": ["@ensures unchanged: result === value"],
-      "wrong": "@ensures result.length > 0",
-      "changes": [["=> value", "=> value.trim()"]],
-      "inputs": "[[''],[' a '],['<b>']]"
-    },
-    {
-      "file": "jsx/utils.ts",
-      "name": "normalizeIntrinsicElementKey",
       "contract": [
-        "@ensures names: implies(key === 'className', result === 'class') && implies(key === 'htmlFor', result === 'for')",
-        "@ensures others: implies(result !== key, key === 'className' || key === 'htmlFor' || key === 'crossOrigin' || key === 'httpEquiv' || key === 'itemProp' || key === 'fetchPriority' || key === 'noModule' || key === 'formAction')"
+        "@ensures unchanged: result === value"
       ],
-      "wrong": "@ensures result === key",
+      "wrong": "@ensures result.length > 0",
       "changes": [
-        ["|| key", "|| ''"],
-        [".get(key) ||", ".get(key.trim()) ||"]
+        [
+          "=> value",
+          "=> value.trim()"
+        ]
       ],
-      "inputs": "['','className','htmlFor','class',' className','title','formAction','constructor'].map(x=>[x])"
+      "inputs": "[[''],[' a '],['<b>']]"
     },
     {
       "file": "utils/ipaddr.ts",
       "name": "isIPv4MappedIPv6",
-      "contract": ["@ensures range: result === (0xffff00000000n <= ipv6binary && ipv6binary <= 0xffffffffffffn)"],
+      "contract": [
+        "@ensures range: result === (0xffff00000000n <= ipv6binary && ipv6binary <= 0xffffffffffffn)"
+      ],
       "wrong": "@ensures implies(ipv6binary >= 0xffff00000000n, result)",
       "changes": [
-        ["32n", "31n"],
-        ["=== 0xffffn", ">= 0xffffn"],
-        ["0xffffn", "0xfffen"]
+        [
+          "32n",
+          "31n"
+        ],
+        [
+          "=== 0xffffn",
+          ">= 0xffffn"
+        ],
+        [
+          "0xffffn",
+          "0xfffen"
+        ]
       ],
       "inputs": "[0n,1n,0xffff00000000n,0xffffffffffffn,0xfffeffffffffn,0x1000000000000n,0xffff7f000001n,0xfffe00000000n,0x7fff80000000n,-1n].map(x=>[x])"
     },
@@ -64,9 +82,18 @@
       ],
       "wrong": "@ensures result === (contentType === 'multipart/form-data' || contentType === 'application/x-www-form-urlencoded')",
       "changes": [
-        ["'multipart/form-data'", "'multipart/form'"],
-        ["'application/x-www-form-urlencoded'", "'application/x-www-form'"],
-        ["mediaType === 'application/x-www-form-urlencoded'", "mediaType.startsWith('application/')"]
+        [
+          "'multipart/form-data'",
+          "'multipart/form'"
+        ],
+        [
+          "'application/x-www-form-urlencoded'",
+          "'application/x-www-form'"
+        ],
+        [
+          "mediaType === 'application/x-www-form-urlencoded'",
+          "mediaType.startsWith('application/')"
+        ]
       ],
       "inputs": "[[undefined],[''],['multipart/form-data'],['application/x-www-form-urlencoded'],['application/json'],['Multipart/Form-Data; boundary=x'],['text/plain']]"
     },
@@ -80,9 +107,18 @@
       ],
       "wrong": "@ensures result.startsWith(base)",
       "changes": [
-        ["+ '/' +", "+"],
-        ["end--", "end -= 2"],
-        ["let end = base.length", "let end = base.length - 1"]
+        [
+          "+ '/' +",
+          "+"
+        ],
+        [
+          "end--",
+          "end -= 2"
+        ],
+        [
+          "let end = base.length",
+          "let end = base.length - 1"
+        ]
       ],
       "inputs": "['a','a/','a//','http://x','http://x/'].flatMap(a=>['','b','/b','//b','b/'].map(b=>[a,b]))",
       "loops": [
@@ -92,10 +128,425 @@
           "@decreases end"
         ]
       ]
+    },
+    {
+      "file": "utils/ipaddr.ts",
+      "name": "parseIPv6HexCode",
+      "types": {
+        "code": "int",
+        "result": "int"
+      },
+      "contract": [
+        "@ensures range: -1 <= result && result <= 15",
+        "@ensures digit: implies(48 <= code && code <= 57, result === code - 48)",
+        "@ensures upper: implies(65 <= code && code <= 70, result === code - 55)",
+        "@ensures lower: implies(97 <= code && code <= 102, result === code - 87)",
+        "@ensures other: implies(result === -1, !(48 <= code && code <= 57) && !(65 <= code && code <= 70) && !(97 <= code && code <= 102))"
+      ],
+      "wrong": "@ensures result >= 0",
+      "changes": [
+        [
+          "CHAR_CODE_A + 10",
+          "CHAR_CODE_A"
+        ],
+        [
+          "code <= CHAR_CODE_9",
+          "code < CHAR_CODE_9"
+        ]
+      ],
+      "inputs": "Array.from({length:140},(_,i)=>[i])"
+    },
+    {
+      "file": "utils/ipaddr.ts",
+      "name": "isIPv6LinkLocal",
+      "contract": [
+        "@ensures range: result === (0xfe800000000000000000000000000000n <= ipv6binary && ipv6binary <= 0xfebfffffffffffffffffffffffffffffn)"
+      ],
+      "wrong": "@ensures implies(result, ipv6binary < 0xfe900000000000000000000000000000n)",
+      "changes": [
+        [
+          "118n",
+          "117n"
+        ],
+        [
+          "0x3fan",
+          "0x3fbn"
+        ]
+      ],
+      "inputs": "[0n,1n,0xfe800000000000000000000000000000n,0xfebfffffffffffffffffffffffffffffn,0xfec00000000000000000000000000000n,0xfe7fffffffffffffffffffffffffffffn,0xfe900000000000000000000000000001n,-1n].map(x=>[x])"
+    },
+    {
+      "file": "utils/buffer.ts",
+      "name": "constantTimeEqualString",
+      "contract": [
+        "@ensures same: implies(a === b, result)"
+      ],
+      "wrong": "@ensures result",
+      "changes": [
+        [
+          "out === 0",
+          "out !== 0"
+        ],
+        [
+          "|= aChar ^ bChar",
+          "|= aChar"
+        ]
+      ],
+      "inputs": "['','a','b','ab','ba','a\\0','é','😀'].flatMap(x=>['','a','b','ab','ba','a\\0','é','😀'].map(y=>[x,y]))",
+      "loops": [
+        [
+          "@invariant 0 <= i && i <= maxLen",
+          "@invariant implies(a === b, out === 0)",
+          "@decreases maxLen - i"
+        ]
+      ]
+    },
+    {
+      "file": "utils/accept.ts",
+      "name": "isWhitespace",
+      "types": {
+        "char": "int"
+      },
+      "contract": [
+        "@ensures result === (char === 32 || char === 9 || char === 10 || char === 13)"
+      ],
+      "wrong": "@ensures result === (char <= 32)",
+      "changes": [
+        [
+          "char === 13",
+          "char === 12"
+        ],
+        [
+          "char === 32 ||",
+          ""
+        ]
+      ],
+      "inputs": "Array.from({length:70},(_,i)=>[i])"
+    },
+    {
+      "file": "utils/accept.ts",
+      "name": "consumeWhitespace",
+      "types": {
+        "startIndex": "int",
+        "result": "int"
+      },
+      "contract": [
+        "@requires 0 <= startIndex",
+        "@ensures start: 0 <= result",
+        "@ensures stop: implies(result < acceptHeader.length, !(acceptHeader.charCodeAt(result) === 32 || acceptHeader.charCodeAt(result) === 9 || acceptHeader.charCodeAt(result) === 10 || acceptHeader.charCodeAt(result) === 13))"
+      ],
+      "wrong": "@ensures result === startIndex",
+      "changes": [
+        [
+          "if (!isWhitespace",
+          "if (isWhitespace"
+        ],
+        [
+          "break",
+          "startIndex--; break"
+        ]
+      ],
+      "inputs": "['',' ','a',' a','a ','  \\t\\n','a b ',' \\r x','\"a,b\",c','a\\\\\\\\,b','\"\\\\\"\"'].flatMap(s=>Array.from({length:s.length+1},(_,i)=>[s,i]))",
+      "loops": [
+        [
+          "@invariant 0 <= startIndex",
+          "@decreases acceptHeader.length - startIndex"
+        ]
+      ]
+    },
+    {
+      "file": "utils/accept.ts",
+      "name": "ignoreTrailingWhitespace",
+      "types": {
+        "startIndex": "int",
+        "result": "int"
+      },
+      "contract": [
+        "@requires 0 <= startIndex && startIndex <= acceptHeader.length",
+        "@ensures bounds: 0 <= result && result <= acceptHeader.length",
+        "@ensures stop: implies(result > 0, !(acceptHeader.charCodeAt(result - 1) === 32 || acceptHeader.charCodeAt(result - 1) === 9 || acceptHeader.charCodeAt(result - 1) === 10 || acceptHeader.charCodeAt(result - 1) === 13))"
+      ],
+      "wrong": "@ensures result === startIndex",
+      "changes": [
+        [
+          "startIndex - 1",
+          "startIndex"
+        ],
+        [
+          "startIndex--",
+          "startIndex -= 2"
+        ]
+      ],
+      "inputs": "['',' ','a',' a','a ','  \\t\\n','a b ',' \\r x','\"a,b\",c','a\\\\\\\\,b','\"\\\\\"\"'].flatMap(s=>Array.from({length:s.length+1},(_,i)=>[s,i]))",
+      "loops": [
+        [
+          "@invariant 0 <= startIndex && startIndex <= acceptHeader.length",
+          "@decreases startIndex"
+        ]
+      ]
+    },
+    {
+      "file": "utils/accept.ts",
+      "name": "skipInvalidAcceptValue",
+      "types": {
+        "startIndex": "int",
+        "result": "int"
+      },
+      "contract": [
+        "@requires 0 <= startIndex && acceptHeader.length < 0x7fffffff",
+        "@ensures forward: startIndex <= result",
+        "@ensures bounds: implies(startIndex <= acceptHeader.length, result <= acceptHeader.length + 1)"
+      ],
+      "wrong": "@ensures result <= acceptHeader.length",
+      "changes": [
+        [
+          "return i + 1",
+          "return 0"
+        ],
+        [
+          "let i = startIndex",
+          "let i = 0"
+        ]
+      ],
+      "inputs": "['',' ','a',' a','a ','  \\t\\n','a b ',' \\r x','\"a,b\",c','a\\\\\\\\,b','\"\\\\\"\"'].flatMap(s=>Array.from({length:s.length+1},(_,i)=>[s,i]))",
+      "loops": [
+        [
+          "@invariant startIndex <= i && implies(startIndex <= acceptHeader.length, i <= acceptHeader.length + 1)",
+          "@decreases acceptHeader.length + 1 - i"
+        ]
+      ]
+    },
+    {
+      "file": "utils/cookie.ts",
+      "name": "trimCookieWhitespace",
+      "contract": [
+        "@ensures length: result.length <= value.length",
+        "@ensures start: implies(result.length > 0, !(result.charCodeAt(0) === 32 || result.charCodeAt(0) === 9))"
+      ],
+      "wrong": "@ensures result === value",
+      "changes": [
+        [
+          ": value.slice(start, end)",
+          ": value"
+        ],
+        [
+          "charCode !== 0x09",
+          "charCode !== 0x0a"
+        ]
+      ],
+      "inputs": "['',' ','a',' a ','\\ta','a \\t','  ','a b'].map(x=>[x])",
+      "loops": [
+        [
+          "@invariant 0 <= start && start <= end",
+          "@decreases end - start"
+        ],
+        [
+          "@invariant start <= end && end <= value.length && implies(start < value.length, !(value.charCodeAt(start) === 32 || value.charCodeAt(start) === 9))",
+          "@decreases end"
+        ]
+      ]
+    },
+    {
+      "file": "utils/mount.ts",
+      "name": "countTrailingSlashes",
+      "types": {
+        "result": "int"
+      },
+      "contract": [
+        "@ensures bounds: 0 <= result && result <= path.length",
+        "@ensures slashes: forall(path.length - result, path.length, (i) => path.charCodeAt(i) === 47)",
+        "@ensures all: implies(result < path.length, path.charCodeAt(path.length - result - 1) !== 47)"
+      ],
+      "wrong": "@ensures implies(path.endsWith('/'), result === 1)",
+      "changes": [
+        [
+          "index - 1",
+          "index - 2"
+        ],
+        [
+          "path.length - index",
+          "index"
+        ],
+        [
+          "=== 47",
+          "=== 46"
+        ]
+      ],
+      "inputs": "['','/','a','a/','a//','//','a/b','ab//','a/b/'].map(x=>[x])",
+      "loops": [
+        [
+          "@invariant 0 <= index && index <= path.length",
+          "@invariant forall(index, path.length, (i) => path.charCodeAt(i) === 47)",
+          "@decreases index"
+        ]
+      ]
+    },
+    {
+      "file": "middleware/etag/index.ts",
+      "name": "stripWeak",
+      "contract": [
+        "@ensures weak: implies(tag.startsWith('W/'), result === tag.slice(2))",
+        "@ensures strong: implies(!tag.startsWith('W/'), result === tag)"
+      ],
+      "wrong": "@ensures !result.startsWith('W/')",
+      "changes": [
+        [
+          "/^W\\//",
+          "/W\\//"
+        ],
+        [
+          "/^W\\//",
+          "/^W/"
+        ]
+      ],
+      "inputs": "['','W/','W/\"a\"','\"W/a\"','W','W/W/','w/a'].map(x=>[x])"
+    },
+    {
+      "file": "router/reg-exp-router/node.ts",
+      "name": "compareKey",
+      "types": {
+        "result": "int"
+      },
+      "contract": [
+        "@ensures never: result !== 0",
+        "@ensures first: implies(a.length === 1 && b.length !== 1, result === -1)",
+        "@ensures second: implies(a.length !== 1 && b.length === 1, result === 1)",
+        "@ensures single: implies(a.length === 1 && b.length === 1, result === (a < b ? -1 : 1))"
+      ],
+      "wrong": "@ensures implies(a.length < b.length, result > 0)",
+      "changes": [
+        [
+          "b.length - a.length",
+          "a.length - a.length"
+        ],
+        [
+          "? -1 : 1) : -1",
+          "? -1 : 1) : 1"
+        ],
+        [
+          "a < b",
+          "a > b"
+        ]
+      ],
+      "inputs": "['','a','b','ab','abc','.*','(?:|/.*)','[^/]+'].flatMap(x=>['','a','b','ab','abc','.*','(?:|/.*)','[^/]+'].map(y=>[x,y]))"
     }
   ],
-  "builtInOnly": [],
+  "builtInOnly": [
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "normalizeFormValue"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
+      "name": "useDebugValue"
+    }
+  ],
   "blocked": [
+    {
+      "file": "helper/ssg/ssg.ts",
+      "name": "fetchRoutesContent",
+      "cause": "Expected a contract tag on a top-level function or const arrow function"
+    },
+    {
+      "file": "helper/streaming/utils.ts",
+      "name": "isOldBunVersion",
+      "cause": "Expected a contract tag on a top-level function or const arrow function"
+    },
+    {
+      "file": "helper/websocket/index.ts",
+      "name": "createWSMessageEvent",
+      "cause": "Expected bigint, number, boolean or string, found Blob"
+    },
+    {
+      "file": "helper/websocket/index.ts",
+      "name": "defineWebSocketHelper",
+      "cause": "Write the type of a function parameter itself, as in test: (x: number) => boolean"
+    },
+    {
+      "file": "middleware/context-storage/index.ts",
+      "name": "contextStorage",
+      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/context-storage/index.ts",
+      "name": "tryGetContext",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found Context"
+    },
+    {
+      "file": "middleware/context-storage/index.ts",
+      "name": "getContext",
+      "cause": "Expected bigint, number, boolean or string, found Context"
+    },
+    {
+      "file": "middleware/cors/index.ts",
+      "name": "cors",
+      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/etag/digest.ts",
+      "name": "mergeBuffers",
+      "cause": "ArrayBuffer is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "middleware/etag/digest.ts",
+      "name": "generateDigest",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "middleware/etag/index.ts",
+      "name": "etagMatches",
+      "cause": "Optional chaining is unsupported. Compare the value with null or undefined first"
+    },
+    {
+      "file": "middleware/etag/index.ts",
+      "name": "initializeGenerator",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "middleware/etag/index.ts",
+      "name": "etag",
+      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/powered-by/index.ts",
+      "name": "poweredBy",
+      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/pretty-json/index.ts",
+      "name": "prettyJSON",
+      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/trailing-slash/index.ts",
+      "name": "trimTrailingSlash",
+      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/trailing-slash/index.ts",
+      "name": "appendTrailingSlash",
+      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "utils/filepath.ts",
+      "name": "getFilePath",
+      "cause": "String method concat is unsupported"
+    },
+    {
+      "file": "utils/filepath.ts",
+      "name": "getFilePathWithoutDefaultDocument",
+      "cause": "Unsupported regular expression /(?:^|[\\/\\\\])\\.\\.(?:$|[\\/\\\\])/: anchors are only supported at the start or end of a top-level alternative"
+    },
+    {
+      "file": "client/client.ts",
+      "name": "createProxy",
+      "cause": "A call of callback could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for"
+    },
+    {
+      "file": "client/client.ts",
+      "name": "appendQueryParams",
+      "cause": "Whole library objects cannot be used as values"
+    },
     {
       "file": "client/client.ts",
       "name": "hc",
@@ -105,6 +556,11 @@
       "file": "client/fetch-result-please.ts",
       "name": "fetchRP",
       "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "client/fetch-result-please.ts",
+      "name": "detectResponseType",
+      "cause": "jsonRegex is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its "
     },
     {
       "file": "client/utils.ts",
@@ -120,6 +576,11 @@
       "file": "client/utils.ts",
       "name": "removeIndexString",
       "cause": "Unsupported regular expression /^https?:\\/\\/[^\\/]+?\\/index(?=\\?|$)/: lookaround, named groups and modifiers"
+    },
+    {
+      "file": "client/utils.ts",
+      "name": "isObject",
+      "cause": "Object.getPrototypeOf is unsupported, because the members of an object depend on its prototype. Declare a class"
     },
     {
       "file": "client/utils.ts",
@@ -140,6 +601,21 @@
       "file": "compose.ts",
       "name": "compose",
       "cause": "Expected bigint, number, boolean or string, found an array of unknown. Array parameters need elements that are scalars, or objects of an interface or object type, in a ty"
+    },
+    {
+      "file": "context.ts",
+      "name": "createResponseInstance",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Blob"
+    },
+    {
+      "file": "helper/accepts/accepts.ts",
+      "name": "matchType",
+      "cause": "toLowerCase may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "helper/accepts/accepts.ts",
+      "name": "getSpecificity",
+      "cause": "endsWith may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
     },
     {
       "file": "helper/accepts/accepts.ts",
@@ -203,9 +679,33 @@
     },
     {
       "file": "helper/css/common.ts",
-      "name": "rawCssString",
-      "cause": "Expected a plain field name other than __proto__",
-      "at": "helper/css/common.ts:24"
+      "name": "toHash",
+      "cause": "Unsupported ++ as a value, except at the start of a while condition or in an index. Update i in its own statement"
+    },
+    {
+      "file": "helper/css/common.ts",
+      "name": "normalizeLabel",
+      "cause": "trim may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "helper/css/common.ts",
+      "name": "isValidClassName",
+      "cause": "test may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "helper/css/common.ts",
+      "name": "hasUnsafeSelectorChar",
+      "cause": "test may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "helper/css/common.ts",
+      "name": "isValidKeyframeName",
+      "cause": "RESERVED_KEYFRAME_NAMES may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "helper/css/common.ts",
+      "name": "defaultOnInvalidSlug",
+      "cause": "Unsupported statement: ExpressionStatement"
     },
     {
       "file": "helper/css/common.ts",
@@ -233,10 +733,9 @@
       "cause": "TemplateStringsArray is a built-in object. Pass the values that the function needs instead"
     },
     {
-      "file": "helper/css/index.ts",
-      "name": "createCssContext",
-      "cause": "Expected a data field, not a method or signature",
-      "at": "helper/css/index.ts:40"
+      "file": "helper/dev/index.ts",
+      "name": "handlerName",
+      "cause": "Function is a built-in object. Pass the values that the function needs instead"
     },
     {
       "file": "helper/dev/index.ts",
@@ -254,15 +753,39 @@
       "cause": "Expected bigint, number, boolean or string, found Hono"
     },
     {
-      "file": "helper/factory/index.ts",
-      "name": "createFactory",
-      "cause": "TypeScript diagnostic suppressions are unsupported in code that createFactory uses. Fix the error and remove this comment",
-      "at": "helper/factory/index.ts:373"
-    },
-    {
       "file": "helper/handler/compose-handlers.ts",
       "name": "composeHandlers",
       "cause": "Unsupported top-level arrow declaration"
+    },
+    {
+      "file": "helper/handler/define-handler.ts",
+      "name": "isStandardSchema",
+      "cause": "The operator in is supported only for a lookup table. For another object, compare its tag, or an optional field with undefined"
+    },
+    {
+      "file": "helper/handler/define-handler.ts",
+      "name": "toValidationIssues",
+      "cause": "Expected an array of objects by name, filter or slice on one, a call that returns one, or []"
+    },
+    {
+      "file": "helper/handler/define-handler.ts",
+      "name": "bodyTargetOf",
+      "cause": "c.req.header is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs"
+    },
+    {
+      "file": "helper/handler/define-handler.ts",
+      "name": "toValidator",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined. An alias wit"
+    },
+    {
+      "file": "helper/handler/define-handler.ts",
+      "name": "toResponse",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined. An alias wit"
+    },
+    {
+      "file": "helper/handler/define-handler.ts",
+      "name": "withRespond",
+      "cause": "Expected bigint, number, boolean or string, found an array of any. Array parameters need elements that are scalars, or objects of an interface or object type, in a type s"
     },
     {
       "file": "helper/handler/define-middleware.ts",
@@ -276,31 +799,23 @@
     },
     {
       "file": "helper/proxy/index.ts",
+      "name": "buildRequestInitFromRequest",
+      "cause": "Request is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "helper/proxy/index.ts",
+      "name": "preprocessRequestInit",
+      "cause": "RequestInit is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "helper/proxy/index.ts",
       "name": "proxy",
       "cause": "Unsupported top-level arrow declaration"
     },
     {
       "file": "helper/route/index.ts",
       "name": "matchedRoutes",
-      "cause": "TypeScript diagnostic suppressions are unsupported in matchedRoutes. Fix the error and remove this comment"
-    },
-    {
-      "file": "helper/route/index.ts",
-      "name": "routePath",
-      "cause": "TypeScript diagnostic suppressions are unsupported in matchedRoutes. Fix the error and remove this comment",
-      "at": "helper/route/index.ts:34"
-    },
-    {
-      "file": "helper/route/index.ts",
-      "name": "baseRoutePath",
-      "cause": "TypeScript diagnostic suppressions are unsupported in matchedRoutes. Fix the error and remove this comment",
-      "at": "helper/route/index.ts:34"
-    },
-    {
-      "file": "helper/route/index.ts",
-      "name": "basePath",
-      "cause": "TypeScript diagnostic suppressions are unsupported in matchedRoutes. Fix the error and remove this comment",
-      "at": "helper/route/index.ts:34"
+      "cause": "TypeScript diagnostic suppressions are unsupported in code that methodNotAllowed uses. Fix the error and remove this comment"
     },
     {
       "file": "helper/ssg/middleware.ts",
@@ -324,55 +839,78 @@
     },
     {
       "file": "helper/ssg/plugins.ts",
-      "name": "defaultPlugin",
-      "cause": "Unsupported expression: TaggedTemplateExpression",
-      "at": "src/helper/ssg/ssg.ts:191"
+      "name": "generateRedirectHtml",
+      "cause": "Unsupported expression: TaggedTemplateExpression"
     },
     {
-      "file": "helper/ssg/plugins.ts",
-      "name": "redirectPlugin",
-      "cause": "Unsupported expression: TaggedTemplateExpression",
-      "at": "src/helper/ssg/ssg.ts:191"
+      "file": "helper/ssg/ssg.ts",
+      "name": "generateFilePath",
+      "cause": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "helper/ssg/ssg.ts",
+      "name": "parseResponseContent",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "helper/ssg/ssg.ts",
+      "name": "determineExtension",
+      "cause": "defaultExtensionMap is a module constant whose contents are unknown here. It is exported, so code in another file can change it. Write Object.freeze(...) around its value"
     },
     {
       "file": "helper/ssg/ssg.ts",
       "name": "combineBeforeRequestHooks",
-      "cause": "Expected a contract tag on a top-level function or const arrow function",
-      "at": "helper/ssg/ssg.ts:216"
+      "cause": "Expected bigint, number, boolean or string, found BeforeRequestHook"
     },
     {
       "file": "helper/ssg/ssg.ts",
       "name": "combineAfterResponseHooks",
-      "cause": "Expected a contract tag on a top-level function or const arrow function",
-      "at": "helper/ssg/ssg.ts:216"
+      "cause": "Expected bigint, number, boolean or string, found AfterResponseHook"
     },
     {
       "file": "helper/ssg/ssg.ts",
       "name": "combineAfterGenerateHooks",
-      "cause": "Expected a contract tag on a top-level function or const arrow function",
-      "at": "helper/ssg/ssg.ts:216"
-    },
-    {
-      "file": "helper/ssg/ssg.ts",
-      "name": "fetchRoutesContent",
-      "cause": "Expected a contract tag on a top-level function or const arrow function"
+      "cause": "Expected bigint, number, boolean or string, found AfterGenerateHook"
     },
     {
       "file": "helper/ssg/ssg.ts",
       "name": "saveContentToFile",
-      "cause": "Expected a contract tag on a top-level function or const arrow function",
-      "at": "helper/ssg/ssg.ts:216"
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
     },
     {
       "file": "helper/ssg/ssg.ts",
       "name": "toSSG",
-      "cause": "Expected a contract tag on a top-level function or const arrow function",
-      "at": "helper/ssg/ssg.ts:216"
+      "cause": "Unsupported top-level arrow declaration"
     },
     {
       "file": "helper/ssg/utils.ts",
       "name": "dirname",
       "cause": "Unsupported array method join. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce"
+    },
+    {
+      "file": "helper/ssg/utils.ts",
+      "name": "normalizePath",
+      "cause": "Unsupported regular expression /(\\\\)/: a group"
+    },
+    {
+      "file": "helper/ssg/utils.ts",
+      "name": "getUncRoot",
+      "cause": "String method match is unsupported"
+    },
+    {
+      "file": "helper/ssg/utils.ts",
+      "name": "handleParent",
+      "cause": "Array parameter resultPaths is changed here, but a checked function can only read it. Build a new array with map or push instead"
+    },
+    {
+      "file": "helper/ssg/utils.ts",
+      "name": "handleNonDot",
+      "cause": "Array parameter resultPaths is changed here, but a checked function can only read it. Build a new array with map or push instead"
+    },
+    {
+      "file": "helper/ssg/utils.ts",
+      "name": "handleSegments",
+      "cause": "for (const path of paths) { may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
     },
     {
       "file": "helper/ssg/utils.ts",
@@ -391,31 +929,23 @@
     },
     {
       "file": "helper/ssg/utils.ts",
+      "name": "toSegments",
+      "cause": "split may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "helper/ssg/utils.ts",
+      "name": "getPathRoot",
+      "cause": "String method match is unsupported"
+    },
+    {
+      "file": "helper/ssg/utils.ts",
       "name": "ensureWithinOutDir",
       "cause": "Only direct calls to verified functions are supported"
     },
     {
       "file": "helper/streaming/sse.ts",
-      "name": "streamSSE",
-      "cause": "Unsupported top-level class. Add JSDoc contracts to its methods to check them",
-      "at": "helper/streaming/sse.ts:13"
-    },
-    {
-      "file": "helper/streaming/stream.ts",
-      "name": "stream",
-      "cause": "TypeScript diagnostic suppressions are unsupported in code that stream uses. Fix the error and remove this comment",
-      "at": "src/helper/streaming/utils.ts:2"
-    },
-    {
-      "file": "helper/streaming/text.ts",
-      "name": "streamText",
-      "cause": "TypeScript diagnostic suppressions are unsupported in code that streamText uses. Fix the error and remove this comment",
-      "at": "src/helper/streaming/utils.ts:2"
-    },
-    {
-      "file": "helper/streaming/utils.ts",
-      "name": "isOldBunVersion",
-      "cause": "Expected a contract tag on a top-level function or const arrow function"
+      "name": "run",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
     },
     {
       "file": "helper/testing/index.ts",
@@ -423,14 +953,19 @@
       "cause": "Expected bigint, number, boolean or string beside null and undefined"
     },
     {
-      "file": "helper/websocket/index.ts",
-      "name": "createWSMessageEvent",
-      "cause": "Expected bigint, number, boolean or string, found Blob"
+      "file": "hono-base.ts",
+      "name": "notFoundHandler",
+      "cause": "Unsupported top-level arrow declaration"
     },
     {
-      "file": "helper/websocket/index.ts",
-      "name": "defineWebSocketHelper",
-      "cause": "Write the type of a function parameter itself, as in test: (x: number) => boolean"
+      "file": "hono-base.ts",
+      "name": "errorHandler",
+      "cause": "Unsupported top-level arrow declaration"
+    },
+    {
+      "file": "jsx/base.ts",
+      "name": "readSignal",
+      "cause": "signalHook is an imported constant whose contents are unknown here. It is exported, so code in another file can change it. Write Object.freeze(...) around its value"
     },
     {
       "file": "jsx/base.ts",
@@ -439,13 +974,38 @@
     },
     {
       "file": "jsx/base.ts",
+      "name": "toSVGAttributeName",
+      "cause": "String method match is unsupported"
+    },
+    {
+      "file": "jsx/base.ts",
+      "name": "resolveFunctionComponentResult",
+      "cause": "Expected bigint, number, boolean or string, found Promise"
+    },
+    {
+      "file": "jsx/base.ts",
       "name": "markRenderedJSX",
       "cause": "Expected bigint, number, boolean or string, found HtmlEscapedString"
     },
     {
       "file": "jsx/base.ts",
+      "name": "isEscapedAttribute",
+      "cause": "RENDERED_JSX is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pas"
+    },
+    {
+      "file": "jsx/base.ts",
+      "name": "objectToAttributeString",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "jsx/base.ts",
       "name": "attributeToBuffer",
       "cause": "Expected bigint, number, boolean or string, found StringBuffer, which is an array. Array parameters need elements that are scalars, or objects of an interface or object t"
+    },
+    {
+      "file": "jsx/base.ts",
+      "name": "childrenToStringToBuffer",
+      "cause": "Array elements that can be null or undefined need the type directly, as in (number | null)[]"
     },
     {
       "file": "jsx/base.ts",
@@ -500,7 +1060,7 @@
     {
       "file": "jsx/children.ts",
       "name": "toArray",
-      "cause": "Expected bigint, number, boolean or string beside null and undefined, found JSXNode"
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
     },
     {
       "file": "jsx/components.ts",
@@ -509,8 +1069,43 @@
     },
     {
       "file": "jsx/components.ts",
+      "name": "resolveChildEarly",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
+    },
+    {
+      "file": "jsx/components.ts",
       "name": "ErrorBoundary",
       "cause": "Unsupported top-level arrow declaration"
+    },
+    {
+      "file": "jsx/context.ts",
+      "name": "getCurrentStore",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found RenderStore"
+    },
+    {
+      "file": "jsx/context.ts",
+      "name": "warnIfStorelessAccess",
+      "cause": "fallbackRendersInFlight is a module variable that can change. Declare it with const, or pass its value as a parameter"
+    },
+    {
+      "file": "jsx/context.ts",
+      "name": "getContextValuesIn",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found RenderStore"
+    },
+    {
+      "file": "jsx/context.ts",
+      "name": "readContextValueIn",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found RenderStore"
+    },
+    {
+      "file": "jsx/context.ts",
+      "name": "captureContextValues",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found RenderStore"
+    },
+    {
+      "file": "jsx/context.ts",
+      "name": "resumeWithContextValues",
+      "cause": "A call of callback could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for"
     },
     {
       "file": "jsx/context.ts",
@@ -551,6 +1146,11 @@
       "file": "jsx/dom/context.ts",
       "name": "createContext",
       "cause": "globalContexts is an imported constant whose contents are unknown here. It is exported, so code in another file can change it. Write Object.freeze(...) around its value"
+    },
+    {
+      "file": "jsx/dom/css.ts",
+      "name": "splitRule",
+      "cause": "A local array that changes needs elements of a numeric or bigint type"
     },
     {
       "file": "jsx/dom/css.ts",
@@ -609,6 +1209,11 @@
     },
     {
       "file": "jsx/dom/intrinsic-element/components.ts",
+      "name": "documentMetadataTag",
+      "cause": "deDupeKeyMap is an imported constant whose contents are unknown here. The value [] is unknown. Use literals, operators, earlier constants of the file and Math or Number m"
+    },
+    {
+      "file": "jsx/dom/intrinsic-element/components.ts",
       "name": "title",
       "cause": "Unsupported top-level arrow declaration"
     },
@@ -639,6 +1244,11 @@
     },
     {
       "file": "jsx/dom/intrinsic-element/components.ts",
+      "name": "formActionableElement",
+      "cause": "Rest elements are unsupported. Name each field, or take the whole object as a parameter"
+    },
+    {
+      "file": "jsx/dom/intrinsic-element/components.ts",
       "name": "input",
       "cause": "Unsupported top-level arrow declaration"
     },
@@ -659,8 +1269,88 @@
     },
     {
       "file": "jsx/dom/render.ts",
+      "name": "signalToText",
+      "cause": "Conversion to string requires a string, number, bigint, boolean, null or undefined"
+    },
+    {
+      "file": "jsx/dom/render.ts",
       "name": "getNameSpaceContext",
       "cause": "Expected bigint, number, boolean or string beside undefined, found Context"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "isNodeString",
+      "cause": "Expected bigint, number, boolean or string, found NodeString"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "getEventSpec",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "applySelectValue",
+      "cause": "SIGNAL is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its "
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "isIgnorableAttributeError",
+      "cause": "A property or method is unsupported on a value of type unknown or any, or of a union such as string | number. Test its type first, as in typeof x === 'number'"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "invokeTag",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "getNextChildren",
+      "cause": "Expected bigint, number, boolean or string, found NodeObject"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "findInsertBefore",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found NodeString"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "removeNode",
+      "cause": "Expected bigint, number, boolean or string, found NodeString"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "apply",
+      "cause": "Expected bigint, number, boolean or string, found NodeObject"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "findChildNodeIndex",
+      "cause": "Expected bigint, number, boolean or string, found NodeListOf"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "getElement",
+      "cause": "Expected bigint, number, boolean or string, found NodeString"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "findFirstChildIndex",
+      "cause": "Expected bigint, number, boolean or string, found NodeListOf"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "applyNodeObject",
+      "cause": "Expected bigint, number, boolean or string, found NodeObject"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "isSameContext",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, i"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "indexChildrenByKey",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
     },
     {
       "file": "jsx/dom/render.ts",
@@ -670,7 +1360,17 @@
     {
       "file": "jsx/dom/render.ts",
       "name": "buildNode",
-      "cause": "Expected bigint, number, boolean or string beside null and undefined, found JSXNode"
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "replaceContainer",
+      "cause": "Expected bigint, number, boolean or string, found NodeObject"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "updateSync",
+      "cause": "Expected bigint, number, boolean or string"
     },
     {
       "file": "jsx/dom/render.ts",
@@ -685,7 +1385,7 @@
     {
       "file": "jsx/dom/render.ts",
       "name": "render",
-      "cause": "Expected bigint, number, boolean or string beside null and undefined, found JSXNode"
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
     },
     {
       "file": "jsx/dom/render.ts",
@@ -695,12 +1395,17 @@
     {
       "file": "jsx/dom/render.ts",
       "name": "createPortal",
-      "cause": "Expected bigint, number, boolean or string beside null and undefined, found JSXNode"
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
+    },
+    {
+      "file": "jsx/dom/server.ts",
+      "name": "prepareRoot",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
     },
     {
       "file": "jsx/dom/server.ts",
       "name": "renderToString",
-      "cause": "Expected bigint, number, boolean or string beside null and undefined, found JSXNode"
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
     },
     {
       "file": "jsx/dom/server.ts",
@@ -714,6 +1419,21 @@
     },
     {
       "file": "jsx/hooks/index.ts",
+      "name": "isDepsChanged",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found an array of unknown. Array parameters need elements that are scalars, or objects of an interface or obj"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
+      "name": "documentStartViewTransition",
+      "cause": "Unsupported top-level arrow declaration"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
+      "name": "viewTransitionHook",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
       "name": "startViewTransition",
       "cause": "A call of callback could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for"
     },
@@ -724,7 +1444,17 @@
     },
     {
       "file": "jsx/hooks/index.ts",
+      "name": "runCallback",
+      "cause": "Function is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
       "name": "startTransition",
+      "cause": "A call of callback could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
+      "name": "startTransitionHook",
       "cause": "A call of callback could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for"
     },
     {
@@ -749,6 +1479,11 @@
     },
     {
       "file": "jsx/hooks/index.ts",
+      "name": "useEffectCommon",
+      "cause": "A call of effect could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for t"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
       "name": "useEffect",
       "cause": "A call of effect could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for t"
     },
@@ -769,12 +1504,6 @@
     },
     {
       "file": "jsx/hooks/index.ts",
-      "name": "useRef",
-      "cause": "Expected bigint, number, boolean or string beside undefined, found an array of unknown. Array parameters need elements that are scalars, or objects of an interface or obj",
-      "at": "jsx/hooks/index.ts:28"
-    },
-    {
-      "file": "jsx/hooks/index.ts",
       "name": "use",
       "cause": "Expected bigint, number, boolean or string, found Promise"
     },
@@ -787,17 +1516,6 @@
       "file": "jsx/hooks/index.ts",
       "name": "useId",
       "cause": "idCounter is a module variable that can change. Declare it with const, or pass its value as a parameter"
-    },
-    {
-      "file": "jsx/hooks/index.ts",
-      "name": "useDebugValue",
-      "cause": "Expected bigint, number, boolean or string beside undefined"
-    },
-    {
-      "file": "jsx/hooks/index.ts",
-      "name": "createRef",
-      "cause": "Expected bigint, number, boolean or string beside undefined, found an array of unknown. Array parameters need elements that are scalars, or objects of an interface or obj",
-      "at": "jsx/hooks/index.ts:28"
     },
     {
       "file": "jsx/hooks/index.ts",
@@ -826,6 +1544,21 @@
     },
     {
       "file": "jsx/intrinsic-element/components.ts",
+      "name": "insertIntoHead",
+      "cause": "Unsupported top-level arrow declaration"
+    },
+    {
+      "file": "jsx/intrinsic-element/components.ts",
+      "name": "returnWithoutSpecialBehavior",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
+    },
+    {
+      "file": "jsx/intrinsic-element/components.ts",
+      "name": "documentMetadataTag",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
+    },
+    {
+      "file": "jsx/intrinsic-element/components.ts",
       "name": "title",
       "cause": "Unsupported top-level arrow declaration"
     },
@@ -851,8 +1584,18 @@
     },
     {
       "file": "jsx/intrinsic-element/components.ts",
+      "name": "newJSXNode",
+      "cause": "Rest elements are unsupported. Name each field, or take the whole object as a parameter"
+    },
+    {
+      "file": "jsx/intrinsic-element/components.ts",
       "name": "form",
       "cause": "Unsupported top-level arrow declaration"
+    },
+    {
+      "file": "jsx/intrinsic-element/components.ts",
+      "name": "formActionableElement",
+      "cause": "Expected bigint, number, boolean or string, found PropsWithChildren"
     },
     {
       "file": "jsx/intrinsic-element/components.ts",
@@ -881,14 +1624,78 @@
     },
     {
       "file": "jsx/signal/index.ts",
-      "name": "batch",
+      "name": "throwOrderError",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "perComponent",
+      "cause": "A call of create could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for t"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "subscribe",
+      "cause": "Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "unsubscribe",
+      "cause": "source.s!.delete is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "track",
+      "cause": "currentObserver is a module variable that can change. Declare it with const, or pass its value as a parameter"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "untrack",
+      "cause": "observer.d!.forEach is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "isStale",
+      "cause": "Expected for (const [i, x] of xs.entries()) over a readonly array"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "runWith",
       "cause": "A call of fn could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the s"
     },
     {
       "file": "jsx/signal/index.ts",
-      "name": "signal",
-      "cause": "Expected bigint, number, boolean or string",
-      "at": "jsx/signal/index.ts:43"
+      "name": "flush",
+      "cause": "isScheduled is a module variable that can change. Declare it with const, or pass its value as a parameter"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "notify",
+      "cause": "pendingEffects is a module constant whose contents are unknown here. The code pendingEffects.clear in line 163 can change it or pass it on. Remove that use"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "createSubscribe",
+      "cause": "A call of read could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "warnSharedWrite",
+      "cause": "hasWarned is a module variable that can change. Declare it with const, or pass its value as a parameter"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "createComputed",
+      "cause": "A call of fn could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the s"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "createEffect",
+      "cause": "A call of fn could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the s"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "batch",
+      "cause": "A call of fn could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the s"
     },
     {
       "file": "jsx/signal/index.ts",
@@ -907,23 +1714,48 @@
     },
     {
       "file": "jsx/streaming.ts",
+      "name": "serializeBoundaryChild",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found Promise"
+    },
+    {
+      "file": "jsx/streaming.ts",
       "name": "Suspense",
       "cause": "Unsupported top-level arrow declaration"
     },
     {
       "file": "jsx/streaming.ts",
       "name": "renderToReadableStream",
-      "cause": "Expected bigint, number, boolean or string, found JSXNode"
+      "cause": "Expected bigint, number, boolean or string, found HtmlEscapedString"
+    },
+    {
+      "file": "jsx/utils.ts",
+      "name": "normalizeIntrinsicElementKey",
+      "cause": "normalizeElementKeyMap may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "jsx/utils.ts",
+      "name": "cacheValidName",
+      "cause": "Map and Set keys and values of type unknown are unsupported. Declare a scalar type"
     },
     {
       "file": "jsx/utils.ts",
       "name": "isValidTagName",
-      "cause": "validTagNameCache is a module constant whose contents are unknown here. The code cacheValidName(validTagNameCache, validTagNameCacheMax, name) in line 51 can change it or"
+      "cause": "validTagNameCache is a module constant whose contents are unknown here. The code cacheValidName(validTagNameCache, validTagNameCacheMax, name) in line 54 can change it or"
     },
     {
       "file": "jsx/utils.ts",
       "name": "isValidAttributeName",
       "cause": "validAttributeNameCache is a module constant whose contents are unknown here. The code cacheValidName(validAttributeNameCache, validAttributeNameCacheMax, name) in line 8"
+    },
+    {
+      "file": "jsx/utils.ts",
+      "name": "isValidStylePropertyName",
+      "cause": "validStylePropertyNameCache is a module constant whose contents are unknown here. The code cacheValidName(validStylePropertyNameCache, validStylePropertyNameCacheMax, nam"
+    },
+    {
+      "file": "jsx/utils.ts",
+      "name": "hasUnsafeStyleValue",
+      "cause": "unsafeStyleValueCharRe is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members,"
     },
     {
       "file": "jsx/utils.ts",
@@ -947,6 +1779,36 @@
     },
     {
       "file": "middleware/cache/index.ts",
+      "name": "shouldSkipCacheControl",
+      "cause": "Unsupported regular expression /(?:^|,\\s*)(?:private|no-(?:store|cache))(?:\\s*(?:=|,|$))/i: anchors are only supported at the start or end of a top-level alternative"
+    },
+    {
+      "file": "middleware/cache/index.ts",
+      "name": "parseVaryDirectives",
+      "cause": "Expected bigint, number, boolean or string beside null and undefined, found an array. Array parameters need elements that are scalars, or objects of an interface or objec"
+    },
+    {
+      "file": "middleware/cache/index.ts",
+      "name": "createCacheKey",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
+    },
+    {
+      "file": "middleware/cache/index.ts",
+      "name": "shouldSkipCache",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found Set. Write ReadonlyMap<K, V> or ReadonlySet<K> directly, without an alias"
+    },
+    {
+      "file": "middleware/cache/index.ts",
+      "name": "reportCacheNotAvailable",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "middleware/cache/index.ts",
+      "name": "createQueryDigest",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "middleware/cache/index.ts",
       "name": "cache",
       "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
     },
@@ -967,28 +1829,23 @@
     },
     {
       "file": "middleware/compress/index.ts",
+      "name": "selectEncoding",
+      "cause": "Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "middleware/compress/index.ts",
       "name": "compress",
       "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
     },
     {
-      "file": "middleware/context-storage/index.ts",
-      "name": "contextStorage",
-      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+      "file": "middleware/compress/index.ts",
+      "name": "shouldTransform",
+      "cause": "cacheControlNoTransformRegExp is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number m"
     },
     {
-      "file": "middleware/context-storage/index.ts",
-      "name": "tryGetContext",
-      "cause": "Expected bigint, number, boolean or string beside undefined, found Context"
-    },
-    {
-      "file": "middleware/context-storage/index.ts",
-      "name": "getContext",
-      "cause": "Expected bigint, number, boolean or string, found Context"
-    },
-    {
-      "file": "middleware/cors/index.ts",
-      "name": "cors",
-      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+      "file": "middleware/csrf/index.ts",
+      "name": "isSecFetchSite",
+      "cause": "The checker cannot prove that the value has this type. Return a boolean instead"
     },
     {
       "file": "middleware/csrf/index.ts",
@@ -996,18 +1853,23 @@
       "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
     },
     {
-      "file": "middleware/etag/digest.ts",
-      "name": "generateDigest",
-      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+      "file": "middleware/ip-restriction/index.ts",
+      "name": "parseCidrPrefix",
+      "cause": "Only direct calls to verified functions are supported"
     },
     {
-      "file": "middleware/etag/index.ts",
-      "name": "etag",
-      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+      "file": "middleware/ip-restriction/index.ts",
+      "name": "buildMatcher",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
     },
     {
       "file": "middleware/ip-restriction/index.ts",
       "name": "ipRestriction",
+      "cause": "A function parameter needs one signature, without type parameters or properties of its own"
+    },
+    {
+      "file": "middleware/jsx-renderer/index.ts",
+      "name": "createRenderer",
       "cause": "A function parameter needs one signature, without type parameters or properties of its own"
     },
     {
@@ -1022,15 +1884,13 @@
     },
     {
       "file": "middleware/jwk/jwk.ts",
-      "name": "jwk",
-      "cause": "An import without a name is unsupported, because it only runs the code of the module",
-      "at": "middleware/jwk/jwk.ts:12"
+      "name": "unauthorizedResponse",
+      "cause": "Expected bigint, number, boolean or string, found Response"
     },
     {
       "file": "middleware/jwt/jwt.ts",
-      "name": "jwt",
-      "cause": "An import without a name is unsupported, because it only runs the code of the module",
-      "at": "middleware/jwt/jwt.ts:12"
+      "name": "unauthorizedResponse",
+      "cause": "Expected bigint, number, boolean or string, found Response"
     },
     {
       "file": "middleware/language/language.ts",
@@ -1069,8 +1929,33 @@
     },
     {
       "file": "middleware/language/language.ts",
+      "name": "cacheLanguage",
+      "cause": "Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "middleware/language/language.ts",
+      "name": "detectLanguage",
+      "cause": "detectors is a module constant whose contents are unknown here. The value detectFromQuery is unknown. Use literals, operators, earlier constants of the file and Math or N"
+    },
+    {
+      "file": "middleware/language/language.ts",
       "name": "languageDetector",
       "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/logger/index.ts",
+      "name": "humanize",
+      "cause": "Expected local with initializer"
+    },
+    {
+      "file": "middleware/logger/index.ts",
+      "name": "time",
+      "cause": "Expected the name of a string[] array"
+    },
+    {
+      "file": "middleware/logger/index.ts",
+      "name": "colorStatus",
+      "cause": "Number to string conversion requires a safe integer"
     },
     {
       "file": "middleware/logger/index.ts",
@@ -1078,10 +1963,14 @@
       "cause": "Parameter defaults must be closed constant expressions without parameters or calls"
     },
     {
-      "file": "middleware/method-not-allowed/index.ts",
-      "name": "methodNotAllowed",
-      "cause": "TypeScript diagnostic suppressions are unsupported in code that methodNotAllowed uses. Fix the error and remove this comment",
-      "at": "src/helper/route/index.ts:33"
+      "file": "middleware/method-override/index.ts",
+      "name": "isBodylessMethod",
+      "cause": "test may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "middleware/method-override/index.ts",
+      "name": "withoutBodyHeaders",
+      "cause": "Headers is a built-in object. Pass the values that the function needs instead"
     },
     {
       "file": "middleware/method-override/index.ts",
@@ -1089,26 +1978,19 @@
       "cause": "Expected bigint, number, boolean or string"
     },
     {
+      "file": "middleware/method-override/index.ts",
+      "name": "getExecutionCtx",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found ExecutionContext"
+    },
+    {
       "file": "middleware/mount/index.ts",
-      "name": "mount",
-      "cause": "Expected bigint, number, boolean or string, found an array",
-      "at": "src/helper/route/index.ts:33"
+      "name": "defaultGetOptions",
+      "cause": "Expected bigint, number, boolean or string, found an array"
     },
     {
-      "file": "middleware/powered-by/index.ts",
-      "name": "poweredBy",
-      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
-    },
-    {
-      "file": "middleware/pretty-json/index.ts",
-      "name": "prettyJSON",
-      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
-    },
-    {
-      "file": "middleware/request-id/request-id.ts",
-      "name": "requestId",
-      "cause": "Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record",
-      "at": "middleware/request-id/request-id.ts:16"
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "generateNonce",
+      "cause": "Unsupported expression: NewExpression"
     },
     {
       "file": "middleware/secure-headers/secure-headers.ts",
@@ -1119,6 +2001,41 @@
       "file": "middleware/secure-headers/secure-headers.ts",
       "name": "secureHeaders",
       "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "getFilteredHeaders",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]"
+    },
+    {
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "getCSPDirectives",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "getPermissionsPolicyDirectives",
+      "cause": "Give this array a name to read more of it, as in const kept = xs.filter(...)"
+    },
+    {
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "camelToKebab",
+      "cause": "Unsupported regular expression /([a-z\\d])([A-Z])/: a group"
+    },
+    {
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "getReportingEndpoints",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls"
+    },
+    {
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "getReportToOptions",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls"
+    },
+    {
+      "file": "middleware/secure-headers/secure-headers.ts",
+      "name": "setHeaders",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
     },
     {
       "file": "middleware/serve-static/index.ts",
@@ -1137,8 +2054,18 @@
     },
     {
       "file": "middleware/timing/timing.ts",
+      "name": "getTime",
+      "cause": "Unsupported library method Performance.now"
+    },
+    {
+      "file": "middleware/timing/timing.ts",
       "name": "timing",
       "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "middleware/timing/timing.ts",
+      "name": "quote",
+      "cause": "replace may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
     },
     {
       "file": "middleware/timing/timing.ts",
@@ -1161,16 +2088,6 @@
       "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
     },
     {
-      "file": "middleware/trailing-slash/index.ts",
-      "name": "trimTrailingSlash",
-      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
-    },
-    {
-      "file": "middleware/trailing-slash/index.ts",
-      "name": "appendTrailingSlash",
-      "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
-    },
-    {
       "file": "request.ts",
       "name": "cloneRawRequest",
       "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
@@ -1178,7 +2095,7 @@
     {
       "file": "router/reg-exp-router/matcher.ts",
       "name": "match",
-      "cause": "Only simple required parameters are supported"
+      "cause": "this is unsupported outside a class. Declare a class, or take the object as a parameter"
     },
     {
       "file": "router/reg-exp-router/prepared-router.ts",
@@ -1191,9 +2108,19 @@
       "cause": "Unsupported top-level arrow declaration"
     },
     {
+      "file": "router/reg-exp-router/router.ts",
+      "name": "endsWithWildcard",
+      "cause": "Array index out of bounds"
+    },
+    {
+      "file": "router/reg-exp-router/router.ts",
+      "name": "covers",
+      "cause": "Array index out of bounds"
+    },
+    {
       "file": "router/utils.ts",
       "name": "createNullObject",
-      "cause": "Unsupported library method ObjectConstructor.create"
+      "cause": "Object.create is unsupported, because the members of an object depend on its prototype. Declare a class"
     },
     {
       "file": "router/utils.ts",
@@ -1207,8 +2134,28 @@
     },
     {
       "file": "utils/accept.ts",
+      "name": "skipInvalidParam",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/accept.ts",
+      "name": "getNextParam",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/accept.ts",
+      "name": "getNextAcceptValue",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/accept.ts",
       "name": "parseAccept",
       "cause": "A local array that changes needs elements of a numeric or bigint type"
+    },
+    {
+      "file": "utils/accept.ts",
+      "name": "parseQuality",
+      "cause": "Number(string) is unsupported. Convert the string in the code that calls the function, and pass the result"
     },
     {
       "file": "utils/basic-auth.ts",
@@ -1217,8 +2164,38 @@
     },
     {
       "file": "utils/body.ts",
+      "name": "isRawRequest",
+      "cause": "Request is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "utils/body.ts",
       "name": "parseBody",
       "cause": "Unsupported top-level arrow declaration"
+    },
+    {
+      "file": "utils/body.ts",
+      "name": "parseFormData",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "utils/body.ts",
+      "name": "convertFormDataToBodyData",
+      "cause": "FormData is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "utils/body.ts",
+      "name": "handleParsingAllValues",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/body.ts",
+      "name": "handleParsingNestedValues",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/body.ts",
+      "name": "throwNestingLimitExceeded",
+      "cause": "Expected bigint, number, boolean or string"
     },
     {
       "file": "utils/buffer.ts",
@@ -1246,21 +2223,34 @@
       "cause": "Expected bigint, number, boolean or string beside undefined"
     },
     {
-      "file": "utils/concurrent.ts",
-      "name": "createPool",
-      "cause": "Expected a data field, not a method or signature",
-      "at": "utils/concurrent.ts:9"
+      "file": "utils/cookie.ts",
+      "name": "getCryptoKey",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
     },
     {
       "file": "utils/cookie.ts",
-      "name": "parse",
-      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one",
-      "at": "utils/cookie.ts:40"
+      "name": "signedData",
+      "cause": "Expected bigint, number, boolean or string, found Uint8Array"
+    },
+    {
+      "file": "utils/cookie.ts",
+      "name": "makeSignature",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "utils/cookie.ts",
+      "name": "verifySignature",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
     },
     {
       "file": "utils/cookie.ts",
       "name": "parseSigned",
       "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "utils/cookie.ts",
+      "name": "_serialize",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls"
     },
     {
       "file": "utils/cookie.ts",
@@ -1313,16 +2303,6 @@
       "cause": "Expected bigint, number, boolean or string, found Uint8Array"
     },
     {
-      "file": "utils/filepath.ts",
-      "name": "getFilePath",
-      "cause": "String method concat is unsupported"
-    },
-    {
-      "file": "utils/filepath.ts",
-      "name": "getFilePathWithoutDefaultDocument",
-      "cause": "Unsupported regular expression /(?:^|[\\/\\\\])\\.\\.(?:$|[\\/\\\\])/: anchors are only supported at the start or end of a top-level alternative"
-    },
-    {
       "file": "utils/handler.ts",
       "name": "isMiddleware",
       "cause": "Function is a built-in object. Pass the values that the function needs instead"
@@ -1369,6 +2349,26 @@
     },
     {
       "file": "utils/ipaddr.ts",
+      "name": "createInvalidIPAddressError",
+      "cause": "Expected bigint, number, boolean or string, found InvalidIPAddressError"
+    },
+    {
+      "file": "utils/ipaddr.ts",
+      "name": "throwInvalidIPv4Address",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/ipaddr.ts",
+      "name": "throwInvalidIPv6Address",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/ipaddr.ts",
+      "name": "parseIPv4ToBinary",
+      "cause": "A call of onInvalid could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result fo"
+    },
+    {
+      "file": "utils/ipaddr.ts",
       "name": "convertIPv4ToBinary",
       "cause": "Only direct calls to verified functions are supported"
     },
@@ -1394,38 +2394,53 @@
     },
     {
       "file": "utils/jwt/jws.ts",
-      "name": "signing",
-      "cause": "TypeScript diagnostic suppressions are unsupported in code that signing uses. Fix the error and remove this comment",
-      "at": "utils/jwt/jws.ts:234"
+      "name": "pemToBinary",
+      "cause": "Expected bigint, number, boolean or string, found Uint8Array"
     },
     {
       "file": "utils/jwt/jws.ts",
-      "name": "verifying",
-      "cause": "TypeScript diagnostic suppressions are unsupported in code that signing uses. Fix the error and remove this comment",
-      "at": "utils/jwt/jws.ts:234"
+      "name": "exportPublicJwkFrom",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "utils/jwt/jws.ts",
+      "name": "getKeyAlgorithm",
+      "cause": "Expected bigint, number, boolean or string, found Algorithm"
+    },
+    {
+      "file": "utils/jwt/jws.ts",
+      "name": "isCryptoKey",
+      "cause": "TypeScript diagnostic suppressions are unsupported in code that jwk uses. Fix the error and remove this comment"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "encodeJwtPart",
+      "cause": "utf8Encoder is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "encodeSignaturePart",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined. An alias wit"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "decodeJwtPart",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined. An alias wit"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "normalizeTyp",
+      "cause": "toLowerCase may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "isTyp",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
     },
     {
       "file": "utils/jwt/jwt.ts",
       "name": "isTokenHeader",
       "cause": "Expected bigint, number, boolean or string beside undefined, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, i"
-    },
-    {
-      "file": "utils/jwt/jwt.ts",
-      "name": "sign",
-      "cause": "utf8Encoder is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass",
-      "at": "utils/jwt/jwt.ts:32"
-    },
-    {
-      "file": "utils/jwt/jwt.ts",
-      "name": "verify",
-      "cause": "utf8Encoder is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass",
-      "at": "utils/jwt/jwt.ts:32"
-    },
-    {
-      "file": "utils/jwt/jwt.ts",
-      "name": "verifyWithJwks",
-      "cause": "utf8Encoder is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass",
-      "at": "utils/jwt/jwt.ts:32"
     },
     {
       "file": "utils/jwt/jwt.ts",
@@ -1449,53 +2464,33 @@
     },
     {
       "file": "utils/mount.ts",
+      "name": "getPathPrefixLength",
+      "cause": "GET_MATCH_RESULT is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or"
+    },
+    {
+      "file": "utils/mount.ts",
       "name": "createMountedRequest",
       "cause": "Request is a built-in object. Pass the values that the function needs instead"
     },
     {
-      "file": "utils/stream.ts",
-      "name": "StreamingApi.write",
-      "cause": "Expected a unique synchronous instance method StreamingApi.write"
-    },
-    {
-      "file": "utils/stream.ts",
-      "name": "StreamingApi.writeln",
-      "cause": "Expected a unique synchronous instance method StreamingApi.writeln"
-    },
-    {
-      "file": "utils/stream.ts",
-      "name": "StreamingApi.sleep",
-      "cause": "Expected a supported @return type"
-    },
-    {
-      "file": "utils/stream.ts",
-      "name": "StreamingApi.close",
-      "cause": "Expected a unique synchronous instance method StreamingApi.close"
-    },
-    {
-      "file": "utils/stream.ts",
-      "name": "StreamingApi.pipe",
-      "cause": "Expected a unique synchronous instance method StreamingApi.pipe"
-    },
-    {
-      "file": "utils/stream.ts",
-      "name": "StreamingApi.onAbort",
-      "cause": "Expected a parameter with a supported JSDoc type"
-    },
-    {
-      "file": "utils/stream.ts",
-      "name": "StreamingApi.abort",
-      "cause": "Expected an object with a known class"
-    },
-    {
       "file": "utils/url.ts",
       "name": "splitPath",
-      "cause": "Expected bigint, number, boolean or string, found an array"
+      "cause": "Unsupported array method shift. Only push can change a local array"
     },
     {
       "file": "utils/url.ts",
       "name": "splitRoutingPath",
-      "cause": "Expected bigint, number, boolean or string, found an array"
+      "cause": "Expected local with initializer"
+    },
+    {
+      "file": "utils/url.ts",
+      "name": "extractGroupsFromPath",
+      "cause": "Expected a readonly data field"
+    },
+    {
+      "file": "utils/url.ts",
+      "name": "replaceGroupMarks",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
     },
     {
       "file": "utils/url.ts",
@@ -1511,6 +2506,11 @@
       "file": "utils/url.ts",
       "name": "tryDecodeURI",
       "cause": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "utils/url.ts",
+      "name": "decodeURIWithPreservedPercent",
+      "cause": "Unsupported top-level arrow declaration"
     },
     {
       "file": "utils/url.ts",
@@ -1534,8 +2534,23 @@
     },
     {
       "file": "utils/url.ts",
+      "name": "_decodeURI",
+      "cause": "indexOf may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
+    },
+    {
+      "file": "utils/url.ts",
+      "name": "_getQueryParam",
+      "cause": "Expected bigint, number, boolean or string beside undefined, found Record"
+    },
+    {
+      "file": "utils/url.ts",
       "name": "getQueryParams",
       "cause": "Expected bigint, number, boolean or string beside undefined, found an array"
+    },
+    {
+      "file": "validator/validator.ts",
+      "name": "getMediaType",
+      "cause": "split may be replaced by code that is not checked, at html.ts:114. Shadowed intrinsics are unsupported. Rename the variable escape"
     },
     {
       "file": "validator/validator.ts",
@@ -1544,129 +2559,347 @@
     },
     {
       "file": "validator/validator.ts",
+      "name": "getForm",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "validator/validator.ts",
       "name": "validator",
       "cause": "Expected bigint, number, boolean or string, found MiddlewareHandler"
+    },
+    {
+      "file": "context.ts",
+      "name": "setDefaultContentType",
+      "cause": "elsewhere: Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "helper/css/common.ts",
+      "name": "rawCssString",
+      "cause": "elsewhere: Expected a plain field name other than __proto__"
+    },
+    {
+      "file": "helper/css/index.ts",
+      "name": "createCssContext",
+      "cause": "elsewhere: Expected a data field, not a method or signature"
+    },
+    {
+      "file": "helper/factory/index.ts",
+      "name": "createFactory",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in code that createFactory uses. Fix the error and remove this comment"
+    },
+    {
+      "file": "helper/route/index.ts",
+      "name": "routePath",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in matchedRoutes. Fix the error and remove this comment"
+    },
+    {
+      "file": "helper/route/index.ts",
+      "name": "baseRoutePath",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in matchedRoutes. Fix the error and remove this comment"
+    },
+    {
+      "file": "helper/route/index.ts",
+      "name": "basePath",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in matchedRoutes. Fix the error and remove this comment"
+    },
+    {
+      "file": "helper/ssg/plugins.ts",
+      "name": "defaultPlugin",
+      "cause": "elsewhere: Unsupported expression: TaggedTemplateExpression"
+    },
+    {
+      "file": "helper/ssg/plugins.ts",
+      "name": "redirectPlugin",
+      "cause": "elsewhere: Unsupported expression: TaggedTemplateExpression"
+    },
+    {
+      "file": "helper/streaming/sse.ts",
+      "name": "streamSSE",
+      "cause": "elsewhere: Unsupported top-level class. Its contracts are not checked, because it extends another class. Remove that, or move the contracts to functions"
+    },
+    {
+      "file": "helper/streaming/stream.ts",
+      "name": "stream",
+      "cause": "elsewhere: Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "helper/streaming/text.ts",
+      "name": "streamText",
+      "cause": "elsewhere: Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "jsx/context.ts",
+      "name": "loadAsyncLocalStorage",
+      "cause": "elsewhere: Expected a data field, not a method or signature"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "toAttributeName",
+      "cause": "elsewhere: Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "bindSignalProp",
+      "cause": "elsewhere: Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "jsx/dom/render.ts",
+      "name": "applyProps",
+      "cause": "elsewhere: Expected bigint, number, boolean or string beside undefined"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
+      "name": "useRef",
+      "cause": "elsewhere: Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "jsx/hooks/index.ts",
+      "name": "createRef",
+      "cause": "elsewhere: Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "createSignal",
+      "cause": "elsewhere: Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "jsx/signal/index.ts",
+      "name": "signal",
+      "cause": "elsewhere: Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "middleware/jwk/jwk.ts",
+      "name": "jwk",
+      "cause": "elsewhere: An import without a name is unsupported, because it only runs the code of the module"
+    },
+    {
+      "file": "middleware/jwt/jwt.ts",
+      "name": "jwt",
+      "cause": "elsewhere: An import without a name is unsupported, because it only runs the code of the module"
+    },
+    {
+      "file": "middleware/method-not-allowed/index.ts",
+      "name": "methodNotAllowed",
+      "cause": "elsewhere: Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "middleware/mount/index.ts",
+      "name": "defaultReplaceRequest",
+      "cause": "elsewhere: Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "middleware/mount/index.ts",
+      "name": "mount",
+      "cause": "elsewhere: Expected bigint, number, boolean or string, found an array"
+    },
+    {
+      "file": "middleware/request-id/request-id.ts",
+      "name": "requestId",
+      "cause": "elsewhere: Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record"
+    },
+    {
+      "file": "utils/concurrent.ts",
+      "name": "createPool",
+      "cause": "elsewhere: Expected a data field, not a method or signature"
+    },
+    {
+      "file": "utils/cookie.ts",
+      "name": "parse",
+      "cause": "elsewhere: Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "utils/jwt/jws.ts",
+      "name": "signing",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in code that jwk uses. Fix the error and remove this comment"
+    },
+    {
+      "file": "utils/jwt/jws.ts",
+      "name": "verifying",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in code that jwk uses. Fix the error and remove this comment"
+    },
+    {
+      "file": "utils/jwt/jws.ts",
+      "name": "importPrivateKey",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in code that jwk uses. Fix the error and remove this comment"
+    },
+    {
+      "file": "utils/jwt/jws.ts",
+      "name": "importPublicKey",
+      "cause": "elsewhere: TypeScript diagnostic suppressions are unsupported in code that jwk uses. Fix the error and remove this comment"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "sign",
+      "cause": "elsewhere: utf8Encoder is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number membe"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "verify",
+      "cause": "elsewhere: utf8Encoder is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number membe"
+    },
+    {
+      "file": "utils/jwt/jwt.ts",
+      "name": "verifyWithJwks",
+      "cause": "elsewhere: utf8Encoder is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number membe"
     }
   ],
   "blockedClasses": [
     {
-      "file": "context.ts",
-      "class": "Context",
-      "methods": 21,
-      "causes": ["type parameters", "#private", "optional member or parameter"],
-      "issues": [505, 802]
-    },
-    {
-      "file": "helper/streaming/sse.ts",
-      "class": "SSEStreamingApi",
-      "methods": 1,
-      "causes": ["extends"],
-      "issues": [505]
-    },
-    {
-      "file": "helper/websocket/index.ts",
-      "class": "WSContext",
-      "methods": 3,
-      "causes": ["type parameters", "#private", "optional member or parameter"],
-      "issues": [505, 802]
-    },
-    {
-      "file": "hono-base.ts",
-      "class": "Hono",
-      "methods": 6,
-      "causes": ["type parameters", "#private", "optional member or parameter"],
-      "issues": [505, 802]
-    },
-    {
-      "file": "http-exception.ts",
-      "class": "HTTPException",
-      "methods": 1,
-      "causes": ["extends", "optional member or parameter"],
-      "issues": [505, 802]
-    },
-    {
       "file": "jsx/base.ts",
       "class": "JSXNode",
       "methods": 4,
-      "causes": ["implements", "optional member or parameter"],
-      "issues": [801, 802]
-    },
-    {
-      "file": "jsx/base.ts",
-      "class": "JSXFragmentNode",
-      "methods": 1,
-      "causes": ["extends"],
-      "issues": [505]
-    },
-    {
-      "file": "request.ts",
-      "class": "HonoRequest",
-      "methods": 19,
-      "causes": ["type parameters", "#private", "optional member or parameter", "computed name"],
-      "issues": [505, 802]
+      "causes": {
+        "The method toString may be replaced by code in index.ts": 1,
+        "elsewhere: Unsupported top-level class. Its contracts are not checked, because it extends another class. Remove that, or move the contracts to functions": 3
+      }
     },
     {
       "file": "router/linear-router/router.ts",
       "class": "LinearRouter",
       "methods": 2,
-      "causes": ["implements", "type parameters", "#private"],
-      "issues": [801, 505]
+      "causes": {
+        "The method match may be replaced by code in matcher.ts": 1,
+        "elsewhere: The method match may be replaced by code in matcher.ts": 1
+      }
     },
     {
       "file": "router/pattern-router/router.ts",
       "class": "PatternRouter",
       "methods": 2,
-      "causes": ["implements", "type parameters", "#private"],
-      "issues": [801, 505]
-    },
-    {
-      "file": "router/reg-exp-router/node.ts",
-      "class": "Node",
-      "methods": 2,
-      "causes": ["optional member or parameter", "#private"],
-      "issues": [802, 505]
-    },
-    {
-      "file": "router/reg-exp-router/prepared-router.ts",
-      "class": "PreparedRegExpRouter",
-      "methods": 4,
-      "causes": ["implements", "type parameters", "#private"],
-      "issues": [801, 505]
-    },
-    {
-      "file": "router/reg-exp-router/router.ts",
-      "class": "RegExpRouter",
-      "methods": 4,
-      "causes": ["implements", "type parameters", "optional member or parameter", "#private"],
-      "issues": [801, 802, 505]
-    },
-    {
-      "file": "router/reg-exp-router/trie.ts",
-      "class": "Trie",
-      "methods": 2,
-      "causes": ["#private"],
-      "issues": [505]
+      "causes": {
+        "The method match may be replaced by code in matcher.ts": 1,
+        "elsewhere: The method match may be replaced by code in matcher.ts": 1
+      }
     },
     {
       "file": "router/smart-router/router.ts",
       "class": "SmartRouter",
       "methods": 3,
-      "causes": ["implements", "type parameters", "#private", "optional member or parameter"],
-      "issues": [801, 505, 802]
-    },
-    {
-      "file": "router/trie-router/node.ts",
-      "class": "Node",
-      "methods": 3,
-      "causes": ["type parameters", "#private", "optional member or parameter"],
-      "issues": [505, 802]
+      "causes": {
+        "The method match may be replaced by code in matcher.ts": 1,
+        "elsewhere: The method match may be replaced by code in matcher.ts": 2
+      }
     },
     {
       "file": "router/trie-router/router.ts",
       "class": "TrieRouter",
       "methods": 2,
-      "causes": ["implements", "type parameters", "#private"],
-      "issues": [801, 505]
+      "causes": {
+        "The method match may be replaced by code in matcher.ts": 1,
+        "elsewhere: The method match may be replaced by code in matcher.ts": 1
+      }
+    },
+    {
+      "file": "context.ts",
+      "class": "Context",
+      "methods": 22,
+      "causes": {
+        "elsewhere: Index signatures are unsupported here. Declare each field by name": 22
+      }
+    },
+    {
+      "file": "helper/streaming/sse.ts",
+      "class": "SSEStreamingApi",
+      "methods": 1,
+      "causes": {
+        "elsewhere: Unsupported top-level class. Its contracts are not checked, because it extends another class. Remove that, or move the contracts to functions": 1
+      }
+    },
+    {
+      "file": "helper/websocket/index.ts",
+      "class": "WSContext",
+      "methods": 3,
+      "causes": {
+        "elsewhere: Optional members are unsupported in checked classes": 3
+      }
+    },
+    {
+      "file": "hono-base.ts",
+      "class": "Hono",
+      "methods": 6,
+      "causes": {
+        "elsewhere: A built-in object that the methods use may be replaced by code that is not checked, at html.ts:112. Shadowed intrinsics are unsupported. This may replace escap": 6
+      }
+    },
+    {
+      "file": "http-exception.ts",
+      "class": "HTTPException",
+      "methods": 1,
+      "causes": {
+        "elsewhere: Unsupported top-level class. Its contracts are not checked, because it extends another class. Remove that, or move the contracts to functions": 1
+      }
+    },
+    {
+      "file": "jsx/base.ts",
+      "class": "JSXFunctionNode",
+      "methods": 1,
+      "causes": {
+        "elsewhere: Unsupported top-level class. Its contracts are not checked, because it extends another class. Remove that, or move the contracts to functions": 1
+      }
+    },
+    {
+      "file": "jsx/base.ts",
+      "class": "JSXFragmentNode",
+      "methods": 1,
+      "causes": {
+        "elsewhere: Unsupported top-level class. Its contracts are not checked, because it extends another class. Remove that, or move the contracts to functions": 1
+      }
+    },
+    {
+      "file": "request.ts",
+      "class": "HonoRequest",
+      "methods": 19,
+      "causes": {
+        "elsewhere: Unsupported top-level class. Its contracts are not checked, because it has the computed member name [GET_MATCH_RESULT]. Remove that, or move the contracts to f": 19
+      }
+    },
+    {
+      "file": "router/reg-exp-router/node.ts",
+      "class": "Node",
+      "methods": 2,
+      "causes": {
+        "elsewhere: A built-in object that the methods use may be replaced by code that is not checked, at html.ts:112. Shadowed intrinsics are unsupported. This may replace escap": 2
+      }
+    },
+    {
+      "file": "router/reg-exp-router/prepared-router.ts",
+      "class": "PreparedRegExpRouter",
+      "methods": 4,
+      "causes": {
+        "elsewhere: A built-in object that the methods use may be replaced by code that is not checked, at html.ts:112. Shadowed intrinsics are unsupported. This may replace escap": 4
+      }
+    },
+    {
+      "file": "router/reg-exp-router/router.ts",
+      "class": "RegExpRouter",
+      "methods": 4,
+      "causes": {
+        "elsewhere: A built-in object that the methods use may be replaced by code that is not checked, at html.ts:112. Shadowed intrinsics are unsupported. This may replace escap": 4
+      }
+    },
+    {
+      "file": "router/reg-exp-router/trie.ts",
+      "class": "Trie",
+      "methods": 2,
+      "causes": {
+        "elsewhere: A built-in object that the methods use may be replaced by code that is not checked, at html.ts:112. Shadowed intrinsics are unsupported. This may replace escap": 2
+      }
+    },
+    {
+      "file": "router/trie-router/node.ts",
+      "class": "Node",
+      "methods": 3,
+      "causes": {
+        "elsewhere: A built-in object that the methods use may be replaced by code that is not checked, at html.ts:112. Shadowed intrinsics are unsupported. This may replace escap": 3
+      }
+    },
+    {
+      "file": "utils/stream.ts",
+      "class": "StreamingApi",
+      "methods": 7,
+      "causes": {
+        "elsewhere: A built-in object that the methods use may be replaced by code that is not checked, at html.ts:112. Shadowed intrinsics are unsupported. This may replace escap": 7
+      }
     }
   ]
 }
