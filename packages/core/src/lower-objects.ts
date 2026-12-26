@@ -114,8 +114,8 @@ export function external(
   const path = objectPath(lowering, access.expression);
   const object = path ? objects.get(path) : undefined;
   const receiver = path ?? access.expression.getText();
-  const global = receiver === 'Math' ? 'Math' : receiver === 'Number' ? 'NumberConstructor' : undefined;
-  const spec = (object ?? (global && libs.get(global)))?.external.get(access.name.text);
+  const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
+  const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(access.name.text);
   if (!spec) return;
   if (!object && !builtIn(checker.getSymbolAtLocation(access.expression)?.valueDeclaration))
     fail(call, 'Expected the global ' + receiver + ' object');

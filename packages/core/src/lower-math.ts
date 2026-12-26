@@ -54,11 +54,13 @@ export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpres
   }
 }
 
-/** `Number(x)`, `BigInt(x)` and `Boolean(x)`. Returns undefined for a call of anything but these built-ins. */
+/** `Number(x)`, `BigInt(x)`, `Boolean(x)`, `isNaN(x)` and `isFinite(x)`. Returns undefined for a call of anything but these built-ins. */
 export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
   const method = node.expression.text;
-  if (method !== 'Number' && method !== 'BigInt' && method !== 'Boolean') return;
+  // The global functions convert their argument with Number(x), so on a number they are those of Number.
+  const test = method === 'isNaN' || method === 'isFinite';
+  if (!test && method !== 'Number' && method !== 'BigInt' && method !== 'Boolean') return;
   if (!builtIn(lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration)) return;
   const [arg] = node.arguments;
   if (node.questionDotToken || node.arguments.length !== 1 || ts.isSpreadElement(arg!))
@@ -68,19 +70,20 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   if (method === 'Boolean') return { sort: 'boolean', expr: truth(value, arg!, fail) };
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   // A value of the type stays as it is, also NaN and -0.
-  if (method === 'Number' ? numeric(sort) : sort === 'bigint') return value;
+  if (method === 'Number' ? numeric(sort) : !test && sort === 'bigint') return value;
   if (method === 'Number' ? sort !== 'bigint' : !numeric(sort)) {
     const { base } = sortParts(sort);
     const way = isNullable(sort)
       ? 'Compare the value with null or undefined first'
       : base === 'boolean'
-        ? `Write x ? ${method === 'Number' ? '1 : 0' : '1n : 0n'}`
+        ? `Write x ? ${method === 'BigInt' ? '1n : 0n' : '1 : 0'}`
         : base === 'string'
           ? 'Convert the string in the code that calls the function, and pass the result'
           : `It needs a ${method === 'Number' ? 'bigint' : 'number'}`;
     fail(node, `${method}(${numeric(sort) ? 'number' : parameterName(sort)}) is unsupported. ${way}`);
   }
   const call: Expr = { kind: 'math', loc: location(node), method, args: [expr] };
+  if (test) return { sort: 'boolean', expr: call };
   return method === 'BigInt' ? { sort: 'bigint', expr: call } : integer(lowering, call);
 }
 
