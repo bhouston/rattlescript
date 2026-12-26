@@ -724,7 +724,7 @@ The checker treats the local as a fresh array with its own length. `push(a, b)` 
 A function can return `readonly number[]` or `number[]`. The type decides what code that is not checked can do with the result:
 
 - With `readonly number[]`, the function can return any array, also a parameter.
-- With `number[]` or `Array<number>`, the caller can change the array, so each `return` needs a new one: an array literal, `[...xs]`, `map`, `filter`, `slice`, `split`, a local array that the function made, or a call of another checked function with such a result. To return a parameter, copy it, as in `[...xs]`.
+- With `number[]` or `Array<number>`, the caller can change the array, so each `return` needs a new one: an array literal, `[...xs]`, `map`, `filter`, `slice`, `split`, a local array that the function made, or a call of another checked function with such a result. To return a parameter, copy it, as in `[...xs]`, or `xs.slice()` for an array of objects.
 
 ```ts
 /** @ensures result.length <= xs.length */

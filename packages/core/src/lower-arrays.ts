@@ -700,8 +700,17 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
     default:
-      return ['elements', 'join', 'slice', 'parts'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'pick'].includes(expr.kind);
   }
+}
+
+/** Refuse to return an array that is not new, if the result type lets a caller change it. */
+export function refuseShared({ fn }: Lowering, node: ts.Expression) {
+  if (fn.newArray)
+    fail(
+      node,
+      `A caller can change a result of this type, but ${fn.name} may not have made this array. Return a copy, as in ${fn.recordResult ? 'xs.slice()' : '[...xs]'}, or declare the result as a readonly array`,
+    );
 }
 
 /** Remember the constants that hold a new array. */

@@ -100,6 +100,36 @@ export function named(xs: readonly bigint[]): Array<bigint> { return xs.slice(1)
   });
 });
 
+describe('an array of objects', () => {
+  const cast = (value: string) => `return /** @type {Item[]} */ (${value});`;
+  test.each([
+    ['return xs.slice(1);', true],
+    ['return xs.filter((x) => x.n > 1).slice(1);', true],
+    ['return [];', true],
+    ['return b ? xs.slice(1) : [];', true],
+    ['const a = xs.slice(1); return a;', true],
+    ['const a = b ? xs.slice(1) : xs.filter((x) => x.n > 1); return a;', true],
+    ['return g(xs);', true],
+    ['const a = g(xs); return a;', true],
+    [cast('xs'), false],
+    [cast('same(xs)'), false],
+    [`const a = same(xs); ${cast('a')}`, false],
+    [`const a = b ? xs.slice(1) : xs; ${cast('a')}`, false],
+    [`return b ? xs.slice(1) : /** @type {Item[]} */ (xs);`, false],
+    [`{ const a = xs.slice(1); if (b) return a; } const a = same(xs); ${cast('a')}`, false],
+  ])('is new: %s', async (body, made) => {
+    const fn = (name: string, type: string, code: string) =>
+      `/** @param {readonly Item[]} xs\n * @param {boolean} [b]\n * @returns {${type}}\n * @ensures true */\nexport function ${name}(xs, b) { ${code} }\n`;
+    const { verified, messages } = await check(
+      `/** @typedef {{ readonly n: number }} Item */\n${fn('f', 'Item[]', body)}${fn('g', 'Item[]', 'return xs.slice();')}${fn('same', 'readonly Item[]', 'return xs;')}`,
+      'js',
+      true,
+    );
+    expect(messages).toEqual(made ? [] : [expect.stringContaining('f may not have made this array')]);
+    expect(verified.sort()).toEqual(made ? ['f', 'g', 'same'] : ['g', 'same']);
+  });
+});
+
 describe('a caller of a function with the result T[]', () => {
   const user = (body: string, ensures = 'true') =>
     check(`${tail}/** @ensures ${ensures} */\nexport function f(xs: readonly number[]): number { ${body} }`);
