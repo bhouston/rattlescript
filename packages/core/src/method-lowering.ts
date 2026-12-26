@@ -794,8 +794,9 @@ function lowerWith(
       // A postcondition can say what the method stores.
       const stored =
         object?.path === 'this' &&
-        (mode.inContract
-          ? mode.post && !mode.entry && setsField(declaration.body, key)
+        !mode.entry &&
+        (mode.inContract && !inLoop(node)
+          ? mode.post && setsField(declaration.body, key)
           : setsField(declaration.body, key, node));
       if (kind === 'read' && !stored)
         for (const cls of object?.union ?? [object?.type]) if (cls) needsValue(cls, key, node);
