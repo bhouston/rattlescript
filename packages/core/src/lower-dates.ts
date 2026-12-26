@@ -4,7 +4,7 @@ import { setters } from './dates.js';
 import type { Expr, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { platformGlobal } from './lower-unknown.js';
-import { convert, executable, type Lowering, type Mode } from './lowering.js';
+import { convert, executable, isUndefined, type Lowering, type Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -41,10 +41,47 @@ const isDateCall = (node: ts.Expression, checker: ts.TypeChecker): node is ts.Ne
   ts.isNewExpression(node) && platformGlobal(node.expression, checker) && node.expression.text === 'Date';
 
 export const dateUse = (name: string) =>
-  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. It cannot be a result, an argument or part of another value. Use ${name}.getTime() there`;
+  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. It cannot be an argument or part of another value. Use ${name}.getTime() there`;
 
-/** Whether a use of a Date reads its time value or calls a method. */
-function direct(use: ts.Identifier, checker: ts.TypeChecker): boolean {
+/** Whether an expression is the result of the function, also as an arm of a conditional. */
+export function isResult({ declaration }: Lowering, node: ts.Expression): boolean {
+  let at: ts.Node = node;
+  while (
+    ts.isParenthesizedExpression(at.parent) ||
+    (ts.isConditionalExpression(at.parent) && at.parent.condition !== at)
+  )
+    at = at.parent;
+  if (at.parent === declaration) return at === declaration.body;
+  return ts.isReturnStatement(at.parent) && ts.findAncestor(at, ts.isFunctionLike) === declaration;
+}
+
+/** A Date that the function makes, as its result. Nothing changes it any more. */
+export const madeDate = (operand: Expr): Typed => ({
+  sort: 'unknown',
+  expr: { kind: 'date', of: 'made', operand, loc: operand.loc },
+});
+
+/** Reject a result of a function with `@fresh` that can be an object which something else holds. */
+export function refuseShared(lowering: Lowering, node: ts.Expression, scope: Scope): void {
+  if (ts.isParenthesizedExpression(node)) return refuseShared(lowering, node.expression, scope);
+  if (ts.isConditionalExpression(node)) {
+    refuseShared(lowering, node.whenTrue, scope);
+    return refuseShared(lowering, node.whenFalse, scope);
+  }
+  if (node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope)) return;
+  if (isDateCall(node, lowering.checker) || (ts.isIdentifier(node) && lowering.dates.has(lowering.irName(node))))
+    return;
+  if (ts.isCallExpression(node) && lowering.signatureOf(node.expression)?.fn.fresh) return;
+  fail(
+    node,
+    'A function with @fresh has to return a new object: new Date(x), a Date that it makes in a const, the call of a function with @fresh, null or undefined',
+  );
+}
+
+/** Whether a use of a Date reads its time value, calls a method or returns it. */
+function direct(use: ts.Identifier, lowering: Lowering): boolean {
+  if (isResult(lowering, use)) return true;
+  const { checker } = lowering;
   let node: ts.Expression = use;
   while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
   const { parent } = node;
@@ -55,11 +92,24 @@ function direct(use: ts.Identifier, checker: ts.TypeChecker): boolean {
   return isDateCall(parent as ts.Expression, checker);
 }
 
-/** `const d = new Date(x)`: a Date that only this function can see. */
+/** Whether the function has to own the Date that a call returns, because it changes it or returns it as a new one. */
+function owns(lowering: Lowering, d: ts.VariableDeclaration, name: string): boolean {
+  const init = d.initializer!;
+  if (!ts.isCallExpression(init) || !lowering.signatureOf(init.expression)?.fn.fresh) return false;
+  if (!isDate(lowering.checker.getTypeAtLocation(d.name))) return false;
+  const needs = (node: ts.Node): boolean =>
+    ts.isIdentifier(node) && node !== d.name && lowering.irName(node) === name
+      ? (ts.isPropertyAccessExpression(node.parent) && node.parent.name.text.startsWith('set')) ||
+        (!!lowering.fn.fresh && isResult(lowering, node))
+      : !!ts.forEachChild(node, needs);
+  return needs(d.parent.parent.parent);
+}
+
+/** `const d = new Date(x)`, or the call of a function with `@fresh`: a Date that only this function can see. */
 export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] | undefined {
   const { checker, mixed, float64 } = lowering;
   const init = d.initializer!;
-  if (!lowering.nullable || !isDateCall(init, checker)) return;
+  if (!lowering.nullable || !(isDateCall(init, checker) || owns(lowering, d, name))) return;
   if (!(d.parent.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(d.parent.parent))
     fail(d, 'A local for new Date(x) must be a const in a statement of its own');
   if (!mixed && !float64) fail(d, 'A local for new Date(x) requires float64 mode');
@@ -67,7 +117,7 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   const own = ts.findAncestor(d, ts.isFunctionLike);
   const check = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node !== d.name && lowering.irName(node) === name)
-      if (ts.findAncestor(node, ts.isFunctionLike) !== own || !direct(node, checker)) fail(node, dateUse(node.text));
+      if (ts.findAncestor(node, ts.isFunctionLike) !== own || !direct(node, lowering)) fail(node, dateUse(node.text));
     ts.forEachChild(node, check);
   };
   check(d.parent.parent.parent);
@@ -121,11 +171,13 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
     const right = left && time(node.right);
     return right && { sort: 'boolean', expr: { kind: 'binary', op: node.operatorToken.getText(), left, right, loc } };
   }
-  if (isDateCall(node, checker))
+  if (isDateCall(node, checker)) {
+    if (isResult(lowering, node)) return madeDate(time(node)!);
     fail(
       node,
-      'new Date(x) is supported only as the value of a const, or where its time value is used at once, as in +new Date(x), new Date(x).getTime() and new Date(x) < new Date(y)',
+      'new Date(x) is supported only as the value of a const, as a result, or where its time value is used at once, as in +new Date(x), new Date(x).getTime() and new Date(x) < new Date(y)',
     );
+  }
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { expression: receiver, name, questionDotToken } = node.expression;
   if (questionDotToken || node.questionDotToken || !isDate(checker.getTypeAtLocation(receiver))) return;

@@ -1213,6 +1213,23 @@ class Execution {
     return this.ctx.isIntVal(value.tag) ? given : choose('number', given);
   }
 
+  /** A new Date with a time value. Nothing says that it is another object than any other. */
+  private newDate(e: Extract<Expr, { kind: 'date' }>, env: Env, path: Bool): AnyTerm {
+    const time = this.expr(e.operand, env, path) as fp.FloatTerm;
+    const { Int } = this.ctx;
+    const made: UnknownTerm = {
+      sort: 'unknown',
+      tag: Int.val(tags.indexOf('object')),
+      views: {},
+      identity: Int.const('#made' + this.fresh++),
+      wholeTimes: this.wholeTimes,
+    };
+    const own = timeOf(made);
+    const same = (this.wholes('is', own, time) as Bool | undefined) ?? own.z.eq(time.z);
+    this.queries.push({ assume: isDate(made).and(same) });
+    return made;
+  }
+
   /**
    * The same between sorts with one type parameter. It can stand for null or undefined itself, so only a value that the
    * source has beside it, and the target has not, is refused.
@@ -2453,7 +2470,7 @@ class Execution {
       case 'test':
         return bool(this.typeTest(e, env, path));
       case 'date':
-        return this.dateValue(e, env, path);
+        return e.of === 'made' ? this.newDate(e, env, path) : this.dateValue(e, env, path);
       case 'conditional': {
         const value = evaluate(e.test);
         const test = predicate(value, loc);
