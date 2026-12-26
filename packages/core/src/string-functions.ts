@@ -128,7 +128,7 @@ export function replacedLengths(z: Seq, seen = new Set<number>()): Bool[] {
   if (!name.startsWith('#string.replaceAll ')) return facts;
   const [s, pattern, value, ...rest] = parts as [Seq, Seq, Seq, ...Seq[]];
   const longer = z.length().ge(s.length());
-  // A callback keeps the match.
+  // A callback has the whole match in its result. `aroundMatch` refuses others.
   if (rest.length) facts.push(longer);
   // A `$` can stand for an empty text.
   else if (name === '#string.replaceAll ')

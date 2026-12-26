@@ -98,7 +98,7 @@ A replacement can contain `$&`, `$1` or another `$` pattern that stands for a pa
 
 - without a match, the result is the string itself. An empty pattern always has a match.
 - `replace` changes only the first match, and a replacement without `$` is put there as it is.
-- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function such as `(match) => open + match + close`. Only functions that keep the whole match are supported.
 - the same call gives the same result.
 
 ```ts
