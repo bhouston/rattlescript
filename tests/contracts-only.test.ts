@@ -523,7 +523,11 @@ export class Account {
 export const debt = (): Account => new Account(-1);
 export class Debt extends Account { constructor() { super(-1); } }
 `;
-  expect(await check({ 'a.ts': account })).toMatchObject({ problems: [], calls: ['a.ts:9 Account', 'a.ts:10 super'] });
+  // A subclass keeps the invariant of its base class, so its constructor is checked.
+  expect(await check({ 'a.ts': account })).toMatchObject({
+    problems: ['a.ts:10 Precondition failed calling Account.constructor'],
+    calls: ['a.ts:9 Account', 'a.ts:10 super'],
+  });
   // A function with a contract is a checked caller.
   const needed = files['a.ts'].replace('export function g', '/** @ensures true */\nexport function g');
   expect(await check({ 'a.ts': needed })).toMatchObject({ verified: ['f'], problems: [contains('Precondition')] });
@@ -555,7 +559,6 @@ test('the evidence is that of a check of all functions', async () => {
 }, 30000);
 
 test.each([
-  ['extends another class', 'class B {}\nexport class C extends B {'],
   ['has the computed member name [Symbol.iterator]', 'export class C {\n  [Symbol.iterator](): void {}'],
   ['has a static block', 'export class C {\n  static { console.log(); }'],
 ])(

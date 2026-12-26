@@ -1,4 +1,5 @@
 import type { MethodSources, Misfit } from './method-source.js';
+import { hasBase, superCall } from './subclasses.js';
 import {
   boundNames,
   constantClaim,
@@ -124,7 +125,7 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
 /** The module of a class that the JavaScript form of a TypeScript file cannot show. */
 export const otherClass = 'class without a JavaScript form';
 export const supportedClass =
-  'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
+  'In TypeScript, a method can only use a class without decorators, computed names, ' +
   'static blocks, parameter properties and optional fields';
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
@@ -193,8 +194,6 @@ export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
 
 /** What the default check does not support in a class, in words that follow "because it". */
 export function uncheckedPart(cls: ts.ClassDeclaration) {
-  // `implements` has no effect at run time.
-  if (cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)) return 'extends another class';
   if (ts.getDecorators(cls)) return 'has a decorator';
   for (const m of cls.members) {
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
@@ -833,9 +832,25 @@ export class Methods {
     return cls;
   }
 
-  invariants(type: ClassRef) {
+  /**
+   * The invariants of a class and of its base classes, those of the base classes first. The methods of a base class
+   * assume its invariants for an object of a subclass too, so the subclass has to keep them.
+   */
+  invariants(type: ClassRef): ts.JSDocTag[] {
     const cls = this.classDeclaration(type);
-    return cls ? classInvariants(cls) : [];
+    if (!cls) return [];
+    const above = this.above(cls);
+    return [...(above ? this.invariants(above) : []), ...classInvariants(cls)];
+  }
+
+  /** The base class, if it can be found. Each member of a class with another base class is rejected. */
+  above(cls: ts.ClassDeclaration): ClassRef | undefined {
+    try {
+      const [, base] = this.chain(cls);
+      return base && { file: base.getSourceFile(), name: base.name!.text };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Why code that is not checked can break the invariants of a class. */
@@ -903,7 +918,11 @@ export class Methods {
     const own = this.resolve(type);
     const find = (cls: ts.ClassDeclaration) =>
       cls.members.find(
-        (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
+        (member) =>
+          member.name &&
+          (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) &&
+          member.name.text === name &&
+          !isStaticMember(member),
       );
     const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
     if (user && !above) throw new Error('Expected a base class of ' + user.name?.text);
@@ -931,8 +950,13 @@ export class Methods {
   creator(type: ClassRef, inherited: boolean) {
     const cls = this.resolve(type, !inherited);
     const [found, ...more] = cls.members.filter(ts.isConstructorDeclaration);
-    if (cls.heritageClauses || !found?.body || more.length)
-      throw new Error('Expected a class with one constructor and no base class: ' + type.name);
+    if (!found?.body || more.length)
+      throw new Error(
+        hasBase(cls) && !found
+          ? `Expected a constructor in ${type.name}, which has a base class. Write it out, as in \`constructor() { super(); }\``
+          : 'Expected a class with one constructor and no base class: ' + type.name,
+      );
+    if (hasBase(cls)) superCall(found);
     const key = 'constructor';
     if (
       inherited &&
@@ -1056,6 +1080,26 @@ export class Methods {
       .slice(0, index)
       .map((c) => c.getSourceFile())
       .every((file) => this.roots.includes(file) || files.has(file));
+  }
+
+  /**
+   * A private name such as `#n` belongs to the class that declares it, so an object of a subclass can have two fields
+   * with this name. The heap has one field of each name, so only one class of an object may declare it, and the code
+   * that uses it must be in that class.
+   */
+  checkPrivate(type: ClassRef, key: string, node: ts.Node) {
+    if (!key.startsWith('#')) return;
+    const declares = (c: ts.ClassLikeDeclaration) =>
+      c.members.some((m) => m.name && ts.isPrivateIdentifier(m.name) && m.name.text === key);
+    const user = ts.findAncestor(node, ts.isClassLike);
+    const [owner, ...more] = [...this.chain(this.resolve(type))].filter(declares);
+    if (!owner || !user?.name || owner.name?.text !== user.name.text)
+      throw new Error(`Expected an object of the class that declares ${key}`);
+    const other = more[0] ?? this.derived(owner, declares);
+    if (other)
+      throw new Error(
+        `${key} is a private field of ${owner.name.text} and of ${other.name?.text ?? 'a class expression'}, and an object can have both. Give one of them another name`,
+      );
   }
 
   /** The classes with an invariant in the files of the run. */
