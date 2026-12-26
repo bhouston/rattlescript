@@ -208,6 +208,19 @@ export function printReport(
         `${report.diagnostics.length} diagnostics` +
         (report.unchecked ? `, ${report.unchecked} not checked` : ''),
     );
+    if (report.withoutContract) {
+      const [verb, them] =
+        report.withoutContract === 1 ? ['has no contract and was', 'it'] : ['have no contract and were', 'them'];
+      console.log(`${count(report.withoutContract, 'function')} ${verb} not checked (--all checks ${them} too)`);
+    }
+    const calls = report.uncheckedCalls ?? [];
+    if (calls.length) {
+      const [{ name, file, line, column }] = calls as [(typeof calls)[number]];
+      console.log(
+        `Code without a contract uses a function with a precondition in ${count(calls.length, 'place')}, where nothing checks it. ` +
+          `The first is ${name} at ${relative(process.cwd(), file)}:${line}:${column}`,
+      );
+    }
     if (report.skippedFiles?.length)
       console.log(`Not checked: ${count(report.skippedFiles.length, 'other project file')}`);
     if (report.strictNullChecks === false)

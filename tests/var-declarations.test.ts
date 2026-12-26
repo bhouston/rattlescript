@@ -290,7 +290,7 @@ export function f(): int {
     diagnostics: [{ message: 'Type invariant failed: uint8' }],
   });
   const starts = int('result === 1', '{ var a = 0.5; a += 1; }\n{ var a = 1; a += 0.5; }\nreturn 1;');
-  expect((await check(starts)).diagnostics[0]!.message).toContain('because it starts at 1.');
+  expect(await check(starts)).toMatchObject({ verified: ['f'], diagnostics: [] });
 });
 
 // Sums over small loops and blocks. A `var` of one of them has the name of a `var` in another.
