@@ -42,7 +42,7 @@ total.rts:2:11  Postcondition failed
   This failure needs an input that is NaN or infinite. NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs
 ```
 
-The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. JSON and API diagnostics carry it as `hint`.
+The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. A failure can also suggest a [narrower numeric type](numbers.md#narrow-your-numbers) there. JSON and API diagnostics carry this line as `hint`.
 
 The CLI leaves out inputs that cannot affect the failure. An input that a precondition, the failing path or an aliasing choice uses is always shown, and so are arrays, maps and sets. JSON and API diagnostics keep every input in `counterexample` and list the names that do not matter in `irrelevant`.
 
@@ -114,7 +114,7 @@ node --test clamp.test.mjs
 
 The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. If the function [may throw](supported.md#functions-that-throw), its test is skipped when the call throws, because the postcondition describes only results. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
 
-Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar and short array inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
+Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar and short array inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, async functions, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
 
 Both the API and `--gen-tests --json` include a `generation` object with `generated` and `skipped` counts. Each entry in `generation.reasons` pairs the zero-based `diagnostic` index with a reason such as `abstract-model`, `not-named-export` or `unsupported-predicate`. A skipped case still counts as a verification failure.
 

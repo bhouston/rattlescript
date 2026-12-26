@@ -84,8 +84,8 @@ export function set(v: View): number { v.width = 2; return 1; }`);
     expect(verified).toEqual(['width']);
     expect(messages).toEqual([
       expect.stringContaining('Unsupported top-level class'),
+      expect.stringContaining('View is a class, and only its methods can change an instance'),
       expect.stringContaining('v.area is a function of an object parameter'),
-      expect.stringContaining('Object parameter v.width is changed here'),
     ]);
   });
 

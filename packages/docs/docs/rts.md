@@ -185,9 +185,50 @@ An interface that shares its name with a class is rejected as a whole, also in a
 
 Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
 
-The fields do not have to be `readonly`. Without it, a checked function still only reads them: assigning to a field, `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
+The fields do not have to be `readonly`. A top-level function can [assign to the fields of a parameter](#change-a-record). `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
 
-The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because no checked function writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`. A function that only reads its records gets the same answer either way. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Change a record
+
+A top-level function can assign to the fields of an object parameter. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
+
+```ts
+type Account = { value: bigint };
+
+/**
+ * @requires a !== b
+ * @ensures a.value === 1n
+ * @ensures b.value === 2n
+ */
+export function reset(a: Account, b: Account): void {
+  a.value = 1n;
+  b.value = 2n;
+}
+
+/** @ensures a.value === old(a.value) + 1n */
+export function bump(a: Account): void {
+  a.value += 1n;
+}
+```
+
+Two parameters can be the same object. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. This goes for every two objects that have a field of the same name, also for objects in fields, such as `a.owner` and `b.owner`.
+
+A caller sees what the function does. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
+
+These rules apply to a function that assigns to a field of a parameter, and to every function that passes an object to one:
+
+- The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.rts` file. `old` works only in `@ensures`.
+- A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. An object can have optional fields, fields that can be `null`, arrays in fields, index signatures and tagged unions, but these functions cannot read or write them.
+- A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` and `{ value: int }` in two such functions of a program is an error, because the two could be one object. So is `{ value: number }` next to `{ value: int }`: TypeScript lets an object of the second type be passed or stored as the first, where a write of `0.5` would break the `int`.
+- Write `a.x = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
+- The other parameters are numbers, bigints, booleans, strings, or arrays of those that the function only reads. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
+- An argument is a parameter, a `const` for one, or an object in a field. An object literal, a module constant and an instance of a class are rejected. A class changes its instances in its [methods](classes.md).
+- The functions cannot call themselves or each other in a cycle.
+- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone.
+- `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.
+
+As for a record that is only read, the proof assumes that every field is an own data property. It also assumes that the object can be written: a frozen object throws in a module, and no object is the prototype of another. A `readonly` field and a `Readonly<T>` parameter cannot be assigned, which TypeScript reports.
 
 ### Pass a record that can be missing
 
@@ -423,7 +464,7 @@ export function total(scores: readonly int[]): int
 
 An invariant can refer to the accumulator, the index and captured bindings, but not to the current element. It describes the state before the element at index `i` is visited. The checker proves it by induction, like a loop invariant: the initial value satisfies it at index 0, and one step from any accumulator that satisfies it at an index below the length produces a value that satisfies it at the next index. The result satisfies the invariant at the array length. The callback's own obligations, such as overflow, are checked in that arbitrary step state.
 
-Without an invariant the accumulator is unconstrained in the step, so even a plain sum of safe integers is reported as `Unsafe integer arithmetic`. Bounds on the elements alone are not enough. The only fact known about the result is that it equals the initial value for an empty array. Invariants are erased from emitted JavaScript. In TypeScript and JavaScript, write them in a [comment before the callback](jsdoc.md#loop-invariants-and-assertions) instead, as in `scores.reduce(/** @invariant 0 <= sum && sum <= 100 * i */ (sum, s, i) => sum + s, 0)`. A `reduce` inside a native contract cannot use a block body, so it has no invariants there. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
+Without an invariant the accumulator is unconstrained in the step, so a sum that has to be an `int`, as here, is reported as `Unsafe integer arithmetic` or `Conversion to int requires a safe integer`. Bounds on the elements alone are not enough. The only fact known about the result is that it equals the initial value for an empty array. Invariants are erased from emitted JavaScript. In TypeScript and JavaScript, write them in a [comment before the callback](jsdoc.md#loop-invariants-and-assertions) instead, as in `scores.reduce(/** @invariant 0 <= sum && sum <= 100 * i */ (sum, s, i) => sum + s, 0)`. A `reduce` inside a native contract cannot use a block body, so it has no invariants there. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
 
 ## Specify an algorithm
 

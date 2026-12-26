@@ -151,3 +151,50 @@ test('quantified callbacks do not prove a false bound outside the guarded domain
     ),
   ]);
 }, 30_000);
+
+test('a product with a conditional of literals is one of two constants', async () => {
+  const names = async (claim: string) =>
+    (
+      await check(`/** @ensures ${claim} */
+export function limit(value: number): number {
+  const sign = value < 0 ? -1 : value > 0 ? 1 : 0;
+  return sign * 1.7976931348623157e308;
+}`)
+    ).verified;
+  expect(await names('Number.isFinite(result)')).toEqual(['limit']);
+  expect(await names('Object.is(result, 0) || Math.abs(result) === Number.MAX_VALUE')).toEqual(['limit']);
+  expect(await names('result > 0')).toEqual([]);
+  // NaN gives 0, never -0.
+  expect(await names('Object.is(result, -0) || result !== 0')).toEqual([]);
+}, 60_000);
+
+test('a conditional of safe integers is compared and converted as an integer', async () => {
+  const names = async (claim: string, tested = 'Number.isSafeInteger') =>
+    (
+      await check(`/** @trusted
+ * @ensures implies(${tested}(value), ${tested}(result) && result === value) */
+function toInteger(value: number): number { return value; }
+/** @ensures ${claim} */
+export function count(n?: int): int {
+  const m = n === undefined ? 1 : toInteger(n);
+  return m < 0 ? 0 : m;
+}`)
+    ).verified;
+  expect(await names('result === (n === undefined ? 1 : Math.max(0, n))')).toEqual(['count']);
+  expect(await names('result === (n === undefined ? 0 : Math.max(0, n))')).toEqual([]);
+  // A finite number can have a fraction or be too large, so it is no int.
+  expect(await names('result >= 0', 'Number.isNaN')).toEqual([]);
+}, 60_000);
+
+test('a chain of nested conditions stays fast', async () => {
+  const steps = Array.from({ length: 18 }, (_, i) => `if (xs[${i}]! > 1) { if (y > 0) level = 1; }`).join('\n');
+  const code = (claim: string) => `/** @requires xs.length === 18
+ * @ensures ${claim} */
+export function chain(xs: readonly int[], y: int): number {
+  let level = 0;
+  ${steps}
+  return level * 0.5;
+}`;
+  expect((await check(code('result <= 1'))).verified).toEqual(['chain']);
+  expect((await check(code('result <= 0'))).verified).toEqual([]);
+}, 60_000);

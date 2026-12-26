@@ -1,12 +1,12 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { ambient, canBeUnset, isClassField, nameOf } from './class-fields.js';
+import { ambient, arms, canBeUnset, hidesNil, isClassField, nameOf } from './class-fields.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
 import type { Diagnostic } from './ir.js';
 import { platformFile } from './library.js';
-import { isStaticMember } from './methods.js';
+import { classInvariants, isStaticMember } from './methods.js';
 import { memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { location } from './unsupported.js';
@@ -122,12 +122,6 @@ const storing: ts.SyntaxKind[] = [
   ts.SyntaxKind.AmpersandAmpersandEqualsToken,
 ];
 
-/** The values that an expression can have, one for each arm of a conditional. */
-function arms(given: ts.Expression): ts.Expression[] {
-  const node = unwrap(given);
-  return ts.isConditionalExpression(node) ? [node.whenTrue, node.whenFalse].flatMap(arms) : [node];
-}
-
 /** Whether `node.x` throws if there is no value. */
 function throws(node: ts.Node): boolean {
   const { parent } = node;
@@ -215,10 +209,7 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
   const idOf = (file: string, cls: string | undefined, key: string) => [resolve(file), cls, key].join('\n');
   /** The members of the classes to which an interface adds an index signature, so that code can read any name. */
   const indexed = new Map<string, Set<string>>();
-  const unset: UnsetField = (file, cls, key) => {
-    const known = indexed.get(idOf(file, cls, ''));
-    return known && !known.has(key) ? onlyInterface(cls, key) : fields.get(idOf(file, cls, key));
-  };
+  const left = new Map<ts.ClassLikeDeclaration, Map<string, string>>();
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
     if (!ts.isClassLike(node)) return;
@@ -226,15 +217,113 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     const { early, unset: keys, members } = walk(node, chain, checker);
     if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
     for (const [key, message] of keys)
-      for (const at of chain)
+      for (const at of chain) {
+        left.set(at, (left.get(at) ?? new Map<string, string>()).set(key, message));
         if (ts.isSourceFile(at.parent)) fields.set(idOf(at.parent.fileName, at.name?.text, key), message);
+      }
     if (!early) return;
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
     for (const at of chain)
       if (!found.has(at) && !at.getSourceFile().isDeclarationFile) found.set(at, { ...location(early.node), message });
   };
   for (const file of files) if (!file.isDeclarationFile) visit(file);
-  return { early: found, unset };
+  const member = missingMembers(files, checker, left);
+  const unset: UnsetField = (file, cls, key) => {
+    const known = indexed.get(idOf(file, cls, ''));
+    if (known && !known.has(key)) return onlyInterface(cls, key);
+    return fields.get(idOf(file, cls, key)) ?? member.named(file, cls, key);
+  };
+  return { early: found, unset, member: member.of };
+}
+
+/** Expressions that can hold an object which was made elsewhere. The others contain such an expression. */
+const holdsObject = (node: ts.Node): node is ts.Expression =>
+  ts.isIdentifier(node) ||
+  node.kind === ts.SyntaxKind.ThisKeyword ||
+  isAccess(node) ||
+  ts.isCallExpression(node) ||
+  ts.isNewExpression(node);
+
+/**
+ * The members of interfaces and of types such as `{ x: number }` that can be missing, because the code uses an object of
+ * a class as one of the type, and the constructor of the class can leave the field without a value.
+ */
+function missingMembers(
+  files: Iterable<ts.SourceFile>,
+  checker: ts.TypeChecker,
+  left: ReadonlyMap<ts.ClassLikeDeclaration, ReadonlyMap<string, string>>,
+) {
+  const keys = new Set([...left.values()].flatMap((fields) => [...fields.keys()]));
+  let missing: Map<ts.Node, string> | undefined;
+  const find = () => {
+    const found = new Map<ts.Node, string>();
+    const uses = new Map<ts.Type, Set<ts.Type>>();
+    const use = (given: ts.Type, to: ts.Type): void => {
+      const from = checker.getBaseConstraintOfType(given) ?? given;
+      if (from === to || uses.get(from)?.has(to)) return;
+      if (from.isUnion()) return from.types.forEach((type) => use(type, to));
+      if (to.isUnionOrIntersection()) return to.types.forEach((type) => use(from, type));
+      if (!(from.flags & to.flags & ts.TypeFlags.Object || from.isIntersection())) return;
+      uses.set(from, (uses.get(from) ?? new Set()).add(to));
+      // The elements of an array, and what a `Map` or a `Promise` holds.
+      const [a, b] = [from, to].map((type) =>
+        (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference
+          ? checker.getTypeArguments(type as ts.TypeReference)
+          : [],
+      );
+      if (a!.length === b!.length) a!.forEach((type, i) => use(type, b![i]!));
+    };
+    const visit = (node: ts.Node): void => {
+      if (holdsObject(node) && !ts.isExpressionStatement(node.parent)) {
+        const to = checker.getContextualType(node);
+        if (to) use(checker.getTypeAtLocation(node), to);
+      }
+      ts.forEachChild(node, visit);
+    };
+    for (const file of files) if (!file.isDeclarationFile) visit(file);
+    const why = (type: ts.Type, key: string): string | undefined => {
+      if (type.isIntersection()) return type.types.map((part) => why(part, key)).find(Boolean);
+      const cls = type.symbol?.valueDeclaration;
+      if (cls && ts.isClassLike(cls)) return left.get(cls)?.get(key);
+      const declaration = type.getProperty(key)?.valueDeclaration;
+      return declaration && found.get(declaration);
+    };
+    // An object can get a type in more than one step.
+    for (let size = -1; size !== found.size;) {
+      size = found.size;
+      for (const [from, types] of uses)
+        for (const key of keys) {
+          const message = why(from, key);
+          if (!message) continue;
+          for (const to of types) {
+            const property = to.getProperty(key);
+            const at = property?.valueDeclaration;
+            if (!at || !ts.isPropertySignature(at) || found.has(at) || property.flags & ts.SymbolFlags.Optional)
+              continue;
+            if (hasValue(checker.getTypeOfSymbol(property))) found.set(at, message);
+          }
+        }
+    }
+    return found;
+  };
+  const of = (declaration: ts.Node) => {
+    const name = ts.isPropertySignature(declaration) && memberKey(declaration.name);
+    return name && keys.has(name) ? (missing ??= find()).get(declaration) : undefined;
+  };
+  const sources = new Map([...files].map((file) => [resolve(file.fileName), file]));
+  /** A member of an interface or a type alias that a file names. */
+  const named: UnsetField = (path, name, key) => {
+    const file = keys.has(key) && sources.get(resolve(path));
+    if (!file) return;
+    let symbol = checker
+      .getSymbolsInScope(file, ts.SymbolFlags.Type | ts.SymbolFlags.Alias)
+      .find((s) => s.name === name);
+    symbol &&= checker.getExportSymbolOfSymbol(symbol);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+    const declaration = symbol && checker.getDeclaredTypeOfSymbol(symbol).getProperty(key)?.valueDeclaration;
+    return declaration && of(declaration);
+  };
+  return { of, named };
 }
 
 /**
@@ -334,10 +423,28 @@ function walk(
   const running = new Set<ts.Node>();
   /** The body of the code that runs, if it certainly runs on the new object. */
   let body: ts.Node | undefined;
+  /** Whether a member that is checked runs. Its proof takes in the code of the members that it calls. */
+  let checked = false;
+  const invariant = chain.some((at) => ts.isClassDeclaration(at) && classInvariants(at).length > 0);
+  /** Whether a member has a contract, or has to keep the invariant of its class. */
+  const isChecked = (code: ts.Node) =>
+    hasContractTag(code) ||
+    (invariant && !ts.isConstructorDeclaration(code) && chain.includes(code.parent as ts.ClassLikeDeclaration));
   /** The members that are fields of the object, so not the methods of the class. */
   const replaced = new Set<string>();
   const deleted = new Set<string>();
   const surely = (node: ts.Node) => !!body && always(node, body);
+  /** Fields that get a value such as `undefined!`, with its text. */
+  const hidden = new Map<string, string>();
+  /** Whether a field gets a value that its type does not have. It counts as not set then. */
+  const hides = (key: string, value: ts.Expression) => {
+    const property = fields.has(key) && instance && checker.getPropertyOfType(instance, key);
+    if (!property || !hidesNil(value, checker.getTypeOfSymbol(property), checker)) return false;
+    hidden.set(key, value.getText());
+    set?.delete(key);
+    set?.delete(certainly(key));
+    return true;
+  };
   const done = new Map<ts.Node, Map<string, { fields: Fields }>>();
   // The states at each `return` of the code that runs, and at each `break` of its loops.
   let exits: Fields[] = [];
@@ -351,9 +458,9 @@ function walk(
       return;
     }
     const key = typeof place === 'string' ? place : held.get(place)!;
-    // The contract of a method can say what the test gives.
+    // A proof takes the field as set, so that the code behind the test seems to be unreachable.
     const code = tested(node) && ts.findAncestor(node, ts.isClassElement);
-    if (!code || hasContractTag(code)) found ??= { node, key };
+    if (!code || checked || isChecked(code)) found ??= { node, key };
   };
   const readAll = (node: ts.Node) => fields.forEach((key) => read(node, key));
   /** The member with a name, and of an accessor pair the getter, unless that is skipped. */
@@ -487,6 +594,7 @@ function walk(
       ...args.map((a) => (typeof a === 'object' ? a.code.pos : a)),
       sure,
       guess,
+      checked,
     ].join();
     const before = done.get(code)?.get(id);
     if (before) {
@@ -495,7 +603,8 @@ function walk(
     }
     running.add(code);
     const start = copy(set);
-    const outer = [exits, breaks, body] as const;
+    const outer = [exits, breaks, body, checked] as const;
+    checked ||= isChecked(code);
     body = sure ? code.body : undefined;
     exits = [];
     breaks = [];
@@ -514,7 +623,7 @@ function walk(
       set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body] = outer;
+    [exits, breaks, body, checked] = outer;
     running.delete(code);
     done.set(code, (done.get(code) ?? new Map()).set(id, { fields: copy(set) }));
   }
@@ -648,7 +757,7 @@ function walk(
         surely(parent) &&
         (above > 0 || isThis(node.expression));
       if (m && ts.isSetAccessorDeclaration(m) && hasBody(m)) run({ code: m, self: true }, [value], exact);
-      else {
+      else if (!ts.isBinaryExpression(parent) || parent.left !== target || !hides(key, parent.right)) {
         set?.add(key);
         if (exact) set?.add(certainly(key));
         replaced.add(key);
@@ -1009,7 +1118,7 @@ function walk(
       if (key !== undefined && value) contents.set(key, value);
       if (key === undefined) continue;
       replaced.add(key);
-      if (m.initializer) {
+      if (m.initializer && !hides(key, m.initializer)) {
         set?.add(key);
         if (sure) set?.add(certainly(key));
       } else {
@@ -1041,7 +1150,11 @@ function walk(
   const left = new Set(set ? [...fields].filter(lacks) : []);
   for (const _ of copies) for (const [to, from] of copies) if (left.has(from) || !fields.has(from)) left.add(to);
   const message = (key: string) =>
-    undeclared.has(key) ? undeclaredField(nameOf(cls), key) : canBeUnset(key, cls, setInConstructor(key));
+    undeclared.has(key)
+      ? undeclaredField(nameOf(cls), key)
+      : hidden.has(key)
+        ? `${key} is ${hidden.get(key)} in a new ${nameOf(cls)}, which hides that the value is missing. Give it a value, or add null or undefined to its type`
+        : canBeUnset(key, cls, setInConstructor(key));
   return {
     ...(found && { early: found }),
     ...(members && { members }),

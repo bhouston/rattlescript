@@ -57,6 +57,7 @@ rts check --isolated file.js       # check only the annotated functions in an ex
 rts check --watch file.js          # check again whenever a file changes
 rts check --format github file.js  # also annotate failures in GitHub Actions
 rts check --json file.js           # print the report as JSON
+rts check --warn-number-types      # also list the numbers without a type such as int or float64
 rts build file.rts                 # verify a .rts module, then write JavaScript and .d.ts files with its contracts to build/
 rts build --checked-exports file.js # verify a module, then write a copy to build/ whose exports check their contracts
 ```
@@ -69,7 +70,7 @@ Use `@requires` for what callers must provide and `@ensures` for what the functi
 
 Calls to a package are checked against the JSDoc contracts in its type declarations. `rts build` writes these contracts for your own modules. See [library contracts](https://bhouston.github.io/rattlescript/docs/contracts).
 
-Async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
+Most async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
 
 To call the verifier from Node.js, use [`@rattlescript/core`](https://www.npmjs.com/package/@rattlescript/core).
 

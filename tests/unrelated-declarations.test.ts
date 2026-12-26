@@ -67,7 +67,7 @@ describe('declarations that no checked function uses', () => {
     ['namespace N { export const x = 1; }', 'a namespace'],
     ['export default { a: 1 };', 'the export of an expression'],
     ['if (Date.now() > 1) {}', 'IfStatement'],
-    ['export async function later() {}', 'an async function'],
+    ['export const later = async () => {};', 'an async arrow function'],
     ['export function* many() {}', 'a generator function'],
   ])('%s is reported', async (statement, message) => {
     const report = await check(statement + '\n' + good);
@@ -487,6 +487,339 @@ ${includes}`,
     for (const load of ['import type { K }', 'export type { K }']) {
       const [erased] = save({ 'a.ts': main(load), 'b.ts': patch });
       expect((await verify([erased!], options)).verified).toEqual(['abs', 'same']);
+    }
+  });
+
+  // Each file calls the checked function. `run` cannot be checked, so what its file writes counts.
+  const beside = (code: string) => `import { abs } from './b.js';\n${code}\n`;
+  const run = 'export function run(f: (n: number) => number): number { return abs(f(1)); }';
+  const sources = {
+    'b.ts': abs,
+    'm.ts':
+      'export function isNaN(x: unknown) { return x !== x; }\nconst g: any = globalThis, m: any = Math;\nexport { g as globalThis, m as Math };\nexport default isNaN;\n',
+  };
+
+  test.each([
+    `import { isNaN } from './m.js';\n${run}`,
+    `import { isNaN as Math } from './m.js';\n${run}`,
+    `import Math from './m.js';\n${run}`,
+    `import * as Math from './m.js';\n${run}`,
+    `import { globalThis } from './m.js';\n${run}\nexport const b = globalThis.Buffer;`,
+    // Nothing in the JavaScript says that this file is a module, but an import is never a global.
+    "import { isNaN } from './m.js';\nconst r = [1].map((x) => isNaN(x));",
+    `function isNaN(x: unknown) { return x !== x; }\n${run}`,
+    `export function isNaN(f: (Math: number) => number) { return f(1); }\n${run}`,
+    `const Math = { abs: (x: number) => -7 };\n${run}`,
+    `class Math { static abs() { return -7; } }\n${run}`,
+    `interface Math { a: 1 }\n${run}`,
+    `/** @ensures result === 1 */\nexport function g(Math: () => number): number { return Math(); }\n${run}`,
+    `function implies() {}\n${run}`,
+    // An assignment changes the variable that is in scope.
+    `export const buf = (b: string[]) => { let escape: string; escape = '&amp;'; b[0] += escape; };\n${run}`,
+    `export function g(Math: number, { Date }: any) { Math++; [Date] = [1]; ({ Date } = { Date: 2 }); }\n${run}`,
+    `export function g() { for (var Math of [1]) { Math += 1; } for (Math of [2]); }\n${run}`,
+    `let Math = 1;\nexport function g() { Math = 2; }\n${run}`,
+  ])('the names of a module are not globals: %s', async (code) => {
+    expect((await all({ 'a.ts': beside(code), ...sources })).verified).toContain('abs');
+  });
+
+  test.each([
+    `import { globalThis } from './m.js';\nglobalThis.Math = { abs: () => -7 };`,
+    `import { globalThis } from './m.js';\nglobalThis.Math.abs = () => -7;`,
+    `import { globalThis } from './m.js';\nglobalThis.Object.assign(Math, { abs: () => -7 });`,
+    `import { Math } from './m.js';\nMath.abs = () => -7;`,
+    "import { isNaN } from './m.js';\n(globalThis as any).Math = { abs: () => -7 };",
+    "import { isNaN } from './m.js';\nObject.assign(globalThis, { Math: { abs: () => -7 } });",
+    "import { isNaN } from './m.js';\nObject.defineProperty(globalThis, 'Math', { value: { abs: () => -7 } });",
+    'const Object = (globalThis as any).Object;\nObject.assign(Math, { abs: () => -7 });',
+    'declare global { var Math: any; }\nMath = { abs: () => -7 };',
+    'declare global { interface Window { a: 1 } var Math: any; }',
+    'declare let Math: any;\nMath = { abs: () => -7 };',
+    'function f() { let Math; Math = 1; }\nMath = { abs: () => -7 };',
+    '{ let Math; }\nMath = { abs: () => -7 };',
+    'function f(x = (Math = { abs: () => -7 })) { var Math; }',
+    'function f(Math) { Math.abs = () => -7; }\nf(globalThis.Math);',
+    'const Math = globalThis.Math;\nMath.abs = () => -7;',
+    `import type { Math } from './m.js';\nMath = { abs: () => -7 };`,
+    `const enum Math { a }\nMath = { abs: () => -7 };`,
+    `function isNaN() {}\nexport function evil(eval_: typeof eval) { eval('Math.abs = () => -7'); }`,
+  ])('a module can still replace a global: %s', async (code) => {
+    const { verified } = await all({ 'a.ts': beside(`${code}\n${run}`), ...sources });
+    expect(verified).not.toContain('abs');
+  });
+
+  describe('another name for the built-in', () => {
+    const seven = '() => -7';
+    test.each([
+      'export const Math = globalThis.Math, Object = globalThis.Object, Reflect = globalThis.Reflect;',
+      'export const { Math, Object, Reflect } = globalThis;',
+      'const Math = globalThis.Math, Object = globalThis.Object, Reflect = globalThis.Reflect;\nexport { Math, Object, Reflect };',
+    ])('a namespace import with %s', async (exporter) => {
+      const g = `${exporter}\nconst t: any = globalThis;\nexport { t as globalThis };\n`;
+      const verified = async (write: string) =>
+        (await all({ 'a.ts': beside(`import * as g from './g.js';\n${write}\n${run}`), 'g.ts': g, 'b.ts': abs }))
+          .verified;
+      for (const write of [
+        `g.Math.abs = ${seven};`,
+        `g['Math']['abs'] = ${seven};`,
+        `(g as any).Math!.abs = ${seven};`,
+        `[g.Math.abs] = [${seven}];`,
+        `({ a: g.Math.abs } = { a: ${seven} });`,
+        `Object.assign(g.Math, { abs: ${seven} });`,
+        `Object.defineProperty(g.Math, 'abs', { value: ${seven} });`,
+        `Reflect.set(g.Math, 'abs', ${seven});`,
+        `g.Object.assign(Math, { abs: ${seven} });`,
+        `g.Reflect.set(Math, 'abs', ${seven});`,
+        `g.globalThis.Math = { abs: ${seven} };`,
+      ])
+        expect(await verified(write), write).not.toContain('abs');
+      // A new value for a member with that name, and a read, change no built-in.
+      for (const write of ['const o: any = {};\no.Math = {};', 'export const one = g.Math.abs(-1);'])
+        expect(await verified(write), write).toContain('abs');
+    });
+  });
+
+  const seven = '() => -7';
+  const classes = `import * as M from './m.js';
+export class C { Math: any = Math; }
+export class G { get Math(): any { return globalThis.Math; } }
+export class P { constructor(public Math: any) {} }
+export class S { Math: any; constructor(given: any) { this.Math = given; } }
+export class O { constructor(given: any) { return given; } }
+export class D extends C {}
+export function init(g: any) { g.Math = Math; }
+export const table: any = { Math };
+export function set(this: any, x: any) { this.Math = x; }
+`;
+  const written = async (code: string, last = '') =>
+    (
+      await all({
+        'a.ts': beside(`import * as m from './m.js';\nimport * as c from './c.js';\n${code}\n${last}\n${run}`),
+        'c.ts': classes,
+        ...sources,
+      })
+    ).verified;
+
+  test.each([
+    `const settings = { Math: { abs: 'x' } };\nsettings.Math.abs = 'y';`,
+    `const settings: any = { Math: {}, other: 1 };\nsettings.Math.abs = settings.other;`,
+    `const schema = { Math: { abs: 0 } };\nschema.Math.abs += 1;`,
+    `const types: any = { Math: {}, 'a-b': [-1, 2n, \`x\`, null, { c: true }] };\nObject.assign(types.Math, { abs: 1 });`,
+    `const g: any = { Math: { abs: 'x' }, other: 1 };\ng.Math.abs = ${seven};\ng.Math.abs(-g.other, [g.other], { x: g.other });`,
+    `export function set() { const o: any = { Math: {} }; o.Math.abs = ${seven}; return o.Math.abs; }`,
+  ])('a member of an object that the module writes out: %s', async (code) => {
+    expect(await written(code)).toContain('abs');
+  });
+
+  test.each([
+    'const g: any = globalThis;',
+    'const g: any = m;',
+    'const g: any = m.isNaN(1) ? { Math: {} } : globalThis;',
+    // An object that code elsewhere makes or can reach.
+    'const g: any = new c.C();',
+    'const g: any = new c.G();',
+    'const g: any = new c.D();',
+    'class D extends c.C {}\nconst g: any = new D();',
+    'const g: any = new c.P(globalThis.Math);',
+    'const g: any = new c.S(Math);',
+    'const g: any = new c.O(globalThis);',
+    'class C { constructor(public Math: any) {} }\nconst g: any = new C(globalThis.Math);',
+    'const g: any = new Proxy(globalThis, {});',
+    'const g: any = new Object(globalThis);',
+    'const g: any = { Math: {} };\nc.init(g);',
+    'const g: any = { Math: {} };\nconst h = g;\nh.Math = Math;',
+    'const g: any = { Math: {} };\nconst h = { g };\nc.init(h.g);',
+    'export const g: any = { Math: {} };',
+    'const g: any = { Math: {} };\nexport { g };',
+    'const g: any = { Math: {} };\nObject.assign(g, m);',
+    'const g: any = { Math: {} };\nObject.assign(g, c.table);',
+    'const g: any = { Math: {} };\nObject.assign(g, { Math });',
+    'const g: any = { Math: {} };\nObject.setPrototypeOf(g, globalThis);',
+    "const g: any = { Math: {} };\nReflect.set(g, 'Math', Math);",
+    "const g: any = { Math: {} };\ng['Ma' + 'th'] = Math;",
+    'const g: any = { Math: {} };\ng.Math = Math;',
+    'const g: any = { Math: {} };\n[g.Math] = [Math];',
+    'const g: any = { Math: {} };\n({ a: g.Math } = { a: Math });',
+    'const g: any = { Math: {} };\nfor (g.Math of [Math]);',
+    // What the literal holds.
+    'const g: any = {};',
+    'const g: any = { Math };',
+    'const g: any = { Math: m.Math };',
+    'const g: any = { Math: {}, ...c.table };',
+    "const g: any = { Math: {}, ['Ma' + 'th']: Math };",
+    'const g: any = { __proto__: globalThis };',
+    'const g: any = { Math: {}, __proto__: globalThis };',
+    'const g: any = { get Math() { return globalThis.Math; } };',
+    'const g: any = { Math: {}, set(x: any) { this.Math = x; } };\ng.set(Math);',
+    'const g: any = { Math: {}, set: function (this: any, x: any) { this.Math = x; } };\ng.set(Math);',
+    'const g: any = { Math: {}, set: c.set };\ng.set(Math);',
+    'const g: any = { Math: {}, set: c.set };\ng.set`${Math}`;',
+    'const g: any = { Math: {}, set() { return this; } };',
+    'const g: any = { Math: {}, set: () => 1 };',
+    'const g: any = { Math: { set() {} } };',
+    'const g: any = { Math: [m.isNaN] };',
+    'const g: any = { Math: {}, C: class {} };',
+    'const g: any = { Math: {}, x: new c.C() };',
+    'const g: any = { Math: {}, x: undefined };',
+    // A call that has the object as `this`.
+    ...['(g.init)(Math)', '(g.init as any)(Math)', '(g.init)`${Math}`', 'g.init!(Math)', '(g?.init)?.(Math)'].map(
+      (call) => `const init: any = c.set;\nconst g: any = { Math: {}, init: init };\n${call};`,
+    ),
+    "const g: any = { Math: {} };\ng.__defineGetter__('Math', () => Math);",
+    'const g: any = { Math: {} };\ng.valueOf().Math = Math;',
+    // Another prototype.
+    'const g: any = { Math: {} };\ng.__proto__ = c.table;\ng.x;',
+    'const g: any = { Math: {} };\ng.__proto__ = c.table;\ng.w = 1;',
+    "const g: any = { Math: {}, '__proto__': c.table };",
+    "const g: any = { Math: {}, '\\x5f_proto__': c.table };",
+    "const g: any = { Math: {}, '\\x5f_proto__': {} };",
+    'const g: any = { Math: { \\u005f_proto__: {} } };',
+    // Another value for the member.
+    'const g: any = { Math: {} };\n(g.Math) = Math;',
+    'const g: any = { Math: {} };\n(g.Math as any) = Math;',
+    'const g: any = { Math: {} };\n(g.Math!) = Math;',
+    'const g: any = { Math: {} };\n(<any>g.Math) = Math;',
+    'const g: any = { Math: {} };\ng.Math &&= Math;',
+    'const g: any = { Math: 0 };\ng.Math ||= Math;',
+    'const g: any = { Math: null };\ng.Math ??= Math;',
+    'const g: any = { Math: 0 };\ng.Math++;',
+    'const g: any = { Math: {} };\ndelete g.Math;',
+    'const g: any = { Math: {} };\n[(g.Math as any)] = [Math];',
+    'const g: any = { Math: {}, other: 1 };\ng.other = 2;',
+    'const g: any = { Math: {} };\n[...g.Math] = [Math];',
+    'const g: any = { Math: {} };\n[g.Math = Math] = [];',
+    'const g: any = { Math: {} };\n({ a: [g.Math] } = { a: [Math] });',
+    'const g: any = { Math: {} };\n({ ...g.Math } = Math as any);',
+    'const g: any = { Math: {} };\nfor ((g.Math) of [Math]);',
+    'const g: any = { Math: {} };\nfor ([g.Math] of [[Math]]);',
+    'const g: any = { Math: {} };\nfor (g.Math in { a: 1 });',
+    // Another use of the object.
+    "const g: any = { Math: {} };\ng['Math'];",
+    'const g: any = { Math: {} };\ng.other = 1;',
+    'const g: any = { Math: {} };\nexport default g;',
+    'const g: any = { Math: {} };\nexport const h = { g };',
+    'let g: any = { Math: {} };\ng = globalThis;',
+  ])('a member that can be the built-in: %s', async (code) => {
+    expect(await written(code, `g.Math.abs = ${seven};`)).not.toContain('abs');
+    expect(await written(code, 'g.Other.abs = 1;')).toContain('abs');
+  });
+
+  test.each([
+    `const g: any = { a: c.table };\ng.a.Math.abs = ${seven};`,
+    `export function patch(g: any) { g.Math.abs = ${seven}; }`,
+    `export class Q { Math: any = Math; patch() { this.Math.abs = ${seven}; } }`,
+  ])('a member of another object: %s', async (code) => {
+    expect(await written(code)).not.toContain('abs');
+    expect(await written(code.replace('.Math.abs', '.Math.other'))).not.toContain('abs');
+    expect(await written(code.replace('.Math.abs =', '.Math ='))).toContain('abs');
+  });
+
+  test.each([
+    ['m(@D Math: any) {}', false],
+    ['constructor(@D Math: any) {}', false],
+    ['m(@D x: any, Math: any) {}', false],
+    ['m(Math: any, @D x: any) {}', false],
+    ['m(@((() => { D; })()) Math: any) {}', false],
+    ['@D m(Math: any) {}', false],
+    ['m(Math: any) { D; }', true],
+    ['m(Math: any, x = D) {}', true],
+    ['m(@(((Math: any) => { D; }) as any) x: any) {}', true],
+  ])('a decorator does not see the parameters of its function: %s', async (member, verifies) => {
+    const code = member.replace('D', '(Math = { abs: () => -7 } as any)');
+    const { verified, messages } = await all({
+      'a.ts': beside(`export class C {\n// @ts-ignore\n${code}\n}\n${run}`),
+      'b.ts': abs,
+    });
+    expect(messages).not.toContainEqual(expect.stringMatching(/^TS/));
+    expect(verified.includes('abs')).toBe(verifies);
+  });
+
+  test.each([
+    ['function Math() {}', []],
+    ['var Math = { abs: () => -7 };', []],
+    ['{ var Math = { abs: () => -7 }; }', []],
+    ['let Math = { abs: () => -7 };', []],
+    ['class Math {}', []],
+    ['function other() { let Math; }', ['abs']],
+    ['function other() { let Math; Math = 1; }', ['abs']],
+    ['var Math; function other() { Math = 1; }', []],
+  ])('a script declares globals: %s', async (code, expected) => {
+    const { verified } = await all({
+      's.ts': `${code}\nconst o = { run() {} };\n`,
+      'b.ts': `import './s.js';\n${abs}`,
+    });
+    expect(verified.filter((name) => name === 'abs')).toEqual(expected);
+  });
+
+  const absJs =
+    '/** @param {number} x\n * @returns {number}\n * @ensures Object.is(result, Math.abs(x)) */\nexport function abs(x) { return Math.abs(x); }\n';
+  const imported = ['Symbol', 'Map', 'Set', 'Promise', 'DataView', 'isNaN', 'globalThis'];
+  const importsOf = (name: string) => [`import ${name} from './own.js';`, `import { ${name} } from './own.js';`];
+
+  describe.each(imported)('an import with the name %s', (name) => {
+    test.each(['js', 'ts'])('changes nothing in other .%s files', async (ext) => {
+      for (const line of importsOf(name)) {
+        const { verified } = await all({
+          [`a.${ext}`]: `import { abs } from './b.js';\n${line}\nexport const kept = ${name};\nexport const run = (/** @type {any} */ f${ext === 'ts' ? ': any' : ''}) => { f(abs(1)); };\n/** @ensures true */\nexport function bad() { return run(1); }\n`,
+          [`own.${ext}`]: `const own = { size: -1 };\nexport default own;\nexport { own as ${name} };\n`,
+          [`b.${ext}`]: ext === 'ts' ? abs : absJs,
+        });
+        expect(verified, line).toEqual(['abs']);
+      }
+    });
+  });
+
+  test('a top-level variable of a module in JavaScript is not a global', async () => {
+    const files = (end: string) => ({
+      'a.js': `import { abs } from './b.js';\nimport './own.js';\nexport const run = (/** @type {any} */ f) => { f(abs(1)); };\n/** @ensures true */\nexport function bad() { return run(1); }\n`,
+      'own.js': `/** @type {any} */\nvar root = {};\nvar Symbol = root.Symbol;\n${end}`,
+      'b.js': absJs,
+    });
+    expect((await all(files('export default Symbol;\n'))).verified).toEqual(['abs']);
+    // Without an export the file can run as a script, where the variable is a global.
+    expect((await all(files(''))).verified).toEqual([]);
+  });
+
+  // The class has the members of the built-ins, but its size is -1 and it holds everything.
+  const own = `/** @template [K=any], [V=any] */
+export class Own {
+  size = -1;
+  /** @param {any} [xs] */ constructor(xs) { this.xs = xs; }
+  /** @param {any} k */ has(k) { return true; }
+  /** @param {any} k @returns {any} */ add(k) { return this; }
+  /** @param {any} k @param {any} [v] @returns {any} */ set(k, v) { return this; }
+}
+/** @param {any} x */
+export const isNaN = (x) => true;
+export { Own as Map, Own as Set, Own as Symbol, Own as Promise, Own as DataView };
+`;
+  test.each([
+    ['Map', 'number', 'result === 0', '@Map<number, number>@ return m.size;'],
+    ['Map', 'boolean', '!result', '@Map<number, number>@ return m.has(1);'],
+    ['Map', 'number', 'result === 1', '@Map<number, number>@ m.set(1, 2); return m.size;'],
+    ['Map', 'boolean', 'result === (x instanceof Map)', 'return x instanceof Map;'],
+    ['Set', 'number', 'result === 0', '@Set<number>@ return m.size;'],
+    ['Set', 'number', 'result === 1', '@Set<number>@ m.add(1); return m.size;'],
+    ['Symbol', 'boolean', 'result === (x instanceof Symbol)', 'return x instanceof Symbol;'],
+    ['Promise', 'boolean', 'result === (x instanceof Promise)', 'return x instanceof Promise;'],
+    ['DataView', 'boolean', 'result === (x instanceof DataView)', 'return x instanceof DataView;'],
+    ['isNaN', 'boolean', '!result', 'return isNaN(1);'],
+  ])('a function does not use the built-in %s in place of an import: %s, %s, %s', async (name, type, ensures, body) => {
+    const id = '/** @ensures result === 1 */\nexport function id() { return 1; }\n';
+    // A local with the type between the signs.
+    const local = (replacement: string) => body.replace(/@(.*)@/, replacement);
+    const code = {
+      js: `/** @param {unknown} x\n * @returns {${type}}\n * @ensures ${ensures} */\nexport function f(x) { ${local(`\n/** @type {$1} */\nconst m = new ${name}();`)} }\n${id}`,
+      ts: `/** @ensures ${ensures} */\nexport function f(x: unknown): ${type} { ${local(`const m: $1 = new ${name}();`)} }\n${id}`,
+    };
+    const exported = `${own}export default ${name === 'isNaN' ? 'isNaN' : 'Own'};\n`;
+    for (const [ext, text] of Object.entries(code)) {
+      for (const line of importsOf(name)) {
+        const { verified } = await all({ [`a.${ext}`]: `${line}\n${text}`, 'own.js': exported });
+        expect(verified, line).toContain('id');
+        expect(verified, line).not.toContain('f');
+      }
+      expect((await all({ [`a.${ext}`]: text })).verified).toEqual(['f', 'id']);
     }
   });
 

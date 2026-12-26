@@ -434,9 +434,9 @@ export function changes(p: { b?: int }): int { p.b = undefined; return 0; }`,
   );
   expect(verified).toEqual(['either', 'omits', 'byte', 'passes', 'chooses']);
   expect(messages.sort()).toEqual([
-    'Object parameter p.b is changed here, but a checked function can only read it. Return the new value instead',
     'Postcondition failed',
     'Postcondition failed',
+    'The field b can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field',
     'Type invariant failed: uint8',
     'p.b can be undefined',
   ]);
@@ -722,10 +722,11 @@ export declare function changes(p: { b?: bigint }): bigint;`,
   }
 
   // The field cannot change between the test and the call.
-  for (const change of ['o.b = undefined;', 'delete o.b;'])
-    expect((await run(`if (o.b === undefined) return 0n; ${change} return named(o);`)).join()).toContain(
-      'Object parameter o.b is changed here',
-    );
+  for (const [change, message] of [
+    ['o.b = undefined;', 'The field b can be missing or belongs to a union'],
+    ['delete o.b;', 'Object parameter o.b is changed here'],
+  ])
+    expect((await run(`if (o.b === undefined) return 0n; ${change} return named(o);`)).join()).toContain(message);
   expect((await run('if (o.b === undefined) return 0n; return changes(o);')).join()).toContain(
     'it can change the field p.b',
   );

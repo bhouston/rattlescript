@@ -19,21 +19,20 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 
 ### Where another tool does more
 
-| Gap in RattleScript                                              | Tools that do it                                                     | Issue                                                       |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `null` for records, `?.`, and methods                            | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525) |
-| Storing the objects of an array                                  | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598) |
-| Writes to object parameters                                      | Theorem, RefScript                                                   | [#490](https://github.com/bhouston/rattlescript/issues/490) |
-| Fields and callbacks on a type parameter                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
-| Closures and function parameters                                 | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
-| Subclasses and private fields by default                         | RefScript checks subclasses                                          | [#505](https://github.com/bhouston/rattlescript/issues/505) |
-| `await`                                                          | Theorem treats the awaited value as any value of its type            | [#496](https://github.com/bhouston/rattlescript/issues/496) |
-| `join` on strings, as in `path.split('/').slice(0, -1).join('')` | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
-| Iterating `Map` and `Set`                                        | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
-| Linear loop invariants                                           | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
-| Zod schemas as contracts                                         | Theorem                                                              | [#501](https://github.com/bhouston/rattlescript/issues/501) |
-| Lemmas outside `.rts` files                                      | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504) |
-| Proofs checked by a small kernel                                 | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
+| Gap in RattleScript                                               | Tools that do it                                                     | Issue                                                       |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `null` for records, `?.`, and methods                             | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525) |
+| Storing the objects of an array                                   | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598) |
+| Calls that give a type parameter a record                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
+| Closures and function parameters                                  | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
+| Subclasses and private fields by default                          | RefScript checks subclasses                                          | [#505](https://github.com/bhouston/rattlescript/issues/505) |
+| Objects and arrays in async functions, `Promise.all`              | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/rattlescript/issues/894) |
+| `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
+| Iterating `Map` and `Set`                                         | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
+| Linear loop invariants                                            | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
+| Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910) |
+| Lemmas outside `.rts` files                                       | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504) |
+| Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
 
 The home page also links [#519](https://github.com/bhouston/rattlescript/issues/519), for `reduce` invariants in comments.
 

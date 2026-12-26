@@ -9,11 +9,12 @@ import type { Heap } from './heap.js';
 import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
+import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
 import { shows } from './tagged-unions.js';
-import { bool, isDate, tags, timeOf, type AnyTerm, type Term } from './terms.js';
+import { bool, isDate, stringIn, tags, timeOf, type AnyTerm, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
 import type { QueryTiming } from './verify.js';
@@ -44,8 +45,12 @@ export interface Query {
   message: string;
   formula: Bool;
   expectSat?: boolean;
+  /** A type that would make this obligation unnecessary. */
+  hint?: string;
   /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
   optional?: boolean;
+  /** Most inputs satisfy it if their strings are short. */
+  short?: boolean;
   /** The formula says that a value is null or undefined where an expression needs another one. */
   missing?: true;
   // The path to a library call, whose contract must not contradict itself there.
@@ -64,12 +69,19 @@ export type Equality = { op: '===' | 'is'; left: FP; right: FP; test: Bool };
 
 export const inconclusive = (q?: Query) =>
   'Inconclusive solver result' +
-  (!q ? '' : q.expectSat ? ': could not confirm that any input satisfies the preconditions' : ' for ' + q.message);
+  (!q
+    ? ''
+    : q.short
+      ? ': could not confirm that any permitted input keeps its strings short enough'
+      : q.expectSat
+        ? ': could not confirm that any input satisfies the preconditions'
+        : ' for ' + q.message);
 
 export const failure = (q: Query, message: string): ProofDiagnostic => ({
   ...q.loc,
   message,
   kind: q.kind ?? 'other',
+  ...(q.hint && { hint: q.hint }),
 });
 
 // Without a model, a satisfiable query is reported as inconclusive.
@@ -368,7 +380,8 @@ export class Answering {
         if (
           !tape &&
           q.expectSat &&
-          (problem.hasGuardedIntegers ||
+          (q.short ||
+            problem.hasGuardedIntegers ||
             fn.params.some((p) => p.sort === 'float32') ||
             args.filter((a) => a.sort === 'float64').length >= 4)
         ) {
@@ -377,7 +390,11 @@ export class Answering {
           try {
             limitSolver(sample, resourceLimits.sample, timeoutMs);
             sample.add(solver.assertions());
-            for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
+            for (const arg of args) {
+              if (arg.sort === 'float64') sample.add(arg.z.eq(one));
+              const text = q.short && stringIn(arg);
+              if (text) sample.add(text.z.length().le(1));
+            }
             if ((await attempt('sample', resourceLimits.sample, () => sample.check(), sample)) === 'sat') {
               witness?.release();
               witness = modelOf(sample);
@@ -421,11 +438,12 @@ export class Answering {
         // Without an answer, try a concrete violation at unit inputs or at the
         // precondition witness, then with every array parameter at most three
         // long: quantified array facts are much cheaper to model at small
-        // lengths. Keep the original query and all assumptions, leaving alias
-        // choices symbolic. Restricted unsat proves nothing. Finally retry
-        // binary64 queries without restrictions in a fresh solver: after push()
-        // Z3 solves incrementally, which can be far slower than bit-blasting
-        // the query once. Only this last retry can prove the goal.
+        // lengths. Then try strings of one character. Keep the original query and
+        // all assumptions, leaving alias choices symbolic. Restricted unsat proves
+        // nothing. Finally retry binary64 queries without restrictions in a
+        // fresh solver: after push() Z3 solves incrementally, which can be far
+        // slower than bit-blasting the query once. Only this last retry can
+        // prove the goal.
         if (status === 'unknown' && !q.expectSat) {
           const restrictions: Bool[][] = [];
           const floating = args.some((arg) => arg.sort === 'float64');
@@ -442,6 +460,8 @@ export class Answering {
             problem.arrays.has(name) ? [(args[i] as IntegerTerm).z] : [],
           );
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
+          if (texts.length) restrictions.push(texts);
           if (floating) restrictions.push([]);
           for (const facts of restrictions) {
             retry?.release();
@@ -468,7 +488,8 @@ export class Answering {
                 : limit === 'time'
                   ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
                   : '. The solver gave up. Tighter bounds may help';
-          return failure(q, inconclusive(q) + advice);
+          const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
+          return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
         if (found) {
           const describe = (model: Model) => {
@@ -630,7 +651,7 @@ export class Answering {
               return {
                 ...(model ? describe(model) : shown),
                 ...(irrelevant.length ? { irrelevant } : {}),
-                ...(special ? { hint: this.specialHint(special, model, q.clause) } : {}),
+                ...(special && !q.hint ? { hint: this.specialHint(special, model, q.clause) } : {}),
               };
             } finally {
               model?.release();

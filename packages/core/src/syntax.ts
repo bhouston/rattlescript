@@ -1,3 +1,4 @@
+import { declaredNames, entryDeclaration } from './entry-value.js';
 import { confusedLimit, contractEdits } from './contract-expression.js';
 import { ownLimit } from './module-writes.js';
 import ts from 'typescript';
@@ -312,7 +313,13 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
     [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
     " } from '@rattlescript/core';\n";
-  const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  const reparse = () => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  let generated = reparse();
+  // A module's own `old` wins, as in `annotate`.
+  if (/\bold\(/.test(input) && !generated.statements.some((s) => declaredNames(s).has('old'))) {
+    text += entryDeclaration(file);
+    generated = reparse();
+  }
   const imports: string[] = [];
   for (const node of generated.statements) {
     if (!ts.isImportDeclaration(node) || node.getStart(generated) >= end) continue;
