@@ -222,8 +222,12 @@ export function getContext() {
         };
     // Without memory the answer is unknown, and only the error tells why.
     const { solver_check_assumptions: solverCheck } = Z3;
-    Z3.solver_check_assumptions = (c, ...rest) => {
-      const answer = solverCheck(c, ...rest).then((result) => {
+    const nothing = () => {};
+    let interrupt = nothing;
+    Z3.solver_check_assumptions = (c, solver, ...rest) => {
+      // Z3.interrupt would also cancel the calls after a check that has just ended.
+      interrupt = () => Z3.solver_interrupt(c, solver);
+      const answer = solverCheck(c, solver, ...rest).then((result) => {
         check(c, Z3_error_code.Z3_MEMOUT_FAIL);
         return result;
       });
@@ -258,10 +262,8 @@ export function getContext() {
           em.async_cancel(error);
         }
       });
-      const done = watch(
-        () => current && Z3.interrupt(current.ptr),
-        () => crash(endless),
-      );
+      const done = watch(interrupt, () => crash(endless));
+      interrupt = nothing;
       answer.then(done, done);
       return answer;
     };

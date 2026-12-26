@@ -453,8 +453,9 @@ export class Answering {
               sample.add(this.ctx.substitute(premises, ...chosen) as Bool, ...extra);
               for (const [term, value] of chosen) sample.add(term.eq(value));
               if ((await attempt('sample', steps, () => sample.check(), sample)) !== 'sat') continue;
+              // As below, the answer alone is enough where only a mistake counts.
               const model = modelOf(sample);
-              if (!model) continue;
+              if (!model && !mistake) continue;
               witness?.release();
               witness = model;
               found = true;

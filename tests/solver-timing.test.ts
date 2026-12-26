@@ -139,6 +139,22 @@ test('the time limit is reported separately from the resource limit', async () =
   expect(main.resources).toBeLessThan(main.resourceLimit);
 });
 
+test('a check that is interrupted does not cancel the ones after it', async () => {
+  const later = join(directory, 'later.ts');
+  writeFileSync(
+    later,
+    Array.from(
+      { length: 5 },
+      (_, i) => `/** @ensures result === x + ${i}n */\nexport function f${i}(x: bigint): bigint { return x; }`,
+    ).join('\n'),
+  );
+  for (const queryTimeoutMs of [20, 50, 100]) {
+    const { diagnostics } = await verify([hard, later], { queryResourceLimit: 2147483647, queryTimeoutMs });
+    expect(diagnostics).toHaveLength(5);
+    expect(diagnostics[0]!.message).toContain('used its processor time');
+  }
+});
+
 // The boolean, sample and retry attempts have limits of their own. Exhaust
 // each one: none may turn a false or undecided contract into a proof.
 test('an exhausted attempt never proves a contract', async () => {
