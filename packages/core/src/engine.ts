@@ -141,7 +141,7 @@ import {
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { patienceMs } from './solver-limits.js';
-import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
+import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
 let context: Promise<Context> | undefined;
@@ -757,8 +757,16 @@ class Execution {
       // An integer has the sign of a zero apart.
       return input.sort === 'number' ? [input.z, minusZero(input)] : [input.z];
     });
+    // A field such as `.id` is a function of the values of one type parameter, which a call can replace with another.
+    const object = args.at(0);
+    if (name.startsWith('.') && object?.sort !== 'generic')
+      throw new Unsupported(
+        loc,
+        `A call gives the type parameter of this value the type ${object?.sort}, and the field ${name.slice(1)} of such a value is unknown. Call the function with a value of a type parameter that declares the field`,
+      );
+    const owner = object?.sort === 'generic' && name.startsWith('.') ? parameterOf(object.type) : '';
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
+      this.ctx.Function.declare(`#apply ${part}${owner}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };

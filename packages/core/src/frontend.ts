@@ -18,6 +18,7 @@ import {
 } from './records.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
+import { genericField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { contractClass, inert, uncheckedPart } from './methods.js';
@@ -550,6 +551,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
+  const ofParameter = genericField(lowering, node, scope, mode);
+  if (ofParameter) return ofParameter;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
   const field = recordValue(lowering, node, scope, mode);

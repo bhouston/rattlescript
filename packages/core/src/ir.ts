@@ -541,6 +541,8 @@ export interface FunctionType {
 
 export interface Fn {
   effectKey?: string;
+  /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
+  constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
