@@ -142,7 +142,7 @@ test.each([
   ['x: number', 'return maybe(new Date(x));', only],
   ['', 'return +new Date();', 'new Date is supported only with one argument'],
   ['', 'return +new Date(2020, 1);', 'new Date is supported only with one argument'],
-  ['', 'return Date.now();', 'Unsupported library method DateConstructor.now'],
+  ['', "return Date.parse('2020');", 'Unsupported library method DateConstructor.parse'],
   ['x: string', 'return Date.parse(x);', 'Unsupported library method DateConstructor.parse'],
   ['d: Date = new Date(0)', 'return +d;', 'Parameter defaults must be closed constant expressions'],
   ['p: { readonly d: Date }', 'return +p.d;', hint],
