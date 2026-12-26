@@ -1,7 +1,10 @@
 import ts from 'typescript';
+import { commaUnsupported } from './unsupported-styles.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
+import { declareInt } from './number-types.js';
+import type { NullableDomain } from './null-guard.js';
 
 const binaryOperators = {
   [ts.SyntaxKind.PlusToken]: '+',
@@ -42,6 +45,8 @@ export interface ObjectType {
   union?: ClassRef[];
   /** Whether a type can also name a number. NaN is not equal to itself, unlike an object. */
   unsure?: true;
+  /** Set if a value of the type is certainly null or an object, so that only null is false in a test. */
+  known?: true;
   array?: true;
   /** The class of the elements of an array of objects. */
   elements?: ClassRef;
@@ -51,6 +56,8 @@ export interface ObjectType {
   view?: true;
   /** The field of an object without a declared class, which a contract uses as the owner of a view. */
   field?: { owner?: ClassRef; key: string };
+  /** Set for a result that is null, undefined or an unknown value. Its value is the kind of a `Nullish`. */
+  missing?: NullableDomain;
   /** How the object is reached from a parameter at entry, such as `this.center`. */
   path?: string;
 }
@@ -120,8 +127,14 @@ export function either(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, me
   return kinds && ![x, y].some((base) => base === 'object' || isGeneric(base)) ? 'unknown' : common(a, b, node, fail);
 }
 /** Whether a value is true where JavaScript only tests it. False are '', 0, -0, NaN, 0n, null, undefined and false. */
-export function truth({ sort, expr }: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
+export function truth(
+  { sort, expr, object }: Typed,
+  node: ts.Node,
+  fail: (node: ts.Node, message: string) => never,
+): Expr {
   if (sort === 'boolean') return expr;
+  if (object?.known)
+    return { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc: expr.loc }, loc: expr.loc };
   if (sort === 'object') fail(node, 'An object is unsupported as a condition. Compare it with null or undefined');
   if (isGeneric(sortParts(sort).base)) fail(node, opaque('A condition', sort));
   const { loc } = expr;
@@ -192,6 +205,7 @@ export function scalar(
         node.operatorToken,
         'The operator in is supported only for a lookup table. For another object, compare its tag, or an optional field with undefined',
       );
+    if (node.operatorToken.kind === ts.SyntaxKind.CommaToken) fail(node, commaUnsupported);
     if (!op) fail(node.operatorToken, `Unsupported binary operator ${node.operatorToken.getText()}`);
     return binary(
       node,
@@ -422,7 +436,13 @@ export function binary(
   const byOne = a.sort !== 'number' && b.expr.kind === 'literal' && b.expr.value === 1;
   if (op === '%' && numeric(sort) && sort !== 'number' && !byOne) {
     const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
-    fail(node, `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`);
+    const floats = [[a, leftNode] as const, [b, rightNode] as const].filter(([value]) => value.sort === type);
+    const names = floats.every(([, at]) => ts.isIdentifier(at)) ? floats.map(([, at]) => at.getText()) : [];
+    fail(
+      node,
+      `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1` +
+        (names.length ? '. ' + declareInt([...new Set(names)]) : ''),
+    );
   }
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';

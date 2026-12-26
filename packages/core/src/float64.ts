@@ -42,6 +42,8 @@ export interface FloatTerm {
   choices?: { test: Bool; value: number }[];
   /** The value as an integer, for a time value and what is calculated from one. */
   whole?: Whole;
+  /** The value is this one % 1. */
+  fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
   time?: boolean;
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
@@ -206,6 +208,33 @@ export function choose(ctx: Context, choices: NonNullable<FloatTerm['choices']>,
   return { ...floating(z), choices: made };
 }
 
+/** The test and the two values of a conditional. */
+export function arms(x: FP): [Bool, FP, FP] | undefined {
+  return x.ctx.isApp(x) && x.decl().kind() === Op.Z3_OP_ITE ? (x.children() as [Bool, FP, FP]) : undefined;
+}
+
+/** `f` of a value, applied to the arms of a conditional. The depth is limited, because arms can share terms. */
+export function each<T extends Arith | Bool>(x: FP, f: (x: FP) => T, depth = 4): T {
+  const found = depth ? arms(x) : undefined;
+  if (!found) return f(x);
+  const [test, yes, no] = found;
+  return x.ctx.If(test, each(yes, f, depth - 1), each(no, f, depth - 1)) as T;
+}
+
+/** The values of an integer that a conditional picks from literals, as in `x < 0 ? -1 : 1`. The arms can share terms. */
+export function literals(x: Arith, depth = 4): FloatTerm['choices'] {
+  const { ctx } = x;
+  if (!depth || !ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_ITE) return;
+  const [test, ...arms] = x.children() as [Bool, Arith, Arith];
+  const [yes, no] = arms.map((arm) => {
+    const minus = ctx.isApp(arm) && arm.decl().kind() === Op.Z3_OP_UMINUS;
+    const z = minus ? (arm.arg(0) as Arith) : arm;
+    if (!ctx.isIntVal(z)) return literals(arm, depth - 1);
+    return [{ test: ctx.Bool.val(true), value: Number(minus ? -z.value() : z.value()) }];
+  });
+  return yes && no && [...yes.map((choice) => ({ ...choice, test: test.and(choice.test) })), ...no];
+}
+
 export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: FloatTerm): FloatTerm | undefined {
   const a = left.z;
   const b = right.z;
@@ -238,6 +267,14 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         };
       return floating(a.add(rounding, b));
     case '-':
+      // x % 1 is exact, so x - x % 1 is the integral part of x. A zero is never -0, because x - x is 0.
+      if (right.fractionOf?.eqIdentity(a)) {
+        const whole = math(ctx, 'trunc', [a])!;
+        const sort = ctx.Float.sort64();
+        const finite = classify('isFinite', left);
+        const value = ctx.If(finite, ctx.If(whole.isZero(), ctx.Float.zero(sort), whole), ctx.Float.NaN(sort));
+        return { ...floating(value), nanCondition: finite.not(), finiteCondition: finite };
+      }
       // Correct rounding is monotone and +1 is exactly representable.
       if (right.atMostOneOrNaN && a.eqIdentity(one))
         return { ...floating(a.sub(rounding, b)), nonnegativeOrNaN: true, nanCondition: classify('isNaN', right) };
@@ -284,6 +321,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         ...floating(ctx.If(whole.or(finite.and(inRange.not())), zero, rest)),
         nanCondition: finite.not(),
         zeroCondition: whole,
+        fractionOf: a,
       };
     }
   }

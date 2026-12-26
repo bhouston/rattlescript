@@ -88,8 +88,8 @@ const comparison = [
     'Help with writing contracts',
     [
       ['Infers loop invariants', 502, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
-      ['Suggests contracts', 499, 'No', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Reads Zod schemas', 501, 'No', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Suggests contracts', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Reads Zod schemas', 910, 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
       ['Handwritten lemmas', 504, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
     ],
   ],
@@ -100,15 +100,22 @@ const comparison = [
       ['throw', null, 'Yes', 'Partial', 'No', 'No', 'No', 'Yes'],
       ['try, catch and finally', null, 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
       ['Arrays of objects', 598, 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],
-      ['Tagged union parameters', 492, 'No', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
+      ['Tagged union parameters', null, 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
       ['Generic functions', 392, 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
       ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
       ['Writes to object parameters', 490, 'No', 'No', 'Yes', 'No', 'No', 'Yes'],
       ['Classes', 505, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
-      ['await', 496, 'No', 'No', 'Partial', 'No', 'No', 'No'],
+      ['await', 894, 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
     ],
   ],
 ];
+
+// A different shape for each answer, so the table does not depend on colour alone.
+const marks = {
+  Yes: ['✓', styles.yes],
+  Partial: ['●', styles.partial],
+  No: ['■', styles.no],
+};
 
 export default function Home() {
   return (
@@ -260,8 +267,9 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> There is no support yet for <code>async</code> or
-              for writes to object parameters. <Link to="/docs/supported">See what is supported</Link>
+              <strong>It does not cover all of JavaScript.</strong> There is no support yet for writes to object
+              parameters, and an <code>async</code> function can hold only numbers, strings and booleans.{' '}
+              <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>
               <strong>It does not guard your callers at runtime.</strong> JSDoc contracts are comments, so validate
@@ -309,7 +317,13 @@ export default function Home() {
                       <th scope="row">{capability}</th>
                       {cells.map((cell, i) => (
                         <td key={comparedTools[i][0]}>
-                          {cell}
+                          {marks[cell] ? (
+                            <span className={marks[cell][1]} role="img" aria-label={cell} title={cell}>
+                              {marks[cell][0]}
+                            </span>
+                          ) : (
+                            cell
+                          )}
                           {i === 0 && issue && (
                             <>
                               {' '}
@@ -325,10 +339,11 @@ export default function Home() {
             </table>
           </div>
           <p>
-            “No” means rejected, or not found in the project’s documentation and source. JavaScript number rules decide
-            whether a proof holds when the code runs: Theorem 0.11.0 proves <code>0.1 + 0.2 === 0.3</code>, and
-            RattleScript reports <code>0.30000000000000004</code>. esverify was last updated in 2023 and RefScript in
-            2019.{' '}
+            <span className={styles.yes}>✓</span> yes, <span className={styles.partial}>●</span> partial,{' '}
+            <span className={styles.no}>■</span> no. “No” means rejected, or not found in the project’s documentation
+            and source. JavaScript number rules decide whether a proof holds when the code runs: Theorem 0.11.0 proves{' '}
+            <code>0.1 + 0.2 === 0.3</code>, and RattleScript reports <code>0.30000000000000004</code>. esverify was last
+            updated in 2023 and RefScript in 2019.{' '}
             <a href="https://github.com/bhouston/rattlescript/blob/main/docs/comparisons/README.md#how-the-javascript-and-typescript-tools-compare">
               See the evidence for each row
             </a>

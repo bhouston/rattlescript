@@ -14,6 +14,17 @@ RattleScript leaves the features on this page out on purpose. Checked code that 
 | [Parameter properties](#parameter-properties)                              | A field, and an assignment in the constructor      |
 | [Objects that look like a class](#objects-that-look-like-a-class)          | `new`, or an interface                             |
 | [Run-time changes](#changing-built-ins-prototypes-and-methods-at-run-time) | A function or a subclass with its own name         |
+| [Methods on a prototype](#methods-on-a-prototype)                          | `class`                                            |
+| [`this` outside a class](#this-outside-a-class)                            | A parameter                                        |
+| [`call`, `apply` and `bind`](#call-apply-and-bind)                         | A normal call, or an arrow function                |
+| [Names of built-ins](#names-of-built-ins)                                  | Another name                                       |
+| [`for...in`](#for-in)                                                      | The names of the fields, or an array               |
+| [`delete`](#delete)                                                        | A new object, or a `Map`                           |
+| [Changing a prototype](#changing-the-prototype-of-an-object)               | `class`                                            |
+| [`Proxy` and `Reflect`](#proxy-and-reflect)                                | A function or a class                              |
+| [Labels and the comma operator](#labels-and-the-comma-operator)            | A function, and one statement for each expression  |
+| [`new Number(1)`](#objects-for-numbers-strings-and-booleans)               | The plain value                                    |
+| [CommonJS](#commonjs)                                                      | `import` and `export`                              |
 
 TypeScript's [`erasableSyntaxOnly`](https://www.typescriptlang.org/tsconfig/#erasableSyntaxOnly) option reports enums, namespaces and parameter properties in your editor. It allows the forms that produce no code: `declare enum`, `declare namespace` and a namespace that contains only types. It does report `const enum`. RattleScript itself does not read this option.
 
@@ -222,3 +233,127 @@ RattleScript therefore does two things, in the default mode and with `--isolated
 The verification guide has [the complete list](verification.md#changes-to-built-ins-prototypes-and-methods). Markers such as `Vector.prototype.isVector = true` change no method and are accepted.
 
 Write a function with a name of its own, or a subclass.
+
+## Methods on a prototype
+
+`Counter.prototype.next = function () { ... }` adds a method to a function that is used as a class.
+
+The methods are created when that code runs, one at a time, and any later code can add or replace one. So no place in the program says which methods an object has. A `class` lists its members in one place:
+
+```ts
+export class Scale {
+  factor = 2;
+
+  /** @ensures Object.is(result, x * this.factor) */
+  apply(x: number): number {
+    return x * this.factor;
+  }
+}
+```
+
+## `this` outside a class
+
+In a function that belongs to no class, each call decides what `this` is. In `f()` it is `undefined`, or the global object outside strict mode. In `p.f()` it is `p`.
+
+A contract could not say which fields `this` has. Take the object as a parameter:
+
+```ts
+/** @ensures Object.is(result, p.x) */
+export function readX(p: { readonly x: number }): number {
+  return p.x;
+}
+```
+
+An arrow function in a method has the `this` of the method, so it is no problem.
+
+## `call`, `apply` and `bind`
+
+`f.call(p, x)` and `f.apply(p, [x])` call `f` with `p` as `this`, and `f.bind(p)` makes a function that does so.
+
+Without [`this` in functions](#this-outside-a-class), they do nothing that a normal call does not do. `apply` also hides how many values a call passes. Write `f(x)`, and an arrow function such as `(x) => f(x, 1)` in place of `bind`.
+
+A class can have methods of its own with these names.
+
+## Names of built-ins
+
+`const Symbol = root.Symbol` and `import Map from './my-map.js'` give the name of a built-in object to something else.
+
+A reader cannot see which one `new Map()` means. Class methods, and functions with `--isolated`, use built-ins by name, so such a declaration in their file is an error. In the default mode, a function that does not use the name is still checked.
+
+Choose another name, such as `NativeSymbol` or `OrderedMap`.
+
+<a id="for-in"></a>
+
+## `for...in`
+
+`for (const key in p)` visits the names of the fields of `p`, and also those that `p` inherits.
+
+A type says which fields an object must have, but the object can have more of them. So nobody knows how often the loop runs. In an array, it visits the indexes as strings.
+
+Name the fields that the code needs, as in `p.x + p.y`. For any number of values, use an array and `for...of`:
+
+```ts
+/** @ensures result === xs.every((x) => x > 0) */
+export function allPositive(xs: readonly number[]): boolean {
+  for (const x of xs) if (!(x > 0)) return false;
+  return true;
+}
+```
+
+## `delete`
+
+`delete p.x` removes a field, so an object no longer has the fields that its type lists. In an array, it makes a [hole](#arrays-with-holes).
+
+Make a new object without the field. If keys come and go, use a [`Map`](rts.md#use-map-and-set), which has a `delete` method:
+
+```ts
+/** @ensures !result */
+export function forget(key: string): boolean {
+  const seen = new Map<string, number>();
+  seen.set(key, 1);
+  seen.delete(key);
+  return seen.has(key);
+}
+```
+
+## Changing the prototype of an object
+
+`Object.create(p)`, `Object.setPrototypeOf(o, p)` and `o.__proto__ = p` choose the object from which another one inherits.
+
+Then the class of an object no longer tells which methods it has and which contracts they keep. `Object.create(Counter.prototype)` also makes a `Counter` without its constructor, so nothing gave its fields a value. Use `class`, `extends` and `new`.
+
+`Object.create(null)` is often used for an object without inherited names. Use a [`Map`](rts.md#use-map-and-set) for that.
+
+## `Proxy` and `Reflect`
+
+A `Proxy` runs code of the program each time something reads, writes or lists its fields. `p.x === p.x` can be false for one. If checked code could make one, no proof could rely on the value of a field.
+
+`Reflect` does the same as normal syntax, but with the name of the member as a value: `Reflect.get(p, key)` is `p[key]`. Read and write a member by its name, as in `p.x`.
+
+## Labels and the comma operator
+
+A label lets `break` and `continue` leave several loops at once. A proof about a loop has to know each way out of it. Move the inner loop to a function with a contract of its own, and use `return`:
+
+```ts
+/** @ensures result === xs.includes(x) */
+export function contains(xs: readonly string[], x: string): boolean {
+  for (const y of xs) if (y === x) return true;
+  return false;
+}
+```
+
+`a = 1, b = 2` puts several expressions in one statement, and only the last one gives the value. Write one statement for each.
+
+## Objects for numbers, strings and booleans
+
+`new Number(1)`, `new String('a')` and `new Boolean(false)` make objects. `new Number(1) === 1` is false, and `new Boolean(false)` counts as true in a condition.
+
+Use the plain value. Without `new`, `Number(x)`, `String(x)` and `Boolean(x)` convert a value and make no object.
+
+## CommonJS
+
+`require('./a.js')` loads a file when the call runs, and `module.exports = value` can export anything at any time.
+
+So the exports of a file are not known without running it, and a proof could not tell which function another file calls. Write `import` and `export`, whose names are fixed. Node.js runs such files as [ES modules](https://nodejs.org/api/esm.html).
+
+With `--isolated`, the file is not rejected, because that mode does not follow the imports of functions.

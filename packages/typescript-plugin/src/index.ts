@@ -199,13 +199,13 @@ const checkers = new WeakMap<ts.server.Project, Checker>();
 
 function init({ typescript }: { typescript: typeof ts }): ts.server.PluginModule {
   const { Error, Warning } = typescript.DiagnosticCategory;
-  function place(source: ts.SourceFile, { line, column, message, model }: Finding) {
+  function place(source: ts.SourceFile, { line, column, message, model, warning }: Finding) {
     // TypeScript throws for a position outside of the text, which would hide its own errors too.
     const start = Math.min((source.getLineStarts().at(line - 1) ?? 0) + column - 1, source.text.length);
     // A function without a contract may use forms that are not supported. That is worth a warning, but a
     // type error, a counterexample and anything in a function with a contract is an error, as is a problem
     // outside of functions, which can affect all of them.
-    const optional = !model && !/^TS\d/.test(message) && lacksContract(typescript, source, start);
+    const optional = warning || (!model && !/^TS\d/.test(message) && lacksContract(typescript, source, start));
     return toDiagnostic(source, start, lengthAt(typescript, source, start), optional ? Warning : Error, message);
   }
 

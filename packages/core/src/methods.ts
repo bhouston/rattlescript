@@ -125,7 +125,7 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
 export const otherClass = 'class without a JavaScript form';
 export const supportedClass =
   'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
-  'initialized static fields, parameter properties and optional fields';
+  'static blocks, parameter properties and optional fields';
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
   if (
@@ -168,37 +168,41 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
   return { file: type.getSourceFile(), name: '<record>', record };
 }
 
-// A top-level inert class whose JSDoc carries contract tags. Ordinary checks
+// A top-level plain class whose JSDoc carries contract tags. Ordinary checks
 // hand such a class to the isolated method checker.
 export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
-  return ts.isClassDeclaration(node) && inert(node) && hasContractTag(node);
+  return plainClass(node) && hasContractTag(node);
 }
 
 /** The invariants that every method of a class assumes. */
 export const classInvariants = (cls: ts.ClassDeclaration) =>
   ts.getJSDocTags(cls).filter(({ tagName }) => tagName.text === 'invariant');
 
+const isStaticValue = (m: ts.ClassElement) => ts.isPropertyDeclaration(m) && !!m.initializer && isStaticMember(m);
+
 // Declarations that run no code when the module loads, so no proof can
 // depend on them. They are reported but do not stop other functions.
-export function inert(node: ts.Node) {
-  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
-  return (
-    ts.isClassDeclaration(node) &&
-    // `implements` has no effect at run time.
-    !node.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword) &&
-    !ts.getDecorators(node) &&
-    node.members.every(
-      (m) =>
-        (ts.isMethodDeclaration(m) ||
-          ts.isConstructorDeclaration(m) ||
-          ts.isGetAccessorDeclaration(m) ||
-          ts.isSetAccessorDeclaration(m) ||
-          (ts.isPropertyDeclaration(m) &&
-            !(m.initializer && ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))) &&
-        !(m.name && ts.isComputedPropertyName(m.name)) &&
-        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
-    )
-  );
+export const inert = (node: ts.Node) =>
+  ts.isInterfaceDeclaration(node) ||
+  ts.isTypeAliasDeclaration(node) ||
+  (plainClass(node) && !node.members.some(isStaticValue));
+
+/** A class whose methods can be checked. The value of a static field is code of the module, like that of a constant. */
+export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
+  ts.isClassDeclaration(node) && !uncheckedPart(node);
+
+/** What the default check does not support in a class, in words that follow "because it". */
+export function uncheckedPart(cls: ts.ClassDeclaration) {
+  // `implements` has no effect at run time.
+  if (cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)) return 'extends another class';
+  if (ts.getDecorators(cls)) return 'has a decorator';
+  for (const m of cls.members) {
+    if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
+    if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
+    if (m.name && ts.isComputedPropertyName(m.name)) return 'has the computed member name ' + m.name.getText();
+    if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
+    if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
+  }
 }
 
 export function isNumberArray(type: ts.TypeNode | undefined) {
@@ -594,7 +598,8 @@ const declaresData = (type: ClassRef, key: string) =>
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
  * neither a node nor its position identifies a class.
  */
-const classPlace = (cls: ts.ClassLikeDeclaration) =>
+/** A name for a class that is the same in each program of a run. */
+export const classPlace = (cls: ts.ClassLikeDeclaration) =>
   resolve(cls.getSourceFile().fileName).replace(/(\.[cm]?tsx?)\.js$/, '$1') +
   ':' +
   (ts.isClassDeclaration(cls) && cls.name && ts.isSourceFile(cls.parent) ? cls.name.text : cls.pos);
@@ -832,6 +837,11 @@ export class Methods {
   invariants(type: ClassRef) {
     const cls = this.classDeclaration(type);
     return cls ? classInvariants(cls) : [];
+  }
+
+  /** Why code that is not checked can break the invariants of a class. */
+  brokenInvariant(cls: ts.ClassDeclaration) {
+    return this.checked?.wrongStore?.(cls);
   }
 
   private tokens = new Map<ts.ClassDeclaration, Set<string>>();
@@ -1100,6 +1110,12 @@ export class Methods {
       const checked = ts.isClassDeclaration(top) && kept.has(classPlace(top));
       return generated.includes(file) ? checked : !checked;
     };
+    // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
+    const isNew = (value: ts.Expression) =>
+      !contains(value, assigns) &&
+      results(value).every(
+        (v) => v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array'),
+      );
     // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
     const reflects = (node: ts.Node): ts.Node | undefined => {
       const call = reflected(node) ?? '';
@@ -1112,11 +1128,15 @@ export class Methods {
           ? objects.every(
               (object) =>
                 ts.isObjectLiteralExpression(object) &&
-                object.properties.every((p) => p.name && ![undefined, field].includes(memberKey(p.name))),
+                object.properties.every(
+                  (p) =>
+                    (p.name && ![undefined, field].includes(memberKey(p.name))) ||
+                    (ts.isPropertyAssignment(p) && isNew(p.initializer)),
+                ),
             )
           : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
         const receiver = (call === 'set' && rest[2]) || target;
-        if (!other && (!receiver || this.mayHold(receiver, cls) !== false)) return node;
+        if (!other && (!receiver || this.mayBe(receiver, cls))) return node;
       }
       return ts.forEachChild(node, reflects);
     };
@@ -1126,14 +1146,11 @@ export class Methods {
       // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
       .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
       .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
-      .filter(({ object }) => this.mayHold(object, cls) !== false);
+      .filter(({ object, node }) => this.mayBe(object, cls, node));
     if (!changes.length) return cls;
-    // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
-    const isNew = (value: ts.Expression) =>
-      value.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(value) && containerOf(value) === 'Array');
     const old = changes.find((change) => {
       const value = change.key === undefined ? undefined : placeValue(change);
-      return !value || contains(value, assigns) || !results(value).every(isNew);
+      return !value || !isNew(value);
     });
     if (old) return old.node;
     for (const statement of files.flatMap((file) => [...file.statements])) {
@@ -1784,6 +1801,17 @@ export class Methods {
     return classes ? classes.some((c) => this.related(c, cls)) : 'unknown';
   }
 
+  /** The same, also if the code gives the object the type of another class with the same shape. */
+  private mayBe(object: TypedPlace['object'], cls: ts.ClassDeclaration, node?: ts.Node) {
+    if (this.mayHold(object, cls) !== false) return true;
+    const classes = ts.isClassLike(object) ? [object] : (this.classesOf(object) ?? []);
+    // These run only for a new object of the other class.
+    const creates = node && ts.findAncestor(node, (n) => ts.isConstructorDeclaration(n) || ts.isPropertyDeclaration(n));
+    if (creates && classes.includes(creates.parent as ts.ClassLikeDeclaration)) return false;
+    const seen = this.checked?.seenAs?.(classPlace(cls));
+    return classes.some((c) => seen?.has(classPlace(c)));
+  }
+
   private related(other: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) {
     return includesClass(this.lineage(cls), other) || this.mayDerive(other, cls);
   }
@@ -2064,7 +2092,7 @@ export class Methods {
   // The declared result of a function of the module or of a method.
   private callOrigins(node: ts.CallExpression, seen: ReadonlySet<ts.Node>): Origin[] {
     const callee = unwrapped(node.expression);
-    let found: ts.SignatureDeclaration[] | undefined;
+    let found: (ts.SignatureDeclaration | undefined)[] | undefined;
     if (ts.isIdentifier(callee)) {
       const name = bindingOf(callee);
       const parent = name?.parent;
@@ -2084,7 +2112,7 @@ export class Methods {
       }
     } else if (ts.isPropertyAccessExpression(callee)) found = this.members(callee.expression, callee.name.text, seen);
     if (!found?.length) return [{}];
-    return found.map((fn) => this.resultOrigin(fn));
+    return found.map((fn) => (fn ? this.resultOrigin(fn) : {}));
   }
 
   private resultOrigin(fn: ts.SignatureDeclaration): Origin {
@@ -2104,10 +2132,14 @@ export class Methods {
   private members(object: ts.Expression, key: string, seen: ReadonlySet<ts.Node>) {
     const owners = this.owners(object, seen);
     return owners?.flatMap((owner) => {
-      for (const cls of this.lineage(owner))
-        for (const m of cls.members)
-          if (m.name && !isStaticMember(m) && memberKey(m.name) === key)
-            return ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) ? [m] : [];
+      for (const cls of this.lineage(owner)) {
+        const named = cls.members.filter((m) => m.name && !isStaticMember(m) && memberKey(m.name) === key);
+        if (!named.length) continue;
+        const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
+        // A call can take any overload, so the result is known only if all declare the same one.
+        const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
+        return new Set(overloads.map((m) => m.type?.getText())).size > 1 ? [undefined] : overloads.slice(0, 1);
+      }
       return [];
     });
   }
@@ -2144,7 +2176,7 @@ export class Methods {
       );
     const owners = this.owners(node.expression, seen);
     if (!owners?.length) return [{}];
-    const getters = this.members(node.expression, key, seen)!.filter(ts.isGetAccessorDeclaration);
+    const getters = this.members(node.expression, key, seen)!.filter((m) => !!m && ts.isGetAccessorDeclaration(m));
     if (getters.length) return getters.map((getter) => this.resultOrigin(getter));
     return owners.flatMap((owner) => this.declaredOrigins(owner, key));
   }
@@ -2222,7 +2254,7 @@ export class Methods {
     const own = this.ownTypeNode(cls, key);
     const base = this.base(cls);
     const inherited = base && this.initialTypeNode(base, key);
-    if (own && inherited && !this.sameDeclaredType(own, inherited))
+    if (own && inherited && !(this.covers(own, inherited) && this.covers(inherited, own)))
       throw new Error(
         `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
           'Declare one type',

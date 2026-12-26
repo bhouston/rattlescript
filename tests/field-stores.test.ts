@@ -27,6 +27,7 @@ const readers = {
   string: ["'a'", 'this.f', 'result === this.f'],
   "'on'|'off'": ["'on'", "this.f === 'on' || this.f === 'off'", 'result'],
   Point: ['new Point()', 'this.f !== null', 'result'],
+  Object: ['{}', 'this.f === this.f', 'result'],
   'Array<number>': ['[1]', '1 + this.f[0]', 'Object.is(result, 1 + this.f[0])\n   * @requires this.f.length === 1'],
 } as const;
 type Type = keyof typeof readers;
@@ -72,6 +73,20 @@ test.each<[Type, string]>([
   ["'on'|'off'", "this.f = v ? 'on' : 'no'"],
   ['Point', 'this.f = null'],
   ['Point', 'this.f = v ? new Point() : undefined'],
+  // TypeScript accepts any primitive for a class without members.
+  ['Point', 'this.f = NaN'],
+  ['Point', 'this.f = -0'],
+  ['Point', 'this.f = Number(v)'],
+  ['Point', "this.f = v + ''"],
+  ['Point', 'this.f = v ? NaN : new Point()'],
+  ['Point', 'const n = 1 - 1; this.f = n'],
+  ['Point', 'this.f ??= NaN'],
+  ['Point', '\n/** @returns {Point} */\nfunction made() { return NaN; }\nthis.f = made()'],
+  ['Point', '\n/** @returns {Point} */\nfunction made() { return v ? NaN : new Point(); }\nthis.f = made()'],
+  ['Point', '\n/** @type {Point} */\nconst n = NaN;\nthis.f = n'],
+  ['Object', 'this.f = NaN'],
+  ['Object', "this.f = v + ''"],
+  ['Object', 'this.f = v ? !v : {}'],
   ['Array<number>', "this.f = ['7', '8']"],
   ['Array<number>', "this.f[0] = 'a'"],
   ['Array<number>', 'this.f[v] = !v'],
@@ -98,6 +113,9 @@ test.each<[Type, string, string]>([
 });
 
 test.each<[Type, string]>([
+  ['Point', 'this.f = v ? this.f : new Point(); this.f ||= new Point(); this.f = v'],
+  ['Point', 'this.f = (this.version++, new Point())'],
+  ['Object', 'this.f = {}; this.f = v; this.f = v ? [v] : new Point(); this.f = this.f || {}'],
   ['boolean', 'this.f = !this.f; this.f = v > 1 && !v; this.f = v'],
   ['number', 'this.f++; this.f = v ?? 0; [this.f] = [2]; ({ a: this.f } = v); for (this.f of [1]) ;'],
   ['number', 'const last = [1, 2].pop(); if (last !== undefined) this.f = last;'],
@@ -113,6 +131,31 @@ test.each<[Type, string]>([
   ['Array<number>', 'this.f = []; this.f = [v, 2]; this.f[0] = 5; this.f[v]++; this.f.push(v, 3)'],
 ])('accepts stores of the type %s: %s', async (type, body) => {
   expect(await check(point + lamp(type, method(body)))).toEqual({ verified: ['Lamp.read'], messages: [] });
+});
+
+// Only the initializer of the variable has the type string.
+test.each([
+  ["if (typeof x !== 'string') this.f = x;", true],
+  ['if (x instanceof Point) this.f = x;', true],
+  ["if (typeof x === 'string') return; this.f = x;", true],
+  ["this.f = typeof x === 'string' ? null : x;", true],
+  ['this.f = x as Point;', true],
+  ['this.f = v ? 1 : new Point();', false],
+])('follows the checks of a constant in TypeScript: %s', async (body, valid) => {
+  const file = join(dir, `${++index}.ts`);
+  writeFileSync(
+    file,
+    `class Point {}
+function made(v: boolean): string | Point { return v ? 'a' : new Point(); }
+export class Lamp {
+  f: Point | null = null;
+  store(v: boolean) { const x = made(v); ${body} }
+  /** @ensures result */
+  read(): boolean { return this.f === this.f; }
+}
+`,
+  );
+  expect((await verify([file])).verified).toEqual(valid ? ['Lamp.read'] : []);
 });
 
 // TypeScript does not know the precondition, but the solver does.
@@ -290,6 +333,19 @@ test.each([
     false,
   ],
   ["class Size {\n  /** @returns {number} */\n  get n() { return 'a'; }\n}\n", 'this.f = new Size().n', false],
+  // No `return` gives undefined, which the declared result has to include.
+  [given('', '@returns {number|undefined}'), 'this.f = v() ?? 0', true],
+  [given('if (a) return 1;', '@returns {number|undefined}'), 'this.f = v(1) ?? 0', true],
+  [given('', '@returns {number=}'), 'this.f = v() ?? 0', true],
+  [given('', '@returns {*}'), 'this.f = v()', true],
+  [given('', '@returns {?number}'), 'this.f = v() ?? 0', false],
+  [given('if (a) return 1;', '@returns {?number}'), 'this.f = v(1) ?? 0', false],
+  [given("if (a) return 'a';", '@returns {number|undefined}'), 'this.f = v(1) ?? 0', false],
+  [
+    '/** @returns {Promise<number|undefined>} */\nasync function v() {}\n',
+    'v().then(async () => { this.f = (await v()) ?? 0; })',
+    false,
+  ],
   [given('return 1;'), 'this.f = v()', true],
   [given('return a;'), 'this.f = v(1)', true],
   [given("return a ? 1 : 'a';", ''), "const n = v(a); if (typeof n === 'number') this.f = n", true],

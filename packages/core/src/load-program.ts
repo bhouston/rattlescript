@@ -1,5 +1,5 @@
 import { basename, dirname, resolve } from 'node:path';
-import { registerClasses } from './class-fields.js';
+import { registerClasses, registerMissing } from './class-fields.js';
 import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
@@ -39,7 +39,7 @@ import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
 import type { Settings } from './settings.js';
-import type { WrongStore } from './wrong-stores.js';
+import type { SeenAs, WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -52,6 +52,8 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
+  /** The other classes whose type the code of that run gives to an object of a class. */
+  seenAs: SeenAs;
   /** The fields that `new` can leave without a value in that run. */
   unsetField: UnsetField;
   /** Every file that runs, and the generated ones. */
@@ -67,6 +69,8 @@ interface LoadRequest {
   trackFields?: boolean;
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
+  /** Runs before the search for code that no proof may rely on. */
+  acceptErrors?: (program: ts.Program, files: string[]) => void;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -269,6 +273,7 @@ function rewriteProgram(
     () => (libs ??= loadContracts(readPacks(), packs).libs),
     classes?.generated,
     classes?.wrongStore,
+    classes?.seenAs,
     classes?.unsetField ?? unsetField,
     classes?.running ?? inputs.files,
   );
@@ -281,6 +286,8 @@ function rewriteProgram(
   const classFiles = new Map<string, ts.SourceFile>();
   const annotations = new Map<string, Parsed>();
   const annotationErrors = new Map<string, Rejection>();
+  /** Those of them with a position in the original source, which can be another file. */
+  const placed = new Set<Diagnostic>();
   // Hidden type errors, by their position in the original file.
   const suppressions = new Map<string, Diagnostic[]>();
   const rejectedSources = new Map<string, ts.SourceFile>();
@@ -342,7 +349,12 @@ function rewriteProgram(
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
         const problems = uncheckedFile(original) < 0 ? checked.map((u) => u.problem) : [fileSuppression(original)];
-        if (!annotated || 'message' in annotated) annotated = problems.shift() ?? annotated;
+        const [first] = problems;
+        if (first && (!annotated || 'message' in annotated)) {
+          annotated = first;
+          placed.add(first);
+          problems.shift();
+        }
         suppressions.set(path, problems);
       }
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
@@ -385,6 +397,7 @@ function rewriteProgram(
     classFiles,
     annotations,
     annotationErrors,
+    placed,
     suppressions,
     rejectedSources,
     unmodeled: methodSources.unmodeled,
@@ -401,6 +414,7 @@ function inspectProgram(
   taken: ts.Identifier[],
   projected: boolean,
   indexed: ts.TypeChecker | undefined,
+  acceptErrors: () => void,
 ) {
   const overloads = new Set<ts.Declaration>();
   const problems = [...redeclarations(program, bundled, projectPacks.size > 0, overloads), ...taken].map(
@@ -425,7 +439,9 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
+  if (!problems.length) acceptErrors();
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
+  if (walked) registerMissing(program.getTypeChecker(), walked);
   const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
@@ -553,6 +569,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
+    () => request.acceptErrors?.(program, files),
   );
   if (problems.length) return { rejected: [...diagnostics, ...problems] };
   const contracts = loadContracts(packSources, packs);

@@ -37,6 +37,12 @@ export const innerTypes = (node: ts.Node): ts.Node[] => {
 /** The position of `@ts-nocheck`, which switches off every check of a file, or -1. */
 export const uncheckedFile = (source: ts.SourceFile) => source.text.search(/@ts-nocheck/i);
 
+/**
+ * The type errors of a file that a run accepts because it checks only some functions. Each one counts like an error that
+ * a comment on the line before it hides: no proof may depend on that code.
+ */
+export const acceptedErrors = new WeakMap<ts.SourceFile, readonly { start: number; problem: Diagnostic }[]>();
+
 function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic {
   const { line, character } = source.getLineAndCharacterOfPosition(pos);
   const message = 'TypeScript diagnostic suppressions are unsupported' + where;
@@ -46,23 +52,29 @@ function suppression(source: ts.SourceFile, pos: number, where = ''): Diagnostic
 export const fileSuppression = (source: ts.SourceFile) => suppression(source, uncheckedFile(source));
 
 const advice = '. Fix the error and remove this comment';
+const accepted = (source: ts.SourceFile, pos: number) =>
+  acceptedErrors.get(source)?.find(({ start }) => start === pos)?.problem;
 const within =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) =>
-    suppression(source, pos, ` in ${name}${advice}`);
+    accepted(source, pos) ?? suppression(source, pos, ` in ${name}${advice}`);
 const usedBy =
   (source: ts.SourceFile, pos: number): Distrust =>
-  (name) =>
-    suppression(source, pos, ` in code that ${name} uses${advice}`);
+  (name) => {
+    const problem = accepted(source, pos);
+    if (problem) return { ...problem, message: `${name} uses code with a type error. ${problem.message}` };
+    return suppression(source, pos, ` in code that ${name} uses${advice}`);
+  };
 
 // TypeScript's own list of the comments that hide an error on the next line of code.
 const directives = (source: ts.SourceFile) =>
   (source as ts.SourceFile & { commentDirectives?: { range: ts.TextRange }[] }).commentDirectives ?? [];
 
 /** Whether a file contains a comment that hides a type error. */
-export const suppresses = (source: ts.SourceFile) => directives(source).length > 0 || uncheckedFile(source) >= 0;
+export const suppresses = (source: ts.SourceFile) =>
+  directives(source).length > 0 || uncheckedFile(source) >= 0 || acceptedErrors.has(source);
 
-// The lines on which TypeScript hides errors, with the position of the comment.
+// The lines on which TypeScript hides errors, with the position of the comment, and those with an accepted error.
 function suppressedLines(source: ts.SourceFile): Map<number, number> {
   const lines = new Map<number, number>();
   const starts = source.getLineStarts();
@@ -70,6 +82,10 @@ function suppressedLines(source: ts.SourceFile): Map<number, number> {
     let line = source.getLineAndCharacterOfPosition(range.end).line;
     do lines.set(++line, range.pos);
     while (line < starts.length && /^\s*(?:\/\/.*)?$/.test(source.text.slice(starts[line], starts[line + 1]).trim()));
+  }
+  for (const { start } of acceptedErrors.get(source) ?? []) {
+    const { line } = source.getLineAndCharacterOfPosition(start);
+    if (!lines.has(line)) lines.set(line, start);
   }
   return lines;
 }
@@ -413,6 +429,8 @@ function usesOverload(
   });
 }
 
+const zodFile = /[\\/]node_modules[\\/]zod[\\/]/;
+
 /** Errors that the contract of a function in a declaration file causes. It stands in a body, which is not allowed there. */
 export const contractErrors = [1183, 2394, 2463, 2667, 18048];
 
@@ -600,6 +618,9 @@ export function untrustedStatements(
       // Only a contract stands in a body here. `libraryImports` reports its errors.
       const inBody = (node: ts.Node): boolean => around(node) && (ts.isBlock(node) || !!ts.forEachChild(node, inBody));
       if (inBody(statement)) continue;
+      // Zod marks the variance of its schema types more strictly than TypeScript finds it. The annotation only decides
+      // which schema is assignable to which. `agrees` in zod-schemas.ts compares the type of each value that is read.
+      if (code === 2636 && external && zodFile.test(source.fileName)) continue;
       // No type is missing here. The declarations of packages and of the platform are trusted, also if they differ, as `@webgpu/types` and the
       // DOM library do. One of the project can be the wrong one.
       if (

@@ -238,6 +238,19 @@ test('rates an unsupported form by whether the function has a contract', async (
   ]);
 });
 
+test('shows the numbers without a numeric type as warnings', async () => {
+  const code = `/** @ensures result === x || x !== x */\nexport function same(x: number): number { return x; }\n`;
+  const { open, shown, configure, checked } = editor({ 'same.ts': code }, { warnNumberTypes: true });
+  open('same.ts');
+  const found = await checked('same.ts');
+  expect(found.map(({ category, code }) => [category, code])).toEqual([
+    ['warning', 'x'],
+    ['warning', 'number'],
+  ]);
+  configure({});
+  await expect.poll(() => shown('same.ts'), { timeout: 20_000 }).toEqual([]);
+});
+
 test('reads the settings of the plugin entry', async () => {
   const { open, shown, configure, checked } = editor(
     { 'abs.js': wrong.replaceAll(/: bigint/g, '').replace(' */', ' * @param {bigint} x\n * @returns {bigint}\n */') },

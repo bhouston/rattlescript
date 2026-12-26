@@ -43,8 +43,11 @@ test.each([
   ],
   [fn('number', 'number', 'result === old(x)', 'return x;'), 'old() is available only in @ensures of class methods'],
   [
-    fn('number', 'Promise<number>', 'true', 'return x;').replace('export function', 'export async function'),
-    'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
+    fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
+      'export function',
+      'export async function',
+    ),
+    'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of a checked async function, or a value that is not an object',
   ],
   [fn('number', 'number', 'result === x', 'do { return x; } while (true);'), 'Unsupported statement: DoStatement'],
 ])('explains unsupported input %#', async (code, message) => {
@@ -86,40 +89,28 @@ const sum = (declaration: string, js = true) =>
     : `export function total(prices: readonly number[]): number {\n  ${declaration}\n  for (const p of prices) sum += p;\n  return sum;\n}\n`;
 
 test.each([
-  ['.js', '/** @type {number} */ let sum = 0;', ' on its own line'],
-  ['.ts', 'let sum: number = 0', ''],
-])('an array sum in a %s file names a declaration that verifies', async (ext, line, where) => {
-  const [message] = await messages(fixture(sum('let sum = 0;', ext === '.js'), ext));
-  // A busy machine can leave this query without a model.
-  expect(message.replace('Inconclusive solver result for ', '')).toBe(
-    'Conversion to int requires a safe integer. sum was inferred as an integer because it starts at 0. ' +
-      `To let it hold any number, write ${line}${where}`,
-  );
-  expect(await verify([fixture(sum(line, ext === '.js'), ext)])).toMatchObject({
-    verified: ['total'],
-    diagnostics: [],
-  });
+  ['.js', '/** @type {number} */ let sum = 0;'],
+  ['.ts', 'let sum: number = 0;'],
+])('an array sum in a %s file needs no declared type', async (ext, declared) => {
+  for (const line of ['let sum = 0;', declared])
+    expect(await verify([fixture(sum(line, ext === '.js'), ext)])).toMatchObject({
+      verified: ['total'],
+      diagnostics: [],
+    });
 });
 
-test('the same hint under @numeric int names float64', async () => {
-  const code = (declaration: string) =>
-    `/**\n * @numeric int\n * @param {readonly float64[]} prices\n * @returns {float64}\n */\nexport function total(prices) {\n  ${declaration}\n  for (const p of prices) sum += p;\n  return sum;\n}\n/** @ensures result === 1 */\nexport function one() { return 1; }\n`;
-  const [message] = await messages(fixture(code('let sum = 0;')));
-  expect(message).toContain('write /** @type {float64} */ let sum = 0; on its own line');
-  expect(await messages(fixture(code('/** @type {float64} */ let sum = 0;')))).toEqual([]);
+test('an array sum of floats verifies under @numeric int', async () => {
+  const code = `/**\n * @numeric int\n * @param {readonly float64[]} prices\n * @returns {float64}\n */\nexport function total(prices) {\n  let sum = 0;\n  for (const p of prices) sum += p;\n  return sum;\n}\n/** @ensures result === 1 */\nexport function one() { return 1; }\n`;
+  expect(await messages(fixture(code))).toEqual([]);
 });
 
-test('a reduce that starts at an integer literal names a declaration that verifies', async () => {
-  const code = (before: string, start: string) =>
+test('a reduce that starts at an integer literal can hold any number', async () => {
+  const code = (ensures: string) =>
     `import { invariant } from '@rattlescript/core';\n` +
-    `${header('number', '@requires prices.every((p) => p >= 0)', '@ensures result >= 0')}\n` +
-    `export function total(prices) {\n  ${before}\n  return prices.reduce((sum, p) => {\n    invariant(sum >= 0);\n    return sum + p;\n  }, ${start});\n}\n`;
-  const [message] = await messages(fixture(code('', '0')));
-  expect(message.replace('Inconclusive solver result for ', '')).toBe(
-    'Conversion to int requires a safe integer. sum was inferred as an integer because reduce starts at 0. ' +
-      'To let it hold any number, write /** @type {number} */ const start = 0; on its own line and pass start to reduce',
-  );
-  expect(await messages(fixture(code('/** @type {number} */ const start = 0;', 'start')))).toEqual([]);
+    `${header('number', '@requires prices.every((p) => p >= 0)', `@ensures ${ensures}`)}\n` +
+    `export function total(prices) {\n  return prices.reduce((sum, p) => {\n    invariant(sum >= 0);\n    return sum + p;\n  }, 0);\n}\n`;
+  expect(await messages(fixture(code('result >= 0')))).toEqual([]);
+  expect(await messages(fixture(code('Number.isInteger(result)')))).toEqual(['Postcondition failed']);
 });
 
 test('a reduce without an invariant explains its model and labels it abstract', async () => {
