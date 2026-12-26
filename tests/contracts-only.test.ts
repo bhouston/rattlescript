@@ -140,11 +140,12 @@ test('a mistake in a JSDoc type counts only where a proof depends on it', async 
     expect(await check({ 'a.js': load + trusted + f('t(n)'), 'h.js': h })).toMatchObject({ problems: [] });
     // A checked function has it, calls it or trusts it.
     const own = h.replace(' * @returns', ' * @ensures result === 1\n * @returns');
-    for (const files of [
+    const uses: Record<string, string>[] = [
       { 'a.js': own },
       { 'a.js': load + f('h(n, n)'), 'h.js': h },
       { 'a.js': own.replace('@ensures', '@trusted\n * @ensures') + f('h(n, n)') },
-    ])
+    ];
+    for (const files of uses)
       expect(await check(files)).toMatchObject({
         verified: [],
         problems: expect.arrayContaining([contains(code)]),
