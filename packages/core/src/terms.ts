@@ -1,4 +1,13 @@
-import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr, type FP, type Seq } from 'z3-solver';
+import {
+  Z3_decl_kind as Op,
+  type Arith,
+  type Bool,
+  type Context,
+  type Expr,
+  type FP,
+  type Seq,
+  type Sort,
+} from 'z3-solver';
 import type { Coll } from './collections.js';
 import { inRange, maxTime } from './dates.js';
 import { dateTime, fromWhole, type FloatTerm, type IntegerTerm } from './float64.js';
@@ -76,6 +85,35 @@ export function timeOf({ tag: { ctx }, identity = ctx.Int.val(0), wholeTimes }: 
   const z = ctx.Array.const('#wholeTime', ctx.Int.sort(), ctx.Int.sort()).select(identity) as Arith;
   const valid = ctx.Array.const('#validTime', ctx.Int.sort(), ctx.Bool.sort()).select(identity) as Bool;
   return fromWhole({ valid: valid.and(inRange(z)), z, limit: maxTime });
+}
+
+/**
+ * What `x.length` gives. It can be any value for an object or a function, but one object always gives the same: checked
+ * code cannot write to a field with this name. A string gives a number, and other values have no such property.
+ */
+export function lengthOf(value: UnknownTerm): UnknownTerm {
+  const { ctx } = value.tag;
+  const { Int, Bool, Float, String } = ctx;
+  const text = value.views.string?.z as Seq | undefined;
+  const isText = hasTag(value, 'string');
+  const identity = value.identity ?? Int.val(0);
+  const key = text && (ctx.Function.declare('#text', String.sort(), Int.sort()).call(text) as Arith);
+  const at = key ? ctx.If(isText, key, identity) : identity;
+  const own = (part: string, sort: Sort) => ctx.Array.const('#length ' + part, Int.sort(), sort).select(at);
+  const tag = own('tag', Int.sort()) as Arith;
+  const has = hasTag(value, 'object', 'function').and(tag.ge(0)).and(tag.lt(tags.length));
+  const [none, number] = ['undefined', 'number'].map((name) => Int.val(tags.indexOf(name)));
+  return {
+    sort: 'unknown',
+    tag: ctx.If(isText, number!, ctx.If(has, tag, none!)),
+    views: {
+      boolean: bool(own('boolean', Bool.sort()) as Bool),
+      number: { sort: 'float64', z: own('number', Float.sort64()) as FP },
+      bigint: { sort: 'bigint', z: own('bigint', Int.sort()) as Arith },
+      string: { sort: 'string', z: own('string', String.sort()) as Seq },
+    },
+    identity: own('identity', Int.sort()) as Arith,
+  };
 }
 
 export type AnyTerm = Term | NullableTerm | UnknownTerm;

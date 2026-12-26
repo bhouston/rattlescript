@@ -161,8 +161,8 @@ export interface Problem {
   reads: { array: ArrayValue; index: Arith; path: Bool }[];
   /** Accumulator symbols of reduce calls without an invariant. */
   folds: Map<string, { name: string; known?: Bool }>;
-  /** Rounded comparisons that a unit bound can decide, each with a free Boolean to replace it. */
-  unitTests: [Bool, Bool][];
+  /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
+  relaxed: [Bool | FP, Bool | FP][];
   /** Some query uses a square root or a trigonometric function. */
   hasExpensiveMath: boolean;
   /** The array parameters that something reads. */
@@ -352,9 +352,9 @@ export class Answering {
         }
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
-        // proves the goal and any other answer proves nothing.
-        if (problem.unitTests.length && !requireCertificates && !q.expectSat) {
-          const relaxed = this.ctx.substitute(this.ctx.And(...solver.assertions(), q.formula), ...problem.unitTests);
+        // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
+        if (problem.relaxed.length && !requireCertificates && !q.expectSat) {
+          const relaxed = this.ctx.substitute(this.ctx.And(...solver.assertions(), q.formula), ...problem.relaxed);
           const unit = new this.ctx.Solver();
           try {
             limitSolver(unit, resourceLimits.unit, timeoutMs);
@@ -416,7 +416,22 @@ export class Answering {
         const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
         const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
         if (filled) limitSolver(solver, allowed, timeoutMs);
-        let status = await attempt('solver', allowed, () => solver.check());
+        const search = async (facts: Bool[], resources: number) => {
+          const other = new this.ctx.Solver();
+          limitSolver(other, resources, timeoutMs);
+          other.add(solver.assertions(), ...facts);
+          const outcome = await attempt('retry', resources, () => other.check(), other);
+          if (outcome === 'sat') retry = other;
+          else other.release();
+          return outcome;
+        };
+        const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
+        // The length of such a string is a constant, so nothing is hard about it.
+        const short =
+          problem.relaxed.length && texts.length && !tape && !q.expectSat
+            ? await search(texts, resourceLimits.restricted)
+            : 'unknown';
+        let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
         if (filled) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
@@ -464,17 +479,13 @@ export class Answering {
             problem.arrays.has(name) ? [(args[i] as IntegerTerm).z] : [],
           );
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
-          const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
           if (texts.length) restrictions.push(texts);
           if (floating) restrictions.push([]);
           for (const facts of restrictions) {
-            retry?.release();
-            retry = new this.ctx.Solver();
-            const resources = facts.length ? resourceLimits.restricted : Math.min(budget, resourceLimits.retry);
-            limitSolver(retry, resources, timeoutMs);
-            retry.add(solver.assertions());
-            for (const fact of facts) retry.add(fact);
-            const outcome = await attempt('retry', resources, () => retry!.check(), retry);
+            const outcome = await search(
+              facts,
+              facts.length ? resourceLimits.restricted : Math.min(budget, resourceLimits.retry),
+            );
             if (outcome === 'sat' || (outcome === 'unsat' && !facts.length)) {
               status = outcome;
               break;
