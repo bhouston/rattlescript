@@ -417,7 +417,8 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
    */
   function initial({ node }: FieldChange, cls: ts.ClassDeclaration) {
     const own = ts.findAncestor(node, ts.isClassLike);
-    if (!own || own.heritageClauses || related(own, cls)) return false;
+    const derived = own?.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
+    if (!own || derived || related(own, cls)) return false;
     if (ts.isPropertyDeclaration(node)) return true;
     const maker = functionOf(node);
     if (!maker || !ts.isConstructorDeclaration(maker) || maker.parent !== own) return false;

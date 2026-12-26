@@ -152,7 +152,8 @@ export function negativeOrZero(xs: readonly int[]): int {
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`. JavaScript code has no `!`, but a contract in a comment of a `.js` file can use it. What a type predicate such as `x is number` claims is checked in the same way. One that claims more, such as `x is 0 | 1`, is an error, and so is a cast such as `/** @type {0 | 1} */ (x)`. Test the value with `x === 0 || x === 1` instead.
 - A contract is about the value that is really there, also where TypeScript has narrowed the type. A comparison with `===` or `!==`, `??` or a condition takes a missing value as JavaScript does. Any other use, such as `x >= 1`, also claims that `x` is there. If a loop assigns `let x: int | undefined = 1`, write `@invariant x >= 1` or `@invariant x !== undefined` to use `x` in the loop and after it. If `x` can be missing before the loop or after an iteration, the check fails.
 - A caller can omit an argument for an optional parameter. A default also replaces the argument `undefined`. For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default. A function whose result type includes `undefined` can end without a `return`.
-- Give a local that starts without a value a type, as in `let best: int | null = null`.
+- Give a local that starts as `null` a type, as in `let best: int | null = null`.
+- A local [without an initial value](#locals-without-an-initial-value) is `undefined` at first.
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](#values-as-conditions) takes a missing value as false.
 - `?.` is unsupported, and so is `as` for these values.
 
@@ -273,6 +274,7 @@ export function timeOf(date: Date | null): number {
 ```
 
 - **Time value.** `date.getTime()`, `date.valueOf()`, `+date` and `<`, `<=`, `>`, `>=` between two dates read it, in code and in contracts. It is `NaN` or a whole number of at most 8.64e15 in size, and two reads of one `Date` agree. `===` compares the objects, as in JavaScript.
+- **`Date.now()`** gives a whole number of at most 8.64e15 in size, which can be assigned to an `int`. Nothing else is assumed: the clock can be wrong or set back, so the result can be negative, and a later call can give a smaller number. Keep it in a local to use the same time twice. It is rejected in contracts.
 - **`new Date(x)`** takes one number, string or `Date`. A number is cut to a whole number, and one that is out of range gives `NaN`. Use the time value at once, as in `+new Date(x)` or `new Date(x).getTime()`, or keep the `Date` in a [`const`](#change-a-date). A `new Date(x)` as an argument or as a result is unsupported.
 - **Strings.** The result of parsing a string is `NaN` or any time value. Two parses of the same string are unrelated, so no proof can use that they agree. Parse the string once and keep the number, or take a number or a `Date` as the parameter. `new Date(x)` for a string is unsupported in an array callback and in a `spec` function.
 - **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` are supported in executable code. Each result is in [its range](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#dates), and is `NaN` exactly if the time value is. Two calls are unrelated, so keep the result in a local. The local getters do not follow from the time value: a subclass such as `TZDate` of date-fns uses a time zone of its own, so it can give another day than a `Date` with the same time.
@@ -514,6 +516,26 @@ export function limit(n: number): number {
 - The name of an array, `Map` or `Set` is true as a condition and equals neither `null` nor `undefined`, because its type says that it is there. So guards for callers without types are accepted, such as `xs == null ? 0 : xs.length` and `if (xs && xs.length)`. `xs && xs.length` has the value `xs.length`, also in a local without a declared type, but `xs || other` is rejected.
 - A [record parameter that can be missing](rts.md#pass-a-record-that-can-be-missing) works as a condition if no string, number or `false` fits its type. Other records, objects, values of a [type parameter](#type-parameters) and values of type `unknown` or `any` are rejected as conditions. So is a class field that can be `null` or `undefined`: compare it with `!== null` instead.
 
+### Locals without an initial value
+
+A function can declare a local first and give it a value later:
+
+```ts
+/** @ensures result >= 0 */
+export function positive(x: number): number {
+  let y;
+  if (x > 0) y = x;
+  else y = 0;
+  return y;
+}
+```
+
+- The local is `undefined` until its first assignment. Each use that needs a value proves that there is one, so this also covers `let y!: number`. If the value can be missing, the check reports `y can be undefined`.
+- Without a declared type, the values that the function assigns to the local decide its type. They must fit together, such as numbers and `null`. For others, declare the type, as in `let y: number | string`.
+- The value must be a scalar, such as a number, a string or a boolean. An array, an object or a `Date` needs a `const` with its value.
+- In a method, and in a function that reads the fields of an instance, the first assignment must be in the same block as the declaration, before any other use.
+- A `var` without a value cannot be in a loop, because it keeps the value of the previous round. Use `let` there, which starts as `undefined` in each round.
+
 ### Variables declared with `var`
 
 A `var` belongs to its whole function, and it is `undefined` until its declaration runs. RattleScript accepts one for which that makes no difference:
@@ -535,8 +557,8 @@ export function firstNegative(array) {
 }
 ```
 
-- **In a function,** each `var` needs an initializer and a name that no parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it.
-- **Several `var` declarations in a function can share a name,** as in two loops that both declare `var i`, if none is inside the block or loop of another. TypeScript requires the same type for all of them, but each can have its own numeric type, such as `int` or `uint8`. An array callback cannot use the name.
+- **In a function,** each `var` needs a name that no parameter or function of the function has. It can be used only after its declaration, and inside the block or `for` loop that contains it. In a loop, it also needs an initializer.
+- **Several `var` declarations in a function can share a name,** as in two loops that both declare `var i`, if each has an initializer and none is inside the block or loop of another. TypeScript requires the same type for all of them, but each can have its own numeric type, such as `int` or `uint8`. An array callback cannot use the name.
 - **At the top level,** a `var` is a constant, needs a name of its own and needs the same kind of initializer. The JavaScript of the file must have an `import` or `export`, because any script can change the variables of another script. A TypeScript file needs an exported variable, function or class with a value, an import without names, or the extension `.mts`, because compilers leave out types and can leave out other imports. Nothing in the file can assign to the name again, also not in a function without a contract, and the file cannot contain `eval`.
 - **A top-level `var` needs its value before any function runs.** The code above it cannot use the `var` or a function declaration of the file, and no file that this one imports can import it back. RattleScript does not read the code of packages, so the file and the files it imports can import only `@rattlescript/core`, `node:` modules and relative paths to source files. They cannot contain JSX or use the name `require`. A `const` has neither limit, because reading it too early throws.
 - Methods follow the same rules, but cannot use a top-level `var` of a file that imports anything except `@rattlescript/core` and `node:` modules. Functions checked with `--isolated` cannot use a top-level `var`.

@@ -21,6 +21,16 @@ export function topLevel(givenNode: ts.Node): ts.Node {
   return node;
 }
 
+// An interface or a type alias in a namespace or in `declare global`. The rest of that block has no say in its meaning.
+const innerType = (node: ts.Node): node is ts.InterfaceDeclaration | ts.TypeAliasDeclaration =>
+  (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) && ts.isModuleBlock(node.parent);
+
+const innerTypes = (node: ts.Node): ts.Node[] => {
+  if (ts.isModuleDeclaration(node)) return node.body ? innerTypes(node.body) : [];
+  if (!ts.isModuleBlock(node)) return innerType(node) ? [node] : [];
+  return node.statements.flatMap(innerTypes);
+};
+
 /** The position of `@ts-nocheck`, which switches off every check of a file, or -1. */
 export const uncheckedFile = (source: ts.SourceFile) => source.text.search(/@ts-nocheck/i);
 
@@ -216,6 +226,21 @@ export function visitAll(node: ts.Node, visit: (node: ts.Node) => void, unread: 
   // JSDoc types are not children of the node that they describe.
   for (const doc of (node as ts.Node & { jsDoc?: ts.Node[] }).jsDoc ?? []) visitAll(doc, visit, unread);
   ts.forEachChild(node, (child) => visitAll(child, visit, unread));
+}
+
+/**
+ * `N` in the type `N.T` or `N.M.T`. The name `T` leads to all that the type means, if the given files declare it. Nothing
+ * follows the names in a package, and a file can add members to the base of an interface there.
+ */
+function qualifiesType(node: ts.Node, checker: ts.TypeChecker, files: ReadonlySet<ts.SourceFile>): boolean {
+  const { parent } = node;
+  if (!ts.isQualifiedName(parent) && !ts.isPropertyAccessExpression(parent)) return false;
+  const name = ts.isQualifiedName(parent) ? parent.right : parent.name;
+  return (
+    (name !== node &&
+      !!checker.getSymbolAtLocation(name)?.declarations?.every((d) => innerType(d) && files.has(d.getSourceFile()))) ||
+    qualifiesType(parent, checker, files)
+  );
 }
 
 // `m` in `m.f`, where `f` has a symbol of its own.
@@ -455,8 +480,10 @@ export function untrustedStatements(
     pending.push({ part, indirect });
   };
   const add = (node: ts.Node, distrust: Distrust, indirect: Distrust, inTypes = true) => {
-    const { types, reach } = partsOf(node);
-    for (const part of inTypes ? [node, types, reach] : [node, reach]) mark(part, distrust, indirect);
+    for (const statement of [node, ...innerTypes(node)]) {
+      const { types, reach } = partsOf(statement);
+      for (const part of inTypes ? [statement, types, reach] : [statement, reach]) mark(part, distrust, indirect);
+    }
   };
   const files = program
     .getSourceFiles()
@@ -526,8 +553,9 @@ export function untrustedStatements(
       );
   if (!found.size && !classes.size) return new Map();
   const users = new Map<Part, Set<Part>>();
+  const followed = new Set(files);
   for (const source of files)
-    for (const user of [...source.statements, source.endOfFileToken]) {
+    for (const user of [...source.statements.flatMap((s) => [s, ...innerTypes(s)]), source.endOfFileToken]) {
       // Each imported or exported name leads to its own declaration.
       if (ts.isImportDeclaration(user) || ts.isExportDeclaration(user)) continue;
       const code = privateCode(user, checker);
@@ -557,7 +585,8 @@ export function untrustedStatements(
           const symbol = symbolOf(node);
           const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
           for (const d of [symbol, target, patternProperty(node, checker)].flatMap((s) => s?.declarations ?? [])) {
-            if (!ts.isSourceFile(d)) use(topLevel(d));
+            if (ts.isModuleDeclaration(d) && qualifiesType(node, checker, followed)) continue;
+            if (!ts.isSourceFile(d)) use(ts.findAncestor(d, innerType) ?? topLevel(d));
             else if (!namesMember(node)) for (const statement of d.statements) use(statement);
           }
         },

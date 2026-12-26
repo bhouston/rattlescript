@@ -459,7 +459,6 @@ test.each([
   ['extends another class', 'class B {}\nexport class C extends B {'],
   ['has the static field n with a value', 'export class C {\n  static n: number = 0;'],
   ['has the computed member name [Symbol.iterator]', 'export class C {\n  [Symbol.iterator](): void {}'],
-  ['has an implements clause', 'interface I {}\nexport class C implements I {'],
   ['has a static block', 'export class C {\n  static { console.log(); }'],
 ])(
   'a file counts if its only contracts are in a class that %s',

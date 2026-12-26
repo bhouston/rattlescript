@@ -114,7 +114,7 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
 /** The module of a class that the JavaScript form of a TypeScript file cannot show. */
 export const otherClass = 'class without a JavaScript form';
 export const supportedClass =
-  'In TypeScript, a method can only use a class without extends or implements, decorators, computed names, ' +
+  'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
   'initialized static fields, parameter properties and optional members';
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
@@ -177,10 +177,8 @@ export const inert = (node: ts.Node) =>
 
 /** What the default check does not support in a class, in words that follow "because it". */
 export function uncheckedPart(cls: ts.ClassDeclaration) {
-  if (cls.heritageClauses)
-    return cls.heritageClauses.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
-      ? 'extends another class'
-      : 'has an implements clause';
+  // `implements` has no effect at run time.
+  if (cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)) return 'extends another class';
   if (ts.getDecorators(cls)) return 'has a decorator';
   for (const m of cls.members) {
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';

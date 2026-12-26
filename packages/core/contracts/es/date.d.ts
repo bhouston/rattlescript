@@ -57,3 +57,11 @@ interface Date {
   /** @ensures result !== result || (0 <= result && result <= 999) */
   getUTCMilliseconds(): float64;
 }
+
+interface DateConstructor {
+  /**
+   * The clock of the host can be set to any time, also between two calls.
+   * @ensures -8640000000000000 <= result && result <= 8640000000000000
+   */
+  now(): float64;
+}
