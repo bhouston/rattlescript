@@ -2064,7 +2064,7 @@ class Execution {
           }
           this.queries.push({
             loc,
-            kind: e.message ? 'inferred-integer' : undefined,
+            kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             formula: path
               .and(guard ? guard.not() : this.ctx.Bool.val(true))
@@ -4028,7 +4028,7 @@ async function solveAlone(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size || diagnostic.kind === 'inferred-integer') return diagnostic;
+      if (!diagnostic || !lines.size || diagnostic.kind === 'needed-integer') return diagnostic;
       return {
         ...diagnostic,
         message:

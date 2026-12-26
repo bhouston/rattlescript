@@ -59,14 +59,13 @@ Without the invariant, `notNegative` cannot be proved. `invariant` is a real imp
  * @ensures implies(prices.length === 0, result === 0)
  */
 export function total(prices) {
-  /** @type {number} */
   let sum = 0;
   for (const p of prices) sum += p;
   return sum;
 }
 ```
 
-The `@type` comment matters. Without it, `let sum = 0` is taken to be a [safe integer](numbers.md), and adding a fraction fails the check. The `@requires` also rules out NaN, because `NaN >= 0` is false. Without it, a negative price can make the total negative.
+The `@requires` also rules out NaN, because `NaN >= 0` is false. Without it, a negative price can make the total negative. The total is a [float64](numbers.md), so it is rounded as in JavaScript.
 
 ## Find the items on a page
 
