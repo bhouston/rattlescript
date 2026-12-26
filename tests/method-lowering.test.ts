@@ -219,7 +219,7 @@ export class Node extends Root {
   touch() { ${body} }
 }`;
     expect(await check(text('return this.same;'), 'Node.touch')).toBeUndefined();
-    await expect(check(text('return this.child.same;'), 'Node.touch')).rejects.toThrow('cannot be expanded');
+    await expect(check(text('return this.child.same;'), 'Node.touch')).rejects.toThrow('does not read a field');
   });
 
   test('a field that can be null needs a check', async () => {
@@ -1746,7 +1746,7 @@ test.each([
 test('a class and a method must be there and be supported', async () => {
   const source = pair(same, 'return this;');
   await expect(check(source, 'Other.change')).rejects.toThrow('No class Other');
-  for (const type of ['Pair|null', 'any', '0|1'])
+  for (const type of ['Pair|number', 'any', '0|1'])
     await expect(check(source.replace('@return {Pair}', `@return {(${type})}`), 'Pair.change')).rejects.toThrow(
       'Expected a supported @return type',
     );
@@ -2659,7 +2659,7 @@ describe('a getter in a method', () => {
       uses,
       'get bad() { return 1 > 2 && this.count; }',
       '',
-      'Getter Cart.bad is not a single return of an expression over fields',
+      'Getter Cart.bad does not read a field on every path',
     ],
     [
       'a call',
