@@ -1063,8 +1063,9 @@ function lowerWith(
       const named = (n: ts.Node) =>
         ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);
       // A read through null throws, so the getter must read a field on every path.
+      const certain = object.expr.kind === 'var' && object.expr.name === 'this';
       const reads = (n: ts.Node): boolean =>
-        n.kind === ts.SyntaxKind.ThisKeyword ||
+        (n.kind === ts.SyntaxKind.ThisKeyword && (certain || isAccess(n.parent))) ||
         (ts.isConditionalExpression(n) ||
         (ts.isBinaryExpression(n) && /^(&&|\|\||\?\?)$/.test(n.operatorToken.getText()))
           ? reads(n.getChildAt(0))
