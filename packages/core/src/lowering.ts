@@ -30,6 +30,7 @@ import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
+import { thisUnsupported } from './unsupported-styles.js';
 
 /**
  * What surrounds an expression, which decides what the expression may contain. A nested expression
@@ -170,12 +171,8 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
       param,
       'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
     );
-  if (
-    param.dotDotDotToken ||
-    ((param.questionToken || param.initializer) && !defaults) ||
-    param.modifiers?.length ||
-    param.name.text === 'this'
-  ) {
+  if (param.name.text === 'this') fail(param, thisUnsupported);
+  if (param.dotDotDotToken || ((param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
     return fail(param, 'Only simple required parameters are supported');
   }
   return param.name;

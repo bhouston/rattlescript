@@ -221,7 +221,7 @@ export function isolate(
   }
 }
 
-export const commonJsUnsupported = 'CommonJS require and module.exports are unsupported';
+export const commonJsUnsupported = 'CommonJS require and module.exports are unsupported. Use import and export';
 
 // A .cjs file states its exports and imports in code that the projection leaves out.
 export function commonJs(node: ts.Node): ts.Node | undefined {
