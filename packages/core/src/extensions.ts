@@ -48,6 +48,13 @@ export function pathCandidates(base: string) {
   };
 }
 
+/** Every path of a source file that an import of `path` can mean, for some tool. */
+export function sourceCandidates(path: string): string[] {
+  const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+  const names = [path, path.replace(/\.[mc]?jsx?$/, ''), resolve(path, 'index')];
+  return [path, ...names.flatMap((name) => extensions.map((ext) => name + ext))].filter(implementationFile);
+}
+
 /**
  * The JavaScript file that a relative import in the file `from` loads. A path without an extension must have one meaning
  * for every tool. A file named with its extension need not exist.

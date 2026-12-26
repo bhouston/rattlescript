@@ -156,9 +156,67 @@ describe('an invariant that reads a field of another object', () => {
       'const one = {}; class One { constructor() { return one; } }\n' + 'export function share(o) { o.k = new One(); }',
     ],
     ['a class outside the program', 'export function share(o, x) { o.k = new Proxy(x.k, {}); }'],
+    ['a store of a parameter with the name of a class', 'export function share(o, Inner) { o.k = new Inner(); }'],
+    ['a key that shorthand sets', "export function share(o, x) { let i = 0; ({ i } = { i: 'k' }); o[i] = x[i]; }"],
+    [
+      'a key that is declared as a number',
+      "/** @param {number} i */\nexport function share(o, x, i) { i = 'k'; o[i] = x[i]; }",
+    ],
+    ["Object['assign']", "export function share(o, x) { Object['assign'](o, x); }"],
+    ['a calculated member of Object', "export function share(o, x) { Object['ass' + 'ign'](o, x); }"],
+    ['a getter that is added', "export function share(o, x) { o.__defineGetter__('k', () => x.k); }"],
+    ['an import of any module', 'export const share = (name) => import(name);'],
   ])('is not private to its object after %s', async (_, share) => {
     const { verified } = await check(inner() + outer(setter) + share);
     expect(verified).not.toContain('Outer.m');
+  });
+
+  test.each([
+    ['share.ts', "import('./share.ts')", 'export function share(o: any, x: any) { o.k = x.k; }'],
+    ['share.ts', "import('./share.js')", 'export function share(o: any, x: any) { o.k = x.k; }'],
+    ['share.cjs', "require('./share.cjs')", 'exports.share = (o, x) => { o.k = x.k; };'],
+    ['share.tsx', "import('./share')", 'export const share = (o: any, x: any) => <p>{(o.k = x.k)}</p>;'],
+    ['share.js', "import('./share.js')", 'a syntax error'],
+    ['share.js', "/[/*]/.test('a') || import('./share.js')", 'export function share(o, x) { o.k = x.k; }'],
+    ['share.cjs', "(require)('./share.cjs')", 'exports.share = (o, x) => { o.k = x.k; };'],
+  ])('is not private if %s, which %s loads, can share it', async (name, load, text) => {
+    const outerFile = inner() + outer(setter);
+    const { verified } = await checkFiles({ 'a.js': `${outerFile}export const load = () => ${load};`, [name]: text }, [
+      'a.js',
+    ]);
+    expect(verified).not.toContain('Outer.m');
+  });
+
+  test('is not private if a parameter property sets it', async () => {
+    const names = async (parameter: string) => {
+      const files = {
+        'a.js': inner() + outer(setter),
+        'b.ts': `import { Inner, Outer } from './a.js';
+export class Sub extends Outer { constructor(${parameter}: Inner) { super(); } }`,
+      };
+      return (await checkFiles(files, ['a.js', 'b.ts'], false)).verified;
+    };
+    expect(await names('public override k')).not.toContain('Outer.m');
+    expect(await names('private readonly db')).toContain('Outer.m');
+  });
+
+  test('can be broken through an interface with an optional member', async () => {
+    const code = `export interface Like { n: number; z?: number }
+export class Inner { n: number; y: number; constructor() { this.n = 0; this.y = 0; } }
+/** @invariant this.k.n <= 5 */
+export class Outer { k: Inner; constructor() { this.k = new Inner(); } }
+export class User {
+  u: number;
+  constructor() { this.u = 0; }
+  /** @requires true
+   * @ensures true */
+  m(b: Like): number { b.n = VALUE; return 1; }
+}
+`;
+    const names = async (value: string) =>
+      (await checkFiles({ 'a.ts': code.replace('VALUE', value) }, ['a.ts'], false)).verified;
+    expect(await names('100')).not.toContain('User.m');
+    expect(await names('1')).toContain('User.m');
   });
 
   test('stays private after stores of new objects and stores in arrays', async () => {

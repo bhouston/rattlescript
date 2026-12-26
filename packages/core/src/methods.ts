@@ -34,7 +34,7 @@ import {
   type TypedPlace,
 } from './field-types.js';
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
-import { extensionOf, importedScript, relativePath, javascriptFile } from './extensions.js';
+import { extensionOf, importedScript, javascriptFile, relativePath, sourceCandidates } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
@@ -299,15 +299,33 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
 const returns = (node: ts.Node): boolean =>
   (ts.isReturnStatement(node) && !!node.expression) || !!ts.forEachChild(node, returns);
 
-const copying = /^(?:assign|definePropert(?:y|ies)|setPrototypeOf|structuredClone|Reflect|Proxy|__proto__)$/;
-/** Whether code of a file may store in fields that it does not name. `position` tells if a calculated key is a number. */
-function copiesFields(file: ts.SourceFile, position: (key: ts.Expression) => boolean) {
+const copying =
+  /^(?:assign|definePropert(?:y|ies)|setPrototypeOf|structuredClone|Reflect|Proxy|__proto__|__define[GS]etter__)$/;
+/** Every relative path that a file writes, since `import`, `require` and functions made from it can load each of them. */
+function relativeNames(file: ts.SourceFile) {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && relativePath(node.text)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return names;
+}
+
+/** Whether code of a file may store in `key`, or in fields that it does not name. `position` tells if a calculated key is a number. */
+function copiesFields(file: ts.SourceFile, key: string, position: (key: ts.Expression) => boolean) {
   const visit = (node: ts.Node): boolean =>
-    (ts.isIdentifier(node) && copying.test(node.text)) ||
+    ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && copying.test(node.text)) ||
+    // `constructor(public k: K) {}` stores the argument.
+    (ts.isParameter(node) && ts.isParameterPropertyDeclaration(node, node.parent) && node.name.getText() === key) ||
     (ts.isElementAccessExpression(node) &&
-      changed(node) &&
+      (changed(node) || (ts.isIdentifier(node.expression) && node.expression.text === 'Object')) &&
       !ts.isStringLiteralLike(node.argumentExpression) &&
       !position(node.argumentExpression)) ||
+    // The name of the module is not known.
+    (ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword || node.expression.getText() === 'require') &&
+      !(node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))) ||
     !!ts.forEachChild(node, visit);
   return visit(file);
 }
@@ -618,7 +636,7 @@ export class Methods {
         text,
         ts.ScriptTarget.ES2022,
         true,
-        javascriptFile.test(path) ? ts.ScriptKind.JS : ts.ScriptKind.TS,
+        javascriptFile.test(path) ? ts.ScriptKind.JS : path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
       );
     this.checked?.parsed.set(path, source);
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
@@ -966,7 +984,7 @@ export class Methods {
   /** The classes with an invariant in the files of the run. */
   withInvariants() {
     return this.program()
-      .filter((file) => javascriptFile.test(file.fileName))
+      .files.filter((file) => javascriptFile.test(file.fileName))
       .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
       .filter((cls) => cls.name && classInvariants(cls).length);
   }
@@ -979,17 +997,23 @@ export class Methods {
     const [x, y] = [a, b].map((ref) => ref && this.classDeclaration(ref));
     if (!x || !y || this.related(x, y) || this.related(y, x)) return true;
     const [xs, ys] = [this.memberNames(x), this.memberNames(y)];
-    return [...xs].every((name) => ys.has(name)) || [...ys].every((name) => xs.has(name));
+    // TypeScript does not miss an optional member.
+    const fits = (from: Map<string, boolean>, to: Map<string, boolean>) =>
+      [...to].every(([name, optional]) => optional || from.has(name));
+    return fits(xs, ys) || fits(ys, xs);
   }
 
-  /** The members of the objects of a class, by name. */
+  /** The members of the objects of a class, by name, and whether TypeScript may accept an object without each. */
   private memberNames(cls: ts.ClassDeclaration) {
-    const names = new Set<string>();
+    const names = new Map<string, boolean>();
     const visit = (node: ts.Node): void => {
       if (ts.isClassElement(node) && !isStaticMember(node) && !ts.isConstructorDeclaration(node))
-        names.add((node.name && memberKey(node.name)) ?? node.getText());
+        names.set(
+          (node.name && memberKey(node.name)) ?? node.getText(),
+          ts.isPropertyDeclaration(node) && (!!node.questionToken || /\bundefined\b/.test(node.getFullText())),
+        );
       if (assigns(node) && ts.isPropertyAccessExpression(node.left) && isOwnField(node.left, node.left.name.text))
-        names.add(node.left.name.text);
+        names.set(node.left.name.text, names.get(node.left.name.text) ?? false);
       ts.forEachChild(node, visit);
     };
     for (const c of this.chain(cls)) ts.forEachChild(c, visit);
@@ -1004,7 +1028,7 @@ export class Methods {
       if (ts.isPropertyAccessExpression(node)) this.dataKeys(node.name.text, seen);
       ts.forEachChild(node, visit);
     };
-    for (const file of this.program())
+    for (const file of this.program().files)
       for (const cls of file.statements.filter(ts.isClassDeclaration))
         for (const member of cls.members)
           if (ts.isGetAccessor(member) && memberKey(member.name) === key && member.body) visit(member.body);
@@ -1020,17 +1044,20 @@ export class Methods {
     let owned = this.owned.get(key);
     if (owned === undefined) {
       const generated = this.checked?.generated;
-      owned = this.program()
-        // The code of a TypeScript file is in the file itself. The generated one has the names of its classes.
-        .filter((file) => !generated?.has(resolve(file.fileName)))
-        .every((file) => {
-          const form = resolve(file.fileName) + '.js';
-          const names = generated?.has(form) ? this.consult(() => this.load(form)) : file;
-          return (
-            !copiesFields(file, (index) => this.isIndex(index)) &&
-            fieldChanges(file).every(({ key: name, node }) => name !== key || this.makes(node, names))
-          );
-        });
+      const { files, complete } = this.program();
+      owned =
+        complete &&
+        files
+          // The code of a TypeScript file is in the file itself. The generated one has the names of its classes.
+          .filter((file) => !generated?.has(resolve(file.fileName)))
+          .every((file) => {
+            const form = resolve(file.fileName) + '.js';
+            const names = generated?.has(form) ? this.consult(() => this.load(form)) : file;
+            return (
+              !copiesFields(file, key, (index) => this.isIndex(index)) &&
+              fieldChanges(file).every(({ key: name, node }) => name !== key || this.makes(node, names))
+            );
+          });
       this.owned.set(key, owned);
     }
     return owned;
@@ -1051,15 +1078,18 @@ export class Methods {
     if (!name) return false;
     if (seen.includes(name)) return true;
     const { parent } = name;
-    const type = (ts.isParameter(parent) || ts.isVariableDeclaration(parent)) && declaredType(parent);
-    if (type) return this.numeric(type);
-    if (!ts.isVariableDeclaration(parent) || !parent.initializer) return false;
+    if (!ts.isParameter(parent) && !ts.isVariableDeclaration(parent)) return false;
+    const type = parent.type ?? declaredType(parent);
     const isIndex = (value: ts.Expression) => this.isIndex(value, [...seen, name]);
+    // A file can declare a type with the name of a numeric one.
+    const own = (s: ts.Statement) => ts.isTypeAliasDeclaration(s) && s.name.text === type?.getText();
+    if (type && name.getSourceFile().statements.some(own)) return false;
+    if (type ? !this.numeric(type) : !ts.isVariableDeclaration(parent) || !parent.initializer) return false;
     return (
-      isIndex(parent.initializer) &&
+      (!parent.initializer || isIndex(parent.initializer)) &&
       namesOf(name.getSourceFile())
         .get(name.text)!
-        .filter((use) => use !== name && changed(use))
+        .filter((use) => use !== name && (changed(use) || ts.isShorthandPropertyAssignment(use.parent)))
         .every(
           ({ parent: change }) =>
             ts.isPrefixUnaryExpression(change) ||
@@ -1069,24 +1099,25 @@ export class Methods {
     );
   }
 
-  /** The files of the run, with those that they import. */
+  /** The files of the run, with those that they import, and whether each of them could be read. */
   private program() {
     if (this.all) return this.all;
-    const all = new Map(this.roots.map((file) => [resolve(file.fileName), file]));
-    const add = (path?: string) => {
-      if (!path || all.has(path)) return;
-      // A file that is missing or has a syntax error does not run.
+    const files = new Map(this.roots.map((file) => [resolve(file.fileName), file]));
+    let complete = true;
+    const add = (path: string) => {
+      if (files.has(path) || !(this.checked?.generated?.has(path) || ts.sys.fileExists(path))) return;
       const file = this.known(() => this.consult(() => this.load(path)));
-      if (file) all.set(path, file);
+      if (file) files.set(path, file);
+      else complete = false;
     };
     for (const path of this.checked?.inputs ?? []) add(resolve(path));
     // The loop also reaches the files that it adds.
-    for (const file of all.values())
-      for (const { fileName } of ts.preProcessFile(file.text).importedFiles)
-        add(importedScript(file.fileName, fileName));
-    return (this.all = [...all.values()]);
+    for (const file of files.values())
+      for (const name of relativeNames(file))
+        for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) add(path);
+    return (this.all = { files: [...files.values()], complete });
   }
-  private all?: ts.SourceFile[];
+  private all?: { files: ts.SourceFile[]; complete: boolean };
 
   /** Whether a place that changes a field stores a new object of a class there, or null. */
   private makes(node: ts.Node, file: ts.SourceFile): boolean {
@@ -1108,6 +1139,14 @@ export class Methods {
       const stored = ts.findAncestor(v, (node) => node === value || assigns(node))!;
       if (!ts.isNewExpression(v) || !ts.isIdentifier(v.expression) || assigns(stored)) return false;
       const { text } = v.expression;
+      const declaration = bindingOf(v.expression)?.parent;
+      // A parameter or a local can have the name of a class.
+      if (
+        !declaration ||
+        !(ts.isImportSpecifier(declaration) || ts.isImportClause(declaration) || ts.isSourceFile(declaration.parent)) ||
+        ts.isVariableDeclaration(declaration)
+      )
+        return false;
       const cls = this.known(() => this.consult(() => this.classDeclaration({ file, name: text })));
       // A constructor can return another object.
       return (
