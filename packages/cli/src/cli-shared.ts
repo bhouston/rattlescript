@@ -101,7 +101,7 @@ export function verificationOptions(args: SourceArguments) {
 
 const count = (n: number, label: string) => n + ' ' + label + (n === 1 ? '' : 's');
 
-const model = (d: Diagnostic) =>
+export const model = (d: Diagnostic) =>
   (d.abstract ? 'Solver model (may be abstract)  ' : 'Counterexample  ') +
   (Object.entries(d.counterexample!)
     .filter(([key]) => !d.irrelevant?.includes(key))
@@ -111,7 +111,7 @@ const model = (d: Diagnostic) =>
 const style = (format: 'dim' | 'red', value: string) => styleText(format, value, { stream: process.stderr });
 
 /** Quote the source line with a caret, or return nothing when it cannot be read. */
-function codeFrame({ file, line, column }: Diagnostic) {
+export function codeFrame({ file, line, column }: Diagnostic) {
   let source: string | undefined;
   try {
     source = readFileSync(file, 'utf8').split(/\r\n|[\n\r\u2028\u2029]/)[line - 1];
