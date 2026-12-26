@@ -163,9 +163,7 @@ test('a ReadonlyArray can be a result, and a type of the project with that name 
   const copy = (type: string) =>
     `/** @ensures result.length === xs.length */\nexport function copy(xs: readonly number[]): ${type} { return xs.map((x) => x); }`;
   expect(await check(copy('ReadonlyArray<number>'))).toEqual({ verified: ['copy'], messages: [] });
-  expect((await check(copy('Array<number>'))).messages).toEqual([
-    'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
-  ]);
+  expect(await check(copy('Array<number>'))).toEqual({ verified: ['copy'], messages: [] });
   const own = 'interface ReadonlyArray<T> { length: T }\n';
   const len =
     '/** @ensures result === xs.length */\nexport function len(xs: ReadonlyArray<number>): number { return xs.length; }';

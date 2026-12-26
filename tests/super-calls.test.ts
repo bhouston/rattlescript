@@ -292,14 +292,14 @@ export class User {
         'derived.js': imports + derived(kind(2)),
       }),
     ).toBe('Expected the declared class');
-    // The file of Derived is that of Base, but the search looks in the file of the class that declares kind.
-    expect(
-      await run({
-        'a.js': both,
-        'base.js': "import { Top } from './top.js';\nexport class Base extends Top {}\n" + derived(kind(2)),
-        'top.js': base.replace('class Base', 'class Top'),
-      }),
-    ).toBe('Expected the declared class');
+    // The search also looks in the file of Base if another file declares kind.
+    const apart = (members: string) => ({
+      'a.js': both,
+      'base.js': "import { Top } from './top.js';\nexport class Base extends Top {}\n" + derived(members),
+      'top.js': base.replace('class Base', 'class Top'),
+    });
+    expect(await run(apart(''))).toBe('verified');
+    expect(await run(apart(kind(2)))).toBe('Top.kind is overridden in Derived');
   });
 
   test('does not work the other way round', async () => {

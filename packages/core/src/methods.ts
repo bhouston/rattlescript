@@ -1033,8 +1033,8 @@ export class Methods {
 
   /**
    * Whether an object of the class `type` can stand where its base class `base` is declared. The code there knows only
-   * `base`. So it must find each override, which it looks for in the checked files and the file that declares the
-   * member. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
+   * `base`. So it must find each override, which it looks for in the checked files and the files of `base` and
+   * its base classes. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
    */
   derives(type: ClassRef, base: ClassRef) {
     const [cls, above] = [type, base].map((ref) => this.classDeclaration(ref));
@@ -1046,7 +1046,7 @@ export class Methods {
     return chain
       .slice(0, index)
       .map((c) => c.getSourceFile())
-      .every((file) => this.roots.includes(file) || (files.size === 1 && files.has(file)));
+      .every((file) => this.roots.includes(file) || files.has(file));
   }
 
   /** The classes with an invariant in the files of the run. */
@@ -1243,8 +1243,8 @@ export class Methods {
     }
   }
 
-  // Whether a class in the same file, a checked file or a module between them derives from `cls` and
-  // declares `key`.
+  // Whether a class in the file of `cls` or of a base class, a checked file or a module between them derives from
+  // `cls` and declares `key`.
   private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
     return this.derived(cls, ({ members }) =>
       members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)),
@@ -1265,7 +1265,7 @@ export class Methods {
         return other;
       return ts.forEachChild(other, visit);
     };
-    for (const file of new Set([cls.getSourceFile(), ...this.others()])) {
+    for (const file of this.filesOf(cls)) {
       const found = visit(file);
       if (found) return found;
     }
@@ -1297,7 +1297,7 @@ export class Methods {
       if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
-    const derived = above ? undefined : this.override(cls, key, () => true);
+    const derived = above ? undefined : this.override(receiver, key, () => true);
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
   }

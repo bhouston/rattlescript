@@ -331,6 +331,8 @@ export class Lowering {
   readonly mutated = new Set<ts.Symbol>();
   /** The IR names of the mutated locals in scope. */
   readonly mutable = new Set<string>();
+  /** The IR names of the constants that hold an array which the function made. */
+  readonly newArrays = new Set<string>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
@@ -474,6 +476,7 @@ export class Lowering {
     scope.set('#' + name, 'boolean');
     // These describe a binding of the same name in a scope that has ended.
     this.mutable.delete(name);
+    this.newArrays.delete(name);
     this.collections.delete(name);
     this.dates.delete(name);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
