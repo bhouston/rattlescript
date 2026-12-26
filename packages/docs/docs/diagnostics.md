@@ -140,8 +140,8 @@ average.ts:2:10  average: Division by zero
 
 There are two kinds of suggestion.
 
-- **A failure** of a built-in check, such as a division by zero, an array index out of bounds or the precondition of a library function, with its counterexample. For a division, an array index and a conversion to an integer, the command proposes a precondition over the parameters. It adds the precondition to a copy of the file in memory and keeps it only if the checker then stops reporting the failure. Otherwise the report says `No simple precondition found`.
-- **A guard**: an `if` without `else` at the start of the body that only throws, such as `if (n < 0) throw new RangeError()`. The suggestion is the condition under which it does not throw, here `@requires n >= 0`. Several guards in a row each give one. A guard that returns a value gives none, because it handles valid input.
+- **A failure** of a built-in check, such as a division by zero, an array index out of bounds or the precondition of a library function, with its counterexample. For a division, an array index and a conversion to an integer, the command proposes a precondition over the parameters. It adds the precondition to a copy of the file in memory and keeps it only if the checker then stops reporting the failure. Otherwise the report says `No simple precondition found`. That is also the report when a recursive call of the function cannot prove the precondition.
+- **A guard**: an `if` without `else` at the start of the body that only throws, such as `if (n < 0) throw new RangeError()`. The suggestion is the condition under which it does not throw, here `@requires n >= 0`. Several guards in a row each give one. A guard that returns a value gives none, because it handles valid input, and neither does a block that can return before it throws.
 
 For numbers, `n >= 0` is stricter than the guard `if (n < 0) throw`: the guard lets `NaN` pass. The suggestion says so in a note. A comparison of bigints has no note.
 
@@ -149,7 +149,7 @@ The checker stops at the first failure in a function. After a precondition remov
 
 A suggestion is a proposal for you to review. A guard can be the way a function handles input that callers are allowed to pass, and then the precondition is wrong. The command writes no file, and no proof ever uses a suggestion as a fact.
 
-The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions.
+The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
 
 It does not suggest postconditions or loop invariants. It skips functions that already have a contract, class methods and `.rts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `rts check`, and `--json` prints the report.
 
