@@ -555,7 +555,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 
 - A getter that does anything else, such as updating a counter or calling a method.
 - A comparison with `===` or `!==` of a value whose type has a name that can also mean a number, `null` or `undefined`, as with `@typedef {Inner | null} Data`. Write `Inner | null` at the parameter or field.
-- A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `Inner | null` or `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
+- A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
 - A method, getter or setter that the module replaces by name, as in `this.total = () => 2` in a constructor, `Cart.prototype.total = ...` and `Object.assign(Cart.prototype, methods)`. For a method, a write to a property of that name on any other object counts too. For a getter or a setter, only a definition with `Object.defineProperty` does. `this.total = this.total.bind(this)` is allowed.
 - A method, getter or field that a checked method uses and a subclass overrides, even with a member that has the same contract. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts as a subclass. A default check looks at the classes of every file that imports connect to the module. `--isolated` looks only in the checked file and the file that declares the class.
@@ -590,7 +590,35 @@ A field holds `null` or `undefined` only if its declaration says so. Declare `/*
 
 `null` and `undefined` equal only themselves under `===` and `Object.is`. Neither equals the other or any number, so a contract that says `=== undefined` fails when the body stores `null`. A field declared `number|null` can also store a number. Compare it with `Object.is(this.rows, n)` and preserve it with `@ensures Object.is(this.rows, old(this.rows))`. Counterexamples list the field's tag as `this.rows.kind`: `0` is `null`, `1` is `undefined` and any other value is a present number.
 
-A nullable field is never a number. Arithmetic, ordering, truthiness and a local copy are rejected, even behind a guard. Storing `null` in an undeclared field is rejected, as is storing a value the declaration omits. A nullable field of another type, such as `?Array<number>`, holds only a known `null` or `undefined`: its present value cannot be stored or compared. The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
+A field declared `number|null` is never a number. Arithmetic, ordering, truthiness and a local copy are rejected, even behind a guard. Storing `null` in an undeclared field is rejected, as is storing a value the declaration omits.
+
+A field that holds an object of a class or an array, or `null`, can be declared as `{?Box}` or `{Box | null}`. Check it before you use the object:
+
+```js
+class Box {
+  constructor() {
+    /** @type {number} */
+    this.size = 1;
+  }
+}
+class Holder {
+  constructor() {
+    /** @type {?Box} */
+    this.box = null;
+  }
+  /** @returns {number}
+   * @ensures this.box === null || Object.is(result, this.box.size) */
+  size() {
+    return this.box ? this.box.size : 0;
+  }
+}
+```
+
+`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters or results that can be `null` are not supported.
+
+If RattleScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too. The same goes for a name that can also mean a number or `null`.
+
+The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
 
 ## Verify layer masks and camera constants
 
