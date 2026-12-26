@@ -1261,7 +1261,7 @@ export function lower(
           distrust &&
           node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d) && !tableOf(d));
         if (unsafe) {
-          diagnostics.push(distrust(unsafe.name.getText()));
+          diagnostics.push(distrust(unsafe.name.getText(), unsafe.name));
           fatal = true;
         }
       }
@@ -1394,7 +1394,7 @@ export function lower(
           const name = ts.isVariableDeclaration(item) ? item.name : ts.isFunctionDeclaration(node) && node.name;
           // Each overload is a declaration of the same function.
           if (owner === undefined || !unsupported.has(owner))
-            diagnostics.push(distrust(name ? name.getText() : 'this statement'));
+            diagnostics.push(distrust(name ? name.getText() : 'this statement', name || node));
           if (owner === undefined) fatal = true;
           else unsupported.add(owner);
           return;

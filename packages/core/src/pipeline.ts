@@ -714,7 +714,7 @@ function classInputs(
       if (!distrust) continue;
       names.add(node.name!.text);
       if (files.has(file) && contractClass(node) && uncheckedFile(checked) < 0)
-        diagnostics.push(distrust(node.name!.text));
+        diagnostics.push(distrust(node.name!.text, node.name!));
     }
     if (!files.has(file)) {
       distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);

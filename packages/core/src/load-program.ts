@@ -436,7 +436,7 @@ function inspectProgram(
       (ts.isStringLiteral(node.name) || node.flags & ts.NodeFlags.GlobalAugmentation) &&
       !node.getSourceFile().isDeclarationFile
     ) {
-      const problem = distrust(node.name.getText());
+      const problem = distrust(node.name.getText(), node);
       if (!fields.has(problem)) problems.push(problem);
     }
   return { problems, untrusted, unsetField: walked?.unset };
