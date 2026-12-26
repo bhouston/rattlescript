@@ -253,6 +253,15 @@ test.each<[string, Record<string, string>, string, string]>([
     'can break the range of its type',
   ],
   [
+    'a field, against the range of its type, with a parameter property',
+    {
+      'a.ts': small,
+      'b.ts': load('Small') + 'export class S extends Small { constructor(public override n: number) { super(); } }\n',
+    },
+    'Small.get',
+    'can break the range of its type',
+  ],
+  [
     'a variable',
     {
       'a.ts':
@@ -341,6 +350,10 @@ test.each<[string, string[]]>([
   ["function f(o: Leaf): void { Reflect.set(o, 'n', 100); }", both],
   ['class Sub extends Leaf { up(): void { this.n = 100; } }', both],
   ['class Sub extends Leaf { constructor() { super(); this.n = 100; } }', both],
+  ['class Sub extends Leaf { constructor(public override n: number) { super(); } }', both],
+  ['class Sub extends Leaf { constructor(override readonly n = 100) { super(); } }', both],
+  ['class Sub extends Leaf { constructor(public z: number, n: number) { super(); } }', []],
+  ['class Same { constructor(public n: number) {} }', []],
   // Neither check reads this method.
   [
     'class More {\n /** @ensures result === 1 */\n one(): number { return 1; }\n up(o: Leaf): void { o.n = 100; }\n}',
@@ -369,6 +382,31 @@ test.each<[string, string[]]>([
   ["function f(o: Leaf): void { set(o as unknown as Record<string, number>, 'n'); }\n" + set, both],
   ["function f(o: Outer): void { set({}, 'n'); }\n" + set, []],
   ["function f(o: Leaf): void {\n  // @ts-ignore\n  set(o, 'n');\n}\n" + set, both],
+  // TypeScript accepts a shape as a dictionary.
+  ["function f(o: { n: number }): void { set(o, 'n'); }\n" + set, both],
+  ["function f(o: Pick<Leaf, 'n'>): void { const r: Record<string, number> = o; set(r, 'n'); }\n" + set, both],
+  ['function f(o: { n: number }): Record<string, number> { return o; }\n' + set, both],
+  ["function f(o: { n: number; z: number }): void { set(o, 'n'); }\n" + set, []],
+  ["function f(): void { const o = { n: 1 }; set(o, 'n'); }\n" + set, []],
+  ["function f(o: { n: number }): void { set({ ...o }, 'n'); }\n" + set, []],
+  ["function f(b: boolean): void { set(b ? { n: 1 } : { n: 2 }, 'n'); }\n" + set, []],
+  ["function f(o?: { n: number }): void { set(o ?? { n: 1 }, 'n'); }\n" + set, both],
+  [
+    "function f(o: { n: number }): void { put(o, 'n', 100); }\nfunction put<T>(o: Record<string, T>, k: string, v: T): void { o[k] = v; }",
+    both,
+  ],
+  // A dictionary gets a narrower type only with a cast.
+  [
+    "function f(o: { n: number }): void { g(o); }\nfunction g(o: Record<string, unknown>): void { set(o as Record<string, number>, 'n'); }\n" +
+      set,
+    both,
+  ],
+  ['function f(o: { n: number }): Record<string, unknown> { return o; }\nexport ' + set, []],
+  // The keys are those of a type parameter.
+  ['function f<K extends string>(o: Record<K, number>, k: K): void { o[k] = 100; }', both],
+  ['function f<K extends string>(o: { [P in K]: number }, p: Record<K, number>): void { Object.assign(o, p); }', both],
+  ["function f<K extends 'w' | 'z'>(o: Record<K, number>, k: K): void { o[k] = 100; }", []],
+  ['function f<K extends string>(o: Record<K, number>, k: K): number { return o[k]; }', []],
   // A class with the same members.
   ['class Same { n = 0; w = 0; get size(): number { return 1; } up(): void { this.n++; } }', []],
   ['class Same { n = 0; up(): void { this.n++; } }\nexport function f(o: Leaf): Same { return o; }', both],

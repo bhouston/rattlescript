@@ -51,8 +51,37 @@ export function changes({ key, node }: FieldChange, name: string, checker: ts.Ty
 // `object`, or a type that depends on a type parameter.
 const anyObject = ts.TypeFlags.NonPrimitive | ts.TypeFlags.InstantiableNonPrimitive;
 
+/** Whether a type has the names of a type parameter, such as `Record<K, number>`. */
+const openMapped = (type: ts.Type) =>
+  !!((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped) &&
+  !type.getProperties().length &&
+  !type.getStringIndexType() &&
+  !type.getNumberIndexType();
+
 const dictionary = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(dictionary) : !!type.getStringIndexType();
+
+// Every object fits a dictionary of `any` without a conversion.
+const narrow = (type: ts.Type): boolean => {
+  if (type.isUnionOrIntersection()) return type.types.some(narrow);
+  const value = type.getStringIndexType();
+  return !!value && !(value.flags & ts.TypeFlags.Any);
+};
+
+const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+
+/** Whether a type has members but no index signature. Each object fits `{}`, so that type says nothing. */
+const shaped = (type: ts.Type): boolean =>
+  type.isUnion()
+    ? type.types.some(shaped)
+    : !dictionary(type) && !!(type.flags & ts.TypeFlags.StructuredType) && type.getProperties().length > 0;
+
+/** Whether an expression can pass an object on. `{ ...o }` copies it, and each arm of a condition counts by itself. */
+const passes = (node: ts.Node): node is ts.Expression =>
+  ts.isExpression(node) &&
+  !ts.isSpreadAssignment(node.parent) &&
+  !ts.isConditionalExpression(node) &&
+  !ts.isBinaryExpression(node);
 
 const storers = new Set(['assign', 'defineProperties', 'defineProperty', 'deleteProperty', 'set']);
 
@@ -100,7 +129,7 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     if (!known(owner) || !known(type) || depth > 9) return true;
     if (type.isUnionOrIntersection()) return type.types.some((t) => overlaps(t, owner, depth + 1));
     if (owner.isUnionOrIntersection()) return owner.types.some((t) => overlaps(type, t, depth + 1));
-    if (type.flags & anyObject) return true;
+    if (type.flags & anyObject || openMapped(type)) return true;
     if (!(type.flags & ts.TypeFlags.Object)) return false;
     const [a, b] = [classOf(type), classOf(owner)];
     if (a && b) return related(a, b);
@@ -117,12 +146,17 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
       .every((t, i) => fits(t, elements[i]!) || overlaps(t, elements[i]!, depth + 1));
   }
 
-  let given: Map<ts.Type, Set<ts.Type>> | undefined;
-  /** The types that the code gives to values of another type, with a cast, by their shape or with a type error. */
+  type Conversions = Map<ts.Type, Set<ts.Type>>;
+  let given: { named: Conversions; shapes: Conversions } | undefined;
+  /**
+   * The types that the code gives to values of another type, with a cast, by their shape or with a type error. TypeScript
+   * accepts a shape such as `{ count: number }` as a dictionary, but not the class that fits the shape.
+   */
   const conversions = () => {
     if (given) return given;
-    const found = new Map<ts.Type, Set<ts.Type>>();
-    const add = (value: ts.Expression, to: ts.Type | undefined) => {
+    const named: Conversions = new Map();
+    const shapes: Conversions = new Map();
+    const add = (value: ts.Expression, to: ts.Type | undefined, found = named) => {
       const from = typeOf(value);
       if (!to || from === to || !known(from) || !known(to)) return;
       const types = found.get(from);
@@ -141,11 +175,13 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
         // TypeScript reports a wrong value at the value, or where the statement or the declaration of it starts.
         if (ts.isExpression(node) && [node, node.parent].some((at) => errors.has(at.getStart())))
           add(node, checker.getContextualType(node));
+        const to = passes(node) && !literal(node) && checker.getContextualType(node);
+        if (to && narrow(to) && shaped(typeOf(node))) add(node, to, shapes);
         ts.forEachChild(node, visit);
       };
       ts.forEachChild(file, visit);
     }
-    return (given = found);
+    return (given = { named, shapes });
   };
 
   /** Whether a variable starts with an object that the code writes there, which is no object of a class. */
@@ -166,6 +202,21 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     return a && b ? related(a, b) : type === other || (type.isClassOrInterface() && type.symbol === other.symbol);
   };
 
+  /**
+   * Whether code can have an object under a type if other code has it under the second one. A dictionary such as
+   * `Record<string, unknown>` gets a narrower type only with a conversion, which counts by itself.
+   */
+  const sees = (type: ts.Type, other: ts.Type): boolean => {
+    if (!dictionary(other)) return overlaps(type, other);
+    if (type.isUnion()) return type.types.some((t) => sees(t, other));
+    if (type.isIntersection()) return type.types.every((t) => sees(t, other));
+    if (checker.isTypeAssignableTo(other, type)) return true;
+    // `Record<string, T>` can be any dictionary with values that fit `T`.
+    const [value, own] = [type.getStringIndexType(), other.getStringIndexType()];
+    const limit = value && partsOf(value).find(({ flags }) => flags & ts.TypeFlags.Instantiable);
+    return !!limit && (!own || checker.isTypeAssignableTo(own, constraint(limit)) || constraint(limit) === limit);
+  };
+
   const disguises = new Map<ts.Type, ts.Type[]>();
   /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
   function maySame(type: ts.Type, owner: ts.Type | undefined): boolean {
@@ -173,17 +224,21 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     let others = disguises.get(owner);
     if (!others) {
       const found = (others = [owner]);
-      const rest = new Set(conversions().keys());
+      const { named, shapes } = conversions();
+      const [rest, open] = [new Set(named.keys()), new Set(shapes.keys())];
+      const add = (types: Set<ts.Type>) =>
+        found.push(...[...types].flatMap(partsOf).filter((to) => !overlaps(to, owner)));
       // An object can get a type in more than one step.
-      for (const other of found)
+      for (const other of found) {
+        const any = dictionary(other);
         for (const from of rest)
-          if (names(from, other)) {
-            rest.delete(from);
-            for (const to of conversions().get(from)!) if (!overlaps(to, owner)) found.push(to);
-          }
+          if ((names(from, other) || (any && dictionary(from) && sees(from, other))) && rest.delete(from))
+            add(named.get(from)!);
+        for (const from of open) if (!any && overlaps(from, other) && open.delete(from)) add(shapes.get(from)!);
+      }
       disguises.set(owner, others);
     }
-    return others.some((other) => overlaps(type, other));
+    return others.some((other) => sees(type, other));
   }
 
   /** Whether a key can be the name. The type of a calculated one can list its names. */
@@ -419,7 +474,7 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     const own = ts.findAncestor(node, ts.isClassLike);
     const derived = own?.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
     if (!own || derived || related(own, cls)) return false;
-    if (ts.isPropertyDeclaration(node)) return true;
+    if (ts.isPropertyDeclaration(node) || ts.isParameter(node)) return true;
     const maker = functionOf(node);
     if (!maker || !ts.isConstructorDeclaration(maker) || maker.parent !== own) return false;
     if (!isAccess(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
