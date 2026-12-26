@@ -98,7 +98,9 @@ JavaScript rounds `Number(x)` for a large `x`, and RattleScript rejects it inste
 
 ### Select a default for each function
 
-Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. Unannotated locals follow their initializer, so write `let total: float64 = 0` for a floating-point accumulator.
+Plain `number` means `float64` by default. Use a leading JSDoc comment `/** @numeric int */` or `/** @numeric float64 */` to choose the meaning of `number` for one function. Explicit types override the default. A local without a type can hold any number, also if it starts at an integer, as in `let total = 0`.
+
+The checker still treats such a local as an integer if it only gets integers, as in `i++`, or if the code needs one, for example as an index. It then reports a value that may not be a safe integer, and arithmetic that can leave the safe range. The accumulator of a `reduce` can start at an integer and hold any number too. Declare a local as `int` if it must always be an integer.
 
 Native modules have the three type names in scope. In TypeScript, import them with `import type { int, float32, float64 } from '@rattlescript/core'`. Ordinary modules use mixed checking by default.
 

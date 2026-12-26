@@ -33,6 +33,7 @@ import {
   numeric,
   untested,
   type Typed,
+  wordOperators,
 } from './scalar.js';
 import type { Scope } from './loop-inference.js';
 import {
@@ -45,6 +46,7 @@ import {
   isDestructured,
   isUndefined,
   Lowering,
+  type Numbers,
   marker,
   narrowTo,
   nothing,
@@ -914,12 +916,92 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   );
 }
 
-export function lowerBody(signature: Signature, environment: Environment) {
+/** The locals and parameters that code needs as an integer, for an index, a 32-bit operator or another conversion. */
+function neededIntegers(body: Stmt[]): Map<string, Location> {
+  const uses = new Map<string, Location>();
+  const value = (e: Expr, loc: Location): void => {
+    if (e.kind === 'var' && !uses.has(e.name)) uses.set(e.name, loc);
+    else if (e.kind === 'conditional') [e.yes, e.else].forEach((arm) => value(arm, loc));
+    else if (e.kind === 'binding') value(e.body, loc);
+    else if (e.kind === 'math' && /^(?:floor|ceil|trunc|round)$/.test(e.method)) return;
+    else if (/^(?:binary|unary|convert|math)$/.test(e.kind)) children(e).forEach((child) => value(child, loc));
+  };
+  const visit = (e: Expr): void => {
+    if (e.kind === 'convert' && e.target === 'number') value(e.operand, e.loc);
+    if ((e.kind === 'binary' && wordOperators.includes(e.op)) || (e.kind === 'unary' && e.op === '~')) value(e, e.loc);
+    children(e).forEach(visit);
+  };
+  for (const s of statements(body)) {
+    if (s.kind === 'while') value(s.decreases, s.decreases.loc);
+    expressions(s).forEach(visit);
+  }
+  return uses;
+}
+
+/**
+ * Lower a function. A number is a float64, also in a local that starts at an integer. The checker keeps such a local as
+ * an integer only if each value that it gets has an integer type, or if code needs an integer of it. This only lowers
+ * the function again, once for each group of locals that turn out to be of the other kind.
+ */
+function inferNumbers(signature: Signature, environment: Environment) {
+  const { fn, preconditions } = signature;
+  const copy = ({ params, requires, ensures, body, ...rest }: Fn): Fn => ({
+    ...rest,
+    params: params.map((p) => ({ ...p })),
+    requires: [...requires],
+    ensures: [...ensures],
+    body: [...body],
+  });
+  const start = copy(fn);
+  const numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set() };
+  const { floats, whole, names, widened } = numbers;
+  const keep = (d: ts.VariableDeclaration, loc: Location, loop?: boolean) => {
+    whole.set(d, { loc, ...(loop && { loop }) });
+    floats.delete(d);
+  };
+  for (;;) {
+    names.clear();
+    widened.clear();
+    try {
+      lowerBody(signature, environment, numbers);
+      const more = [...widened].filter((d) => !whole.has(d));
+      const uses = more.length ? undefined : neededIntegers(fn.body);
+      const found = [...floats].filter((d) => uses?.has(names.get(d)!));
+      if (!more.length && !found.length) return;
+      for (const d of more) floats.add(d);
+      for (const d of found) keep(d, uses!.get(names.get(d)!)!);
+    } catch (e) {
+      if (!(e instanceof Unsupported)) throw e;
+      // Only an integer has a remainder, and only one can count the passes of a loop.
+      const loop = ts.isWhileStatement(e.node) || ts.isForStatement(e.node);
+      const at = ts.isWhileStatement(e.node)
+        ? e.node.expression
+        : ts.isForStatement(e.node)
+          ? e.node.condition
+          : e.node;
+      const found = [...names.keys()].filter(
+        (d) =>
+          !whole.has(d) &&
+          (floats.has(d) || d.type || ts.getJSDocType(d)) &&
+          at &&
+          mention(at, d.name, environment.checker),
+      );
+      if (!found.length) throw e;
+      for (const d of found) keep(d, location(at!), loop);
+    }
+    for (const key of Object.keys(fn)) delete fn[key as keyof Fn];
+    Object.assign(fn, copy(start));
+    signature.preconditions = preconditions;
+  }
+}
+
+export function lowerBody(signature: Signature, environment: Environment, numbers?: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement);
+  if (numbers) lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
@@ -1831,7 +1913,7 @@ export function lower(
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker);
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
-      lowerBody(entry, environment);
+      inferNumbers(entry, environment);
     }, externals.get(entry.declaration));
   }
   // A lowered function changes nothing outside itself. Any other code can replace a built-in object or method.

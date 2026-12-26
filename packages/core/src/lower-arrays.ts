@@ -20,7 +20,6 @@ import {
   convert,
   executable,
   marker,
-  numericDeclaration,
   once,
   parameterName,
   type Lowering,
@@ -427,8 +426,9 @@ export function reduce(
   name: string,
   sort: ArraySort,
   records?: RecordPath,
+  floating = false,
 ): Typed {
-  const { checker, policy } = lowering;
+  const { checker } = lowering;
   const loc = location(node);
   const [arrow, initial] = node.arguments;
   if (node.arguments.length !== 2 || !initial)
@@ -443,7 +443,8 @@ export function reduce(
     arrow.parameters.length > 3
   )
     return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
-  const init = lowering.expression(initial, scope, mode);
+  let init = lowering.expression(initial, scope, mode);
+  if (floating) init = { sort: 'float64', expr: convert(init, 'float64', initial) };
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
   if (isGeneric(init.sort)) fail(initial, 'The accumulator of reduce cannot be of a type parameter. Use a loop');
   if (init.sort === 'unknown') fail(initial, untested('reduce'));
@@ -473,12 +474,12 @@ export function reduce(
     statements = arrow.body.statements.slice(count);
   }
   const value = callbackBody(lowering, arrow.body, enter().set(acc, typed.sort), callback, false, statements);
-  let next = convert(typedResult(lowering, arrow, value), init.sort, arrow.body);
-  if (next.kind === 'convert' && next.target === 'number' && ts.isNumericLiteral(initial))
-    next = {
-      ...next,
-      message: `Conversion to int requires a safe integer. ${arrow.parameters[0]!.name.getText()} was inferred as an integer because reduce starts at ${initial.getText()}. To let it hold any number, write ${numericDeclaration(policy, 'const', 'start', initial)} and pass start to reduce`,
-    };
+  const result = typedResult(lowering, arrow, value);
+  const range = numericAnnotationName(scalarAnnotation(typeOf(first!)), checker);
+  // An accumulator that starts at an integer can still get any number.
+  if (init.sort === 'number' && numeric(result.sort) && result.sort !== init.sort && (!range || range === 'float64'))
+    return reduce(lowering, node, scope, mode, name, sort, records, true);
+  const next = convert(result, init.sort, arrow.body);
   const checked = check({ sort: init.sort, expr: next });
   return {
     sort: init.sort,
