@@ -23,7 +23,7 @@ import { calledParameter, functionType } from './function-parameters.js';
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
-import { changes, freshTag, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
+import { changes, foreignWrites, freshTag, replacesDeclarations, type ModuleWrites } from './module-writes.js';
 import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
 import {
   either,
@@ -2120,7 +2120,11 @@ export function lower(
       });
       const found = replacesDeclarations(file, script, trustedBodies);
       if (found) attempt(() => fail(found, replacesNames(found)));
-      const writes = moduleWrites(file);
+      const writes = foreignWrites(file);
+      // A name that an import gives is never a global, also not in a file that may run as a script.
+      const global =
+        !isModule(file, checker) && writes.shadowing.find(({ node }) => !ts.findAncestor(node, ts.isImportDeclaration));
+      if (global) throw global;
       for (const name of writes.properties) replaced.add(name);
       for (const [body, problem] of writes.refused) if (!trustedBodies.has(body)) unknown ??= problem;
       written.set(file, writes);
