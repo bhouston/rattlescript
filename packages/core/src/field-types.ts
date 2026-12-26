@@ -178,7 +178,8 @@ export function placeValue({ node }: TypedPlace): ts.Expression | undefined {
   }
   if (ts.isShorthandPropertyAssignment(node)) return node.name;
   const { parent } = node;
-  if (!modifies(parent) || parent.left !== node) return;
+  // In `({ a: this.x = 1 } = o)`, the value is only a default.
+  if (!modifies(parent) || parent.left !== node || isPattern(parent)) return;
   // Every other operator stores a number.
   const operator = parent.operatorToken.getText();
   return storing.has(operator) || operator === '+=' ? parent.right : undefined;

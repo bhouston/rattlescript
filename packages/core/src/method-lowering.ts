@@ -405,6 +405,7 @@ function lowerWith(
       const { copy } = withContracts(sources, cls);
       const other = { file: cls.getSourceFile(), name: cls.name!.text };
       const getters = new Set<ts.Node>();
+      let shared: string | undefined;
       const breaks = (node: ts.Node): boolean => {
         const reads = (keys: ReadonlySet<string>, write: Access) =>
           keys.has(write.key) || (keys.has(anyIndex) && !!write.array);
@@ -437,14 +438,13 @@ function lowerWith(
           held = { owner: holder, key };
           const keys = methods.dataKeys(key);
           // Two arrays that their fields make are not the same one, unless an object is.
-          const apart = ({ array }: Access) =>
-            keys.size === 1 &&
-            !!array?.field &&
-            methods.makesArrays(array.field) &&
-            methods.makesArrays(from) &&
-            (array.field.key !== from!.key ||
-              (i === 1 && !!array.field.owner && methods.sameType(array.field.owner, other)) ||
-              !methods.mayBeSame(array.field.owner, from!.owner));
+          const apart = ({ array }: Access) => {
+            if (!array || keys.size > 1) return false;
+            shared = methods.sharedArray(array.field) ?? methods.sharedArray(from);
+            if (shared) return false;
+            const [{ owner: a, key: name }, { owner: b, key: held }] = [array.field!, from!];
+            return name !== held || (i === 1 && !!a && methods.sameType(a, other)) || !methods.mayBeSame(a, b);
+          };
           // The invariants of an object with this type are checked, but not those of one that may only be of the class.
           if (!i)
             return writes.some(
@@ -458,7 +458,7 @@ function lowerWith(
         });
       };
       const id = some((copy.members.at(-1) as ts.MethodDeclaration).body!, breaks) && classOf(other, at);
-      return id ? [id] : [];
+      return id ? [{ class: id, ...(shared && { shared }) }] : [];
     });
   }
 

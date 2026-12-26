@@ -595,6 +595,11 @@ const declaresData = (type: ClassRef, key: string) =>
   !!typedef(type) ||
   browserProperty(type.name, key);
 
+/** Where a class is written. A module can be read twice, so a node does not identify it. */
+const classPlace = (cls: ts.ClassLikeDeclaration) => resolve(cls.getSourceFile().fileName) + ':' + cls.pos;
+const includesClass = (classes: ts.ClassLikeDeclaration[], cls: ts.ClassLikeDeclaration) =>
+  classes.some((c) => c === cls || classPlace(c) === classPlace(cls));
+
 /** The key of an element whose index the code calculates. It is no name of a field. */
 export const anyIndex = '[]';
 
@@ -985,41 +990,67 @@ export class Methods {
   }
 
   /**
-   * Whether every store in a field makes a new array there, so that no other field holds the same one. Without a known
-   * class, the array can be any.
+   * How the array in a field can be one that another field holds too, or undefined if every store in the field makes a
+   * new array.
    */
-  makesArrays(field?: { owner?: ClassRef; key: string }) {
+  sharedArray(field: { owner?: ClassRef; key: string } | undefined) {
     const cls = field?.owner && this.kindOfName(field.owner);
-    if (!cls || typeof cls === 'string') return false;
-    const fields = this.newArrays.get(cls) ?? new Map<string, boolean>();
-    this.newArrays.set(cls, fields);
-    const known = fields.get(field.key) ?? this.consult(() => this.storesNewArrays(cls, field.key));
-    fields.set(field.key, known);
-    return known;
+    if (!cls || typeof cls === 'string')
+      return 'an array that the method changes can be the one in it. Limit the new value in @requires, or use a constant limit in the invariant';
+    const id = classPlace(cls) + ' ' + field.key;
+    if (!this.sharedArrays.has(id)) {
+      const store = this.consult(() => this.oldArray(cls, field.key));
+      const place = store && (ts.isClassLike(store) ? 'no code' : this.place(store));
+      this.sharedArrays.set(
+        id,
+        place &&
+          `${place} can store an array in ${field.key} that another object holds. Store a new array there, as in [...array], or limit the new value in @requires`,
+      );
+    }
+    return this.sharedArrays.get(id);
   }
 
-  private newArrays = new Map<ts.ClassDeclaration, Map<string, boolean>>();
-  private storesNewArrays(cls: ts.ClassDeclaration, field: string) {
+  private sharedArrays = new Map<string, string | undefined>();
+  /** The first place that may store an array in the field which is not new. */
+  private oldArray(cls: ts.ClassDeclaration, field: string): ts.Node | undefined {
     const files = this.program();
-    // `Object.assign(q, { xs })` can store in any field.
-    const reflects = (node: ts.Node): boolean =>
-      ['assign', 'defineProperties', 'defineProperty', 'set'].includes(reflected(node) ?? '') &&
-      ts.isCallExpression(node) &&
-      node.arguments.some((argument) => this.mayHold(argument, cls) !== false);
-    if (files.some((file) => contains(file, reflects))) return false;
-    const values = files
+    // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
+    const reflects = (node: ts.Node): ts.Node | undefined => {
+      const call = reflected(node) ?? '';
+      if (ts.isCallExpression(node) && ['assign', 'defineProperties', 'defineProperty', 'set'].includes(call)) {
+        const [target, ...rest] = node.arguments;
+        const objects = call === 'defineProperty' || call === 'set' ? undefined : rest;
+        const other = objects
+          ? objects.every(
+              (object) =>
+                ts.isObjectLiteralExpression(object) &&
+                object.properties.every((p) => p.name && ![undefined, field].includes(memberKey(p.name))),
+            )
+          : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
+        const receiver = (call === 'set' && rest[2]) || target;
+        if (!other && (!receiver || this.mayHold(receiver, cls) !== false)) return node;
+      }
+      return ts.forEachChild(node, reflects);
+    };
+    const changes = files
       .flatMap(fieldChanges)
       // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
       .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
       .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
-      .filter(({ object }) => this.mayHold(object, cls) !== false)
-      .map((change) => (change.key === undefined ? undefined : placeValue(change)));
+      .filter(({ object }) => this.mayHold(object, cls) !== false);
+    if (!changes.length) return cls;
     // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
     const isNew = (value: ts.Expression) =>
       value.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(value) && containerOf(value) === 'Array');
-    return (
-      values.length > 0 && values.every((value) => value && !contains(value, assigns) && results(value).every(isNew))
-    );
+    const old = changes.find((change) => {
+      const value = change.key === undefined ? undefined : placeValue(change);
+      return !value || contains(value, assigns) || !results(value).every(isNew);
+    });
+    if (old) return old.node;
+    for (const file of files) {
+      const found = reflects(file);
+      if (found) return found;
+    }
   }
 
   /**
@@ -1080,9 +1111,7 @@ export class Methods {
   // Whether a name in a file may be that of one of these classes, or of a class derived from the first one.
   private mayName(name: ts.MemberName | ts.LiteralExpression, chain: ts.ClassDeclaration[]) {
     const file = name.getSourceFile();
-    // A module can be read twice, so a node is no key.
-    const place = (cls: ts.ClassLikeDeclaration) => resolve(cls.getSourceFile().fileName) + ':' + cls.pos;
-    const places = chain.map(place);
+    const places = chain.map(classPlace);
     const binding = classBinding(name);
     let cls: ts.ClassLikeDeclaration | undefined;
     if (binding && ts.isClassLike(binding)) cls = binding;
@@ -1113,9 +1142,9 @@ export class Methods {
       } catch {}
     }
     // An export under another name, or one of a third module, may be any class.
-    if (!cls || places.includes(place(cls))) return true;
+    if (!cls || places.includes(classPlace(cls))) return true;
     try {
-      return this.consult(() => [...this.chain(cls as ts.ClassDeclaration)].some((c) => place(c) === places[0]));
+      return this.consult(() => [...this.chain(cls as ts.ClassDeclaration)].some((c) => classPlace(c) === places[0]));
     } catch {
       return true;
     }
@@ -1445,7 +1474,8 @@ export class Methods {
   // Without a declared type, a value that looks like something else counts too.
   private checkStored(cls: ts.ClassDeclaration, key: string, node: ts.TypeNode | undefined) {
     const own = node ? [] : [...this.chain(cls)].flatMap((c) => storedValues(c, key));
-    const held = this.places(cls, key)
+    const held = this.program()
+      .flatMap((file) => placesOf(file).get(key) ?? [])
       .filter((place) => this.mayHold(place.object, cls) === true)
       .flatMap((place) => placeValue(place) ?? []);
     const wrong = ({ types, cls: instance, literal }: Origin) =>
@@ -1660,7 +1690,7 @@ export class Methods {
   }
 
   private related(other: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) {
-    return this.lineage(cls).includes(other) || this.mayDerive(other, cls);
+    return includesClass(this.lineage(cls), other) || this.mayDerive(other, cls);
   }
 
   // The classes of which an object may be an instance, without their derived
@@ -2050,7 +2080,7 @@ export class Methods {
 
   private mayDerive(from: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) {
     const classes = this.lineage(from);
-    if (classes.includes(cls)) return true;
+    if (includesClass(classes, cls)) return true;
     const last = classes.at(-1)!;
     const base = last.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
     // A parameter or a local alias may denote this class. A global or a class of a package does not.
@@ -2065,7 +2095,7 @@ export class Methods {
     for (;;) {
       const base = this.base(classes.at(-1)!);
       const next = base && this.known(() => this.classDeclaration(base));
-      if (!next || classes.includes(next)) return classes;
+      if (!next || includesClass(classes, next)) return classes;
       classes.push(next);
     }
   }

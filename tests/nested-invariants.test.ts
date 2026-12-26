@@ -483,10 +483,84 @@ export class Log {
     for (const isolated of [true, false]) expect((await check(text, isolated)).verified).toContain(name);
   });
 
+  test.each([
+    ['an import', "import { Holder, List } from './b.js';\n", 'h.xs = q.a;'],
+    ['@import', "/** @import { Holder, List } from './b.js' */\n", 'h.xs = q.a;'],
+    ['a calculated key', "import { Holder, List } from './b.js';\n", "h['x' + 's'] = q.a;"],
+    ['Object.assign', "import { Holder, List } from './b.js';\n", 'Object.assign(h, { xs: q.a });'],
+    ['the array of the invariant', "import { Holder, List } from './b.js';\n", 'q.a = h.xs;'],
+  ])('can be broken by a store in another file with %s', async (_, imports, body) => {
+    const files = (stores: string) => ({
+      'b.js': "import './c.js';\n" + list() + holder('[0, 1]'),
+      'c.js': imports + share(stores),
+    });
+    expect((await checkFiles(files(body), ['b.js'])).verified).not.toContain('Holder.m');
+    expect((await checkFiles(files('h.other = q.a;'), ['b.js'])).verified).toContain('Holder.m');
+  });
+
+  test('can be broken by a subclass in another file', async () => {
+    const files = (value: string) => ({
+      'b.js': "import './c.js';\n" + list() + holder('[0, 1]'),
+      'c.js': `import { Holder } from './b.js';
+export class Sub extends Holder {
+  /** @param {import('./b.js').List} q */
+  constructor(q) { super(q); this.xs = ${value}; }
+}
+`,
+    });
+    expect((await checkFiles(files('q.a'), ['b.js'])).verified).not.toContain('Holder.m');
+    expect((await checkFiles(files('[...q.a]'), ['b.js'])).verified).toContain('Holder.m');
+  });
+
+  test.each([
+    ['({ a: h.xs = [0, 1] } = q);'],
+    ['[h.xs = [0, 1]] = [q.a];'],
+    ['({ q: { a: h.xs = [0, 1] } } = { q });'],
+    ['for ([h.xs = [0, 1]] of [[q.a]]);'],
+  ])('can be broken by a pattern with a default: %s', async (body) => {
+    expect((await check(list() + holder('[0, 1]') + share(body))).verified).not.toContain('Holder.m');
+  });
+
+  test.each([
+    ['a store in another class', 'export class Other { constructor(o) { Object.assign(this, o); } }'],
+    ['a copy of an object', 'export const copy = (o) => Object.assign({}, o);'],
+    [
+      'another field',
+      "/** @param {Holder} h */\nexport function id(h) { Object.defineProperty(h, 'id', { value: 1 }); }",
+    ],
+    ['other fields', '/** @param {Holder} h */\nexport function id(h) { Object.assign(h, { id: 1, name: 2 }); }'],
+  ])('holds with a reflective call for %s', async (_, code) => {
+    expect((await check(list() + holder('[0, 1]') + code + '\n')).verified).toContain('Holder.m');
+  });
+
+  test('names the store', async () => {
+    const { diagnostics } = await check(list() + holder('q.a'));
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(
+        /another List, because line \d+ can store an array in xs that another object holds\. Store a new/,
+      ),
+    );
+  });
+
   test('holds if the method stores a new object instead', async () => {
     const text =
       inner() +
       outer({ members: method({ params: v, requires: 'v <= 5', body: 'this.k = new Inner(); this.k.n = v;' }) });
     expect((await check(text)).verified).toContain('Outer.m');
   });
+});
+
+test('finds a value of another type that an imported file stores in a field of a number', async () => {
+  const files = (value: string) => ({
+    'b.js': `import './c.js';
+export class B {
+  constructor() { this.n = 0; }
+  /** @ensures result === true */
+  r() { return this.n <= 5 || this.n > 5 || this.n !== this.n; }
+}
+`,
+    'c.js': `import { B } from './b.js';\n/** @param {B} b */\nexport function go(b) { b.n = ${value}; }\n`,
+  });
+  expect((await checkFiles(files("'abc'"), ['b.js'])).verified).toEqual([]);
+  expect((await checkFiles(files('7'), ['b.js'])).verified).toEqual(['B.r']);
 });
