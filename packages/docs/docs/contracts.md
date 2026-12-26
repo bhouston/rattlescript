@@ -96,7 +96,7 @@ In a declaration, `int` and the other [numeric types](numbers.md) can appear in 
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                         |
 | Parameters                                                                       | Scalars (also optional or nullable), readonly records and arrays of scalars, `ReadonlyMap`, `ReadonlySet`.      |
-| Results                                                                          | Scalars (also nullable), readonly arrays and record types written in place, such as `{ readonly low: bigint }`. |
+| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`.          |
 | Readonly record types                                                            | Supported, with `import type`.                                                                                  |
 | A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                  |
 | Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                       |

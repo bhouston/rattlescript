@@ -80,7 +80,19 @@ import {
   ofRecord,
   recordValue,
 } from './lower-records.js';
-import { arrayValue, count, iterate, push, recordCall, reduce, search, withoutName } from './lower-arrays.js';
+import {
+  arrayValue,
+  count,
+  isNewArray,
+  iterate,
+  noteArrays,
+  push,
+  recordCall,
+  reduce,
+  refuseSharedArray,
+  search,
+  withoutName,
+} from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
   chained,
@@ -705,6 +717,8 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     );
     if (!array)
       fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
+    noteArrays(lowering, before);
+    if (!isNewArray(lowering, array.expr)) refuseSharedArray(lowering, value);
     return [...before, { loc, kind: 'return', expr: array.expr }];
   }
   if (fn.fields) {
@@ -1710,9 +1724,11 @@ export function lower(
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
         const fields = uncallable ? undefined : recordFields(node.type, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
+        const written = node.type ?? ts.getJSDocReturnType(node);
+        // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
-          : arraySort(node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy);
+          : arraySort(written, checker, numericPolicy, trusted ? undefined : 'parameter');
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
@@ -1759,6 +1775,8 @@ export function lower(
             ...(records.length && { records }),
             ...(Object.keys(functions).length && { functions }),
             ...(arrayResult && { arrayResult }),
+            ...((arrayResult || recordsResult?.array) &&
+              result.getSymbol()?.name !== 'ReadonlyArray' && { newArray: true }),
             ...(recordsResult && { recordResult: recordsResult }),
             ...(callback && { callback }),
             ...(callbackContext && { callbackContext }),
