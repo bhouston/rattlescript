@@ -12,7 +12,7 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 - **For an existing JavaScript file,** start with `rts check --isolated file.js`. It ignores functions without contracts.
 - **For a new module, or TypeScript,** use `rts check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks each project file that has contracts.
+- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
 
 The difference matters. A default check fails if any function in the file is unsupported, although it still [checks the others](#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
@@ -33,7 +33,9 @@ Both modes reject code that [names a built-in, a prototype or a method and chang
 
 ## Code that is not checked
 
-In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
+A project check without `--all` leaves out [functions that no contract needs](tsconfig.md#which-files-are-checked) and does not report problems in them. This section describes the check of named files, and with `--all`.
+
+A file can hold code that RattleScript does not read. The functions beside it are still checked:
 
 | Top-level code without a contract                                                                                                                                                            | Effect on the check                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -49,6 +51,7 @@ These problems reject every function of the file, and of the files that it is co
 Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in the files that imports connect to it:
 
 - If it changes a built-in object, as `Math.max = f` and `Object.assign(Math, mine)` do, functions that use a built-in object are errors.
+- If a script, a file without imports and exports, declares a name such as `Math`, functions that use a built-in object are errors. The names that a module declares or imports, such as its own `isNaN`, change nothing in other files, and neither does an assignment to a local variable.
 - If it writes a property called `every`, functions that read or call a built-in member of that name are errors.
 - If it changes a class, as `Counter.prototype.next = f` and `Object.assign(Counter.prototype, methods)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of the changed class.
 - If it has a subclass that overrides a method, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. A subclass that only adds other members is accepted.
@@ -120,7 +123,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Unions of object types       | Partial     | [Parameters with a tag](rts.md#pass-a-tagged-union) such as `kind`, of functions. Results, elements of arrays and fields with such a type are rejected.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Literal unions               | Partial     | [Parameters and results](#literal-types) of functions, fields of record parameters and elements of array parameters have one of the listed values.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `string \| number`           | Partial     | [Parameters, results, locals and record fields](#unions-of-scalar-types) of functions, also with literals, `null` and `undefined`. Arrays, `Map`, `Set` and the methods of a class cannot use one.                                                                                                                                                                                                                                                                                                                                                          |
-| Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`, and read the scalar fields that its constraint declares. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                                  |
 | `unknown` and `any`          | Partial     | [Parameters, results and locals](#values-of-any-type) of functions, and keys of an [index signature](rts.md#read-a-key-of-an-index-signature). Test the value first, as in `typeof x === 'number'`.                                                                                                                                                                                                                                                                                                                                                         |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`. The checker must prove it. On a literal, `as const`.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Enums                        | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -361,9 +364,28 @@ export function firstPositive(xs: readonly number[]): number {
 
 - A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`. In arrays, `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. `xs.find(...)` returns `T | undefined`, and if `T` can be `undefined`, an `undefined` result does not show whether there was a match.
-- Operators, conditions, templates, `typeof`, fields and methods of a `T` are unsupported, because their result depends on the type. A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints, such as `T extends { readonly id: number }`, only say which of `null`, `undefined` and numbers are impossible. This holds in class methods too, also for a type parameter with the name of a class.
+- Operators, conditions, templates, `typeof` and methods of a `T` are unsupported, because their result depends on the type. A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints say which of `null`, `undefined` and numbers are impossible, and which [fields](#fields-of-a-type-parameter) a function can read. This holds in class methods too, also for a type parameter with the name of a class.
 - In a call, each `T` must be one scalar type, a nullable scalar type or a type parameter of the caller. A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
 - `T` in a record, `Map` or `Set`, arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
+
+#### Fields of a type parameter
+
+A function can read a field that the constraint declares:
+
+```ts
+/** @ensures result === -1 || (0 <= result && result < items.length && items[result]!.key === key) */
+export function indexByKey<T extends { readonly key: string }>(items: readonly T[], key: string): number {
+  /** @invariant 0 <= i && i <= items.length */
+  for (let i = 0; i < items.length; i++) if (items[i]!.key === key) return i;
+  return -1;
+}
+```
+
+- The field is a required property of type `number`, `int`, `float64`, `bigint`, `boolean`, `string` or the type parameter itself, in an object type or an interface. Read it by name, as in `x.key` or `items[i].key`, in code and in contracts. The value must not be `null` or `undefined` there.
+- All that a proof knows of the field is its type, and that the same value has the same field. Two objects with equal fields are still two values, and a field of type `number` can be `NaN`. A literal type such as `'a' | 'b'` is not assumed: test the value before you rely on it.
+- The proof assumes that the field is an own data property of the declared type that does not change during the call, as for a [record parameter](rts.md#pass-a-record). The field does not have to be `readonly`. A function with a type parameter cannot [change an object](rts.md#change-a-record) or call a function that does, and a function parameter with [`@pure`](#function-parameters) changes nothing.
+- A caller passes a value of a type parameter of its own. If the called function declares a field as `int`, the constraint of the caller must do so too. Declare a field with the same type in both, because a proof does not connect an `int` field with a `number` field of the same name.
+- Unsupported are optional fields, fields with an object, an array, another type parameter or a type such as `uint8`, methods, accessors, members of a class, `x['key']`, patterns such as `const { key } = x`, a constraint that is a union, reading a field in a class method, a call that gives the type parameter a record or a string, and `--checked-exports` for a function whose proof can use such a field. Declare the parameter with the [record type](rts.md#pass-a-record) itself for these.
 
 ### Literal types
 
@@ -819,7 +841,7 @@ Plain `number` includes NaN. A hint under the counterexample says when only NaN,
 
 ### `Unsafe integer arithmetic`
 
-`a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`.
+`a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`. A local without a type, such as `let total = 0`, is [checked as a `float64`](numbers.md#select-a-default-for-each-function) then, unless the code needs an integer of it, for example as an index or a result of type `int`.
 
 ### `Unsupported loop`
 

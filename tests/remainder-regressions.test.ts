@@ -197,8 +197,10 @@ test.each(['x % 2', 'x % 0', 'x % -1', 'x % 1.5', 'x % x', '1 % x', '(x + 0.5) %
   async (returned) => {
     const report = await verify([source(remainder(returned, 'true'))]);
     expect(report.verified).toEqual([]);
+    // An int helps unless the other operand is a fraction.
+    const hint = /^(?:x|1) % (?:-?\d|x)$/.test(returned) ? '. Declare x as int if it is always whole' : '';
     expect(report.diagnostics[0]?.message).toBe(
-      'Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1',
+      'Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1' + hint,
     );
   },
 );

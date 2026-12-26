@@ -9,6 +9,7 @@ import type { Heap } from './heap.js';
 import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
+import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
@@ -44,6 +45,8 @@ export interface Query {
   message: string;
   formula: Bool;
   expectSat?: boolean;
+  /** A type that would make this obligation unnecessary. */
+  hint?: string;
   /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
   optional?: boolean;
   /** The formula says that a value is null or undefined where an expression needs another one. */
@@ -70,6 +73,7 @@ export const failure = (q: Query, message: string): ProofDiagnostic => ({
   ...q.loc,
   message,
   kind: q.kind ?? 'other',
+  ...(q.hint && { hint: q.hint }),
 });
 
 // Without a model, a satisfiable query is reported as inconclusive.
@@ -197,7 +201,7 @@ export class Answering {
   // because its accumulator is arbitrary.
   private foldHint(q: Query) {
     const { folds } = this.problem;
-    if (!folds.size || q.kind === 'inferred-integer') return '';
+    if (!folds.size || q.kind === 'needed-integer') return '';
     const uses = (formula: Bool | undefined, symbol: string) =>
       formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
     const name = [...folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
@@ -395,7 +399,12 @@ export class Answering {
             sample.release();
           }
         }
-        let status = await attempt('solver', budget, () => solver.check());
+        const guessed = this.houdini && !!q.candidate;
+        const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
+        const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
+        if (filled) limitSolver(solver, allowed, timeoutMs);
+        let status = await attempt('solver', allowed, () => solver.check());
+        if (filled) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {
@@ -412,8 +421,8 @@ export class Answering {
           if (!witness && (q.library ?? q.optional)) skipped = true;
           else if (!witness) status = 'unknown';
         }
-        if (this.houdini && q.candidate && status !== 'unsat') {
-          problem.refuted.set(...q.candidate);
+        if (guessed && status !== 'unsat') {
+          problem.refuted.set(...q.candidate!);
           solver.pop();
           continue;
         }
@@ -458,16 +467,17 @@ export class Answering {
         }
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
-          // An accumulator with the wrong type needs its annotation, not a rerun.
+          // A rerun does not help code that needs an integer.
           const advice =
-            q.kind === 'inferred-integer'
+            q.kind === 'needed-integer'
               ? ''
               : limit === 'resources'
                 ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
                 : limit === 'time'
                   ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
                   : '. The solver gave up. Tighter bounds may help';
-          return failure(q, inconclusive(q) + advice);
+          const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
+          return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
         if (found) {
           const describe = (model: Model) => {
@@ -629,7 +639,7 @@ export class Answering {
               return {
                 ...(model ? describe(model) : shown),
                 ...(irrelevant.length ? { irrelevant } : {}),
-                ...(special ? { hint: this.specialHint(special, model, q.clause) } : {}),
+                ...(special && !q.hint ? { hint: this.specialHint(special, model, q.clause) } : {}),
               };
             } finally {
               model?.release();

@@ -258,6 +258,47 @@ own(b?: number): number { return this.m(b); }`;
     expect(await check(cls(make('1'), constructor))).toEqual({ ...failed, verified: ['P.constructor'] });
   });
 
+  const tagged = (tags: string, method: string, more = '') => `export class P {
+  constructor() { /** @type {number} */ this.x = 0; }
+  ${more}
+  /** ${tags.replaceAll('\n', '\n   * ')} */
+  ${method}
+}`;
+  test.each(['number', 'string', 'boolean', 'uint8'])('a tag with brackets: {%s} [a]', async (type) => {
+    const source = (post: string, name = '[a]') =>
+      tagged(`@param {${type}} ${name}\n@returns {boolean}\n@ensures ${post}`, 'm(a) { return a === undefined; }');
+    expect(await check(source('result === (a === undefined)'), 'js')).toEqual({ verified: ['P.m'], messages: [] });
+    expect(await check(source('!result'), 'js')).toEqual(failed);
+    // The default in a tag is a comment, and only the code can give one.
+    expect(await check(source('!result', '[a=1]'), 'js')).toEqual(failed);
+    expect((await check(source('!result', 'a'), 'js')).verified).toEqual(['P.m']);
+    expect((await check(source('!result', '[a=1]').replace('m(a)', 'm(a = 1)'), 'js')).verified).toEqual(
+      ['number', 'uint8'].includes(type) ? ['P.m'] : [],
+    );
+  });
+
+  test('a caller can leave out an argument whose tag has brackets', async () => {
+    const m = '/** @param {number} [a]\n   * @returns {number} */\n  m(a) { return a ?? 2; }';
+    const source = (value: number) =>
+      tagged(`@returns {number}\n@ensures result === ${value}`, 'n() { return this.m(); }', m);
+    expect((await check(source(2), 'js')).verified).toEqual(['P.n']);
+    expect(await check(source(3), 'js')).toEqual(failed);
+  });
+
+  test.each(['P', 'Array<number>', "('low'|'high')", 'Object'])(
+    'anything else in brackets needs a default: {%s} [a]',
+    async (type) => {
+      const source = tagged(
+        `@param {${type}} [a]\n@returns {boolean}\n@ensures !result`,
+        'm(a) { return a === undefined; }',
+      );
+      expect(await check(source, 'js')).toEqual({
+        verified: [],
+        messages: [expect.stringContaining('Only a number, bigint, boolean or string can be undefined here')],
+      });
+    },
+  );
+
   test.each(['o?: P): number { o ||= new P();', 'o: P = new P()): number {'])(
     'beside a call that omits an object: h(%s',
     async (h) => {

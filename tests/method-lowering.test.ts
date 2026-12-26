@@ -166,6 +166,62 @@ describe('a reference field', () => {
     });
   });
 
+  // JavaScript throws before the body runs, so what the body reads does not matter.
+  test.each([
+    [
+      'a method without a read',
+      'return this.child.yes();',
+      'if (this.child !== null) return this.child.yes(); return true;',
+    ],
+    ['a local', 'const c = this.child; return c.yes();', 'const c = this.child; return c === null || c.yes();'],
+    [
+      'the result of a method',
+      'return this.child.self().yes();',
+      'return this.child === null || this.child.self().yes();',
+    ],
+    ['an inherited method', 'return this.child.inherited();', 'return this.child === null || this.child.inherited();'],
+    ['an argument', 'return this.call(this.child);', 'return this.child === null || this.call(this.child);'],
+  ])('a call on null through %s', async (_, wrong, right) => {
+    const text = (body: string) => `class Root {
+  /** @returns {boolean} */
+  inherited() { return true; }
+}
+export class Node extends Root {
+  constructor() {
+    super();
+    /** @type {Node|null} */
+    this.child = null;
+  }
+  /** @returns {boolean} */
+  yes() { return true; }
+  /** @returns {Node} */
+  self() { return this; }
+  /** @param {Node} other
+   * @returns {boolean} */
+  call(other) { return other.yes(); }
+  /** @returns {boolean}
+   * @ensures result */
+  touch() { ${body} }
+}`;
+    expect(await check(text(right), 'Node.touch')).toBeUndefined();
+    expect(await check(text(wrong), 'Node.touch')).toMatchObject({ message: 'The object can be null' });
+  });
+
+  test('a getter that returns the object needs a read', async () => {
+    const text = (body: string) => `export class Node {
+  constructor() {
+    /** @type {Node|null} */
+    this.child = null;
+  }
+  get same() { return this === this; }
+  /** @returns {boolean}
+   * @ensures result */
+  touch() { ${body} }
+}`;
+    expect(await check(text('return this.same;'), 'Node.touch')).toBeUndefined();
+    await expect(check(text('return this.child.same;'), 'Node.touch')).rejects.toThrow('does not read a field');
+  });
+
   test('a field that can be null needs a check', async () => {
     const contract = 'this.f === null || Object.is(this.f.g.v, 1)';
     const guarded = 'if (this.f !== null) this.f.g.v = 1; return this;';
@@ -1690,7 +1746,7 @@ test.each([
 test('a class and a method must be there and be supported', async () => {
   const source = pair(same, 'return this;');
   await expect(check(source, 'Other.change')).rejects.toThrow('No class Other');
-  for (const type of ['Pair|null', 'any', '0|1'])
+  for (const type of ['Pair|number', 'any', '0|1'])
     await expect(check(source.replace('@return {Pair}', `@return {(${type})}`), 'Pair.change')).rejects.toThrow(
       'Expected a supported @return type',
     );
@@ -2603,7 +2659,7 @@ describe('a getter in a method', () => {
       uses,
       'get bad() { return 1 > 2 && this.count; }',
       '',
-      'Getter Cart.bad is not a single return of an expression over fields',
+      'Getter Cart.bad does not read a field on every path',
     ],
     [
       'a call',

@@ -53,7 +53,7 @@ test('mixed declarations preserve integer intermediates, binary64 division and c
   expect(report.diagnostics[3].counterexample?.x).toBe(String(Number.MAX_SAFE_INTEGER));
 });
 
-test('explains narrowing into an inferred integer accumulator', async () => {
+test('a local holds any number unless its type is narrower', async () => {
   const file = fixture(
     `
     import { requires, type int } from '@rattlescript/core';
@@ -68,12 +68,8 @@ test('explains narrowing into an inferred integer accumulator', async () => {
     'ts',
   );
   const report = await verify([file], { numericMode: 'mixed' });
-  expect(report.verified).toEqual(['safe']);
-  expect(report.diagnostics[0].message).toContain(
-    's was inferred as an integer because it starts at 0. To let it hold any number, write let s: number = 0',
-  );
-  expect(report.diagnostics[0].message).not.toContain('Write an invariant');
-  expect(report.diagnostics[1].message).toBe('Conversion to int requires a safe integer');
+  expect(report.verified).toEqual(['sum', 'safe']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Conversion to int requires a safe integer']);
 });
 
 test('checks safe narrowing under guards and preserves signed zero on promotion', async () => {
@@ -352,14 +348,14 @@ export function mod(a, b) { return a % ${divisor}; }`;
   );
   for (const divisor of ['-1', '4'])
     expect((await verify([fixture(source('int', 'int', divisor), 'js')])).diagnostics).toEqual([]);
-  for (const [left, right, expected] of [
-    ['float64', 'int', 'float64'],
-    ['int', 'float64', 'float64'],
-    ['float32', 'int', 'float32'],
+  for (const [left, right, expected, name] of [
+    ['float64', 'int', 'float64', 'a'],
+    ['int', 'float64', 'float64', 'b'],
+    ['float32', 'int', 'float32', 'a'],
   ]) {
     const report = await verify([fixture(source(left, right, 'b'), 'js')]);
     expect(report.diagnostics.map((diagnostic) => diagnostic.message)).toContain(
-      `Unsupported ${expected} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`,
+      `Unsupported ${expected} remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare ${name} as int if it is always whole`,
     );
   }
 });

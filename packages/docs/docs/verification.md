@@ -39,7 +39,7 @@ A proof relies on what `Math.abs`, `xs.every` or a method of a class does. Chang
 
 **Refused.** The code that depends on the change is an error:
 
-- **A write to a built-in object, a class or its prototype,** as in `Math.max = f`, `Array.prototype.at = f`, `Counter.prototype.next = f` and `delete Counter.prototype.next`. A literal key in brackets and `window.Math = f` count too, and so does a class under the name that an import or an export gives it, as in `m.Counter.prototype`. In a script that is no module, `window.f = g` counts as a change of the function `f`.
+- **A write to a built-in object, a class or its prototype,** as in `Math.max = f`, `Array.prototype.at = f`, `Counter.prototype.next = f` and `delete Counter.prototype.next`. A literal key in brackets and `window.Math = f` count too, and so does a class under the name that an import or an export gives it, as in `m.Counter.prototype`. In a script that is no module, `window.f = g` counts as a change of the function `f`. Below a member with the name of a built-in, as in `g.Math.abs = f`, a write counts for any object `g`, except for a `const` with an object literal of plain data that the file only uses as `settings.member`, as in `const settings = { Date: { format: 'iso' } }; settings.Date.format = 'x'`: a settings object that is exported, passed on or has methods is refused.
 - **`Object.assign`, `Object.defineProperty`, `Object.defineProperties` and `Object.setPrototypeOf`,** and the same functions of `Reflect`, if the first argument names a built-in object, an object of the platform such as `performance`, a class or its prototype, as in `Object.assign(Counter.prototype, methods)`.
 - **A write to a method of an object,** as in `this.next = f`, `counter.next = f` and `Object.assign(counter, { next: f })`. This goes by the name `next`, on any object.
 - **A definition of a getter,** as in `Object.defineProperty(counter, 'total', { value: 3 })`, if the class has a getter or a field `total`. For a field only an accessor counts.
@@ -57,6 +57,19 @@ A new name on a prototype changes no method, so `Vector.prototype.isVector = tru
 - **A change in code that is not read,** such as a package or a file that is not loaded. `--isolated` reads only the file and the classes that it names. By default, files that no import connects are checked apart, so a change in one is not seen in the other.
 
 The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. Name the file of a subclass together with that of the class. `--isolated` does not compare the files that you name.
+
+### Hidden writes to a field
+
+An `@invariant` and a field with a type such as `uint8` hold only if no other code gives the field a wrong value. `rts check` without files looks for such writes in the [code that it does not check](tsconfig.md#which-files-are-checked), and the methods that rely on the field are then errors. It finds a write by its type, and assumes that there is none of these:
+
+- **A calculated key on a value of type `any`,** as in `(counter as any)[key] = -1`, also in a `for...in` loop.
+- **A calculated key on a dictionary,** as in `counts[key] = -1` with `counts: Record<string, number>`. RattleScript counts the write if the code passes an object that may be of the class as such a dictionary, with a cast, with a type error that a comment hides, or under a type such as `{ count: number }`. It also counts it if the values have type `any`, or the keys are those of a type parameter, as in `Record<K, number>`. It does not see an object that becomes a dictionary in another way: as an element of an array, through a type parameter such as `T extends Record<string, number>`, or through a type guard such as `value is Record<string, number>` or `asserts value is Record<string, number>`.
+- **An object that a function returns with more members in its type,** as in `merge<A, B>(a: A, b: B): A & B` that returns `a`, if `B` is a dictionary.
+- **An object of an interface or of a type such as `{ count: number }` that gets a narrower type,** through a type guard such as `isA(item: Item): item is AItem` or a cast, and then `item.count = -1`.
+- **A source with members that its type does not list,** as in `Object.assign(counter, size)` with `const size: { width: number } = { width: 1, ...more }`.
+- **A function such as `Object.assign` whose type does not tell what it is,** as in `const f: any = Object.assign`, `Object.assign.bind(null, counter)`, `Reflect.apply(Object.assign, null, args)` and `run(Object.assign)`. Other names, such as `const { assign } = Object`, are found.
+- **An object that gets another type through `any`, `unknown`, `object` or `{}`,** as in `const other: Other = JSON.parse(text, () => counter)`, and a method of another class that runs on it, as in `Other.prototype.reset.call(counter)`.
+- **A write in code that is not read,** such as a project file without contracts that no file with a contract imports.
 
 ## How RattleScript checks its own arithmetic
 

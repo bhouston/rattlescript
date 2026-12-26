@@ -319,6 +319,15 @@ export function guardExports(
       const label = d.clause ? ` [${d.clause}]` : '';
       return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name} ${message}${label}`)});`;
     };
+    if (fn.constrained) {
+      diagnostics.push(
+        error(
+          fn.loc,
+          'Checked exports cannot check the fields of a value of a type parameter. Declare the parameter with the object type itself',
+        ),
+      );
+      continue;
+    }
     if (parameters.some((p) => !ts.isIdentifier(p.name))) {
       diagnostics.push(error(fn.loc, 'Checked exports cannot destructure a parameter. Name it and read its fields'));
       continue;

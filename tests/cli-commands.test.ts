@@ -10,6 +10,7 @@ import { command as check } from '../packages/cli/src/commands/check.js';
 import { command as build } from '../packages/cli/src/commands/build.js';
 import { command as aliases } from '../packages/cli/src/commands/explore-aliases.js';
 import { command as numerics } from '../packages/cli/src/commands/explore-numerics.js';
+import { command as suggest } from '../packages/cli/src/commands/suggest.js';
 
 extendMatchers();
 
@@ -22,7 +23,7 @@ const cli = commandLine({
     const error = vi.spyOn(console, 'error').mockImplementation((...args) => io.stderr.write(format(...args) + '\n'));
     try {
       process.exitCode = 0;
-      await runCli(command.slice(1), async () => [check, build, aliases, numerics] as Commands);
+      await runCli(command.slice(1), async () => [check, build, aliases, numerics, suggest] as Commands);
       return Number(process.exitCode);
     } finally {
       log.mockRestore();
@@ -53,6 +54,26 @@ test('reports proof inputs, goals and alternative returns', async () => {
   expect(review).toHaveStdout(/alternative returns checked/);
 });
 
+test('lists the numbers without a numeric type, which do not change the exit code', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'same.ts');
+  writeFileSync(file, '/** @ensures true */\nexport function same(x: number): number { return x; }');
+  const found = await cli.run(['check', file, '--warn-number-types']);
+  expect(found).toSucceed();
+  expect(found).toHaveStderr(/same\.ts:2:22  Warning: x has the type number\. Declare it as int/);
+  expect(found).toHaveStdout(/^2 declarations without a numeric type$/m);
+  const json = await cli.run(['check', file, '--warn-number-types', '--json']);
+  expect(json).toSucceed();
+  expect(json.json()).toMatchObject({
+    warnings: [
+      { line: 2, column: 22 },
+      { line: 2, column: 34 },
+    ],
+  });
+  expect((await cli.run(['check', file, '--json'])).json()).not.toHaveProperty('warnings');
+});
+
 test('usage and command errors return status 2', async () => {
   for (const [args, pattern] of [
     [['check', '--nope'], /Usage/],
@@ -65,6 +86,26 @@ test('usage and command errors return status 2', async () => {
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toMatch(pattern);
   }
+});
+
+test('suggests preconditions without failing', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'average.ts');
+  writeFileSync(file, 'export function average(total: bigint, count: bigint): bigint {\n  return total / count;\n}\n');
+  const text = await cli.run(['suggest', file]);
+  expect(text).toSucceed();
+  expect(text.stdout).toContain(':2:10  average: Division by zero');
+  expect(text.stdout).toContain('Counterexample  count = 0');
+  expect(text.stdout).toContain('Suggestion  @requires count !== 0n');
+  expect(text.stdout).toContain('1 suggestions, 0 not checked');
+  expect((await cli.run(['suggest', file, '--json'])).json()).toMatchObject({
+    suggestions: [{ name: 'average', kind: 'failure', requires: 'count !== 0n' }],
+    unsupported: [],
+  });
+  const none = await cli.run(['suggest']);
+  expect(none.exitCode).toBe(2);
+  expect(none.stderr).toContain('Provide at least one source file');
 });
 
 test('writes guarded modules and declarations only after verification', async () => {
