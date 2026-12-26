@@ -1,7 +1,7 @@
 import ts from 'typescript';
-import { arraySort, declared, primitive, refuseAny, scalarSort } from './declared-sorts.js';
-import { elementSort, isArray, isCollection, isNullable, sortParts } from './ir.js';
-import type { ArraySort, Expr, Stmt } from './ir.js';
+import { arraySort, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
+import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
+import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
@@ -11,8 +11,8 @@ import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-record
 import { chained, createdLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
-import { contract, convert, executable, numericDeclaration, type Lowering } from './lowering.js';
-import { binary as scalarBinary, compoundOperator, numeric, type Typed } from './scalar.js';
+import { contract, convert, executable, nothing, numericDeclaration, type Lowering } from './lowering.js';
+import { binary as scalarBinary, common, compoundOperator, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 
@@ -28,7 +28,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
-    if (!ts.isIdentifier(d.name) || !d.initializer) return fail(d, 'Expected local with initializer');
+    if (!ts.isIdentifier(d.name)) return fail(d, 'Expected local with initializer');
+    if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {
       const object = objectPath(lowering, d.initializer);
@@ -124,6 +125,44 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   return list.declarations.flatMap((d) =>
     !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d),
   );
+}
+
+/** A local that starts as undefined. Each read where TypeScript leaves undefined out has to prove that it has a value. */
+function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier, scope: Scope, ghost: boolean): Stmt {
+  const { checker, policy } = lowering;
+  // A method has no undefined values.
+  if (ghost || !lowering.nullable)
+    return fail(d, 'Expected local with initializer. Give the local a value where it is declared');
+  const note = d.type ?? ts.getJSDocType(d);
+  const symbol = checker.getSymbolAtLocation(id)!;
+  // Without a declared type, the values that the function stores decide.
+  const stored: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left) &&
+      checker.getSymbolAtLocation(node.left) === symbol
+    )
+      stored.push(node.right);
+    ts.forEachChild(node, visit);
+  };
+  if (!note) visit(lowering.declaration);
+  const types = note ? [checker.getTypeAtLocation(d)] : stored.map((value) => checker.getTypeAtLocation(value));
+  const sortOf = (type: ts.Type) =>
+    checker.getNonNullableType(type).flags & ts.TypeFlags.Never
+      ? nullable(undefined, nilOf(type))
+      : scalarSort(checker.getBaseTypeOfLiteralType(type), d, note, checker, policy, true);
+  const declare = (): never =>
+    fail(d, 'Declare the type of a local that starts without a value, such as number | string');
+  const found = types.map(sortOf).reduce((a, b) => common(a, b, d, declare), 'undefined' as Sort);
+  const name = lowering.introduce(id, scope, true);
+  const { base, ...nil } = sortParts(found);
+  const sort = found === 'unknown' ? found : nullable(base, { ...nil, undefined: true });
+  scope.set(name, sort);
+  lowering.unset.add(name);
+  const loc = location(d);
+  return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
 }
 
 /** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */

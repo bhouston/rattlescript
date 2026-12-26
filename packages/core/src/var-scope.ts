@@ -69,8 +69,8 @@ const captured = (use: ts.Node, within: ts.Node, checker: ts.TypeChecker) =>
   );
 
 /**
- * Reject a local `var` that could differ from `let`. With an initializer, which lowering requires, its declaration
- * runs before every use that follows it in its own block, and again in each iteration of a loop around that block.
+ * Reject a local `var` that could differ from `let`. Its declaration runs before every use that follows it in its own
+ * block, and one with an initializer runs again in each iteration of a loop around that block.
  * So another `var` of the name is a variable of its own if neither is in the scope of the other.
  */
 function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeChecker) {
@@ -84,6 +84,10 @@ function checkVar(d: ts.VariableDeclaration, within: ts.Node, checker: ts.TypeCh
   const apart = (other: ts.Declaration) =>
     ts.isVariableDeclaration(other) && !!other.initializer && !inside(other, scope) && !inside(d, scopeOf(other));
   if (name === 'arguments' || !others.every(apart)) fail(d, repeated(name));
+  const outer = ts.isForStatement(scope) ? scope.parent : scope;
+  const loop = (node: ts.Node) => (node === within ? 'quit' : ts.isIterationStatement(node, false));
+  if (!d.initializer && ts.findAncestor(outer, loop))
+    fail(d, `The var ${name} keeps the value of the previous round of the loop. Declare it with let`);
   if (!ts.isBlock(scope) && !ts.isForStatement(scope))
     fail(d, `The declaration of the var ${name} might not run. Put it directly in a block`);
   for (const use of uses(within, d.name, checker)) {

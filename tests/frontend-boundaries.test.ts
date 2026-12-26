@@ -72,7 +72,7 @@ test.each([
   ['function f(this:number):void{}', 'Only simple required parameters'],
   ['function f():number{return;}', 'Return value does not match'],
   ['function f():void{return 0;}', 'Return value does not match'],
-  ['function f():void{let x:number;}', 'Expected local with initializer'],
+  ['function f():void{let x:number[];}', 'Expected bigint, number, boolean or string'],
   ['function f():void{var x=1;var x=2;}', 'The var x is declared again'],
   ['function f():void{const a=0;a=1;}', 'Assignment only supported'],
   ['function f(a:readonly number[]):void{a[0]=0;}', 'Index assignment is supported only on a local array'],
