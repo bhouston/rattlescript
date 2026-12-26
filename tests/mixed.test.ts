@@ -53,7 +53,7 @@ test('mixed declarations preserve integer intermediates, binary64 division and c
   expect(report.diagnostics[3].counterexample?.x).toBe(String(Number.MAX_SAFE_INTEGER));
 });
 
-test('explains narrowing into an inferred integer accumulator', async () => {
+test('a local holds any number unless its type is narrower', async () => {
   const file = fixture(
     `
     import { requires, type int } from '@rattlescript/core';
@@ -68,12 +68,8 @@ test('explains narrowing into an inferred integer accumulator', async () => {
     'ts',
   );
   const report = await verify([file], { numericMode: 'mixed' });
-  expect(report.verified).toEqual(['safe']);
-  expect(report.diagnostics[0].message).toContain(
-    's was inferred as an integer because it starts at 0. To let it hold any number, write let s: number = 0',
-  );
-  expect(report.diagnostics[0].message).not.toContain('Write an invariant');
-  expect(report.diagnostics[1].message).toBe('Conversion to int requires a safe integer');
+  expect(report.verified).toEqual(['sum', 'safe']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Conversion to int requires a safe integer']);
 });
 
 test('checks safe narrowing under guards and preserves signed zero on promotion', async () => {
