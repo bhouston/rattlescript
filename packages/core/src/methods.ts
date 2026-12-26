@@ -1554,6 +1554,14 @@ export class Methods {
     return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
   }
 
+  /** Refuse a field of a generic class if some code gives it a value of another type. */
+  checkStores(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    if (!cls || this.fieldTypeNode(type, key)) return;
+    const problem = this.consult(() => this.misfit(cls, key));
+    if (problem) throw new Error(problem);
+  }
+
   // A field read as a number must not be declared as something else. A union
   // of names may list numeric constants, as in `@type {(Once|Repeat)}`.
   checkNumber(type: ClassRef | undefined, key: string) {
