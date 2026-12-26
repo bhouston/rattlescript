@@ -1,0 +1,240 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/index.js';
+
+// A string has fewer than 2^32 characters. A longer one throws, so code after it does not run, but a contract, a lemma
+// or a ghost can name one.
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-string-length-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let id = 0;
+async function check(code: string, ext = 'ts', options = {}) {
+  const path = join(root, `s${id++}.${ext}`);
+  writeFileSync(path, code);
+  const { verified, diagnostics } = await verify([path], options);
+  return { verified, diagnostics, messages: diagnostics.map((d) => d.message) };
+}
+const max = 2 ** 32 - 1;
+/** The largest length of `s` for which `s.repeat(100)` is not too long, and so a false claim about every `s`. */
+const short = Math.floor(max / 100);
+/** For a false claim whose counterexample is a string that Z3 does not find. */
+const quick = { queryResourceLimit: 200_000 };
+const never = 'Every permitted input throws, so the postconditions say nothing';
+
+/** A postcondition that holds, one that does not, and arguments for which Node.js agrees. */
+const twins: { of: string; type: string; body: string; right: string; wrong: string; args: Record<string, unknown> }[] =
+  [
+    {
+      of: 'a parameter',
+      type: 's: string',
+      body: 's.length + 10',
+      right: 'result === s.length + 10',
+      wrong: 'result > 10',
+      args: { s: '' },
+    },
+    {
+      of: 'an optional field',
+      type: 'b: { readonly s?: string }',
+      body: "(b.s ?? '').length + 10",
+      right: 'result >= 10',
+      wrong: 'result > 10',
+      args: { b: {} },
+    },
+    {
+      of: 'an element',
+      type: 'xs: readonly string[]',
+      body: 'xs.length > 0 ? xs[0].length + 10 : 10',
+      right: 'result >= 10',
+      wrong: 'result > 10',
+      args: { xs: [''] },
+    },
+    {
+      of: 'an element in a callback',
+      type: 'xs: readonly string[]',
+      body: 'xs.every((x) => x.length + 10 > 10) ? 1 : 0',
+      right: "result === 0 || !xs.includes('')",
+      wrong: 'result === 1',
+      args: { xs: [''] },
+    },
+    {
+      of: 'a value of a Map',
+      type: 'm: ReadonlyMap<string, string>',
+      body: "(m.get('a') ?? '').length + 10",
+      right: 'result >= 10',
+      wrong: 'result > 10',
+      args: { m: new Map([['a', '']]) },
+    },
+    {
+      of: 'a concatenation',
+      type: 's: string, t: string',
+      body: "('<' + s + t + '>').length + 10",
+      right: 'result === s.length + t.length + 12',
+      wrong: 'result > s.length + t.length + 12',
+      args: { s: '', t: '' },
+    },
+    {
+      of: 'repeat',
+      type: 'b: boolean',
+      body: "'ab'.repeat(b ? 200 : 101).length + 10",
+      right: 'result === (b ? 410 : 212)',
+      wrong: 'result > 212',
+      args: { b: false },
+    },
+    {
+      of: 'padEnd',
+      type: 's: string',
+      body: "s.padEnd(20, '-').length + 10",
+      right: 'result >= 30 && result >= s.length + 10',
+      wrong: 'result > 30',
+      args: { s: '' },
+    },
+    {
+      of: 'replaceAll',
+      type: 's: string, t: string',
+      body: "s.replaceAll('a', t).length + 10",
+      right: 'result >= 10',
+      wrong: 'result > 10',
+      args: { s: 'a', t: '' },
+    },
+    {
+      of: 'upper case',
+      type: 's: string',
+      body: 's.toUpperCase().length + 10',
+      right: 'result >= 10',
+      wrong: 'result > 10',
+      args: { s: '' },
+    },
+  ];
+test.each(twins)('a length plus 10 is a safe integer for $of', async ({ type, body, right, wrong, args }) => {
+  const claim = (ensures: string) =>
+    check(`/** @ensures ${ensures} */\nexport function f(${type}): number { return ${body}; }`);
+  expect(await claim(right)).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await claim(wrong)).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const node = (ensures: string) =>
+    new Function(...Object.keys(args), `const result = ${body}; return ${ensures};`)(...Object.values(args));
+  expect([node(right), node(wrong)]).toEqual([true, false]);
+});
+
+test('wraps a text in color codes, as es-toolkit does', async () => {
+  const code = (n: number) => `
+    function wrapAnsi(open: string, close: string, text: string): string {
+      if (text.includes(close)) text = text.replaceAll(close, close + open);
+      return open + text + close;
+    }
+    function wrapAnsiBg(open: string, close: string, text: string): string {
+      if (text.includes(close)) text = text.replaceAll(close, close + open);
+      if (text.includes('\\n')) text = text.replaceAll(/\\r?\\n/g, (match) => close + match + open);
+      return open + text + close;
+    }
+    /** @ensures result.length >= text.length + ${n} */
+    export function yellow(text: string): string { return wrapAnsi('\\x1b[33m', '\\x1b[39m', text); }
+    /** @ensures result.length >= text.length + ${n + 1} */
+    export function bgYellowBright(text: string): string { return wrapAnsiBg('\\x1b[103m', '\\x1b[49m', text); }`;
+  const good = await check(code(10));
+  expect(good.messages).toEqual([]);
+  expect(good.verified).toEqual(expect.arrayContaining(['yellow', 'bgYellowBright']));
+  const bad = await check(code(11));
+  expect(bad.messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  expect(bad.diagnostics[0]!.counterexample!.text).toMatch(/^"/);
+});
+
+test('a replacement makes a text shorter if it can be shorter than the match', async () => {
+  const claim = (pattern: string, value: string) =>
+    `/** @ensures result.length >= s.length */\nexport function f(s: string, t: string): string { return s.replaceAll(${pattern}, ${value}); }`;
+  expect((await check(claim('t', "t + '-'"))).verified).toEqual([]);
+  expect((await check(claim('t', 't'))).verified).toEqual([]);
+  expect((await check(claim("'ab'", 't'))).verified).toEqual([]);
+  // `$` can be in `t`, and `$$` gives one character.
+  expect('ab'.replaceAll('ab', '$$').length).toBe(1);
+  expect((await check(claim("'ab'", '(m) => t + m'))).verified).toEqual(['f']);
+});
+
+test('the limit is the one of arrays, and no smaller', async () => {
+  const claim = (ensures: string, value = '1') =>
+    check(`/** @ensures ${ensures} */\nexport function f(s: string): number { return ${value}; }`);
+  expect((await claim(`s.length <= ${max}`)).verified).toEqual(['f']);
+  expect((await claim(`s.length < ${max}`)).verified).toEqual([]);
+  expect((await claim('result === s.length', "s.split('').length")).verified).toEqual(['f']);
+  expect((await claim('result === s.length', 's.length >>> 0')).verified).toEqual(['f']);
+  expect((await claim('s.toUpperCase().length + (s + s).length + s.slice(1).length >= 0')).verified).toEqual(['f']);
+  expect((await claim('result >= 0', 's.length | 0')).diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: { s: expect.stringMatching(/^<string of length \d{10}>$/) } },
+  ]);
+});
+
+describe('a string that is too long', () => {
+  test('cannot make a false contract hold', async () => {
+    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+      /** @ensures false */
+      export function constant(): string { return 'ab'.repeat(${2 ** 40}); }
+      /** @requires s.length >= ${2 ** 31}\n * @ensures false */
+      export function sum(s: string): string { return s + s; }
+      /** @requires n >= 0\n * @ensures result.length === n */
+      export function dashes(n: int): string { return '-'.repeat(n); }
+      /** @ensures false */
+      export function caller(): number { dashes(${2 ** 40}); return 4; }`);
+    expect(verified).toEqual(['dashes']);
+    expect(messages).toEqual(Array.from({ length: 3 }, () => 'Postcondition failed'));
+  });
+  test('is an error where the length is read and every input makes one', async () => {
+    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+      /** @ensures false */
+      export function constant(): number { return 'ab'.repeat(${2 ** 40}).length; }
+      /** @requires n >= ${2 ** 31}\n * @ensures false */
+      export function count(n: int): number { return 'ab'.repeat(n).length; }
+      /** @requires n >= ${2 ** 32}\n * @ensures false */
+      export function padded(s: string, n: int): number { return s.padEnd(n).length; }
+      /** @requires s.length >= ${2 ** 31}\n * @ensures false */
+      export function sum(s: string): number { return (s + s).length; }
+      /** @requires n >= 0\n * @ensures result.length === n */
+      export function dashes(n: int): string { return '-'.repeat(n); }
+      /** @ensures false */
+      export function caller(): number { return dashes(${2 ** 40}).length; }
+      /** @requires s.length > ${max}\n * @ensures false */
+      export function input(s: string): number { return 1; }
+      /** @requires n >= 9007199254740000\n * @ensures false */
+      export function longest(n: int): string { return 'ab'.repeat(n); }`);
+    expect(verified).toEqual(['dashes']);
+    expect(messages.toSorted()).toEqual([...Array.from({ length: 6 }, () => never), 'Unsatisfiable preconditions']);
+  });
+  test('says something about the code after it, and nothing about another path', async () => {
+    const code = `/** @ensures s.length < ${2 ** 31} */
+      export function after(s: string): number { return (s + s).length; }
+      /** @ensures s.length < ${2 ** 31} */
+      export function branch(s: string, b: boolean): number { return b ? (s + s).length : 0; }
+      /** @ensures (s + s).length >= 0 && s.length < ${2 ** 31} */
+      export function returned(s: string, b: boolean): string { if (b) return s + s; return ''; }`;
+    expect((await check(code, 'ts', quick)).verified).toEqual(['after']);
+  });
+  test('says nothing about a string of which a contract makes one', async () => {
+    const { verified, messages } = await check(
+      `spec function long(s: string): boolean { return s.repeat(100).length >= 0; }
+      type Text = string where long;
+      lemma function fits(s: string): void ensures s.length <= 9007199254740991; { }
+      export function post(s: string): int ensures s.repeat(100).length >= 0; ensures s.length <= ${short}; { return 1; }
+      export function pre(s: string): int requires s.repeat(100).length >= 0; ensures s.length <= ${short}; { return 1; }
+      export function refined(s: Text): int ensures s.length <= ${short}; { return 1; }
+      export function asserted(s: string): int ensures s.length <= ${short}; { assert s.repeat(100).length >= 0; return 1; }
+      export function ghosts(s: string): int ensures s.length <= ${short}; { ghost const t = s.repeat(100); assert t.length >= 0; return 1; }
+      export function parts(s: string): int ensures s.length <= ${short}; { assert s.repeat(100).split('').length >= 0; return 1; }
+      lemma function body(s: string): void ensures s.length <= ${short}; { ghost const t = s.repeat(100); assert t.length >= 0; }
+      export function loop(s: string, n: int): int requires n >= 0; ensures s.length <= ${short};
+      {
+        let i: int = 0;
+        while (i < n)
+          invariant 0 <= i && i <= n && s.repeat(100).length >= 0;
+          decreases n - i;
+        { i = i + 1; }
+        return i;
+      }`,
+      'rts',
+    );
+    expect(verified).toEqual(['long', 'fits']);
+    expect(messages).toEqual(Array.from({ length: 8 }, () => 'Postcondition failed'));
+    const more = `lemma function fits(s: string): void ensures s.length <= 9007199254740991; { }
+      export function cased(s: string): int ensures s.length <= ${short}; { assert s.repeat(100).toUpperCase().length >= 0; return 1; }
+      export function call(n: int): int requires n >= 0; ensures n <= ${2 ** 52}; { fits('ab'.repeat(n)); return 1; }`;
+    expect((await check(more, 'rts', quick)).verified).toEqual(['fits']);
+  }, 120_000);
+});

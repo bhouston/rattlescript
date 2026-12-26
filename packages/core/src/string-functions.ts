@@ -118,6 +118,24 @@ export function replaced(ctx: Context, method: string, args: { z: Seq }[], regex
   return f.call(...args.map(({ z }) => z)) as Seq;
 }
 
+/** Which replacements in `z` with an unknown text cannot make it shorter. This makes the solver slow for other proofs. */
+export function replacedLengths(z: Seq, seen = new Set<number>()): Bool[] {
+  if (seen.has(z.id()) || !z.ctx.isApp(z)) return [];
+  seen.add(z.id());
+  const parts = z.children().filter((part) => z.ctx.isString(part));
+  const facts = parts.flatMap((part) => replacedLengths(part, seen));
+  const name = String(z.decl().name());
+  if (!name.startsWith('#string.replaceAll ')) return facts;
+  const [s, pattern, value, ...rest] = parts as [Seq, Seq, Seq, ...Seq[]];
+  const longer = z.length().ge(s.length());
+  // A callback keeps the match.
+  if (rest.length) facts.push(longer);
+  // A `$` can stand for an empty text.
+  else if (name === '#string.replaceAll ')
+    facts.push(value.contains('$').or(value.length().lt(pattern.length())).or(longer));
+  return facts;
+}
+
 /** What is known of `s` after each match of a regular expression, of which there is at least one, became `text`. */
 export function replacedMatches(s: Seq, result: Seq, text: string, literal: string): Bool[] {
   const { ctx } = s;

@@ -67,12 +67,32 @@ A top-level `const` with a string literal as its value counts as a literal.
 
 `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace` and `split` with a character class or quantifier in a regular expression cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
 
+### The longest string
+
+RattleScript assumes that a string has fewer than 2^32 characters, which is also the limit for the elements of an array. Real engines stop below 2^31. The limit holds for every string that the code has: parameters, fields, elements, `Map` values and the results of operations and calls. So `s.length + 10` is a safe integer:
+
+```ts
+/** @ensures result.length === text.length + 10 */
+export function yellow(text: string): string {
+  return '\u001b[33m' + text + '\u001b[39m';
+}
+```
+
+`+`, templates, `repeat`, `padStart`, `padEnd`, `replace` and `replaceAll` throw a `RangeError` where the result would be longer. As after a [`throw`](supported.md#functions-that-throw), the code that follows does not run, and postconditions hold whenever the function returns:
+
+- The report does not say `May throw` for this, because nearly every function that makes a string would be named.
+- After code that reads `(s + s).length`, a proof can use that `s` has fewer than 2^31 characters. The limit is used only for strings whose length the code or a contract reads.
+- If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`. The solver can miss this in a complicated function. If only some inputs do, the postconditions say nothing about those.
+
+A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
+
 ### Computed replacements
 
 A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. RattleScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
 - `replace` changes only the first match, and a replacement without `$` is put there as it is.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function.
 - the same call gives the same result.
 
 ```ts
