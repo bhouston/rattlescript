@@ -16,7 +16,7 @@ import {
 import { annotate } from './jsdoc.js';
 import { globalTypes, knownNumericType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
-import { contractClass } from './methods.js';
+import { hasContractTag } from './contract-expression.js';
 
 // `include` patterns also match .rts files.
 const extraFileExtensions = [{ extension: '.rts', isMixedContent: false, scriptKind: ts.ScriptKind.Deferred }];
@@ -144,7 +144,7 @@ export function hasContract(file: string): boolean {
     .createSourceFile(file, text, ts.ScriptTarget.ES2022, true)
     .statements.some(
       (node) =>
-        contractClass(node) ||
+        (ts.isClassDeclaration(node) && hasContractTag(node)) ||
         (ts.isImportDeclaration(node) &&
           ts.isStringLiteral(node.moduleSpecifier) &&
           node.moduleSpecifier.text === '@rattlescript/core' &&

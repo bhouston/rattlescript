@@ -12,7 +12,7 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 - **For an existing JavaScript file,** start with `rts check --isolated file.js`. It ignores functions without contracts.
 - **For a new module, or TypeScript,** use `rts check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks each project file that has contracts.
+- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
 
 The difference matters. A default check fails if any function in the file is unsupported, although it still [checks the others](#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
@@ -33,7 +33,9 @@ Both modes reject code that [names a built-in, a prototype or a method and chang
 
 ## Code that is not checked
 
-In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
+A project check without `--all` leaves out [functions that no contract needs](tsconfig.md#which-files-are-checked) and does not report problems in them. This section describes the check of named files, and with `--all`.
+
+A file can hold code that RattleScript does not read. The functions beside it are still checked:
 
 | Top-level code without a contract                                                                                                                                                            | Effect on the check                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |

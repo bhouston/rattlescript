@@ -13,7 +13,7 @@ async function check(s: string) {
 }
 const timer = `class Timer {
  value = 0;
- /** @param {number} [time]
+ /** @param {number} time
   * @requires this.listener === null
   * @ensures Object.is(this.value,time)
   */
@@ -40,6 +40,8 @@ test.each([
   ['this.listener!==null', 'this.another!==null'],
   ['this.value=time', 'this.value=this.listener+time'],
   ['this.value=time', 'this.value=unknown+time'],
+  // A caller that leaves the argument out reaches the clock.
+  ['{number} time', '{number} [time]'],
 ])('rejects unavailable information %s %s', async (a, b) => {
   expect((await check(timer.replace(a, b))).diagnostics).toHaveLength(1);
 });

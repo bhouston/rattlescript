@@ -1,0 +1,175 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-number-locals-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+async function check(code: string) {
+  const file = join(dir, `case${id++}.ts`);
+  writeFileSync(file, `import { invariant, type int } from '@rattlescript/core';\n${code}`);
+  const { verified, diagnostics } = await verify([file]);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+
+test('a local that starts at an integer gets any number', async () => {
+  const report = await check(`
+    /** @ensures true */
+    export function half(): number { let r = 1; r *= 0.5; return r; }
+    /** @ensures Object.is(result, x) */
+    export function copy(x: number): number { let r = 0; r = x; return r; }
+    /** @ensures Object.is(result, -0) */
+    export function negative(): number { let r = 0; r *= -1; return r; }
+    /** @ensures Number.isNaN(result) */
+    export function none(): number { let r = 0; r /= r; return r; }
+    /** @ensures result === Infinity */
+    export function endless(): number { let r = 1; r /= 0; return r; }
+    /** @ensures result === 9007199254740992 */
+    export function large(x: number): number { let r = 0; r = x; r = 9007199254740991; r += 1; r += 1; return r; }
+    /** @ensures result >= 0 */
+    export function total(xs: readonly number[]): number {
+      let s = 0;
+      /** @invariant s >= 0 */
+      for (const x of xs) if (x > 0) s += x;
+      return s;
+    }
+    /** @ensures true */
+    export function chain(x: number): number {
+      let a = 0;
+      let b = 0;
+      for (let i = 0; i < 3; i++) { b = a; a += x; }
+      return b;
+    }
+    /** @ensures true */
+    export function captured(xs: readonly number[], y: number): boolean {
+      let k = 0;
+      k = y;
+      const m = k;
+      return xs.some((x) => x > m);
+    }
+    /** @ensures true */
+    export function widened(n: int, x: number): number { let r = n; r = x; return r; }
+  `);
+  expect(report).toEqual({
+    verified: ['half', 'copy', 'negative', 'none', 'endless', 'large', 'total', 'chain', 'captured', 'widened'],
+    messages: [],
+  });
+});
+
+test('claims that hold only for integers fail for such a local', async () => {
+  const report = await check(`
+    /** @ensures !Object.is(result, -0) */
+    export function copy(x: number): number { let r = 0; r = x; return r; }
+    /** @ensures !Object.is(result, -0) */
+    export function negative(): number { let r = 0; r *= -1; return r; }
+    /** @ensures result === 0 */
+    export function none(): number { let r = 0; r /= r; return r; }
+    /** @ensures Number.isFinite(result) */
+    export function endless(x: number): number { let r = 1; r /= x; return r; }
+    /** @ensures Number.isInteger(result) */
+    export function total(xs: readonly number[]): number { let s = 0; for (const x of xs) s += x; return s; }
+    /** @ensures result - 1 !== result */
+    export function large(x: number): number { let r = 0; r = x; return r; }
+  `);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toHaveLength(6);
+  for (const message of report.messages) expect(message).toMatch(/^Postcondition failed/);
+});
+
+test('a counter stays an integer next to a sum of fractions', async () => {
+  const report = await check(`
+    /** @ensures true */
+    export function mean(xs: readonly number[]): number {
+      let s = 0;
+      let n = 0;
+      for (let i = 0; i < xs.length; i++) { s += xs[i]! / 2; n++; }
+      return n > 0 ? s / n : 0;
+    }
+    /** @ensures true */
+    export function two(xs: readonly number[], d: number): number {
+      let i = 0;
+      let t = 0;
+      let s = 0;
+      while (i < xs.length) { s += xs[i]!; t += d; i++; }
+      return s + t;
+    }
+  `);
+  expect(report).toEqual({ verified: ['mean', 'two'], messages: [] });
+});
+
+test('a plain number type changes nothing for a counter', async () => {
+  const report = await check(`
+    /** @ensures result === xs.length */
+    export function plain(xs: readonly number[]): number { let i = 0; while (i < xs.length) i++; return i; }
+    /** @ensures result === xs.length */
+    export function declared(xs: readonly number[]): number { let i: number = 0; while (i < xs.length) i++; return i; }
+    /** @ensures result === xs.length */
+    export function jsdoc(xs: readonly number[]): number {
+      /** @type {number} */
+      let i = 0;
+      while (i < xs.length) i++;
+      return i;
+    }
+    /** @ensures true */
+    export function sum(xs: readonly number[]): number {
+      let s: number = 0;
+      for (let i: number = 0; i < xs.length; i++) s += xs[i]!;
+      return s;
+    }
+    /** @ensures result === xs.length + 1 */
+    export function wrong(xs: readonly number[]): number { let i: number = 0; while (i < xs.length) i++; return i; }
+  `);
+  expect(report.verified).toEqual(['plain', 'declared', 'jsdoc', 'sum']);
+  expect(report.messages).toEqual([expect.stringMatching(/^Postcondition failed/)]);
+});
+
+test('a value that is not whole fails where code needs an integer', async () => {
+  const file = join(dir, 'use.ts');
+  writeFileSync(
+    file,
+    `/** @ensures true */
+export function read(xs: readonly number[], y: number): number {
+  let k = 0;
+  k = y;
+  return k < 3 ? xs[k]! : 0;
+}
+/** @ensures true */
+export function walk(xs: readonly number[]): number {
+  let i = 0;
+  while (i < xs.length)
+    i += 0.5;
+  return i;
+}
+/**
+ * @requires Number.isSafeInteger(y) && y >= 0 && y < xs.length
+ * @ensures Object.is(result, xs[y])
+ */
+export function safe(xs: readonly number[], y: number): number {
+  let k = 0;
+  k = y;
+  return xs[k]!;
+}
+`,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['safe']);
+  // A busy machine can leave the second query without a model.
+  const found = diagnostics.map((d) => ({
+    line: d.line,
+    message: d.message.replace('Inconclusive solver result for ', ''),
+  }));
+  expect(found).toEqual([
+    {
+      line: 5,
+      message: 'k has to be a safe integer here, and the value that it gets on line 4 may not be one',
+    },
+    {
+      line: 10,
+      message:
+        'i has to be a safe integer here, and the value that it gets on line 11 may not be one. ' +
+        'A loop with an invariant and a decreases clause accepts any number',
+    },
+  ]);
+});

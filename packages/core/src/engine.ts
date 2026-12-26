@@ -1677,6 +1677,10 @@ class Execution {
     // Only the fields of a record can be written in another order than the parameters.
     // After the parameters come the values that an object literal gives to fields that the callee does not read.
     const args = fn.records ? this.inOrder(e.args, argument).slice(0, fn.params.length) : e.args.map(argument);
+    // JavaScript finds the method through the object, so null throws also if the body reads no field of it.
+    const [receiver] = e.args;
+    if (params[0]?.name === 'this' && !(receiver!.kind === 'var' && receiver!.name === 'this'))
+      this.notNull(args[0] as ObjectTerm, 'The object can be null', receiver!.loc, path);
     // Arguments belong to the caller. Only calls in the callee consume
     // another level, even when the callee itself has no postconditions.
     this.callDepth++;
@@ -2062,7 +2066,7 @@ class Execution {
           }
           this.queries.push({
             loc,
-            kind: e.message ? 'inferred-integer' : undefined,
+            kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             formula: path
               .and(guard ? guard.not() : this.ctx.Bool.val(true))
@@ -4029,7 +4033,7 @@ async function solveAlone(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size || diagnostic.kind === 'inferred-integer') return diagnostic;
+      if (!diagnostic || !lines.size || diagnostic.kind === 'needed-integer') return diagnostic;
       return {
         ...diagnostic,
         message:
