@@ -282,6 +282,43 @@ export async function f(x: bigint): Promise<bigint> { big(x); return x; }`;
   });
 });
 
+test('a returned promise in a try statement is unsupported, because no catch sees its rejection', async () => {
+  const source = `
+/** @ensures result >= 0n */
+export async function g(x: bigint): Promise<bigint> { await null; if (x < 0n) throw new RangeError('x'); return x; }
+/** @ensures result >= 0n */
+export async function f(x: bigint): Promise<bigint> { try { return g(x); } catch { return 0n; } }`;
+  const report = await check(source);
+  expect(report.verified).toEqual(['g']);
+  expect(report.messages).toEqual([
+    'return g(x) in a try statement does not wait for the promise, so a catch does not see its rejection. Write return await g(x)',
+  ]);
+  // Node agrees: the block is left before the promise is rejected, so the catch does not run and f is rejected.
+  // As a call that reaches the catch, f would be verified and not listed as a function that may throw.
+  await expect(run(source, 'f').f(-1n)).rejects.toThrow('x');
+  // With await the catch runs, and the function cannot be rejected.
+  const right = source.replace('return g(x)', 'return await g(x)');
+  expect(await check(right)).toMatchObject({ verified: ['g', 'f'], mayThrow: ['g'], messages: [] });
+  expect(await run(right, 'f').f(-1n)).toBe(0n);
+
+  // The same holds for a parameter, and for a try statement that has only a finally block.
+  const parameter = `
+/** @ensures result >= 0n */
+export async function f(p: Promise<bigint>): Promise<bigint> { try { return p; } catch { return 0n; } }`;
+  expect(await check(parameter)).toMatchObject({
+    verified: [],
+    messages: [
+      'return p in a try statement does not wait for the promise, so a catch does not see its rejection. Write return await p',
+    ],
+  });
+  await expect(run(parameter, 'f').f(Promise.reject(new Error('no')))).rejects.toThrow('no');
+  const awaitedParameter = parameter.replace('return p;', 'const v = await p; return v < 0n ? 0n : v;');
+  expect(await check(awaitedParameter)).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await run(awaitedParameter, 'f').f(Promise.reject(new Error('no')))).toBe(0n);
+  const last = source.replace('catch { return 0n; }', 'finally { }');
+  expect((await check(last)).messages).toEqual([expect.stringContaining('return g(x) in a try statement')]);
+});
+
 const wrap = (body: string, params = 'p: Promise<number>') => `
 /** @ensures result === 1 */
 export async function f(${params}): Promise<number> { ${body} }`;

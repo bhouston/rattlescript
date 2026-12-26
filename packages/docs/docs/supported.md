@@ -730,15 +730,16 @@ export async function balance(p: Promise<bigint>): Promise<bigint> {
 In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@returns {Promise<bigint>}`.
 
 - **`await p` gives any value of the type of the promise.** Here `raw` is any bigint. A promise settles once, so each `await` of the same parameter gives the same value. Two parameters can hold different values.
+- **A `Promise<T>` parameter is taken to be a promise of the standard library,** as with [objects of a class](classes.md#objects-of-a-class). TypeScript also accepts an object of a subclass that replaces `then`, and an object literal with the members of a promise. Such a value can give a different result at each `await`, and no proof covers it.
 - **A rejected promise throws at the `await`.** A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](#functions-that-throw).
 - **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`.
-- **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise.
+- **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise. In a `try` statement they are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - **`await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.**
 - **Other code runs while the function waits.** So an async function can hold nothing that other code can change. Each parameter and local is a number, a bigint, a boolean or a string, which can be `null` or `undefined`, and a parameter can also be a `Promise` of one of the four. Objects, arrays, `Map`, `Set`, `Date`, function parameters, type parameters and values of type `unknown` are rejected. A module variable declared with `let` is rejected in every checked function.
 - **A promise is a parameter, and a call is awaited where it is written.** `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.all`, `Promise.race`, `new Promise`, thenables, a promise that can be `null`, and a call of a function that takes a promise are rejected. So is `await` in a loop condition.
 - **Loops need a measure as in any function.** RattleScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
 
-These are not checked: async arrow functions, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files and with `@trusted`, overloads of an async function, and functions of a package that return a promise. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) and `--gen-tests` skip async functions.
+These are not checked: async arrow functions, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files and with `@trusted`, overloads of an async function, and functions of a package that return a promise. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
 
 ### Calls as statements
 

@@ -126,7 +126,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
  */
 export function refuseUnawaited({ declaration }: Lowering, node: ts.CallExpression) {
   const parent = skipParentheses(node);
-  const read = ts.isAwaitExpression(parent) || (ts.isReturnStatement(parent) && isAsync(declaration));
+  const read = ts.isAwaitExpression(parent) || returnsPromise(declaration, node);
   if (!read || ts.findAncestor(parent, ts.isFunctionLike) !== declaration)
     fail(
       node,
@@ -160,7 +160,7 @@ export function awaited(
       'A promise can be read only in a statement of the async function itself, not in a contract, a loop test or a callback',
     );
   if (promise) {
-    if (!operand && !(ts.isReturnStatement(skipParentheses(node)) && isAsync(declaration)))
+    if (!operand && !returnsPromise(declaration, node))
       fail(node, `${name} is a promise. Read its value with await ${name}`);
     return {
       sort: promise.sort,
@@ -174,6 +174,21 @@ export function awaited(
       `Unsupported await of ${value.getText()}. Await a parameter of the type Promise<T>, a call of a checked async function, or a value that is not an object`,
     );
   return lowering.expression(value, scope, mode, use);
+}
+
+/**
+ * Whether `return e` in an async function gives its caller the promise `e`. In a `try` statement, JavaScript leaves the
+ * block before the promise settles, so no `catch` sees a rejection, and only `return await e` is like the model.
+ */
+function returnsPromise(declaration: ts.Node, node: ts.Expression): boolean {
+  const parent = skipParentheses(node);
+  if (!ts.isReturnStatement(parent) || !isAsync(declaration)) return false;
+  if (ts.findAncestor(parent, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n))))
+    fail(
+      node,
+      `return ${node.getText()} in a try statement does not wait for the promise, so a catch does not see its rejection. Write return await ${node.getText()}`,
+    );
+  return true;
 }
 
 /** The node around an expression and its parentheses. */

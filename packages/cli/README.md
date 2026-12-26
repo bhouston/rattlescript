@@ -68,7 +68,7 @@ Use `@requires` for what callers must provide and `@ensures` for what the functi
 
 Calls to a package are checked against the JSDoc contracts in its type declarations. `rts build` writes these contracts for your own modules. See [library contracts](https://bhouston.github.io/rattlescript/docs/contracts).
 
-Async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
+Most async code, most mutation of shared objects and calls to libraries without contracts are not supported. Read [what is supported](https://bhouston.github.io/rattlescript/docs/supported) before starting on a large file.
 
 To call the verifier from Node.js, use [`@rattlescript/core`](https://www.npmjs.com/package/@rattlescript/core).
 
