@@ -97,13 +97,20 @@ function misplaced(
   }
 }
 
+const standIns = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, ClassStandIn[]>>();
+
 /**
  * The expressions of a file that stand where a class is declared, but have another type. TypeScript compares types by
  * shape and accepts them. `Partial<C>` names no class, and neither does a union that has another place for the value. A
  * cast says that the value is an object of the class, except for an object literal.
  */
 export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
+  const cache = standIns.get(checker) ?? new Map<ts.SourceFile, ClassStandIn[]>();
+  standIns.set(checker, cache);
+  const cached = cache.get(file);
+  if (cached) return cached;
   const found: ClassStandIn[] = [];
+  cache.set(file, found);
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
     if (!ts.isExpression(node)) return;

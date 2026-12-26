@@ -182,29 +182,27 @@ const isStaticValue = (m: ts.ClassElement) => ts.isPropertyDeclaration(m) && !!m
 
 // Declarations that run no code when the module loads, so no proof can
 // depend on them. They are reported but do not stop other functions.
-export function inert(node: ts.Node) {
-  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
-  return plainClass(node) && !node.members.some(isStaticValue);
-}
+export const inert = (node: ts.Node) =>
+  ts.isInterfaceDeclaration(node) ||
+  ts.isTypeAliasDeclaration(node) ||
+  (plainClass(node) && !node.members.some(isStaticValue));
 
 /** A class whose methods can be checked. The value of a static field is code of the module, like that of a constant. */
-export function plainClass(node: ts.Node): node is ts.ClassDeclaration {
-  return (
-    ts.isClassDeclaration(node) &&
-    // `implements` has no effect at run time.
-    !node.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword) &&
-    !ts.getDecorators(node) &&
-    node.members.every(
-      (m) =>
-        (ts.isMethodDeclaration(m) ||
-          ts.isConstructorDeclaration(m) ||
-          ts.isGetAccessorDeclaration(m) ||
-          ts.isSetAccessorDeclaration(m) ||
-          ts.isPropertyDeclaration(m)) &&
-        !(m.name && ts.isComputedPropertyName(m.name)) &&
-        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
-    )
-  );
+export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
+  ts.isClassDeclaration(node) && !uncheckedPart(node);
+
+/** What the default check does not support in a class, in words that follow "because it". */
+export function uncheckedPart(cls: ts.ClassDeclaration) {
+  // `implements` has no effect at run time.
+  if (cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)) return 'extends another class';
+  if (ts.getDecorators(cls)) return 'has a decorator';
+  for (const m of cls.members) {
+    if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
+    if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
+    if (m.name && ts.isComputedPropertyName(m.name)) return 'has the computed member name ' + m.name.getText();
+    if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
+    if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
+  }
 }
 
 export function isNumberArray(type: ts.TypeNode | undefined) {
@@ -838,6 +836,11 @@ export class Methods {
   invariants(type: ClassRef) {
     const cls = this.classDeclaration(type);
     return cls ? classInvariants(cls) : [];
+  }
+
+  /** Why code that is not checked can break the invariants of a class. */
+  brokenInvariant(cls: ts.ClassDeclaration) {
+    return this.checked?.wrongStore?.(cls);
   }
 
   private tokens = new Map<ts.ClassDeclaration, Set<string>>();
