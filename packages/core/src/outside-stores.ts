@@ -56,14 +56,19 @@ const dictionary = (type: ts.Type): boolean =>
 
 const storers = new Set(['assign', 'defineProperties', 'defineProperty', 'deleteProperty', 'set']);
 
-/** The name of a function that TypeScript declares for `Object` or `Reflect`. */
-function builtinName(type: ts.Type) {
+/** The name of a function that a declaration file gives an interface or a namespace, whatever name the code uses. */
+function declaredName(type: ts.Type, isOwner: (name: string) => boolean) {
   const declaration = type.getCallSignatures()[0]?.declaration;
   if (!declaration?.getSourceFile().isDeclarationFile || !('name' in declaration) || !declaration.name) return;
-  const owner = ts.findAncestor(declaration, (n) => ts.isInterfaceDeclaration(n) || ts.isModuleDeclaration(n));
-  const of = (owner as ts.InterfaceDeclaration | undefined)?.name.text;
-  return of === 'ObjectConstructor' || of === 'Reflect' ? declaration.name.getText() : undefined;
+  const owner = ts.findAncestor(
+    declaration,
+    (n): n is ts.InterfaceDeclaration | ts.ModuleDeclaration =>
+      ts.isInterfaceDeclaration(n) || ts.isModuleDeclaration(n),
+  );
+  return owner && isOwner(owner.name.text) ? declaration.name.getText() : undefined;
 }
+const builtinName = (type: ts.Type) =>
+  declaredName(type, (owner) => owner === 'ObjectConstructor' || owner === 'Reflect');
 
 const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isSourceFile(n));
 
@@ -90,15 +95,26 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
   const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
 
   /** Whether an object of one type may be the object of the other. TypeScript compares objects by shape. */
-  function overlaps(type: ts.Type, owner: ts.Type): boolean {
-    if (!known(owner) || !known(type)) return true;
-    if (type.isUnionOrIntersection()) return type.types.some((t) => overlaps(t, owner));
-    if (owner.isUnionOrIntersection()) return owner.types.some((t) => overlaps(type, t));
+  function overlaps(type: ts.Type, owner: ts.Type, depth = 0): boolean {
+    // A type can contain itself, as in `type Tree = Tree[]`.
+    if (!known(owner) || !known(type) || depth > 9) return true;
+    if (type.isUnionOrIntersection()) return type.types.some((t) => overlaps(t, owner, depth + 1));
+    if (owner.isUnionOrIntersection()) return owner.types.some((t) => overlaps(type, t, depth + 1));
     if (type.flags & anyObject) return true;
     if (!(type.flags & ts.TypeFlags.Object)) return false;
     const [a, b] = [classOf(type), classOf(owner)];
     if (a && b) return related(a, b);
-    return !!a?.typeParameters || !!b?.typeParameters || fits(type, owner);
+    if (fits(type, owner)) return true;
+    // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
+    const [cls, other] = a ? [a, owner] : [b, type];
+    if (cls?.typeParameters) return !!cls.heritageClauses || !(checker.isArrayLikeType(other) || isCollection(other));
+    // `T[]` can be any array, and `Map<K, V>` any `Map`.
+    const [from, to] = [type, owner] as ts.TypeReference[];
+    if (!from!.target || from!.target !== to!.target) return false;
+    const elements = checker.getTypeArguments(to!);
+    return checker
+      .getTypeArguments(from!)
+      .every((t, i) => fits(t, elements[i]!) || overlaps(t, elements[i]!, depth + 1));
   }
 
   let given: Map<ts.Type, Set<ts.Type>> | undefined;
@@ -122,8 +138,8 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
           const to = typeOf(node);
           for (let value: ts.Expression = node; wrapper(value);) add((value = value.expression), to);
         }
-        const passed = (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) && ts.isExpression(node);
-        if (passed && node.parent.expression !== node && errors.has(node.getStart()))
+        // TypeScript reports a wrong value at the value, or where the statement or the declaration of it starts.
+        if (ts.isExpression(node) && [node, node.parent].some((at) => errors.has(at.getStart())))
           add(node, checker.getContextualType(node));
         ts.forEachChild(node, visit);
       };
@@ -277,7 +293,9 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
       if (ts.isIdentifier(use) && use !== name && use.text === name.text && bindingOf(use) === name) {
         const { parent } = use;
         const member = isAccess(parent) && parent.expression === use;
-        if (!member && !(ts.isReturnStatement(parent) && !!own && !ts.isSourceFile(own))) return false;
+        // `return reversed ? dates.reverse() : dates`
+        const value = ts.isConditionalExpression(parent) && parent.condition !== use ? parent : use;
+        if (!member && !(ts.isReturnStatement(value.parent) && !!own && !ts.isSourceFile(own))) return false;
         if (functionOf(use) !== own) return false;
       }
       return !ts.forEachChild(use, (child) => !kept(child) || undefined);
@@ -293,6 +311,12 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
       const visit = (node: ts.Node): void => {
         ts.forEachChild(node, visit);
         if (!isAccess(node)) return;
+        // `Array.prototype.push.call(xs, 1)` and `xs.push.bind(xs)`
+        const [self] = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments : [];
+        if (self && !ts.isArrayLiteralExpression(self) && ['call', 'apply', 'bind'].includes(keyOf(node) ?? '')) {
+          const name = declaredName(typeOf(node.expression), () => true);
+          if (name && mutators.has(name) && !checkedMember(node) && !fresh(self)) found.push({ object: self, node });
+        }
         let use: ts.Node = node;
         while (wrapper(use.parent)) use = use.parent;
         const { parent } = use;

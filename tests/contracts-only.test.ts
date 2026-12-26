@@ -267,6 +267,7 @@ export class Other {
 interface HasN { n: number }
 `;
 const both = ['Getter.one', 'Outer.one', 'User.read'];
+const set = 'function set(o: Record<string, number>, k: string): void { o[k] = 100; }';
 
 test.each<[string, string[]]>([
   ['function f(o: Leaf): void { o.n = 100; }', both],
@@ -292,6 +293,53 @@ test.each<[string, string[]]>([
   ['function f(o: Leaf): void { Object.assign(o, { w: 1 }); }', []],
   ["function f(o: { n: string }): void { o.n = 'a'; }", []],
   ['function f(o: { n: number; z: number }): void { o.n = 100; }', []],
+  // A calculated key.
+  ['function f(o: Leaf, k: string): void { o[k] = 100; }', both],
+  ["function f(o: Leaf, k: 'w'): void { o[k] = 100; }", []],
+  ['function f(o: Record<string, number>, k: string): void { o[k] = 100; }', []],
+  ['function f(k: string): Record<string, any> { const o: Record<string, any> = {}; o[k] = 100; return o; }', []],
+  // An object under another type.
+  ['function f(o: Leaf): void { (o as unknown as Record<string, number>).n = 100; }', both],
+  ["function f(o: Leaf): void { (o as unknown as Record<string, number>)['n'] = 100; }", both],
+  ['function f(o: Leaf): void { (o as unknown as Record<string, number>).w = 100; }', []],
+  ['function f(o: Leaf): void { (o as unknown as { n: number; z: number }).n = 100; }', both],
+  ['function f(o: Leaf): void { (o as unknown as { w: number; z: number }).w = 100; }', []],
+  ['function f(o: { [key: string]: number; z: number }): void { o.n = 100; }', both],
+  ["function f(o: Leaf): void { set(o as unknown as Record<string, number>, 'n'); }\n" + set, both],
+  ["function f(o: Outer): void { set({}, 'n'); }\n" + set, []],
+  ["function f(o: Leaf): void {\n  // @ts-ignore\n  set(o, 'n');\n}\n" + set, both],
+  // A class with the same members.
+  ['class Same { n = 0; w = 0; get size(): number { return 1; } up(): void { this.n++; } }', []],
+  ['class Same { n = 0; up(): void { this.n++; } }\nexport function f(o: Leaf): Same { return o; }', both],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): Same { return o; }\nexport function g(s: Same): void { s.n++; }',
+    both,
+  ],
+  // `Object.assign` with a source whose type does not say what it has.
+  ['function f<T extends object>(o: T, p: Partial<T>): void { Object.assign(o, p); }', both],
+  ['function f(o: Leaf, p: object): void { Object.assign(o, p); }', both],
+  ['function f(o: Leaf, p: {}): void { Object.assign(o, p); }', both],
+  ['function f(o: Leaf, p: Object): void { Object.assign(o, p); }', both],
+  ['function f(o: Leaf, p: Record<string, number>): void { Object.assign(o, p); }', both],
+  ['function f(o: Leaf, p: object): void { Object.assign(o, { w: 1, ...p }); }', both],
+  ['function f(o: Leaf, p: { w: number }): void { Object.assign(o, { w: 1 }, { ...p }); }', []],
+  ['function f(o: Leaf, p: object): object { return Object.assign({}, o, p); }', []],
+  // `Object.assign` and `Reflect.set` under another name.
+  ['const { assign } = Object;\nexport function f(o: Leaf): void { assign(o, { n: 100 }); }', both],
+  ['const { assign } = Object;\nexport function f(o: Leaf): void { assign(o, { w: 100 }); }', []],
+  ['function f(o: Leaf): void { const put = Object.assign; put(o, { n: 100 }); }', both],
+  ['function f(o: Leaf): void { Object.assign.call(Object, o, { n: 100 }); }', both],
+  ['function f(o: Leaf): void { Object.assign.apply(Object, [o, { n: 100 }]); }', both],
+  ['function f(o: Leaf): void { Object.assign.call(Object, o, { w: 100 }); }', []],
+  ['const O = Object;\nexport function f(o: Leaf): void { O.assign(o, { n: 100 }); }', both],
+  ['function f(...pair: [Leaf, { n: number }]): void { Object.assign(...pair); }', both],
+  ['function f(...pair: [Leaf, { w: number }]): void { Object.assign(...pair); }', []],
+  ["const { set } = Reflect;\nexport function f(o: Leaf): void { set(o, 'n', 100); }", both],
+  ["const { set } = Reflect;\nexport function f(o: Leaf): void { set(o, 'w', 100); }", []],
+  [
+    'function assign(o: Leaf, p: { n: number }): void {}\nexport function f(o: Leaf): void { assign(o, { n: 1 }); }',
+    [],
+  ],
 ])('an invariant is not used if code that is not checked can break it: %s', async (code, lost) => {
   const { verified, problems } = await check({ 'a.ts': nested + 'export ' + code + '\n' });
   const all = ['Getter.one', 'Other.one', 'Outer.one', 'User.read'];
@@ -299,6 +347,18 @@ test.each<[string, string[]]>([
   if (lost.length) expect(problems).toContainEqual(contains('Cannot use the invariant of Outer, because field '));
   else expect(problems).toEqual([]);
 });
+
+test('an invariant is not used if JavaScript that is not checked can break it through an object with any keys', async () => {
+  const type = (at: string, code: string) => `/** @param {${at}} c */\nexport function g(c) { ${code} }\n`;
+  const js = counter.replace('count: number', 'count').replace('get(): number', 'get()');
+  const lost = { verified: ['Counter.constructor'], problems: [contains('Cannot use the invariant of Counter')] };
+  const kept = { verified: ['Counter.constructor', 'Counter.get'], problems: [] };
+  expect(await check({ 'a.js': js + type('Object<string, number>', 'c.count = -1;') })).toMatchObject(lost);
+  expect(await check({ 'a.js': js + type('Object<string, number>', 'c.other = -1;') })).toMatchObject(kept);
+  expect(await check({ 'a.js': js + type('Counter', 'const o = { count: -1 }; Object.assign(c, o);') })).toMatchObject(
+    lost,
+  );
+}, 60000);
 
 test('an invariant about an array is not used if code that is not checked changes such an array', async () => {
   const queue = `/** @invariant boundedSequence(this.items, this.capacity) */
@@ -321,13 +381,17 @@ export class Queue {
     '/** @param {Queue} q */\nexport function f(q) { q.items.pop(); }\n',
     '/** @param {{ value: number }[]} xs */\nexport function f(xs) { xs.shift(); }\n',
     '/** @param {{ value: number }} x */\nexport function f(x) { x.value = NaN; }\n',
+    '/** @param {Queue} q */\nexport function f(q) { Array.prototype.push.call(q.items, { value: 1 }); }\n',
+    '/** @param {Queue} q */\nexport function f(q) { const add = q.items.push.bind(q.items); add({ value: 1 }); }\n',
+    '/** @template T\n * @param {T[]} xs\n * @param {T} x */\nexport function f(xs, x) { xs.push(x); }\n',
   ])
     expect(await check({ 'a.js': queue + code })).toMatchObject({
       verified: [],
       problems: [contains('Cannot use the invariant of Queue')],
     });
   const other =
-    "export function f() { const xs = [{ value: 1 }]; xs.pop(); return xs; }\n/** @param {string[]} xs */\nexport function g(xs) { xs.push('a'); }\n";
+    "export function f() { const xs = [{ value: 1 }]; xs.pop(); return xs; }\n/** @param {string[]} xs */\nexport function g(xs) { xs.push('a'); }\n" +
+    '/** @param {Queue} q */\nexport function h(q) { return Array.prototype.slice.call(q.items, 1); }\n';
   expect(await check({ 'a.js': queue + other })).toMatchObject({
     verified: ['Queue.clear', 'Queue.constructor'],
     problems: [],
