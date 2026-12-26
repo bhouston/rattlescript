@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { arraySort, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
@@ -11,9 +12,10 @@ import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-record
 import { chained, createdLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
-import { contract, convert, executable, nothing, numericDeclaration, type Lowering } from './lowering.js';
+import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
+import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
@@ -94,13 +96,21 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     }
     const annotation = d.type ?? ts.getJSDocType(d);
     const type = checker.getTypeAtLocation(d);
-    const sort = !annotation
+    let sort = !annotation
       ? initial.sort
       : lowering.nullable
         ? scalarSort(type, d, annotation, checker, policy, true)
         : declared(primitive(type, d), annotation, checker, policy);
     if (!sortParts(sort).base)
       fail(d, 'Declare the type of a local that starts without a value, such as number | null');
+    const { floats, whole, names } = lowering.numbers;
+    const range = numericAnnotationName(annotation, checker);
+    if (!ghost && flags !== ts.NodeFlags.Const && initial.sort === 'number' && !range && numeric(sort)) {
+      names.set(d, name);
+      // A declared type changes only a counter that no loop accepts as any number.
+      if (whole.has(d)) sort = 'number';
+      else if (floats.has(d)) sort = 'float64';
+    }
     const expr = convert(initial, sort, d);
     if (flags === ts.NodeFlags.Const) lowering.noteQuotient(d.name, { sort, expr });
     if (ghost) {
@@ -178,7 +188,7 @@ function appends({ expression, argumentExpression: index }: ts.ElementAccessExpr
 
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
 export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
-  const { checker, declaration, policy, mixed, float64, mutable } = lowering;
+  const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
   const assignment =
     ts.isBinaryExpression(update) &&
@@ -204,7 +214,8 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
     return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
   }
-  if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
+  if (!ts.isIdentifier(left))
+    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   if (lowering.nullable && storedTypeof(left, checker))
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
@@ -224,11 +235,13 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
         !ts.isVariableDeclarationList(binding.parent) ||
         !!(binding.parent.flags & ts.NodeFlags.Const)))
   )
-    fail(left, 'Assignment only supported for let locals and parameters');
+    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
   let expr: Expr;
-  if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-    expr = lowering.expected(assignment.right, scope, executable, sort);
-  else {
+  let value: Typed;
+  if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    value = lowering.expression(assignment.right, scope, executable);
+    expr = convert(value, sort, assignment.right);
+  } else {
     // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
     const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
     const one: Typed =
@@ -239,7 +252,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
             expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
           };
     const right = assignment ? assignment.right : left;
-    const value = scalarBinary(
+    value = scalarBinary(
       update!,
       loc,
       op,
@@ -255,25 +268,25 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
     expr = convert(value, sort, update);
   }
+  const { names, whole, widened } = lowering.numbers;
   if (
-    expr.kind === 'convert' &&
-    expr.target === 'number' &&
+    sort === 'number' &&
+    value.sort !== sort &&
+    numeric(value.sort) &&
     ts.isVariableDeclaration(binding) &&
-    !binding.type &&
-    !ts.getJSDocType(binding) &&
-    binding.initializer &&
-    ts.isNumericLiteral(binding.initializer)
+    names.has(binding)
   ) {
-    const line = numericDeclaration(
-      policy,
-      binding.parent.flags & ts.NodeFlags.Let ? 'let' : 'var',
-      left.text,
-      binding.initializer,
-    );
-    expr = {
-      ...expr,
-      message: `Conversion to int requires a safe integer. ${left.text} was inferred as an integer because it starts at ${binding.initializer.getText()}. To let it hold any number, write ${line}`,
-    };
+    widened.add(binding);
+    const need = whole.get(binding);
+    // Name the place that needs an integer. The value is only a problem there.
+    if (need && expr.kind === 'convert')
+      expr = {
+        ...expr,
+        loc: need.loc,
+        message:
+          `${left.text} has to be a safe integer here, and the value that it gets on line ${loc.line} may not be one` +
+          (need.loop ? '. A loop with an invariant and a decreases clause accepts any number' : ''),
+      };
   }
   const type =
     ts.isVariableDeclaration(binding) || ts.isParameter(binding)

@@ -177,7 +177,7 @@ function check(path, original, text, name) {
         config,
         JSON.stringify({ extends: `./${basename(tsconfig)}`, files: [path, ...ambient], include: [] }),
       );
-    run = spawnSync(process.execPath, [cli, 'check', '--json', '--project', config], {
+    run = spawnSync(process.execPath, [cli, 'check', '--all', '--json', '--project', config], {
       cwd: checkout,
       encoding: 'utf8',
       maxBuffer: 2 ** 28,

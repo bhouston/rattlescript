@@ -124,7 +124,7 @@ function bindsItself(node: ts.BinaryExpression) {
 }
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
-const isAccess = (node: ts.Node): node is Access =>
+export const isAccess = (node: ts.Node): node is Access =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** The name of the member that an access reads, or undefined for a key known only at run time. */

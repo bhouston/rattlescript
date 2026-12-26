@@ -12,7 +12,7 @@ See [common functions](common-functions.md) for complete examples that verify as
 
 - **For an existing JavaScript file,** start with `rts check --isolated file.js`. It ignores functions without contracts.
 - **For a new module, or TypeScript,** use `rts check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks each project file that has contracts.
+- **For a [TypeScript project](tsconfig.md),** run `rts check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
 
 The difference matters. A default check fails if any function in the file is unsupported, although it still [checks the others](#code-that-is-not-checked). A TypeScript error stops it from verifying anything in the file. The first errors are often TypeScript's, such as `TS7006 Parameter 'url' implicitly has an 'any' type` or `TS2304 Cannot find name 'fetch'`.
 
@@ -33,7 +33,9 @@ Both modes reject code that [names a built-in, a prototype or a method and chang
 
 ## Code that is not checked
 
-In default mode, a file can hold code that RattleScript does not read. The functions beside it are still checked:
+A project check without `--all` leaves out [functions that no contract needs](tsconfig.md#which-files-are-checked) and does not report problems in them. This section describes the check of named files, and with `--all`.
+
+A file can hold code that RattleScript does not read. The functions beside it are still checked:
 
 | Top-level code without a contract                                                                                                                                                            | Effect on the check                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -44,7 +46,7 @@ In default mode, a file can hold code that RattleScript does not read. The funct
 
 A contract on such code is always an error. To let checked functions call an unsupported function, [mark it with `@trusted`](contracts.md#trust-a-function-of-your-own). RattleScript then assumes its contract and lists it as trusted. In a `.rts` file, every declaration has to be supported.
 
-These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, CommonJS, [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
+These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, [CommonJS](unsupported.md#commonjs), [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
 Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in the files that imports connect to it:
 
@@ -456,8 +458,8 @@ export function escapeChar(char: string): string {
 | `for`, `for...of`, `while`          | Partial     | Simple loops work as written. Others need an [invariant](jsdoc.md#loop-invariants-and-assertions) from you.                                                                                                       |
 | `++` and `--` as statements         | Supported   | They check like `i = i + 1` and `i = i - 1`.                                                                                                                                                                      |
 | `++` and `--` as values             | Partial     | [At the start of a `while` condition](rts.md#update-the-counter-in-the-condition), as in `while (++i < n)` or `while (n--)`, and [in an index](rts.md#update-a-counter-in-an-index), as in `result[count++] = x`. |
-| `break`, `continue`                 | Supported   | Labels are rejected.                                                                                                                                                                                              |
-| `for...in`                          | Unsupported | Use `for...of` over a readonly array, or a counted loop.                                                                                                                                                          |
+| `break`, `continue`                 | Supported   | [Labels](unsupported.md#labels-and-the-comma-operator) are rejected.                                                                                                                                              |
+| `for...in`                          | Unsupported | [On purpose](unsupported.md#for-in). Use `for...of` over a readonly array, or a counted loop.                                                                                                                     |
 | `switch`                            | Supported   | [Cases need constants](#switch). Class methods accept only [some forms](classes.md#check-class-methods-in-isolation).                                                                                             |
 | Recursion                           | Supported   | Needs `@decreases` with a value that shrinks on every call.                                                                                                                                                       |
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).                                                                                          |

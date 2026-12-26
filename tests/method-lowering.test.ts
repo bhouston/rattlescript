@@ -166,6 +166,62 @@ describe('a reference field', () => {
     });
   });
 
+  // JavaScript throws before the body runs, so what the body reads does not matter.
+  test.each([
+    [
+      'a method without a read',
+      'return this.child.yes();',
+      'if (this.child !== null) return this.child.yes(); return true;',
+    ],
+    ['a local', 'const c = this.child; return c.yes();', 'const c = this.child; return c === null || c.yes();'],
+    [
+      'the result of a method',
+      'return this.child.self().yes();',
+      'return this.child === null || this.child.self().yes();',
+    ],
+    ['an inherited method', 'return this.child.inherited();', 'return this.child === null || this.child.inherited();'],
+    ['an argument', 'return this.call(this.child);', 'return this.child === null || this.call(this.child);'],
+  ])('a call on null through %s', async (_, wrong, right) => {
+    const text = (body: string) => `class Root {
+  /** @returns {boolean} */
+  inherited() { return true; }
+}
+export class Node extends Root {
+  constructor() {
+    super();
+    /** @type {Node|null} */
+    this.child = null;
+  }
+  /** @returns {boolean} */
+  yes() { return true; }
+  /** @returns {Node} */
+  self() { return this; }
+  /** @param {Node} other
+   * @returns {boolean} */
+  call(other) { return other.yes(); }
+  /** @returns {boolean}
+   * @ensures result */
+  touch() { ${body} }
+}`;
+    expect(await check(text(right), 'Node.touch')).toBeUndefined();
+    expect(await check(text(wrong), 'Node.touch')).toMatchObject({ message: 'The object can be null' });
+  });
+
+  test('a getter that returns the object needs a read', async () => {
+    const text = (body: string) => `export class Node {
+  constructor() {
+    /** @type {Node|null} */
+    this.child = null;
+  }
+  get same() { return this === this; }
+  /** @returns {boolean}
+   * @ensures result */
+  touch() { ${body} }
+}`;
+    expect(await check(text('return this.same;'), 'Node.touch')).toBeUndefined();
+    await expect(check(text('return this.child.same;'), 'Node.touch')).rejects.toThrow('cannot be expanded');
+  });
+
   test('a field that can be null needs a check', async () => {
     const contract = 'this.f === null || Object.is(this.f.g.v, 1)';
     const guarded = 'if (this.f !== null) this.f.g.v = 1; return this;';
@@ -1006,7 +1062,7 @@ class Sampler {
     async (type) => {
       const source = sampler(type, '@ensures this.mode === value', 'this.mode = value;');
       await expect(check(source, 'Sampler.setMode')).rejects.toThrow(
-        /^Field mode |the field mode$|Expected object, got number/,
+        /^Field mode |the field mode$|Expected object, got number|the nullable object field/,
       );
     },
   );
@@ -2498,7 +2554,7 @@ function receiver(v) { return this.x; }
     ['a local with its name', 'const root = 1; return root(1) > 0;', 'Only direct calls'],
     ['a later local with its name', 'const v = clamp(1, 2, 3); const clamp = 1; return v > 0;', 'Only direct calls'],
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
-    ['a receiver', 'return receiver(1) > 0;', 'ThisKeyword'],
+    ['a receiver', 'return receiver(1) > 0;', 'this is unsupported outside a class'],
     ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
     ['a nested function', 'return nested(1) > 0;', 'FunctionDeclaration'],
   ])('stays unsupported: %s', async (_, body, message) => {

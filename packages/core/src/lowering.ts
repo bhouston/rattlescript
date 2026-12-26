@@ -22,7 +22,6 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
-import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { ifPresent } from './tagged-unions.js';
 import { bindings } from './records.js';
@@ -30,6 +29,7 @@ import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
+import { thisUnsupported } from './unsupported-styles.js';
 
 /**
  * What surrounds an expression, which decides what the expression may contain. A nested expression
@@ -170,12 +170,8 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
       param,
       'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
     );
-  if (
-    param.dotDotDotToken ||
-    ((param.questionToken || param.initializer) && !defaults) ||
-    param.modifiers?.length ||
-    param.name.text === 'this'
-  ) {
+  if (param.name.text === 'this') fail(param, thisUnsupported);
+  if (param.dotDotDotToken || ((param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
     return fail(param, 'Only simple required parameters are supported');
   }
   return param.name;
@@ -243,20 +239,6 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
   return found?.length === 1 ? found[0] : undefined;
 }
 
-// A declaration that makes an integer literal an ordinary number. Under
-// `@numeric int`, only float64 has that meaning.
-export function numericDeclaration(
-  policy: Policy,
-  keyword: 'let' | 'const' | 'var',
-  name: string,
-  value: ts.Expression,
-) {
-  const type = policy.defaultSort === 'float64' ? 'number' : 'float64';
-  return javascriptFile.test(value.getSourceFile().fileName)
-    ? `/** @type {${type}} */ ${keyword} ${name} = ${value.getText()}; on its own line`
-    : `${keyword} ${name}: ${type} = ${value.getText()}`;
-}
-
 /** A record parameter or a part of one. In an array of records, `index` says which element it belongs to. */
 export interface RecordPath {
   name: string;
@@ -283,6 +265,21 @@ export interface Environment {
   functions: Map<ts.Declaration, string>;
   predicates: Map<ts.Declaration, string>;
   projected: boolean;
+}
+
+/**
+ * The locals of type `number` that start at an integer. The checker keeps one as an integer where it can, because that
+ * makes proofs about counters possible. See `inferNumbers`.
+ */
+export interface Numbers {
+  /** Those that hold any number. */
+  floats: Set<ts.VariableDeclaration>;
+  /** Those that code needs as an integer, with the place that does. */
+  whole: Map<ts.VariableDeclaration, { loc: Location; loop?: boolean }>;
+  /** All that are declared so far, with their IR names. */
+  names: Map<ts.VariableDeclaration, string>;
+  /** The integers that get a value of another numeric type. */
+  widened: Set<ts.VariableDeclaration>;
 }
 
 /**
@@ -315,6 +312,7 @@ export class Lowering {
   readonly unreachable = new Map<ts.Node, ts.Statement>();
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
+  numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set() };
   /** The locals that start as undefined because their declaration gives them no value. */
   readonly unset = new Set<string>();
   /** The arrays without a name that a statement reads, which its first statements make. See `unnamed`. */
