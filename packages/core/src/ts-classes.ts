@@ -110,6 +110,21 @@ export const keptClasses = (source: ts.SourceFile): ts.ClassDeclaration[] =>
         (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && inert(s) && !optionalMember(s),
       );
 
+/** The class of a symbol if no interface of its name adds a member. */
+function shownClass(symbol: ts.Symbol, checker: ts.TypeChecker) {
+  const cls = symbol.valueDeclaration;
+  if (!cls || !ts.isClassDeclaration(cls)) return;
+  if (!symbol.declarations!.every((d) => d === cls || ts.isInterfaceDeclaration(d))) return;
+  const type = checker.getDeclaredTypeOfSymbol(symbol);
+  const own = type.getProperties().every((p) => p.declarations?.every((d) => ts.findAncestor(d, (n) => n === cls)));
+  const signatures = [
+    ...checker.getIndexInfosOfType(type),
+    ...type.getCallSignatures(),
+    ...type.getConstructSignatures(),
+  ];
+  return own && !signatures.length ? cls : undefined;
+}
+
 /** Says how to import a class of another file, or nothing if that file has no JavaScript form with the class. */
 export type ImportClass = (cls: ts.ClassDeclaration) => { from: string; name: string } | undefined;
 
@@ -140,7 +155,8 @@ function context(
     }
     const symbol = checker.getSymbolAtLocation(id);
     const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    const [declaration, ...rest] = target?.declarations ?? [];
+    const cls = target && shownClass(target, checker);
+    const [declaration, ...rest] = cls ? [cls] : (target?.declarations ?? []);
     named(id.text, target?.valueDeclaration);
     const shape = declaration && !rest.length && structural(id.text, declaration, declaration.parent === program);
     if (shape) text += shape;
