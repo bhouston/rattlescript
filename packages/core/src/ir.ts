@@ -195,7 +195,8 @@ export type Expr = { loc: Location } & (
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
-  | { kind: 'date'; of: 'time' | 'new' | 'own'; operand: Expr }
+  // `made` is a new object with that time value.
+  | { kind: 'date'; of: 'time' | 'new' | 'own' | 'made'; operand: Expr }
   | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }
   | { kind: 'var'; name: string; guard?: Guard }
   // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
@@ -553,8 +554,10 @@ export interface Fn {
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
   callbackContext?: string;
-  // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
+  // The result is an array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
+  newArray?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element.
@@ -568,8 +571,8 @@ export interface Fn {
   // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
   invariants?: { class: string; expr: Expr }[];
   // For each class whose invariant a write to an object in a field can break: one more object of the class, which the
-  // method does not know.
-  others?: string[];
+  // method does not know. `shared` says how the object can hold an array that the method changes.
+  others?: { class: string; shared?: string }[];
   // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
@@ -584,6 +587,8 @@ export interface Fn {
   void?: boolean;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
+  /** Marked with `@fresh`: each call makes the object that it returns, and nothing else holds it. */
+  fresh?: true;
   loc: Location;
   // Unique in a run, and shown in reports. See functionNames.
   name: string;
