@@ -777,6 +777,8 @@ ${member}${other}}\n`;
     };
     expect(await verdict('y!: number')).toEqual([]);
     expect(await verdict('y: number = 1')).toEqual(['Box.read']);
+  });
+});
 
 describe('a member without a contract that only tests a field', () => {
   const late = '\n /** @type {Root} */\n this.late = new Root();';
