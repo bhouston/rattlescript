@@ -32,6 +32,8 @@ async function check(files: Record<string, string>, contractsOnly = true, option
   };
 }
 
+/** Each block of code on its own lines. */
+const lines = (code: string) => code.replaceAll('{ ', '{\n').replaceAll(' }', '\n}');
 const contains = (text: string) => expect.stringContaining(text);
 const one = '/** @ensures result === 1 */\nexport function one(): number { return 1; }\n';
 // Not supported, so a check of it reports a problem.
@@ -712,8 +714,8 @@ export class Label {
     ['clear() { this.size = null; }', reader],
     ['constructor() { this.size = null; }', reader],
     ['get empty(): boolean { this.size = null; return true; }', reader],
-    ['clear(): void { [this.size] = [null]; }', reader],
     // The wrong value can go where nothing follows it.
+    ['clear(): void { [this.size] = [null]; }'],
     ['clear(): void { const size: number = null; this.size = size; }'],
     ['clear(): void { this.set(null); }\n  set(size: number): void { this.size = size; }'],
     ['clear(): void { this.box.width = null; }'],
@@ -724,12 +726,15 @@ export class Label {
     ['clear(): void { this.count += this.maybe; }'],
   ];
   for (const [body, broken] of bodies) {
-    const report = await verified(body, true);
+    // Any other error can be about the declaration if it is on its line.
+    const report = await verified(broken ? body : lines(body), true);
     const expected = broken ? all.filter((name) => name !== 'reads' && !broken.includes(name)) : ['named', 'one'];
     expect([body, report.verified]).toEqual([body, expected]);
     expect(report.problems).toContainEqual(contains('reads uses code with a type error. TS'));
     // A contract that only --all verifies has a message.
-    for (const name of (await verified(body, false)).verified.filter((name) => all.includes(name)))
+    for (const name of (await verified(broken ? body : lines(body), false)).verified.filter((name) =>
+      all.includes(name),
+    ))
       if (!expected.includes(name))
         expect([body, report.problems]).toEqual([
           body,
@@ -748,9 +753,74 @@ export class Label {
   ]);
   // An error that the project has too rejects the class, and so does each error in a project with null checks. There, a
   // field without a value also rejects what names the class.
-  expect((await verified("clear(): void { this.size = 'a'; }", true)).verified).toEqual(['named', 'one']);
-  expect((await verified(`clear(): void { ${use}`, true, { strict: true })).verified).toEqual(['one']);
+  expect((await verified(lines("clear(): void { this.size = 'a'; }"), true)).verified).toEqual(['named', 'one']);
+  expect((await verified(lines(`clear(): void { ${use}`), true, { strict: true })).verified).toEqual(['one']);
 }, 120000);
+
+test('a value of another type is followed from field to field', async () => {
+  const number = '/** @ensures result !== result || result <= 0 || result > 0 */';
+  const shape = (body: string) => `import type { Box } from './box';
+export class Shape {
+  size: number = 1;
+  last: number = 1;
+  ${number}
+  read(): number { return this.last; }
+  ${body}
+}
+`;
+  const reader = `interface Sized { size: number }
+${number}
+export function f(o: Sized): number { return o.size; }
+`;
+  const box = `import { Shape } from './shape';
+${reader}export class Box {
+  n: number = 1;
+  held: Sized = new Shape();
+  ${number}
+  read(): number { return this.n; }
+  ${number}
+  far(): number { return this.held.size; }
+  use(s: Shape): number { return f(s); }
+}
+`;
+  const verified = async (body: string, more = '', options: ts.CompilerOptions = { strict: false }) =>
+    (await check({ 'a.ts': one, 'shape.ts': shape(body), 'box.ts': box + more }, true, options)).verified;
+  const all = ['Box.far', 'Box.read', 'Shape.read', 'f', 'one'];
+  expect(await verified('')).toEqual(all);
+  const clear = 'clear(): void { this.size = null; }\n  ';
+  const without = (...names: string[]) => all.filter((name) => !['Box.far', 'f', ...names].includes(name));
+  // `Box` creates a `Shape`.
+  const rejected = ['Shape.read', 'Box.read'];
+  const bodies: [body: string, broken: string[], more?: string][] = [
+    ['', []],
+    ['go(): void { if (this.size) this.last = 2; this.size.toFixed(); }', []],
+    ['go(): void { this.last = this.size; }', ['Shape.read']],
+    ['go(): void { const { size } = this; const n = size ?? this.size; this.last = n; }', ['Shape.read']],
+    ['go(): void { ({ size: this.last } = this); }', ['Shape.read']],
+    ['go(): void { this.set(this.size); }\n  set(n: number): void { this.last = n; }', ['Shape.read']],
+    ['go(): void { this.last = this.get(); }\n  get(): number { return this.size; }', ['Shape.read']],
+    ['go(): void { this.last = this.half; }\n  get half(): number { return this.size; }', ['Shape.read']],
+    ['constructor() { this.last = this.size; }', ['Shape.read']],
+    ['go(): void { Object.assign(this, { last: this.size }); }', rejected],
+    ['go(): void { [this.last] = [this.size]; }', rejected],
+    ['go(): void { this.last = Math.max(this.size, 1); }', rejected],
+    ['go(b: Box): void { b.n = this.size; }', ['Box.read']],
+    ['', ['Box.read'], 'export function copy(s: Shape, b: Box): void { b.n = s.size; }\n'],
+    ['', ['Box.read'], 'export function copy(s: Shape, b: Box): void { const o = { n: s.size }; b.n = o.n; }\n'],
+  ];
+  for (const [body, broken, more] of bodies)
+    expect([body, more, await verified(lines(clear + body), more)]).toEqual([body, more, without(...broken)]);
+  // An argument of another type, which has no error in a project without null checks.
+  const put = 'export function put(b: Box, n: number): void { b.n = n; }\n';
+  expect(await verified('', put + 'export function reset(b: Box): void { put(b, null); }\n')).toEqual(
+    all.filter((name) => name !== 'Box.read'),
+  );
+  // With null checks the project has the error itself, which rejects the whole class.
+  for (const value of ['null', "'a'"])
+    expect(await verified(`clear(): void {\n    this.size = ${value};\n  }`, '', { strict: true })).toEqual(
+      without(...rejected),
+    );
+});
 
 test('a global variable stops only the functions that use it', async () => {
   const shape = "export class Shape {\n  size(): number {\n    return 'a';\n  }\n}\n";

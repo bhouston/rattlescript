@@ -39,7 +39,9 @@ export interface Misfit {
 }
 
 // Errors about an unknown name or module do not count, because the program does not have every file.
-export const misfitCodes = new Set([2322, 2345, 2356, 2362, 2363, 2365, 2405, 2447, 2559, 2739, 2740, 2741, 2769, 2790, 2820]);
+export const misfitCodes = new Set([
+  2322, 2345, 2356, 2362, 2363, 2365, 2405, 2447, 2559, 2739, 2740, 2741, 2769, 2790, 2820,
+]);
 
 /** How the value of an assignment to the node at a place can fit although its type does not. */
 function mayFit(

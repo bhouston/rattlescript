@@ -262,8 +262,8 @@ export function objectUses(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
   if (known) return known;
   const uses = new Map<ts.Type, Set<ts.Type>>();
   usesOf.set(checker, uses);
-  const use = (given: ts.Type, to: ts.Type): void => {
-    const from = checker.getBaseConstraintOfType(given) ?? given;
+  const use = (given: ts.Type, as: ts.Type): void => {
+    const [from, to] = [given, as].map((type) => checker.getBaseConstraintOfType(type) ?? type) as [ts.Type, ts.Type];
     if (from === to || uses.get(from)?.has(to)) return;
     if (from.isUnion()) return from.types.forEach((type) => use(type, to));
     if (to.isUnionOrIntersection()) return to.types.forEach((type) => use(from, type));
@@ -278,10 +278,19 @@ export function objectUses(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     if (a!.length === b!.length) a!.forEach((type, i) => use(type, b![i]!));
   };
   const visit = (node: ts.Node): void => {
-    if (holdsObject(node) && !ts.isExpressionStatement(node.parent)) {
+    const { parent } = node;
+    // `const { x } = object` gives the object the type of the pattern, which no code uses.
+    const taken = parent && ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name) && !parent.type;
+    if (holdsObject(node) && !ts.isExpressionStatement(parent) && !taken) {
       const to = checker.getContextualType(node);
       if (to) use(checker.getTypeAtLocation(node), to);
     }
+    // The function can read what the constraint of a type parameter has.
+    if (ts.isCallExpression(node))
+      for (const [i, param] of (checker.getResolvedSignature(node)?.declaration?.parameters ?? []).entries()) {
+        const type = node.arguments[i] && ts.isParameter(param) && checker.getTypeAtLocation(param);
+        if (type && type.flags & ts.TypeFlags.TypeParameter) use(checker.getTypeAtLocation(node.arguments[i]!), type);
+      }
     ts.forEachChild(node, visit);
   };
   for (const file of files) if (!file.isDeclarationFile) visit(file);

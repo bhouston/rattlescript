@@ -149,7 +149,9 @@ function privateCode(node: ts.Node, checker: ts.TypeChecker, voids = false): ts.
   if (!ts.isClassDeclaration(node)) return [typedCode(node, checker, voids) ?? []].flat();
   // TypeScript finds the type of such a field in the constructor.
   const inferred = node.members.some((m) => ts.isPropertyDeclaration(m) && !m.type && !m.initializer);
-  return node.members.flatMap((m) => (inferred && ts.isConstructorDeclaration(m) ? [] : (typedCode(m, checker, voids) ?? [])));
+  return node.members.flatMap((m) =>
+    inferred && ts.isConstructorDeclaration(m) ? [] : (typedCode(m, checker, voids) ?? []),
+  );
 }
 
 /** Whether a line has a part of a statement. */

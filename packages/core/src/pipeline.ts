@@ -223,6 +223,8 @@ const onlyTypes = new Set([1016, 8024]);
 // finds those proofs, as it does for an error that a comment hides.
 function acceptErrors(program: ts.Program, files: string[], withoutNullChecks: (() => ts.Program) | undefined) {
   let project: ts.Program | undefined;
+  // A session can use a file again for another program.
+  for (const source of program.getSourceFiles()) acceptedErrors.delete(source);
   for (const file of files) {
     const source = program.getSourceFile(file);
     if (!source || source.isDeclarationFile) continue;
