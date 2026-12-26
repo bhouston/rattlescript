@@ -1,7 +1,8 @@
 import ts from 'typescript';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
-import { contractClass, inert, isStaticMember, otherClass } from './methods.js';
+import { hasContractTag } from './contract-expression.js';
+import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, storing } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
@@ -105,9 +106,7 @@ function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
 export const keptClasses = (source: ts.SourceFile): ts.ClassDeclaration[] =>
   source.statements.some((s) => contractClass(s) && optionalMember(s))
     ? []
-    : source.statements.filter(
-        (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && inert(s) && !optionalMember(s),
-      );
+    : source.statements.filter((s): s is ts.ClassDeclaration => plainClass(s) && !optionalMember(s));
 
 /** Says how to import a class of another file, or nothing if that file has no JavaScript form with the class. */
 export type ImportClass = (cls: ts.ClassDeclaration) => { from: string; name: string } | undefined;
@@ -292,7 +291,12 @@ export function classesAsJavaScript(
     cls.heritageClauses?.forEach((clause) => remove(clause));
     for (const member of cls.members) {
       modifiers(member);
-      typeSyntax(member);
+      // The value of a static field is code of the module, which `context` restates.
+      const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
+      if (dropped && hasContractTag(dropped))
+        return { unsupported: dropped, message: 'Contracts are unsupported in the value of a static field' };
+      if (dropped) remove(dropped, (member.type ?? member.exclamationToken ?? member.name).end);
+      else typeSyntax(member);
       if (ts.isPropertyDeclaration(member)) {
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.type) {
@@ -301,7 +305,7 @@ export function classesAsJavaScript(
         }
         continue;
       }
-      // An inert class has only fields, methods, constructors and accessors.
+      // A plain class has only fields, methods, constructors and accessors.
       const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
       const tags: string[] = [];
       const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[

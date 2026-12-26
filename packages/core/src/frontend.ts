@@ -621,6 +621,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, `Number.${node.name.text} is unsupported in this mode. Try --float64`);
     if (!sort && ts.isIdentifier(node.expression)) missingBinding(lowering, node.expression);
     refuseOpaque(node, sort);
+    const owner = !sort && resolveSymbol(node.expression, checker)?.valueDeclaration;
+    if (owner && ts.isClassDeclaration(owner))
+      fail(node, `${node.getText()} is a static member of a class, whose value is unknown here`);
     if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
     if (ts.isPropertyAccessExpression(node)) {
       if (node.name.text !== 'length') fail(node, 'Unsupported array property');
