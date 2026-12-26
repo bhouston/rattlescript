@@ -1,5 +1,12 @@
 import type { MethodSources, Misfit } from './method-source.js';
-import { constantClaim, jsdocNumericName, lostSignature, rejectLostType, typedef } from './jsdoc-numeric.js';
+import {
+  boundNames,
+  constantClaim,
+  jsdocNumericName,
+  lostSignature,
+  rejectLostType,
+  typedef,
+} from './jsdoc-numeric.js';
 import {
   changes,
   classBinding,
@@ -489,36 +496,11 @@ function importedName(file: ts.SourceFile, name: string) {
   }
 }
 
-// The one declaration that a module exports under a name, or by default.
-function exportedDeclaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
-  source: ts.SourceFile,
-  exported: string,
-  match: (s: ts.Statement) => s is T,
-): T | undefined {
-  const has = (s: T, kind: ts.SyntaxKind) => !!s.modifiers?.some((m) => m.kind === kind);
-  let name = exported;
-  if (exported === 'default') {
-    const inline = source.statements.filter(match).find((s) => has(s, ts.SyntaxKind.DefaultKeyword));
-    if (inline) return inline;
-    const assignment = source.statements.find((s) => ts.isExportAssignment(s) && !s.isExportEquals);
-    if (!assignment || !ts.isExportAssignment(assignment) || !ts.isIdentifier(assignment.expression)) return;
-    name = assignment.expression.text;
-  }
-  const candidates = source.statements.filter(match).filter((c) => c.name?.text === name);
-  const found = candidates[0];
-  if (!found || candidates.length !== 1) return;
-  if (exported === 'default') return found;
-  const direct = has(found, ts.SyntaxKind.ExportKeyword) && !has(found, ts.SyntaxKind.DefaultKeyword);
-  const listed = source.statements.some(
-    (s) =>
-      ts.isExportDeclaration(s) &&
-      !s.moduleSpecifier &&
-      s.exportClause &&
-      ts.isNamedExports(s.exportClause) &&
-      s.exportClause.elements.some((e) => !e.propertyName && e.name.text === exported),
-  );
-  return direct || listed ? found : undefined;
-}
+// Whether a statement at the top level of a module declares a name.
+const declares = (s: ts.Statement, name: string) =>
+  ts.isVariableStatement(s)
+    ? s.declarationList.declarations.some((d) => boundNames(d.name).some(({ text }) => text === name))
+    : (s as ts.DeclarationStatement).name?.text === name;
 
 // The declaration a name denotes only if the module never binds it again.
 export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
@@ -660,6 +642,7 @@ export class Methods {
     { file, name }: ClassRef,
     match: (s: ts.Statement) => s is T,
     imports: readonly (ts.Statement | ts.JSDocImportTag)[] = file.statements,
+    seen: readonly string[] = [],
   ): T | undefined {
     const local = file.statements.filter(match).filter((c) => c.name?.text === name);
     if (local.length === 1) return stable(local[0]!);
@@ -676,9 +659,71 @@ export class Methods {
           : undefined;
       const path = exported && importedScript(file.fileName, node.moduleSpecifier.text);
       if (!path) continue;
-      const found = exportedDeclaration(this.load(path), exported, match);
-      if (found) return stable(found);
+      this.load(path);
+      const found = this.consult(() => this.exported(path, exported, match, seen));
+      if (!found) continue;
+      this.load(found.getSourceFile().fileName);
+      return stable(found);
     }
+  }
+
+  // The modules through which a class was found. They run with it and can change it.
+  private between = new Set<ts.SourceFile>();
+
+  /**
+   * The declaration that a module exports under a name, also through other modules. It is null if the name can mean
+   * something else, and undefined if the module does not export it. `seen` stops at modules that lead back to each other.
+   */
+  private exported<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
+    path: string,
+    name: string,
+    match: (s: ts.Statement) => s is T,
+    seen: readonly string[] = [],
+  ): T | null | undefined {
+    const place = name + ':' + path;
+    if (seen.includes(place)) return;
+    const inner = [...seen, place];
+    const file = this.load(path);
+    // A type of that name takes its place in comments.
+    if (typedef({ file, name })) return null;
+    const through = (found: T | null | undefined) => {
+      if (found && found.getSourceFile() !== file) this.between.add(file);
+      return found;
+    };
+    const own = (name: string) => through(this.declaration({ file, name }, match, file.statements, inner) ?? null);
+    const from = (module: ts.Expression, name: string) => {
+      const target = ts.isStringLiteral(module) && importedScript(path, module.text);
+      return target ? through(this.exported(target, name, match, inner)) : null;
+    };
+    for (const s of file.statements) {
+      if (ts.isExportAssignment(s) && name === 'default')
+        return ts.isIdentifier(s.expression) && !s.isExportEquals ? own(s.expression.text) : null;
+      if (ts.isExportDeclaration(s)) {
+        if (s.exportClause && ts.isNamespaceExport(s.exportClause) && s.exportClause.name.text === name) return null;
+        const item =
+          s.exportClause &&
+          ts.isNamedExports(s.exportClause) &&
+          s.exportClause.elements.find((e) => e.name.text === name);
+        if (!item) continue;
+        const { text } = item.propertyName ?? item.name;
+        return s.moduleSpecifier ? from(s.moduleSpecifier, text) : own(text);
+      }
+      const flags = ts.canHaveModifiers(s) ? ts.getCombinedModifierFlags(s as ts.Declaration & ts.Statement) : 0;
+      if (!(flags & ts.ModifierFlags.Export)) continue;
+      if (flags & ts.ModifierFlags.Default) {
+        if (name === 'default') return match(s) ? s : null;
+      } else if (declares(s, name)) return own(name);
+    }
+    // A name that the module exports itself hides those of `export *`, and never the default export.
+    if (name === 'default') return;
+    let found: T | null | undefined;
+    for (const s of file.statements) {
+      if (!ts.isExportDeclaration(s) || s.exportClause) continue;
+      const other = from(s.moduleSpecifier!, name);
+      if (other === null || (found && other && other !== found)) return null;
+      found ??= other;
+    }
+    return found;
   }
 
   // Expand a closed, exported const without running the imported module.
@@ -1034,11 +1079,15 @@ export class Methods {
   }
   private all?: ts.SourceFile[];
 
-  // The checked file may also patch or derive from a class that it imports.
+  // The files beside its own that may change or derive from a class: the checked files and the modules between.
+  private others() {
+    return [...this.roots, ...this.between];
+  }
+
   private *writers(chain: Iterable<ts.ClassDeclaration>) {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
     for (const file of own) yield { file, ...moduleWrites(file) };
-    for (const file of this.roots)
+    for (const file of this.others())
       if (!own.has(file)) yield { file, ...moduleWrites(file), properties: moduleWrites(file).foreign };
   }
 
@@ -1082,12 +1131,10 @@ export class Methods {
           : name.text;
       try {
         const path = importedScript(file.fileName, text);
-        cls = path
-          ? this.consult(() => exportedDeclaration(this.load(path), exported, ts.isClassDeclaration))
-          : undefined;
+        cls = (path && this.consult(() => this.exported(path, exported, ts.isClassDeclaration))) || undefined;
       } catch {}
     }
-    // An export under another name, or one of a third module, may be any class.
+    // An export that is not found may be any class.
     if (!cls || places.includes(place(cls))) return true;
     try {
       return this.consult(() => [...this.chain(cls as ts.ClassDeclaration)].some((c) => place(c) === places[0]));
@@ -1096,8 +1143,8 @@ export class Methods {
     }
   }
 
-  // Whether a class in the file of `cls` or of a base class, or in a checked file, derives from `cls` and
-  // declares `key`.
+  // Whether a class in the file of `cls` or of a base class, a checked file or a module between them derives from
+  // `cls` and declares `key`.
   private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
     return this.derived(cls, ({ members }) =>
       members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)),
@@ -1276,7 +1323,7 @@ export class Methods {
   private stored(type: ClassRef | undefined, key: string): Stored[] {
     const cls = type && this.classDeclaration(type);
     const chain = cls ? [...this.chain(cls)] : [];
-    const files = new Set([...chain.map((c) => c.getSourceFile()), ...this.roots]);
+    const files = new Set([...chain.map((c) => c.getSourceFile()), ...this.others()]);
     return [
       ...chain.flatMap((c) => storedValues(c, key)),
       ...[...files]
@@ -1602,7 +1649,7 @@ export class Methods {
   }
 
   private filesOf(cls: ts.ClassDeclaration) {
-    return new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.roots]);
+    return new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.others()]);
   }
 
   private places(cls: ts.ClassDeclaration, key: string) {

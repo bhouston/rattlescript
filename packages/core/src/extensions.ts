@@ -57,10 +57,10 @@ export function sourceCandidates(path: string): string[] {
 
 /**
  * The JavaScript file that a relative import in the file `from` loads. A path without an extension must have one meaning
- * for every tool. A file named with its extension need not exist.
+ * for every tool. A file named with its extension need not exist. Node reads the characters of a URL in a path.
  */
 export function importedScript(from: string, name: string): string | undefined {
-  if (!relativePath(name)) return;
+  if (!relativePath(name) || /[%?#\\]/.test(name)) return;
   const path = resolve(dirname(from), name);
   if (javascriptFile.test(name)) return path;
   const target = [path, resolve(path, 'index')]
