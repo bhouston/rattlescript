@@ -554,8 +554,10 @@ export interface Fn {
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
   callbackContext?: string;
-  // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
+  // The result is an array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
+  newArray?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element.
@@ -569,8 +571,8 @@ export interface Fn {
   // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
   invariants?: { class: string; expr: Expr }[];
   // For each class whose invariant a write to an object in a field can break: one more object of the class, which the
-  // method does not know.
-  others?: string[];
+  // method does not know. `shared` says how the object can hold an array that the method changes.
+  others?: { class: string; shared?: string }[];
   // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
