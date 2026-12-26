@@ -343,6 +343,49 @@ export class Part { x = 1; }
   expect(await check(code('number[]'))).toMatchObject({ verified: [] });
 });
 
+test('isolated mode refuses a trusted body that can change a built-in object', async () => {
+  const code = (body: string, tags = '', params = '') => `/** @trusted${tags}
+ * @returns {number}
+ * @ensures result === 1 */
+export function one(${params}) { ${body} return 1; }
+/** @returns {number}
+ * @ensures result === 1 */
+export function f() { return Math.abs(-1); }
+export class C {
+  /** @returns {number}
+   * @ensures result === 1 */
+  m() { return Math.abs(-1); }
+}
+one();
+`;
+  const cases: [string, string, Options][] = [
+    ['', '', {}],
+    ['', '', { approvedContracts: ['es'] }],
+    ['\n * @param {number[]} x', 'x', {}],
+    ['\n * @template T\n * @param {T} x', 'x', {}],
+    ['\n * @param {Foo} x', 'x', {}],
+    ['', 'x', {}],
+  ];
+  for (const [tags, params, options] of cases) {
+    const run = async (body: string, file = 'a.js') =>
+      check({ [file]: code(body, tags, params) }, { ...options, isolated: true });
+    for (const body of ['Math.abs = () => 5;', "eval('Math.abs = () => 5');"])
+      expect(await run(body), tags + body).toMatchObject({ verified: [], problems: [expect.stringMatching(/^\d+ /)] });
+    expect((await run('Math.abs(5);')).verified, tags).toEqual(['f', 'C.m']);
+  }
+  // A method can also use the file.
+  const importing = {
+    'a.js': `import { D } from './b.js';
+/** @param {D} d
+ * @returns {number}
+ * @ensures result === 1 */
+export function use(d) { return d.m(); }
+`,
+    'b.js': code('Math.abs = () => 5;').replace('class C', 'class D'),
+  };
+  expect((await check(importing, { isolated: true })).verified).toEqual([]);
+});
+
 test('a method cannot run a trusted body', async () => {
   const code = `/** @trusted
  * @returns {number}

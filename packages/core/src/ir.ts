@@ -277,7 +277,8 @@ export type Expr = { loc: Location } & (
   // that lower `name.push(...values)` and `name[index] = value`.
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
-  | { kind: 'store'; name: string; index: Expr; value: Expr }
+  /** `append` lets the index be the length, where the store adds an element. */
+  | { kind: 'store'; name: string; index: Expr; value: Expr; append?: boolean }
   // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
   // last argument. Only the fact that it is a function is known.
   | { kind: 'sequence'; op: string; args: Expr[] }

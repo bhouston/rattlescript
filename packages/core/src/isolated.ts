@@ -18,7 +18,7 @@ import ts from 'typescript';
 import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
 import { Methods, reserved, stable, isStaticMember } from './methods.js';
-import { contractCalls, moduleWrites } from './module-writes.js';
+import { contractCalls, moduleWrites, refuseTrustedCode } from './module-writes.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
@@ -280,7 +280,7 @@ function project(
 ): Parsed | Diagnostic {
   const methods = new Methods([source], methodSources);
   try {
-    moduleWrites(source);
+    refuseTrustedCode(source);
   } catch (e) {
     return stopped(source, e);
   }

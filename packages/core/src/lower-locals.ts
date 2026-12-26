@@ -126,6 +126,15 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   );
 }
 
+/** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
+function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
+  return ts.isPostfixUnaryExpression(index)
+    ? index.operator === ts.SyntaxKind.PlusPlusToken
+    : ts.isPropertyAccessExpression(index) &&
+        index.name.text === 'length' &&
+        index.expression.getText() === expression.getText();
+}
+
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
 export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
   const { checker, declaration, policy, mixed, float64, mutable } = lowering;
@@ -152,7 +161,7 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
     const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
-    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value } }];
+    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
   }
   if (!ts.isIdentifier(left)) fail(left, 'Assignment only supported for let locals and parameters');
   if (lowering.nullable && storedTypeof(left, checker))
