@@ -1901,15 +1901,19 @@ class Execution {
       }
       return cells;
     }
-    const { index, value } = e as Extract<Expr, { kind: 'store' }>;
+    const { index, value, append } = e as Extract<Expr, { kind: 'store' }>;
     const at = this.expr(index, env, path).z as Arith;
     const stored = element(value);
+    const { ctx } = this;
+    const last = append ? cells.z : cells.z.sub(1);
+    this.queries.push({ loc, message: 'Array index out of bounds', formula: path.and(at.lt(0).or(at.gt(last))) });
+    if (!append) return write(cells, at, stored);
     this.queries.push({
       loc,
-      message: 'Array index out of bounds',
-      formula: path.and(at.lt(0).or(at.ge(cells.z))),
+      message: 'Array length may exceed 2^32 - 1',
+      formula: path.and(at.eq(cells.z)).and(cells.z.ge(maxLength)),
     });
-    return write(cells, at, stored);
+    return { ...write(cells, at, stored), z: ctx.If(at.eq(cells.z), cells.z.add(1), cells.z) as Arith };
   }
 
   private update(e: Expr, env: Env, path: Bool): Coll {

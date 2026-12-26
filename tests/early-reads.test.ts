@@ -349,6 +349,37 @@ test.each([
   ['a generator', 'this.init();', '*init() { this.y = 1; }'],
   ['a delete', "this.y = 1; Reflect.deleteProperty(this, 'y');"],
   ['a property without a value', "Object.defineProperty(this, 'y', {});"],
+  ['a property that can be undefined', "Object.defineProperty(this, 'y', { value: [a].at(9) });"],
+  ['a value that a property replaces', "this.y = 1; Object.defineProperty(this, 'y', { value: [a].at(9) });"],
+  [
+    'a delete in a method, after every field is set',
+    'this.y = 1; this.wipe();',
+    "wipe() { Reflect.deleteProperty(this, 'y'); }",
+  ],
+  // Another function runs in place of the one that throws, so the constructor goes on.
+  ['a call of a function that can be another one', 'const f = a > 9 ? () => { throw a; } : () => {}; f.call(this);'],
+  ['a method that throws and that a field replaces', 'this.m = () => {}; this.m();', 'm() { throw 1; }'],
+  [
+    'a method that throws in the base class of a parameter',
+    'reg.add(this);',
+    '',
+    `class Reg { add(/** @type {C} */ c) { throw new Error('abstract'); } }
+class Mem extends Reg { add(/** @type {C} */ c) {} }
+/** @type {Reg} */
+const reg = new Mem();`,
+  ],
+  [
+    'a method that a subclass replaces, with another name for the class',
+    'this.init();',
+    'init() { this.y = 1; }',
+    'const X = C;\nclass D extends X { init() {} }',
+  ],
+  [
+    'a method that a subclass replaces, with the class in an object',
+    'this.init();',
+    'init() { this.y = 1; }',
+    'const N = { C };\nclass D extends N.C { init() {} }',
+  ],
 ])('does not count %s as a value', async (_, constructor, members = '', after = '') => {
   const source = jsReads(constructor, '/** @type {number} */\n  y;\n  ' + members, after);
   const { verified, diagnostics } = await check(source, { isolated: true });
@@ -400,6 +431,101 @@ test('a method can read a field after a statement that stores it', async () => {
     'const o = this.got; this.y = v; return o;',
   ])
     expect([body, await run(body, number.replace('@ensures ', ''))]).toEqual([body, ['y can be undefined']]);
+});
+
+test('a field without a type that gets an optional parameter can be undefined', async () => {
+  const source = (parameter: string) => `export class C {
+  /** @param {number} ${parameter} */
+  constructor(b) { this.y = b; }
+  /** @returns {number}
+   * ${number} */
+  read() { return this.y; }
+}`;
+  expect((await check(source('b'), { isolated: true })).verified).toEqual(['C.read']);
+  const { verified, diagnostics } = await check(source('[b]'), { isolated: true });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(unset));
+});
+
+test.each([
+  ['a private field', 'this.#y = b;', '#y'],
+  ['a field that the class declares', 'this.y = b;', 'y'],
+  ['a logical assignment', 'this.y = 1; this.y &&= b;', 'y', ''],
+  ['a logical assignment to a string key', "this.y = 1; this['y'] &&= b;", 'y', ''],
+  ['one arm of a conditional', 'this.y = b > 5 ? 1 : b;', 'y', ''],
+])(
+  'counts an optional parameter in %s as a value that can be undefined',
+  async (_, store, field, head = field + ';') => {
+    const source = (parameter: string) => `export class C {
+  ${head}
+  /** @param {number} ${parameter} */
+  constructor(b) { ${store} }
+  /** @returns {number}
+   * ${number} */
+  read() { return this.${field}; }
+}`;
+    expect((await check(source('b'), { isolated: true })).verified).toEqual(['C.read']);
+    expect((await check(source('[b]'), { isolated: true })).verified).toEqual([]);
+  },
+);
+
+test('defineProperty with a shorthand value sets a field if the value cannot be undefined', async () => {
+  const source = (value: string) =>
+    jsReads(
+      `const value = ${value}; Object.defineProperty(this, 'y', { value, writable: true });`,
+      '/** @type {number} */\n  y;\n',
+    );
+  expect((await check(source('a'), { isolated: true })).verified).toContain('C.read');
+  expect((await check(source('[a].at(9)'), { isolated: true })).verified).not.toContain('C.read');
+});
+
+test('a field without a type that copies a field of another object is as certain as that field', async () => {
+  const source = (store: string, from: string, a: string) => `export class C {
+  /**
+   * @param {C | null} o
+   * @param {number} v
+   * @param {number} [b]
+   */
+  constructor(o, v, b) {
+    this.a = ${a};
+    ${store.replace('from', from)}
+  }
+  /** @returns {number}
+   * ${number} */
+  read() { return this.y; }
+}`;
+  for (const store of ['if (o) { this.y = o.from; } else { this.y = v; }', 'this.y = o ? o.from : v;']) {
+    const run = async (from: string, a: string) => (await check(source(store, from, a), { isolated: true })).verified;
+    expect(await run('y', 'b')).toEqual(['C.read']);
+    expect(await run('a', 'v')).toEqual(['C.read']);
+    expect(await run('a', 'b')).toEqual([]);
+  }
+});
+
+test('a loop invariant can read a field below a statement that stores it', async () => {
+  const source = (first: string, claim: string, last = '') => `export class C {
+  /** @param {number} v
+   * @returns {number}
+   * @ensures Object.is(result, v) */
+  put(v) {
+    ${first}
+    let i = 0;
+    /** @invariant ${claim}
+     * @invariant i >= 0 && i <= 2
+     * @decreases 2 - i */
+    while (i < 2) { i++; }
+    ${last}
+    return this.y;
+  }
+}`;
+  const run = async (...args: [string, string, string?]) => {
+    const { verified, diagnostics } = await check(source(...args), { isolated: true });
+    return verified.length ? 'verified' : diagnostics[0]!.message;
+  };
+  expect(await run('this.y = v;', 'Object.is(this.y, v)')).toBe('verified');
+  expect(await run('this.y = v;', 'this.y === 1')).not.toMatch(unset);
+  expect(await run('this.y = v;', 'this.y === 1')).not.toBe('verified');
+  expect(await run('', 'this.y <= 0 || this.y > 0 || this.y !== this.y', 'this.y = v;')).toMatch(unset);
 });
 
 test('a field that the class neither declares nor sets is an input of an isolated check', async () => {
