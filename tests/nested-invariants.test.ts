@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
+import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-nested-invariants-'));
@@ -722,4 +723,128 @@ export class B {
   });
   expect((await checkFiles(files("'abc'"), ['b.js'])).verified).toEqual([]);
   expect((await checkFiles(files('7'), ['b.js'])).verified).toEqual(['B.r']);
+});
+
+// A name that a file declares or imports changes nothing in another file, and hides nothing that the file does.
+describe.each([
+  'const Math = 1;',
+  'const Date = 1;',
+  'const Object = 1;',
+  'class Object {}',
+  'function Object() {}',
+  "import { Object } from './own.js';",
+])('a file with %s still shows', (own) => {
+  /** The names that verify in each mode: all files, for JavaScript also the first one, and a project. */
+  const modes = async (files: Record<string, string>) => {
+    const extension = Object.keys(files)[0]!.slice(-3);
+    const all: Record<string, string> = { ...files, [`own${extension}`]: 'export const Object = 1;\n' };
+    const names = Object.keys(all);
+    const runs = [await checkFiles(all, names, false)];
+    if (extension === '.js')
+      for (const isolated of [true, false]) runs.push(await checkFiles(all, names.slice(0, 1), isolated));
+    const compilerOptions = { strict: true, allowJs: true, target: 'es2024', module: 'nodenext', noEmit: true };
+    const folder = mkdtempSync(join(directory, 'project-'));
+    for (const [name, text] of Object.entries({ ...all, 'tsconfig.json': JSON.stringify({ compilerOptions }) }))
+      writeFileSync(join(folder, name), text);
+    const project = loadProject([], { project: folder });
+    runs.push(await verify(project.files, { compilerOptions: project.compilerOptions }));
+    return runs.map(({ verified }) => verified);
+  };
+  type Files = (own: string, code: string) => Record<string, string>;
+  const shows = async (name: string, files: Files, bad: string, good: string, names = [own]) => {
+    for (const other of ['', ...names])
+      for (const verified of await modes(files(other, good))) expect(verified).toContain(name);
+    for (const other of ['', own])
+      for (const verified of await modes(files(other, bad))) expect(verified).not.toContain(name);
+    // In the same file the name is refused.
+    const [first, second] = Object.entries(files(own, good)) as [[string, string], [string, string]];
+    const text = [first[1], second[1]].join('\n').replace(/^import .*'\.\/[abc]\.js';$/gm, '');
+    for (const verified of await modes({ [first[0]]: text })) expect(verified).not.toContain(name);
+  };
+
+  test('its classes with an invariant', () =>
+    shows(
+      'Inner.m',
+      (own, code) => ({
+        'b.js': "import './c.js';\n" + inner(method({ params: v, body: 'this.n = v;' })),
+        'c.js': `import { Inner } from './b.js';\n${own}\n${code}`,
+      }),
+      outer(),
+      outer({ invariant: 'this.k.other <= 5' }),
+      // The invariant itself cannot be checked in a file with such a name.
+      [],
+    ));
+
+  test('its getters', () =>
+    shows(
+      'User.m',
+      (own, code) => ({
+        'b.js':
+          "import { Inner } from './c.js';\n" +
+          outer({ invariant: 'this.k.v <= 5' }) +
+          user({ params: b, body: 'b.n = 100;' }),
+        'c.js': `${own}\n${inner(code)}`,
+      }),
+      '\n  get v() { return this.n; }',
+      '\n  get v() { return this.other; }',
+      // A class cannot be used from a file with such a name.
+      [],
+    ));
+
+  test('a number that it stores', () =>
+    shows(
+      'B.r',
+      (own, value) => ({
+        'b.js': `import './c.js';
+export class B {
+  constructor() { this.n = 0; }
+  /** @ensures result === true */
+  r() { return this.n <= 5 || this.n > 5 || this.n !== this.n; }
+}
+`,
+        'c.js': `import { B } from './b.js';\n${own}\n/** @param {B} b */\nexport function go(b) { b.n = ${value}; }\n`,
+      }),
+      "'abc'",
+      '7',
+    ));
+
+  test('an array that it shares', () =>
+    shows(
+      'Holder.m',
+      (own, value) => ({
+        'a.ts': `/** @invariant this.a.length === 2
+ * @invariant this.a[0] <= 5 */
+export class List { a: Array<number>; constructor() { this.a = [0, 1]; }
+  /** @requires this.a.length === 2
+   * @ensures result === true */
+  r(): boolean { return this.a[0]! <= 5; } }
+export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
+  /** @requires this.xs.length === 2
+   * @ensures true */
+  m(): number { this.xs[0] = 100; return 1; }
+}
+`,
+        // The contract makes it a file of the project.
+        'c.ts': `import { Holder, List } from './a.js';
+${own}
+export function f(h: Holder, l: List): void { h.xs = ${value}; }
+/** @ensures result === 1 */
+export function one(): number { return 1; }
+`,
+      }),
+      'l.a',
+      '[...l.a]',
+    ));
+});
+
+test.each([
+  ['a file with a syntax error', "import './c.js';", { 'c.js': 'export function f( {' }, false],
+  ['a file that does not exist', "import './c.js';", {}, true],
+  ['a JSON file', "import data from './c.json' with { type: 'json' };", { 'c.json': '{ "a": 1 }' }, true],
+  ['a declaration file', "/** @import { K } from './c.js' */", { 'c.d.ts': 'export type K = number;' }, true],
+])('%s', async (_, first, others, verifies) => {
+  const text = `${first}\n${inner(method({ params: v, body: 'this.n = v;' }))}`;
+  const { verified, diagnostics } = await checkFiles({ 'b.js': text, ...others }, ['b.js']);
+  expect(verified.includes('Inner.m')).toBe(verifies);
+  if (!verifies) expect(diagnostics.map(({ message }) => message)).toContainEqual(expect.stringContaining('c.js'));
 });
