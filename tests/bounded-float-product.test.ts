@@ -167,3 +167,21 @@ export function limit(value: number): number {
   // NaN gives 0, never -0.
   expect(await names('Object.is(result, -0) || result !== 0')).toEqual([]);
 }, 60_000);
+
+test('a conditional of safe integers is compared and converted as an integer', async () => {
+  const names = async (claim: string, tested = 'Number.isSafeInteger') =>
+    (
+      await check(`/** @trusted
+ * @ensures implies(${tested}(value), ${tested}(result) && result === value) */
+function toInteger(value: number): number { return value; }
+/** @ensures ${claim} */
+export function count(n?: int): int {
+  const m = n === undefined ? 1 : toInteger(n);
+  return m < 0 ? 0 : m;
+}`)
+    ).verified;
+  expect(await names('result === (n === undefined ? 1 : Math.max(0, n))')).toEqual(['count']);
+  expect(await names('result === (n === undefined ? 0 : Math.max(0, n))')).toEqual([]);
+  // A finite number can have a fraction or be too large, so it is no int.
+  expect(await names('result >= 0', 'Number.isNaN')).toEqual([]);
+}, 60_000);
