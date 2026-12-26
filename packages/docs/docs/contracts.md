@@ -269,7 +269,7 @@ You trust the same things as for a [package function](#contracts-of-packages):
 
 - Each `@ensures` and the declared result type hold whenever the function returns. It [may throw](#a-package-function-may-throw).
 - It does not run forever, also when it calls the functions that call it.
-- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array that the caller changes later.
+- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array or object that the caller changes later.
 
 RattleScript still proves each `@requires` at every call, and reports a call for which it finds that no result could satisfy the contract. Two calls with the same arguments can have different results.
 
@@ -278,7 +278,8 @@ The function has to be a top-level function declaration with a body, or a `const
 - It needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported.md#dates).
-- A parameter that can be `undefined` can also be a function or an object, as in `context?: (value: Date) => Date`, if the contract does not mention it. The contract then has to hold for every value of it, and the trusted function must not cause a change through it. A call can leave it out, or pass `undefined` or a function that comes from a parameter of the caller, such as `context` or `options?.in`.
+- A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. A function that is not a parameter is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
