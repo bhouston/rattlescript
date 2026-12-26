@@ -583,6 +583,17 @@ ${includes}`,
     });
   });
 
+  test('a top-level variable of a module in JavaScript is not a global', async () => {
+    const files = (end: string) => ({
+      'a.js': `import { abs } from './b.js';\nimport './own.js';\nexport const run = (/** @type {any} */ f) => { f(abs(1)); };\n/** @ensures true */\nexport function bad() { return run(1); }\n`,
+      'own.js': `/** @type {any} */\nvar root = {};\nvar Symbol = root.Symbol;\n${end}`,
+      'b.js': absJs,
+    });
+    expect((await all(files('export default Symbol;\n'))).verified).toEqual(['abs']);
+    // Without an export the file can run as a script, where the variable is a global.
+    expect((await all(files(''))).verified).toEqual([]);
+  });
+
   // The class has the members of the built-ins, but its size is -1 and it holds everything.
   const own = `/** @template [K=any], [V=any] */
 export class Own {
