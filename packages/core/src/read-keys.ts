@@ -4,6 +4,7 @@ import { hasDate, nilOf } from './declared-sorts.js';
 import { platformFile } from './library.js';
 import { implementation, resolveSymbol } from './module-scope.js';
 import { pureParameters } from './module-writes.js';
+import { hasNoGetter } from './property-origin.js';
 import { namesOf } from './scopes.js';
 import { topLevel } from './untrusted.js';
 
@@ -94,14 +95,21 @@ export function pickedLocals(node: ts.Expression, checker: ts.TypeChecker): ts.I
   return others?.every(plain) ? others : undefined;
 }
 
+/** Whether a key can be missing although its type does not say so, because an index signature gives it. */
+const canBeMissing = ({ expression, name }: ts.PropertyAccessExpression, checker: ts.TypeChecker) =>
+  parts(checker.getTypeAtLocation(expression), checker).some((type) => !checker.getPropertyOfType(type, name.text));
+
 /** Whether an expression is a parameter, or a field of one that reading cannot fail for, as `options?.in`. */
 function parameterOf(node: ts.Expression, checker: ts.TypeChecker): boolean {
   let root = node;
   while (ts.isPropertyAccessExpression(root)) {
-    if ((checker.getSymbolAtLocation(root.name)?.flags ?? 0) & ts.SymbolFlags.Accessor) return false;
-    const nil = nilOf(checker.getTypeAtLocation(root.expression));
-    if (!root.questionDotToken && (nil.undefined || nil.null)) return false;
-    root = root.expression;
+    const { expression, name, questionDotToken } = root;
+    const property = checker.getSymbolAtLocation(name);
+    if (property && !hasNoGetter(property, checker)) return false;
+    const nil = nilOf(checker.getTypeAtLocation(expression));
+    const missing = ts.isPropertyAccessExpression(expression) && canBeMissing(expression, checker);
+    if (!questionDotToken && (nil.undefined || nil.null || missing)) return false;
+    root = expression;
   }
   const symbol = ts.isIdentifier(root) && valueSymbol(root, checker);
   return !!symbol && !!symbol.valueDeclaration && ts.isParameter(symbol.valueDeclaration);
