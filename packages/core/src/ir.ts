@@ -583,6 +583,8 @@ export interface Fn {
   expanded?: boolean;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
+  /** Whether the object that a method returns can be null. */
+  nullable?: boolean;
   /** A call uses the body together with the guarantees, at any depth. */
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
