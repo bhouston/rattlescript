@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { ambient, canBeUnset, isClassField } from './class-fields.js';
+import { ambient, canBeUnset, isClassField, nameOf } from './class-fields.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -71,6 +71,39 @@ function lineage(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
         : undefined;
   }
   return chain;
+}
+
+/**
+ * The members that an interface of the same name adds to a class or one of its base classes, by name, each with the
+ * class. A base class that is not in the chain is trusted to set its own. Undefined if there is no such interface.
+ */
+function mergedMembers(chain: ts.ClassLikeDeclaration[], checker: ts.TypeChecker) {
+  let found: Map<string, ts.ClassLikeDeclaration> | undefined;
+  const above = chain.at(-1)!.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  const trusted = above && checker.getTypeAtLocation(above);
+  for (const cls of chain)
+    for (const d of (cls.name && checker.getSymbolAtLocation(cls.name)?.declarations) ?? []) {
+      if (!ts.isInterfaceDeclaration(d)) continue;
+      found ??= new Map();
+      const bases = (d.heritageClauses ?? []).flatMap(({ types }) => types);
+      const members = d.members.flatMap((m) => (m.name && checker.getSymbolAtLocation(m.name)) ?? []);
+      for (const { name } of [
+        ...members,
+        ...bases.flatMap((base) => checker.getPropertiesOfType(checker.getTypeAtLocation(base))),
+      ])
+        if (!trusted?.getProperty(name)) found.set(name, cls);
+    }
+  return found;
+}
+
+/** Whether a type has values of several kinds, or can be nothing. The code of a method cannot tell that for a field. */
+function severalKinds(type: ts.Type, checker: ts.TypeChecker): boolean {
+  const { null: canBeNull, undefined: canBeUndefined } = nilOf(type);
+  if (canBeNull || canBeUndefined || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return true;
+  const base = checker.getBaseTypeOfLiteralType(type);
+  return (
+    base.isUnion() && !(base.flags & ts.TypeFlags.Boolean) && base.types.some((t) => !(t.flags & ts.TypeFlags.Object))
+  );
 }
 
 const { ExclamationToken, EqualsEqualsToken, EqualsEqualsEqualsToken, ExclamationEqualsToken } = ts.SyntaxKind;
@@ -161,6 +194,13 @@ interface EarlyRead {
   key: string;
 }
 
+const setInConstructor = (key: string) =>
+  `with a statement such as this.${key} = … on every path through the constructor`;
+const onlyInterface = (cls: string, key: string, type = '') =>
+  `Only an interface says that ${cls} has the member ${key}${type}. Declare the field ${key} in the class`;
+const undeclaredField = (cls: string, key: string) =>
+  `${key} can be undefined in a new ${cls}, because only an interface declares it. Declare the field ${key} in the class with an initializer, or assign it ${setInConstructor(key)}`;
+
 /** Why a field of a class at the top level of a file can have no value in a new object. */
 export type UnsetField = (file: string, cls: string, key: string) => string | undefined;
 
@@ -173,19 +213,21 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
   const found = new Map<ts.ClassLikeDeclaration, Diagnostic>();
   const fields = new Map<string, string>();
   const idOf = (file: string, cls: string | undefined, key: string) => [resolve(file), cls, key].join('\n');
-  const unset: UnsetField = (...field) => fields.get(idOf(...field));
+  /** The members of the classes to which an interface adds an index signature, so that code can read any name. */
+  const indexed = new Map<string, Set<string>>();
+  const unset: UnsetField = (file, cls, key) => {
+    const known = indexed.get(idOf(file, cls, ''));
+    return known && !known.has(key) ? onlyInterface(cls, key) : fields.get(idOf(file, cls, key));
+  };
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
     if (!ts.isClassLike(node)) return;
     const chain = lineage(node, checker);
-    const { early, unset: keys } = walk(node, chain, checker);
-    for (const key of keys)
+    const { early, unset: keys, members } = walk(node, chain, checker);
+    if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
+    for (const [key, message] of keys)
       for (const at of chain)
-        if (ts.isSourceFile(at.parent))
-          fields.set(
-            idOf(at.parent.fileName, at.name?.text, key),
-            canBeUnset(key, node, `with a statement such as this.${key} = … on every path through the constructor`),
-          );
+        if (ts.isSourceFile(at.parent)) fields.set(idOf(at.parent.fileName, at.name?.text, key), message);
     if (!early) return;
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
     for (const at of chain)
@@ -195,12 +237,15 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
   return { early: found, unset };
 }
 
-/** The first read of a field of a new object of a class that may not be set yet, and the fields that `new` can leave. */
+/**
+ * The first read of a field of a new object of a class that may not be set yet, and the fields that `new` can leave,
+ * each with a message.
+ */
 function walk(
   cls: ts.ClassLikeDeclaration,
   chain: ts.ClassLikeDeclaration[],
   checker: ts.TypeChecker,
-): { early?: EarlyRead; unset: string[] } {
+): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string> } {
   const fields = new Set<string>();
   const promised = new Set<string>();
   /** Fields without a type that get a value which can be undefined, such as an optional parameter. */
@@ -223,8 +268,28 @@ function walk(
     ts.forEachChild(node, collect);
   };
   for (const c of chain) if (!ambient(c)) collect(c);
+  const merged = mergedMembers(chain, checker);
+  /** Merged members without a field in the class, and those whose type a method cannot tell. */
+  const undeclared = new Set<string>();
+  const unclear = new Map<string, string>();
+  const inChain = (d: ts.Node) => {
+    const owner = ts.findAncestor(d, ts.isClassLike);
+    return !!owner && chain.includes(owner);
+  };
   for (const property of instance ? checker.getPropertiesOfType(instance) : []) {
-    const d = property.valueDeclaration;
+    const written = property.declarations?.find(inChain);
+    const adds = !written && merged?.get(property.name);
+    if (adds && !ambient(adds)) {
+      const { name } = property;
+      const type = checker.getTypeOfSymbol(property);
+      fields.add(name);
+      undeclared.add(name);
+      if (severalKinds(type, checker))
+        unclear.set(name, onlyInterface(nameOf(adds), name, `, with the type ${checker.typeToString(type)}`));
+      continue;
+    }
+    // The declaration of an interface with the name of the class can come first.
+    const d = written ?? property.valueDeclaration;
     if (!d || !isClassField(d) || property.flags & ts.SymbolFlags.Optional) continue;
     // A base class that is not in the chain is trusted to set its fields, and so is one without a source.
     const owner = ts.findAncestor(d, ts.isClassLike)!;
@@ -256,7 +321,9 @@ function walk(
     // A class that objects are made of has another declaration.
     if (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Abstract) promised.add(key);
   }
-  if (!fields.size) return { unset: [] };
+  const adds = merged && instance && checker.getIndexInfosOfType(instance).length;
+  const members = adds ? new Set(checker.getPropertiesOfType(instance).map(fieldName)) : undefined;
+  if (!fields.size) return { unset: new Map(), ...(members && { members }) };
 
   let found: EarlyRead | undefined;
   let set: Fields = new Set();
@@ -310,7 +377,7 @@ function walk(
   /** Read a property of a value that can be the new object. */
   function readNear(node: ts.Node, type: ts.Type, key: string | undefined) {
     const d = key === undefined ? undefined : checker.getNonNullableType(type).getProperty(key)?.valueDeclaration;
-    if (!d || !chain.includes(ts.findAncestor(d, ts.isClassLike)!)) return;
+    if (!d || !(inChain(d) || undeclared.has(key!))) return;
     const before = copy(set);
     get(node, key!);
     set = before;
@@ -973,5 +1040,11 @@ function walk(
     deleted.has(key) || optional.has(key) || (!set!.has(certainly(key)) && !promised.has(key));
   const left = new Set(set ? [...fields].filter(lacks) : []);
   for (const _ of copies) for (const [to, from] of copies) if (left.has(from) || !fields.has(from)) left.add(to);
-  return { ...(found && { early: found }), unset: [...left] };
+  const message = (key: string) =>
+    undeclared.has(key) ? undeclaredField(nameOf(cls), key) : canBeUnset(key, cls, setInConstructor(key));
+  return {
+    ...(found && { early: found }),
+    ...(members && { members }),
+    unset: new Map([...[...left].map((key): [string, string] => [key, message(key)]), ...unclear]),
+  };
 }
