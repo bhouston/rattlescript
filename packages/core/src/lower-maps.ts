@@ -164,7 +164,12 @@ export function mapUpdate(use: MapUse, node: ts.CallExpression, { expr, object }
   if (map.readonly || !(stores || method === 'delete' || (method === 'clear' && !weak)))
     return fail(node, `Unsupported call of ${method} of a ${map.readonly ? 'Readonly' : ''}${map.name} in a field`);
   const [owner, key, value] = ['#map', '#key', '#given'].map((name) => variable(name + id, loc)) as [Expr, Expr, Expr];
-  const hold = (local: Expr, expr: Expr): Stmt => ({ kind: 'const', name: (local as { name: string }).name, expr, loc });
+  const hold = (local: Expr, given: Expr): Stmt => ({
+    kind: 'const',
+    name: (local as { name: string }).name,
+    expr: given,
+    loc,
+  });
   const write = writer(owner);
   const size = read(owner, names.size);
   if (method === 'clear') {

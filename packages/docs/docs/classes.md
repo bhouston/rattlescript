@@ -430,7 +430,9 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 
 Keys are `number`, a numeric type, `string` or a class that is found. Values are `number`, `float64`, `string` or such a class. A `boolean`, a numeric type with a range such as `uint8`, a literal union, a value that can be `null`, an array and another map are rejected as values, because code that is not checked can store something else. The keys of a `WeakMap` or `WeakSet` are objects, and these have no `size` or `clear`.
 
-Two fields can hold the same map, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`. Code that is not checked can also change the map between two calls of a method. So a method knows about its content only what its `@requires` says, and an `@invariant` cannot use a map. The other fields of the class can have an invariant.
+Two fields can hold the same map, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`. That holds for a `Map` and a `Set` too. Code that is not checked can also change the map between two calls of a method. So a method knows about its content only what its `@requires` says, and an `@invariant` cannot use a map. The other fields of the class can have an invariant.
+
+After a loop that changes a map, only its `@invariant` says what any map contains. So repeat there what the method needs afterwards, such as `this.names.has(id)`.
 
 Unsupported here are:
 

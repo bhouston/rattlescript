@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { createVerificationSession, verify } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-map-fields-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -58,52 +58,108 @@ const verified: [string, string, string][] = [
   ['delete', '@ensures !this.ids.has(k)', 'this.ids.delete(k);'],
   ['delete of another key', '@requires this.ids.has(j) && k !== j\n@ensures this.ids.has(j)', 'this.ids.delete(k);'],
   ['clear', '@ensures !this.ids.has(k) && this.ids.size === 0', 'this.ids.clear();'],
-  ['size of a new key', '@requires !this.ids.has(k)\n@ensures this.ids.size === old(this.ids.size) + 1', 'this.ids.set(k, n);'],
-  ['size of an old key', '@requires this.ids.has(k)\n@ensures this.ids.size === old(this.ids.size)', 'this.ids.set(k, n);'],
-  ['size after delete', '@ensures old(this.ids.has(k)) ? this.ids.size === old(this.ids.size) - 1 : this.ids.size === old(this.ids.size)', 'this.ids.delete(k);'],
+  [
+    'size of a new key',
+    '@requires !this.ids.has(k)\n@ensures this.ids.size === old(this.ids.size) + 1',
+    'this.ids.set(k, n);',
+  ],
+  [
+    'size of an old key',
+    '@requires this.ids.has(k)\n@ensures this.ids.size === old(this.ids.size)',
+    'this.ids.set(k, n);',
+  ],
+  [
+    'size after delete',
+    '@ensures old(this.ids.has(k)) ? this.ids.size === old(this.ids.size) - 1 : this.ids.size === old(this.ids.size)',
+    'this.ids.delete(k);',
+  ],
   ['size of a map with a key', '@requires this.names.has(k)\n@ensures this.names.size >= 1', ''],
   ['a set', '@ensures this.names.has(k) && this.names.has(j)', 'this.names.add(k); this.names.add(j);'],
   ['a test', '@ensures this.names.has(k)', 'if (!this.names.has(k)) this.names.add(k);'],
   ['a new map', '@ensures this.ids.size === 0 && !this.ids.has(k)', 'this.ids = new Map();'],
-  ['a new map with a key', '@ensures this.ids.size === 1 && this.ids.get(k) === 5', 'this.ids = new Map(); this.ids.set(k, 5);'],
+  [
+    'a new map with a key',
+    '@ensures this.ids.size === 1 && this.ids.get(k) === 5',
+    'this.ids = new Map(); this.ids.set(k, 5);',
+  ],
   ['NaN is one key', '@ensures this.numbers.has(0 / 0)', 'this.numbers.add(0 / 0);'],
   ['0 and -0 are one key', '@ensures this.byNumber.has(-0) && this.byNumber.get(-0) === k', 'this.byNumber.set(0, k);'],
-  ['objects by identity', '@requires a !== b\n@ensures this.nodes.get(a) === b && this.nodes.has(b) === old(this.nodes.has(b))', 'this.nodes.set(a, b);'],
+  [
+    'objects by identity',
+    '@requires a !== b\n@ensures this.nodes.get(a) === b && this.nodes.has(b) === old(this.nodes.has(b))',
+    'this.nodes.set(a, b);',
+  ],
   ['a weak map', '@ensures this.data.get(a) === b', 'this.data.set(a, b);'],
   ['a weak map without a key', '@ensures !this.data.has(a)', 'this.data.delete(a);'],
   ['a weak set', '@ensures this.seen.has(a)', 'this.seen.add(a);'],
   ['two methods', '@ensures this.names.has(k)', 'this.put(k);'],
   ['another object', '@ensures other.names.has(k)', 'other.names.add(k);'],
-  ['the map of another object', '@requires this.names !== other.names && this.names.has(k)\n@ensures this.names.has(k)', 'other.names.delete(k);'],
-  ['a map that is null', '@ensures this.maybe === null || this.maybe.has(k)', 'if (this.maybe !== null) this.maybe.set(k, n);'],
-  ['a map for a null field', '@ensures this.maybe !== null && this.maybe.size === 1', 'this.maybe = new Map(); this.maybe.set(k, n);'],
+  [
+    'the map of another object',
+    '@requires this.names !== other.names && this.names.has(k)\n@ensures this.names.has(k)',
+    'other.names.delete(k);',
+  ],
+  [
+    'a map that is null',
+    '@ensures this.maybe === null || this.maybe.has(k)',
+    'if (this.maybe !== null) this.maybe.set(k, n);',
+  ],
+  [
+    'a map for a null field',
+    '@ensures this.maybe !== null && this.maybe.size === 1',
+    'this.maybe = new Map(); this.maybe.set(k, n);',
+  ],
   ['old of the map', '@ensures old(this.ids) === this.ids && old(this.ids).has(k)', 'this.ids.set(k, n);'],
   // A result of get is undefined for a key that is not there.
   ['a missing key is not equal', '@ensures this.ids.get(k) !== n', 'this.ids.delete(k);'],
   ['the negation', '@ensures !(this.ids.get(k) === n)', 'this.ids.delete(k);'],
   ['an implication', '@ensures implies(this.ids.get(k) === n, this.ids.has(k))', ''],
-  ['old of get', '@requires k !== j\n@ensures implies(old(this.ids.get(j)) === 5, this.ids.get(j) === 5)', 'this.ids.set(k, n);'],
-  ['old of a comparison', '@ensures implies(old(this.ids.get(j) === 5) && k !== j, this.ids.get(j) === 5)', 'this.ids.set(k, n);'],
+  [
+    'old of get',
+    '@requires k !== j\n@ensures implies(old(this.ids.get(j)) === 5, this.ids.get(j) === 5)',
+    'this.ids.set(k, n);',
+  ],
+  [
+    'old of a comparison',
+    '@ensures implies(old(this.ids.get(j) === 5) && k !== j, this.ids.get(j) === 5)',
+    'this.ids.set(k, n);',
+  ],
   ['null as a value', '@requires this.nodes.get(a) === null\n@ensures this.nodes.has(a)', ''],
   [
-    'a loop that keeps another map',
-    '@requires this.ids !== this.maybe\n@ensures this.names.has(k) && this.ids.has(j) === old(this.ids.has(j))',
-    'this.names.add(k); /** @invariant i >= 0 && i <= 3 && this.names.has(k)\n @decreases 3 - i */ for (let i = 0; i < 3; i++) { this.names.add(j); }',
+    'a loop with an invariant',
+    '@ensures this.names.has(k)',
+    'this.names.add(k);\n/** @invariant i >= 0 && i <= 3 && this.names.has(k)\n @decreases 3 - i */\nfor (let i = 0; i < 3; i++) { this.names.add(j); }',
   ],
-  ['an order of effects', '@ensures this.byNumber.has(old(this.count)) && this.byNumber.has(old(this.count) + 1) || this.count !== this.count || old(this.count) + 1 !== this.count', 'this.byNumber.set(this.count, k); this.count = this.count + 1; this.byNumber.set(this.count, k);'],
+  [
+    'an order of effects',
+    '@ensures this.byNumber.has(old(this.count)) && this.byNumber.has(old(this.count) + 1) || this.count !== this.count || old(this.count) + 1 !== this.count',
+    'this.byNumber.set(this.count, k); this.count = this.count + 1; this.byNumber.set(this.count, k);',
+  ],
 ];
 const wrong: [string, string, string][] = [
   ['a missing set', '@ensures this.ids.has(k)', ''],
   ['another value', '@ensures this.ids.get(k) === 6', 'this.ids.set(k, 5);'],
   ['NaN as a value', '@ensures this.ids.get(k) === n', 'this.ids.set(k, n);'],
   ['a key that can be the same', '@ensures this.ids.has(j) === old(this.ids.has(j))', 'this.ids.set(k, n);'],
-  ['a delete that can be of the same key', '@requires this.ids.has(j)\n@ensures this.ids.has(j)', 'this.ids.delete(k);'],
+  [
+    'a delete that can be of the same key',
+    '@requires this.ids.has(j)\n@ensures this.ids.has(j)',
+    'this.ids.delete(k);',
+  ],
   ['size of a key that can be there', '@ensures this.ids.size === old(this.ids.size) + 1', 'this.ids.set(k, n);'],
   ['size after a delete of a missing key', '@ensures this.ids.size === old(this.ids.size) - 1', 'this.ids.delete(k);'],
   ['two fields with one map', '@requires !this.more.has(k)\n@ensures !this.more.has(k)', 'this.ids.set(k, n);'],
   ['two fields with one map, clear', '@requires this.more.has(k)\n@ensures this.more.has(k)', 'this.ids.clear();'],
-  ['two fields with one map and other values', "@requires this.texts.get(k) === 'x'\n@ensures this.texts.get(k) === 'x'", 'this.ids.set(k, 1);'],
-  ['two fields with one map and other keys', '@requires this.numbers.has(n)\n@ensures this.numbers.has(n)', 'this.names.clear();'],
+  [
+    'two fields with one map and other values',
+    "@requires this.texts.get(k) === 'x'\n@ensures this.texts.get(k) === 'x'",
+    'this.ids.set(k, 1);',
+  ],
+  [
+    'two fields with one map and other keys',
+    '@requires this.numbers.has(n)\n@ensures this.numbers.has(n)',
+    'this.names.clear();',
+  ],
   ['the size through another type', '@ensures this.numbers.size === old(this.numbers.size)', 'this.names.add(k);'],
   ['another object with the map', '@requires !other.names.has(k)\n@ensures !other.names.has(k)', 'this.names.add(k);'],
   ['two objects that can be one', '@requires !this.nodes.has(b)\n@ensures !this.nodes.has(b)', 'this.nodes.set(a, a);'],
@@ -115,8 +171,16 @@ const wrong: [string, string, string][] = [
   // Nothing says that every value or key has the declared type.
   ['the keys of a finite type', '@ensures this.names.size === 0 || this.names.has("a") || this.names.has("b")', ''],
   ['a map that is empty without a key', '@requires !this.names.has(k)\n@ensures this.names.size === 0', ''],
-  ['the end of a map', '@requires this.names.size === 1 && this.names.has(k)\n@ensures this.names.has(j) || k !== j && this.names.size === 0', ''],
-  ['a loop', '@ensures !this.names.has(k)', 'this.names.delete(k); /** @invariant i >= 0 && i <= 3\n @decreases 3 - i */ for (let i = 0; i < 3; i++) { this.names.add(j); }'],
+  [
+    'the end of a map',
+    '@requires this.names.size === 1 && this.names.has(k)\n@ensures this.names.has(j) || k !== j && this.names.size === 0',
+    '',
+  ],
+  [
+    'a loop',
+    '@ensures !this.names.has(k)',
+    'this.names.delete(k);\n/** @invariant i >= 0 && i <= 3\n @decreases 3 - i */\nfor (let i = 0; i < 3; i++) { this.names.add(j); }',
+  ],
 ];
 const put = `
   /**
@@ -146,10 +210,20 @@ describe('a map in a field', () => {
     ['an argument', '@ensures true', 'this.put(this.ids);', use],
     ['another map of the object', '@ensures true', 'this.ids = this.more;', 'Expected new Map()'],
     ['entries', '@ensures true', 'this.ids = new Map([[k, n]]);', 'Expected new Map()'],
-    ['one map for two fields', '@ensures true', 'this.ids = this.more = new Map();', 'Expected a new Map for each field'],
+    [
+      'one map for two fields',
+      '@ensures true',
+      'this.ids = this.more = new Map();',
+      'Expected a new Map for each field',
+    ],
     ['a result of delete', '@ensures true', 'if (this.ids.delete(k)) this.count = 1;', statement],
     ['a chain', '@ensures true', 'this.ids.set(k, n).set(j, n);', statement],
-    ['get in code', '@ensures true', 'if (this.ids.get(k) === n) this.count = 1;', 'The result of get can be undefined'],
+    [
+      'get in code',
+      '@ensures true',
+      'if (this.ids.get(k) === n) this.count = 1;',
+      'The result of get can be undefined',
+    ],
     ['get without a comparison', '@ensures this.ids.get(k) > 1', '', 'The result of get can be undefined'],
     ['get and undefined', '@ensures this.ids.get(k) === undefined', '', 'Use has to say'],
     ['get and get', '@ensures this.ids.get(k) === old(this.ids.get(k))', '', 'Compare each result of get with a value'],
@@ -165,6 +239,50 @@ describe('a map in a field', () => {
     const { verified, messages } = await check(cache(contract, body, { members: put }));
     expect(verified).not.toContain('Cache.m');
     expect(messages).toContainEqual(expect.stringContaining(message));
+  });
+
+  test.each([
+    ['a key', 'this.seen.add(shared);'],
+    ['a value', 'this.nodes.set(a, shared);'],
+  ])('rejects a scratch object as %s', async (_, body) => {
+    const before = '/** @scratch */\nconst shared = new Node();';
+    const { verified, messages } = await check(cache('@ensures true', body, { before }));
+    expect(verified).not.toContain('Cache.m');
+    expect(messages).toEqual(['Cannot store a scratch object in a field']);
+  });
+
+  test.each([
+    ['a key', 'registry.all.add(this);'],
+    ['a value', "registry.named.set('a', this);"],
+  ])('rejects an unfinished object as %s', async (_, body) => {
+    const text = `
+export class Item {
+  /**
+   * @param {Registry} registry
+   * @param {number} n
+   */
+  constructor(registry, n) { this.n = n; ${body} if (n > 1) throw new Error('n'); }
+}
+export class Registry {
+  constructor() {
+    /** @type {Set<Item>} */
+    this.all = new Set();
+    /** @type {Map<string, Item>} */
+    this.named = new Map();
+    this.count = 0;
+  }
+  /**
+   * @param {number} n
+   * @ensures this.count === 1 || this.count === 2
+   */
+  make(n) {
+    try { const item = new Item(this, n); this.count = 1; } catch { this.count = 2; }
+  }
+}
+`;
+    const { messages } = await check(text);
+    expect(messages).toEqual(['The constructor can throw after this gives another object a reference to the new one']);
+    expect((await check(text.replace(body, ''))).verified).toContain('Registry.make');
   });
 
   /** A class with one map, whose method `add` stores a key. */
@@ -198,20 +316,49 @@ export class Cache {
     ['a map of maps', one('Map<string, Map<string, number>>'), values('Map<string, number>')],
     ['a Boolean key', one('Set<boolean>', { value: 'new Set()' }), 'The keys of this Set have the type boolean'],
     ['a readonly map', one(`Readonly${map}`), 'Unsupported call of set of a ReadonlyMap'],
-    ['an invariant', one(map, { invariant: '/** @invariant this.m.size >= 0 */' }), 'A Map is unsupported in an invariant'],
+    [
+      'an invariant',
+      one(map, { invariant: '/** @invariant this.m.size >= 0 */' }),
+      'A Map is unsupported in an invariant',
+    ],
     [
       'a weak key that can be null',
-      one('WeakMap<Node, number>', { value: 'new WeakMap()', add: 'this.m.set(this.node, 1);' }).replace('has(k)', 'has(this.node)'),
+      one('WeakMap<Node, number>', { value: 'new WeakMap()', add: 'this.m.set(this.node, 1);' }).replace(
+        'has(k)',
+        'has(this.node)',
+      ),
       'Assertion failed',
     ],
-    ['a class that extends Map', one(map, { before: 'class Own extends Map { set() { return this; } }' }), 'extends Map'],
-    ['a class that extends an alias', one(map, { before: 'const Base = Map; class Own extends Base {}' }), 'extends Map'],
-    ['a value of such a class', one(map, { value: 'new Own()', before: 'class Own extends Map {}' }), 'holds new Own()'],
+    [
+      'a class that extends Map',
+      one(map, { before: 'class Own extends Map { set() { return this; } }' }),
+      'extends Map',
+    ],
+    [
+      'a class that extends an alias',
+      one(map, { before: 'const Base = Map; class Own extends Base {}' }),
+      'extends Map',
+    ],
+    [
+      'a value of such a class',
+      one(map, { value: 'new Own()', before: 'class Own extends Map {}' }),
+      'holds new Own()',
+    ],
     ['another container', one(map, { value: 'new WeakMap()' }), 'holds new WeakMap()'],
     ['a class with the name', one(map, { before: 'class Map { set() {} }' }), 'Shadowed intrinsics'],
-    ['a type with the name', one(map, { before: '/** @template K, V @typedef {{ set(k: K, v: V): void }} Map */' }), 'Shadowed intrinsics'],
+    [
+      'a type with the name',
+      one(map, { before: '/** @template K, V @typedef {{ set(k: K, v: V): void }} Map */' }),
+      'Shadowed intrinsics',
+    ],
     ['a replaced method', one(map, { before: 'export function f(m) { m.set = () => {}; }' }), 'may be replaced'],
-    ['a map as a parameter', one(map).replace('* @param {string} k', '* @param {string} k\n   * @param {ReadonlyMap<string, number>} p').replace('add(k)', 'add(k, p)'), 'with a Map or a Set as a parameter'],
+    [
+      'a map as a parameter',
+      one(map)
+        .replace('* @param {string} k', '* @param {string} k\n   * @param {ReadonlyMap<string, number>} p')
+        .replace('add(k)', 'add(k, p)'),
+      'with a Map or a Set as a parameter',
+    ],
   ])('rejects %s', async (_, text, message) => {
     const { verified, messages } = await check(text);
     expect(verified).not.toContain('Cache.add');
@@ -227,7 +374,11 @@ export class Cache {
   });
 
   test('knows a new map in a constructor', async () => {
-    const text = (size: number) => one(map).replace('  constructor() {', `  /** @ensures this.m.size === ${size} && !this.m.has('a') */\n  constructor() {`);
+    const text = (size: number) =>
+      one(map).replace(
+        '  constructor() {',
+        `  /** @ensures this.m.size === ${size} && !this.m.has('a') */\n  constructor() {`,
+      );
     expect((await check(text(0))).verified).toContain('Cache.constructor');
     expect((await check(text(1))).verified).not.toContain('Cache.constructor');
   });
@@ -236,5 +387,16 @@ export class Cache {
     const text = (tag: string) => one(map).replace('* @ensures', `* @writes ${tag}\n   * @ensures`);
     expect((await check(text('this.m'))).verified).toContain('Cache.add');
     expect((await check(text('this.count'))).messages).toEqual(['Undeclared write of this.m in add']);
+  });
+
+  test('checks a method again when a class extends Map in another file', async () => {
+    const [main, other] = ['main.js', 'other.js'].map((name) => join(directory, name)) as [string, string];
+    writeFileSync(main, one(map));
+    writeFileSync(other, 'export const x = 1;');
+    const session = createVerificationSession();
+    const options = { isolated: true, numericMode: 'float64' } as const;
+    expect((await session.verify([main, other], options)).verified).toContain('Cache.add');
+    writeFileSync(other, 'export class Own extends Map { set() { return this; } }');
+    expect((await session.verify([main, other], options)).verified).not.toContain('Cache.add');
   });
 });

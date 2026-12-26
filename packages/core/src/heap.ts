@@ -280,7 +280,11 @@ export class Heap {
   private memo<T>(read: (object: Place) => T): (object: Place) => T {
     const values = new Map<string, T>();
     return (object) => {
-      const key = [this.id(object), ...[object.index, object.key?.z].map((z) => z && this.id({ z })), ...this.distinct].join(' ');
+      const key = [
+        this.id(object),
+        ...[object.index, object.key?.z].map((z) => z && this.id({ z })),
+        ...this.distinct,
+      ].join(' ');
       if (!values.has(key)) values.set(key, read(object));
       return values.get(key)!;
     };

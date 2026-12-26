@@ -41,7 +41,15 @@ import {
 import { builtInText } from './lower-strings.js';
 import { mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
-import { convert, marker, postcondition, type Lowering, type Mode, type Numbers, type ObjectForms } from './lowering.js';
+import {
+  convert,
+  marker,
+  postcondition,
+  type Lowering,
+  type Mode,
+  type Numbers,
+  type ObjectForms,
+} from './lowering.js';
 import type { MethodSources } from './method-source.js';
 import {
   overloadDefault,
@@ -1113,7 +1121,8 @@ function lowerWith(
 
     /** The map that an expression reads, and the mode of the read. */
     function mapOf(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-      if (node.kind === ts.SyntaxKind.SuperKeyword || hasMethodCall(node) || !refers(lowering, node, scope, mode)) return;
+      if (node.kind === ts.SyntaxKind.SuperKeyword || hasMethodCall(node) || !refers(lowering, node, scope, mode))
+        return;
       const value = lowering.expression(node, scope, mode);
       if (value.object?.map) return value;
     }
@@ -1179,7 +1188,8 @@ function lowerWith(
     function keepsMap(node: ts.Expression): boolean {
       const { parent } = node;
       if (ts.isParenthesizedExpression(parent)) return keepsMap(parent);
-      if (ts.isCallExpression(parent)) return parent.arguments[0] === node && !!entryValue(parent, postcondition) && keepsMap(parent);
+      if (ts.isCallExpression(parent))
+        return parent.arguments[0] === node && !!entryValue(parent, postcondition) && keepsMap(parent);
       return (
         ts.isPropertyAccessExpression(parent) ||
         (ts.isBinaryExpression(parent) && /^[!=]==$/.test(parent.operatorToken.getText()))

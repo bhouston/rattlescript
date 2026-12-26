@@ -3261,9 +3261,11 @@ class Execution {
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
         this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
-        if (value.sort === 'object' && stmt.value) {
-          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value.loc, path);
-          const leaks = this.heap!.among(value, this.unfinished);
+        // A map holds its keys too. Without a value, nothing is stored.
+        for (const held of stmt.value ? [value, object.key] : []) {
+          if (held?.sort !== 'object') continue;
+          this.refuse(this.heap!.isGlobal(held), 'Cannot store a scratch object in a field', stmt.value!.loc, path);
+          const leaks = this.heap!.among(held, this.unfinished);
           if (leaks) this.leaks.push({ path: path.and(leaks), loc: stmt.loc });
         }
         for (const { object: kept, field: name, path: at } of this.preserved)
