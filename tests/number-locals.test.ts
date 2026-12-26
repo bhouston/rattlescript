@@ -294,6 +294,60 @@ export function caller(xs: readonly int[]): number { return sum(xs); }`,
   expect(await run(plain)).toEqual([2, 0]);
 });
 
+test('a failure keeps the counterexample of the integers if the check of the float64 values has no answer', async () => {
+  const file = join(dir, 'both.ts');
+  const run = async (claim: string) => {
+    writeFileSync(
+      file,
+      `import type { int } from '@rattlescript/core';
+/** @ensures ${claim} */
+export function cube(n: int): number { let r = n; r *= n; r *= n; return r; }`,
+    );
+    return (await verify([file])).diagnostics;
+  };
+  expect(await run('Number.isInteger(result)')).toEqual([
+    expect.objectContaining({
+      message: expect.stringMatching(/^Unsafe integer arithmetic/),
+      counterexample: expect.objectContaining({ n: expect.any(String) }),
+    }),
+  ]);
+  // A definite answer about the float64 values stays.
+  expect(await run('result < 0')).toEqual([
+    expect.objectContaining({ message: expect.stringMatching(/^Postcondition failed/) }),
+  ]);
+});
+
+test('a lemma can use the result of a function whose number leaves the integers', async () => {
+  const file = join(dir, 'lemma.rts');
+  const run = async (claim: string) => {
+    writeFileSync(
+      file,
+      `export function two(): number
+  ensures result === 9007199254740992;
+{ let r = 9007199254740991; r += 1; r += 1; return r; }
+lemma function top(x: number): void
+  requires x === 9007199254740992;
+  ensures x + 1 === ${claim};
+{ assert x + 1 === ${claim}; }
+export function use(): number
+  ensures result + 1 === ${claim};
+{ const r = two(); top(r); return r; }`,
+    );
+    return (await verify([file])).verified;
+  };
+  expect(await run('9007199254740992')).toEqual(['two', 'top', 'use']);
+  expect(await run('9007199254740994')).toEqual(['two']);
+  // A lemma calls no function that runs.
+  writeFileSync(
+    file,
+    `export function two(): number { let r = 9007199254740991; r += 1; r += 1; return r; }
+lemma function same(): void
+  ensures true;
+{ assert two() === 9007199254740992; }`,
+  );
+  expect((await verify([file])).diagnostics.map((d) => d.message)).toEqual(['Calls inside contracts are unsupported']);
+});
+
 test('the range of a number is checked where a number is an integer by default', async () => {
   const code = (tag: string) => `
     /** ${tag}\n * @ensures true */

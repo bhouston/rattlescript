@@ -4087,6 +4087,7 @@ async function solveAlone(
         const other = wider?.get(members.find((fn) => fn.name === name)!)?.();
         return other?.map(([, version]) => version);
       };
+      const first = new Map<Fn, ProofDiagnostic>();
       const check = async (widened: Proof['widened'] = new Map()): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
@@ -4098,6 +4099,7 @@ async function solveAlone(
           const wide =
             diagnostic?.kind === 'overflow' && !tape && !certify && !widened.has(fn.name) && wider?.get(fn)?.();
           if (wide) {
+            first.set(fn, diagnostic);
             widened.set(
               fn.name,
               wide.map(([, version]) => version),
@@ -4105,6 +4107,11 @@ async function solveAlone(
             for (const [old, version] of wide) Object.assign(old, version);
             goals.clear();
             return check(widened);
+          }
+          if (first.has(fn) && diagnostic?.message.startsWith(inconclusive())) {
+            // The answer about integers says more, but its context is gone.
+            simplify = undefined;
+            return first.get(fn);
           }
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
