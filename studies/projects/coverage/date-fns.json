@@ -646,6 +646,7 @@
       "file": "_lib/tp/index.ts",
       "name": "toTpInstant",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
     },
     {
@@ -658,90 +659,105 @@
       "file": "add/index.tp.ts",
       "name": "tpyAdd",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
     },
     {
       "file": "add/index.ts",
       "name": "add",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Name each field in this pattern, without rest elements, defaults or computed keys"
     },
     {
       "file": "addBusinessDays/index.tp.ts",
       "name": "tpyAddBusinessDays",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
     },
     {
       "file": "addBusinessDays/index.ts",
       "name": "addBusinessDays",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
     },
     {
       "file": "addDays/index.tp.ts",
       "name": "tpyAddDays",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
     },
     {
       "file": "addDays/index.ts",
       "name": "addDays",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "addHours/index.ts",
       "name": "addHours",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "addISOWeekYears/index.ts",
       "name": "addISOWeekYears",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unverified callee setISOWeekYear"
     },
     {
       "file": "addMilliseconds/index.ts",
       "name": "addMilliseconds",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "addMinutes/index.ts",
       "name": "addMinutes",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "addMonths/index.ts",
       "name": "addMonths",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "addQuarters/index.ts",
       "name": "addQuarters",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "addSeconds/index.ts",
       "name": "addSeconds",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "addWeeks/index.ts",
       "name": "addWeeks",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "addYears/index.ts",
       "name": "addYears",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
@@ -824,6 +840,7 @@
       "file": "differenceInCalendarQuarters/index.ts",
       "name": "differenceInCalendarQuarters",
       "cause": "Expected local with initializer",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -902,120 +919,140 @@
       "file": "eachDayOfInterval/index.ts",
       "name": "eachDayOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachDayOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the array",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "eachHourOfInterval/index.ts",
       "name": "eachHourOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachHourOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arra",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "eachMinuteOfInterval/index.ts",
       "name": "eachMinuteOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachMinuteOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the ar",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "eachMonthOfInterval/index.ts",
       "name": "eachMonthOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachMonthOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arr",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "eachQuarterOfInterval/index.ts",
       "name": "eachQuarterOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachQuarterOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the a",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "eachWeekOfInterval/index.ts",
       "name": "eachWeekOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachWeekOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arra",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "eachWeekendOfInterval/index.ts",
       "name": "eachWeekendOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachWeekendOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the a",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "eachWeekendOfMonth/index.ts",
       "name": "eachWeekendOfMonth",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
     },
     {
       "file": "eachWeekendOfYear/index.ts",
       "name": "eachWeekendOfYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
     },
     {
       "file": "eachYearOfInterval/index.ts",
       "name": "eachYearOfInterval",
       "cause": "Expected bigint, number, boolean or string, found EachYearOfIntervalResult, which is an array. An alias with type parameters is unsupported here. Write the arra",
+      "issue": 392,
       "then": "not asked"
     },
     {
       "file": "endOfDay/index.ts",
       "name": "endOfDay",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "endOfDecade/index.ts",
       "name": "endOfDecade",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "endOfHour/index.ts",
       "name": "endOfHour",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "endOfISOWeek/index.ts",
       "name": "endOfISOWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ object spread"
     },
     {
       "file": "endOfISOWeekYear/index.ts",
       "name": "endOfISOWeekYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ object spread"
     },
     {
       "file": "endOfMinute/index.ts",
       "name": "endOfMinute",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "endOfMonth/index.ts",
       "name": "endOfMonth",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "endOfQuarter/index.ts",
       "name": "endOfQuarter",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
     },
     {
       "file": "endOfSecond/index.ts",
       "name": "endOfSecond",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "endOfToday/index.ts",
       "name": "endOfToday",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 788,
       "verifiesWith": "+ Date.now"
     },
     {
@@ -1028,18 +1065,21 @@
       "file": "endOfWeek/index.ts",
       "name": "endOfWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ default options"
     },
     {
       "file": "endOfYear/index.ts",
       "name": "endOfYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "endOfYesterday/index.ts",
       "name": "endOfYesterday",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1117,6 +1157,7 @@
       "file": "fromUnixTime/index.ts",
       "name": "fromUnixTime",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1338,12 +1379,14 @@
       "file": "isFuture/index.ts",
       "name": "isFuture",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 788,
       "verifiesWith": "+ Date.now"
     },
     {
       "file": "isLastDayOfMonth/index.ts",
       "name": "isLastDayOfMonth",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1368,18 +1411,21 @@
       "file": "isPast/index.ts",
       "name": "isPast",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 788,
       "verifiesWith": "+ Date.now"
     },
     {
       "file": "isSameDay/index.ts",
       "name": "isSameDay",
       "cause": "Expected local with initializer",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "isSameHour/index.ts",
       "name": "isSameHour",
       "cause": "Expected local with initializer",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1398,6 +1444,7 @@
       "file": "isSameMinute/index.ts",
       "name": "isSameMinute",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1416,6 +1463,7 @@
       "file": "isSameSecond/index.ts",
       "name": "isSameSecond",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1446,6 +1494,7 @@
       "file": "isThisHour/index.ts",
       "name": "isThisHour",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1458,12 +1507,14 @@
       "file": "isThisMinute/index.ts",
       "name": "isThisMinute",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "isThisMonth/index.ts",
       "name": "isThisMonth",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1476,6 +1527,7 @@
       "file": "isThisSecond/index.ts",
       "name": "isThisSecond",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1488,6 +1540,7 @@
       "file": "isThisYear/index.ts",
       "name": "isThisYear",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1500,12 +1553,14 @@
       "file": "isToday/index.ts",
       "name": "isToday",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "isTomorrow/index.ts",
       "name": "isTomorrow",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
@@ -1542,48 +1597,56 @@
       "file": "isYesterday/index.ts",
       "name": "isYesterday",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "lastDayOfDecade/index.ts",
       "name": "lastDayOfDecade",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "lastDayOfISOWeek/index.ts",
       "name": "lastDayOfISOWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ object spread"
     },
     {
       "file": "lastDayOfISOWeekYear/index.ts",
       "name": "lastDayOfISOWeekYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ object spread"
     },
     {
       "file": "lastDayOfMonth/index.ts",
       "name": "lastDayOfMonth",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "new Date(x) is supported only as the value of a const, or where its time value is used at once, as in +new Date(x), new Date(x).getTime() and new Date(x) < new "
     },
     {
       "file": "lastDayOfQuarter/index.ts",
       "name": "lastDayOfQuarter",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
     },
     {
       "file": "lastDayOfWeek/index.ts",
       "name": "lastDayOfWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ default options"
     },
     {
       "file": "lastDayOfYear/index.ts",
       "name": "lastDayOfYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -1596,6 +1659,7 @@
       "file": "max/index.ts",
       "name": "max",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a typ"
     },
     {
@@ -1608,54 +1672,63 @@
       "file": "min/index.ts",
       "name": "min",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a typ"
     },
     {
       "file": "nextDay/index.ts",
       "name": "nextDay",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "nextFriday/index.ts",
       "name": "nextFriday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "nextMonday/index.ts",
       "name": "nextMonday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "nextSaturday/index.ts",
       "name": "nextSaturday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "nextSunday/index.ts",
       "name": "nextSunday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "nextThursday/index.ts",
       "name": "nextThursday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "nextTuesday/index.ts",
       "name": "nextTuesday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "nextWednesday/index.ts",
       "name": "nextWednesday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
@@ -2138,6 +2211,7 @@
       "file": "parse/_lib/utils.ts",
       "name": "normalizeTwoDigitYear",
       "cause": "Expected local with initializer",
+      "issue": 803,
       "then": "not asked"
     },
     {
@@ -2162,84 +2236,98 @@
       "file": "previousDay/index.ts",
       "name": "previousDay",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "previousFriday/index.ts",
       "name": "previousFriday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "previousMonday/index.ts",
       "name": "previousMonday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "previousSaturday/index.ts",
       "name": "previousSaturday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "previousSunday/index.ts",
       "name": "previousSunday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "previousThursday/index.ts",
       "name": "previousThursday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "previousTuesday/index.ts",
       "name": "previousTuesday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "previousWednesday/index.ts",
       "name": "previousWednesday",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "roundToNearestHours/index.ts",
       "name": "roundToNearestHours",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Only direct calls to verified functions are supported"
     },
     {
       "file": "roundToNearestMinutes/index.ts",
       "name": "roundToNearestMinutes",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Only direct calls to verified functions are supported"
     },
     {
       "file": "set/index.ts",
       "name": "set",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A local for new Date(x) must be a const in a statement of its own"
     },
     {
       "file": "setDate/index.ts",
       "name": "setDate",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "setDay/index.ts",
       "name": "setDay",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
     },
     {
       "file": "setDayOfYear/index.ts",
       "name": "setDayOfYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
@@ -2252,234 +2340,273 @@
       "file": "setHours/index.ts",
       "name": "setHours",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "setISODay/index.ts",
       "name": "setISODay",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "setISOWeek/index.ts",
       "name": "setISOWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ object spread"
     },
     {
       "file": "setISOWeekYear/index.ts",
       "name": "setISOWeekYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "A local for new Date(x) must be a const in a statement of its own"
     },
     {
       "file": "setMilliseconds/index.ts",
       "name": "setMilliseconds",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "setMinutes/index.ts",
       "name": "setMinutes",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "setMonth/index.ts",
       "name": "setMonth",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "setQuarter/index.ts",
       "name": "setQuarter",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "setSeconds/index.ts",
       "name": "setSeconds",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "setWeek/index.ts",
       "name": "setWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ default options"
     },
     {
       "file": "setWeekYear/index.ts",
       "name": "setWeekYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unverified callee differenceInCalendarDays"
     },
     {
       "file": "setYear/index.ts",
       "name": "setYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "startOfDay/index.ts",
       "name": "startOfDay",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfDecade/index.ts",
       "name": "startOfDecade",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfHour/index.ts",
       "name": "startOfHour",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfISOWeek/index.ts",
       "name": "startOfISOWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ object spread"
     },
     {
       "file": "startOfISOWeekYear/index.ts",
       "name": "startOfISOWeekYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ object spread"
     },
     {
       "file": "startOfMinute/index.ts",
       "name": "startOfMinute",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfMonth/index.ts",
       "name": "startOfMonth",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfQuarter/index.ts",
       "name": "startOfQuarter",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1"
     },
     {
       "file": "startOfSecond/index.ts",
       "name": "startOfSecond",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfToday/index.ts",
       "name": "startOfToday",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 788,
       "verifiesWith": "+ Date.now"
     },
     {
       "file": "startOfTomorrow/index.ts",
       "name": "startOfTomorrow",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfWeek/index.ts",
       "name": "startOfWeek",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ default options"
     },
     {
       "file": "startOfWeekYear/index.ts",
       "name": "startOfWeekYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "verifiesWith": "+ default options"
     },
     {
       "file": "startOfYear/index.ts",
       "name": "startOfYear",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "startOfYesterday/index.ts",
       "name": "startOfYesterday",
       "cause": "Only direct calls to verified functions are supported",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "sub/index.ts",
       "name": "sub",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Name each field in this pattern, without rest elements, defaults or computed keys"
     },
     {
       "file": "subBusinessDays/index.ts",
       "name": "subBusinessDays",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unverified callee addBusinessDays"
     },
     {
       "file": "subDays/index.ts",
       "name": "subDays",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "subHours/index.ts",
       "name": "subHours",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "subISOWeekYears/index.ts",
       "name": "subISOWeekYears",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 392,
       "then": "Unverified callee addISOWeekYears"
     },
     {
       "file": "subMilliseconds/index.ts",
       "name": "subMilliseconds",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "subMinutes/index.ts",
       "name": "subMinutes",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "subMonths/index.ts",
       "name": "subMonths",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "subQuarters/index.ts",
       "name": "subQuarters",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "subSeconds/index.ts",
       "name": "subSeconds",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 787,
       "verifiesWith": "+ Date arguments and results, generics over Date"
     },
     {
       "file": "subWeeks/index.ts",
       "name": "subWeeks",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
       "file": "subYears/index.ts",
       "name": "subYears",
       "cause": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own",
+      "issue": 788,
       "verifiesWith": "+ global isNaN"
     },
     {
@@ -2509,6 +2636,7 @@
       "file": "transpose/index.ts",
       "name": "transpose",
       "cause": "A type parameter can only be joined with null or undefined, found ResultDate | GenericDateConstructor<ResultDate> | ContextFn<ResultDate>. Give each type a para",
+      "issue": 392,
       "then": "not asked"
     }
   ]
