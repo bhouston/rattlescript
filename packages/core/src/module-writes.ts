@@ -35,6 +35,8 @@ export type ModuleWrites = {
   globals: Map<string, ts.Node>;
   /** The bodies of functions with `@trusted` that have code for which the whole file would be refused. */
   refused: Map<ts.Node, Unsupported>;
+  /** The names that the file declares or imports in place of a built-in or a contract function. */
+  shadowing: Unsupported[];
 };
 
 /** Whether a change of a class can replace a member: a method, an accessor or a field. */
@@ -137,8 +139,10 @@ function accessKey(node: Access) {
 const globalObject = (given: ts.Expression): boolean => {
   const node = unwrap(given);
   if (isAccess(node)) return globalObjects.has(accessKey(node)?.text ?? '') && globalObject(node.expression);
-  // In a script a `var` is a member of the global object, as in `var window = window || {}`.
-  return ts.isIdentifier(node) && globalObjects.has(node.text) && (isGlobal(node) || isFileVar(node));
+  if (!ts.isIdentifier(node)) return false;
+  // An import with the name `globalThis` gives that object in every environment. In a script a `var` is a member of the
+  // global object, as in `var window = window || {}`.
+  return node.text === 'globalThis' || (globalObjects.has(node.text) && (isGlobal(node) || isFileVar(node)));
 };
 
 /** The member of `Object` or `Reflect` that a node calls. */
@@ -363,11 +367,11 @@ export function isPattern(node: ts.Node): boolean {
 }
 
 /**
- * Reject a file in which the type name of a built-in may mean something else. The analysis reads type names as text, so
- * a file cannot declare such a type, or use the name for a type next to a local value: TypeScript also takes a type
- * from an `@enum` or a `require`.
+ * Reports each type name of a built-in that may mean something else in a file. The analysis reads type names as text, so
+ * a checked file cannot declare such a type, or use the name for a type next to a local value: TypeScript also takes a
+ * type from an `@enum` or a `require`.
  */
-function rejectOwnType(file: ts.SourceFile) {
+function ownTypes(file: ts.SourceFile, report: (node: ts.Node, message: string) => void) {
   const declares = (node: ts.Node) =>
     ts.isJSDocTypedefTag(node) ||
     ts.isJSDocCallbackTag(node) ||
@@ -382,10 +386,10 @@ function rejectOwnType(file: ts.SourceFile) {
       // The members of `declare global` add to the built-in.
       if (ts.isModuleDeclaration(node) && node.flags & ts.NodeFlags.GlobalAugmentation) return;
       const unnamed = unnamedType(node);
-      if (unnamed && intrinsics.has(unnamed.text)) fail(unnamed, shadowed(unnamed.text));
+      if (unnamed && intrinsics.has(unnamed.text)) report(unnamed, shadowed(unnamed.text));
       if (ts.isIdentifier(node) && intrinsics.has(node.text)) {
         if (declares(node.parent) && (node.parent as ts.NamedDeclaration).name === node)
-          fail(node, shadowed(node.text));
+          report(node, shadowed(node.text));
         if (bindingName(node)) bound.add(node.text);
         if (ts.isTypeReferenceNode(node.parent)) named.push(node);
       }
@@ -393,7 +397,7 @@ function rejectOwnType(file: ts.SourceFile) {
     };
     visit(statement);
     const use = named.find((name) => bound.has(name.text));
-    if (use) fail(use, shadowed(use.text));
+    if (use) report(use, shadowed(use.text));
   }
 }
 
@@ -483,7 +487,15 @@ function unchecked(name: ts.Identifier) {
   return local;
 }
 
+/** What a file changes. It fails for a name that the check of the file itself would mistake for a built-in. */
 export function moduleWrites(file: ts.SourceFile): ModuleWrites {
+  const writes = foreignWrites(file);
+  if (writes.shadowing[0]) throw writes.shadowing[0];
+  return writes;
+}
+
+/** What a file changes. The names that a module declares or imports have no effect on other files. */
+export function foreignWrites(file: ts.SourceFile): ModuleWrites {
   const cached = cache.get(file);
   if (cached) return cached;
   const writes: ModuleWrites = {
@@ -496,7 +508,9 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     classes: [],
     globals: new Map(),
     refused: new Map(),
+    shadowing: [],
   };
+  const note = (node: ts.Node, message: string) => void writes.shadowing.push(new Unsupported(node, message));
   const declared = new Set<string>();
 
   // Code in a trusted body is no reason to refuse the file.
@@ -604,7 +618,10 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     if (ts.isWithStatement(node)) reject(node, replacesNames(node));
     // The checks below go by name, so they also apply to every use of a local name.
     if (shadows(node) && unchecked(node)) return;
-    if (shadows(node)) reject(node, shadowed(node.text));
+    if (shadows(node)) {
+      const local = !trusted && !isGlobal(node) && !ts.findAncestor(node, ts.isModuleDeclaration);
+      (local ? note : reject)(node, shadowed(node.text));
+    }
     if (ts.isIdentifier(node) && runsText(node)) reject(node, replacesNames(node));
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
@@ -644,12 +661,12 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
     });
   }
   const taken = contractName(file);
-  if (taken) fail(file, confused(taken));
+  if (taken) note(file, confused(taken));
   const limit = ownLimit(file);
   if (limit) fail(limit, confusedLimit(limit.text));
   const call = ownFunction(file, false);
-  if (call) fail(call.tag, ownCall(call.name));
-  rejectOwnType(file);
+  if (call) note(call.tag, ownCall(call.name));
+  ownTypes(file, note);
   visit(file);
   cache.set(file, writes);
   return writes;

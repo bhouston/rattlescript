@@ -490,6 +490,67 @@ ${includes}`,
     }
   });
 
+  // Each file calls the checked function. `run` cannot be checked, so what its file writes counts.
+  const beside = (code: string) => `import { abs } from './b.js';\n${code}\n`;
+  const run = 'export function run(f: (n: number) => number): number { return abs(f(1)); }';
+  const sources = {
+    'b.ts': abs,
+    'm.ts':
+      'export function isNaN(x: unknown) { return x !== x; }\nconst g: any = globalThis, m: any = Math;\nexport { g as globalThis, m as Math };\nexport default isNaN;\n',
+  };
+
+  test.each([
+    `import { isNaN } from './m.js';\n${run}`,
+    `import { isNaN as Math } from './m.js';\n${run}`,
+    `import Math from './m.js';\n${run}`,
+    `import * as Math from './m.js';\n${run}`,
+    `import { globalThis } from './m.js';\n${run}\nexport const b = globalThis.Buffer;`,
+    // Nothing in the JavaScript says that this file is a module, but an import is never a global.
+    "import { isNaN } from './m.js';\nconst r = [1].map((x) => isNaN(x));",
+    `function isNaN(x: unknown) { return x !== x; }\n${run}`,
+    `export function isNaN(f: (Math: number) => number) { return f(1); }\n${run}`,
+    `const Math = { abs: (x: number) => -7 };\n${run}`,
+    `class Math { static abs() { return -7; } }\n${run}`,
+    `interface Math { a: 1 }\n${run}`,
+    `/** @ensures result === 1 */\nexport function g(Math: () => number): number { return Math(); }\n${run}`,
+    `function implies() {}\n${run}`,
+  ])('the names of a module are not globals: %s', async (code) => {
+    expect((await all({ 'a.ts': beside(code), ...sources })).verified).toContain('abs');
+  });
+
+  test.each([
+    `import { globalThis } from './m.js';\nglobalThis.Math = { abs: () => -7 };`,
+    `import { globalThis } from './m.js';\nglobalThis.Math.abs = () => -7;`,
+    `import { globalThis } from './m.js';\nglobalThis.Object.assign(Math, { abs: () => -7 });`,
+    `import { Math } from './m.js';\nMath.abs = () => -7;`,
+    "import { isNaN } from './m.js';\n(globalThis as any).Math = { abs: () => -7 };",
+    "import { isNaN } from './m.js';\nObject.assign(globalThis, { Math: { abs: () => -7 } });",
+    "import { isNaN } from './m.js';\nObject.defineProperty(globalThis, 'Math', { value: { abs: () => -7 } });",
+    'const Object = (globalThis as any).Object;\nObject.assign(Math, { abs: () => -7 });',
+    'declare global { var Math: any; }\nMath = { abs: () => -7 };',
+    'declare global { interface Window { a: 1 } var Math: any; }',
+    'declare let Math: any;\nMath = { abs: () => -7 };',
+    `function isNaN() {}\nexport function evil(eval_: typeof eval) { eval('Math.abs = () => -7'); }`,
+  ])('a module can still replace a global: %s', async (code) => {
+    const { verified } = await all({ 'a.ts': beside(`${code}\n${run}`), ...sources });
+    expect(verified).not.toContain('abs');
+  });
+
+  test.each([
+    ['function Math() {}', []],
+    ['var Math = { abs: () => -7 };', []],
+    ['{ var Math = { abs: () => -7 }; }', []],
+    ['let Math = { abs: () => -7 };', []],
+    ['class Math {}', []],
+    ['function other() { let Math; }', ['abs']],
+  ])('a script declares globals: %s', async (code, expected) => {
+    const { verified } = await all({
+      's.ts': `${code}\nconst o = { run() {} };\n`,
+      'b.ts': `import './s.js';\n${abs}`,
+    });
+    expect(verified.filter((name) => name === 'abs')).toEqual(expected);
+  });
+
   test('a file with another error still tells what it changes', async () => {
     const { verified, messages } = await all({
       'a.ts': counter,
