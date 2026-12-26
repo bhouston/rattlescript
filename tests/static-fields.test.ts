@@ -116,4 +116,13 @@ describe('a class with a static field that has a value', () => {
     expect((await check(user('Object.is(result, t.n)'))).verified).toEqual(['T.get', 'U.read']);
     expect((await check(user('Object.is(result, this.m)'))).verified).toEqual(['T.get']);
   });
+
+  test('that a method uses without a contract of its own', async () => {
+    const user = (ensures: string, value: string) =>
+      `class Point {\n  static origin = ${value};\n  x: number = 0;\n}\nexport class U {\n  m: number = 0;\n  /** @ensures ${ensures} */\n  read(p: Point): number { return p.x; }\n}\n`;
+    expect((await check(user('Object.is(result, p.x)', 'new Point()'))).verified).toEqual(['U.read']);
+    expect((await check(user('Object.is(result, this.m)', 'new Point()'))).verified).toEqual([]);
+    const getter = "Object.defineProperty(Point.prototype, 'x', { get: () => Math.random() })";
+    expect((await check(user('Object.is(result, p.x)', getter))).verified).toEqual([]);
+  });
 });
