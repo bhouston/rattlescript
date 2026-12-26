@@ -175,6 +175,19 @@ export function `;
     });
 });
 
+test('a parameter that many functions pass on is judged once', async () => {
+  const levels = 25;
+  const chain = (last: string) =>
+    Array.from({ length: levels }, (_, i) => {
+      const next = `f${i + 1}(x, c)`;
+      return `/** @ensures result === 1 */
+export function f${i}(x: number, c?: () => void): number { return ${i + 1 < levels ? `x > 0 ? ${next} : ${next}` : last}; }`;
+    }).join('\n');
+  expect(await check(chain('1'))).toMatchObject({ verified: { length: levels }, problems: [] });
+  // One function that reads it makes it a function that has to be known in each.
+  expect((await check(chain('c ? 1 : 1'))).verified).toEqual([]);
+});
+
 test('a caller proves the requirements', async () => {
   const call = (n: number) => `/** @ensures result > 0 */\nexport function f(): number { return next(${n}); }\n`;
   expect(await check(next + call(0))).toEqual({ verified: ['f'], trusted: ['next'], problems: [] });

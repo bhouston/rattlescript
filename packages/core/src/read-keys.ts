@@ -50,8 +50,8 @@ export function functionGiven(node: ts.Expression, checker: ts.TypeChecker): boo
 }
 
 const without = new WeakMap<ts.ParameterDeclaration, boolean>();
-/** The parameters that are judged now. Each question can lead to another one. */
-let open = 0;
+/** The parameters that the first question has led to so far, while it is open. */
+let visited: ts.ParameterDeclaration[] | undefined;
 /**
  * Whether a parameter has no input, because no check reads it. It can be undefined. In a trusted function it is a
  * function or an object that the contract does not mention. Any other function can only pass it on as such an argument.
@@ -59,9 +59,25 @@ let open = 0;
 export function unreadParameter(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
   const known = without.get(param);
   if (known !== undefined) return known;
+  const first = !visited;
+  visited ??= [];
+  visited.push(param);
   // Functions that pass it to each other in a cycle do not read it.
   without.set(param, true);
-  open++;
+  let found = false;
+  try {
+    found = isUnread(param, checker);
+  } finally {
+    // One parameter that is read makes each one false that led to it, up to the first. So if the first is true, all are.
+    // If not, an answer can rest on the assumption above.
+    if (first && !found) for (const p of visited) if (without.get(p)) without.delete(p);
+    if (first) visited = undefined;
+    without.set(param, found);
+  }
+  return found;
+}
+
+function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
   const { name, parent } = param;
   const type = checker.getTypeAtLocation(param);
   const trusted = !!trustedBody(topLevel(parent));
@@ -72,18 +88,15 @@ export function unreadParameter(param: ts.ParameterDeclaration, checker: ts.Type
     ts.isIdentifier(part) && part !== name && valueSymbol(part, checker) === valueSymbol(name as ts.Identifier, checker)
       ? !passedOn(part, checker)
       : !!ts.forEachChild(part, uses);
-  const found =
+  return (
     ts.isIdentifier(name) &&
     !param.initializer &&
     !param.dotDotDotToken &&
     (checker.isOptionalParameter(param) || nilOf(type).undefined) &&
     (isCallable(type) || (trusted && (value.isUnion() ? value.types : [value]).every(object))) &&
     !pureParameters(parent).includes(name.text) &&
-    !readParts(parent as ts.FunctionLikeDeclaration).some(uses);
-  // Inside another question, this answer can rest on the assumption above, which can turn out to be wrong.
-  if (--open && found) without.delete(param);
-  else without.set(param, found);
-  return found;
+    !readParts(parent as ts.FunctionLikeDeclaration).some(uses)
+  );
 }
 
 /** Whether an expression is only an argument for a parameter that no check reads. */

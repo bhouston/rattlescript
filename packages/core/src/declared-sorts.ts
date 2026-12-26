@@ -151,36 +151,48 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
 }
 
 /**
- * Whether a type is the Date of the platform, an interface that extends only dates, a union of these, or a type
- * parameter with such a constraint. Nothing but the Date is known of the value. A subclass or another type of the same
- * name is none, and neither is an interface with a member that code can read, or that Date has. It can have a member
- * with a symbol of the project as its key, such as `[constructFromSymbol]` of date-fns.
+ * Whether a type beside Date adds nothing that a value could answer in another way than a Date: it has no signature, and
+ * only symbols of the project as keys, such as `[constructFromSymbol]` of date-fns.
+ */
+function harmless(type: ts.Type, own = type.getProperties()): boolean {
+  if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive))) return false;
+  // Only the checker gives every index signature.
+  const { checker } = type as ts.Type & { checker: ts.TypeChecker };
+  if (type.getCallSignatures().length || type.getConstructSignatures().length) return false;
+  if (checker.getIndexInfosOfType(type).length) return false;
+  return own.every(({ escapedName }) => {
+    // The key of a unique symbol, as in `__@toPrimitive@12`. Date has only symbols of the platform.
+    const symbol = /^__@(.*)@\d+$/.exec(String(escapedName))?.[1];
+    return symbol !== undefined && typeof Reflect.get(Symbol, symbol) !== 'symbol';
+  });
+}
+
+/**
+ * Whether a type is the Date of the platform, a union of dates, a type parameter with such a constraint, or an
+ * intersection or interface that puts only harmless parts beside dates. Nothing but the Date is known of the value.
+ * A subclass or another type of the same name is none.
  */
 export function isDate(type: ts.Type): boolean {
+  const dates = (parts: readonly ts.Type[]) =>
+    parts.some(isDate) && parts.every((part) => isDate(part) || harmless(part));
   if (type.isUnion()) return type.types.every(isDate);
-  // `D & {}` leaves out null and undefined.
-  const empty = (t: ts.Type) => t.symbol?.name === '__type' && !t.symbol.members?.size;
-  if (type.isIntersection()) return type.types.some(isDate) && type.types.every((t) => isDate(t) || empty(t));
+  // Each part counts by itself: the whole can show the member of Date alone. `D & {}` leaves out null and undefined.
+  if (type.isIntersection()) return dates(type.types);
   const constraint = type.flags & ts.TypeFlags.TypeParameter && type.getConstraint();
   if (constraint) return isDate(constraint);
-  const { name, flags = 0, declarations, members } = type.getSymbol() ?? {};
+  const { name, flags = 0, declarations } = type.getSymbol() ?? {};
   if (name === 'Date' && declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile())))
     return true;
-  if (!(flags & ts.SymbolFlags.Interface) || type.isClass()) return false;
-  const bases = type.getBaseTypes() ?? [];
-  // The table of the symbol has the signatures, but no member with a constant or a symbol as its key.
-  const named = type
+  if ((flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.Class)) !== ts.SymbolFlags.Interface) return false;
+  const own = type
     .getProperties()
     .filter((p) => p.declarations?.some((d) => declarations?.some((i) => i === d.parent)));
-  const own = [...(members?.keys() ?? []), ...named.map((p) => p.escapedName)].map(String);
-  return (
-    !!bases.length &&
-    bases.every(
-      (base) =>
-        isDate(base) &&
-        own.every((key) => key.startsWith('__@') && !base.getProperties().some((p) => p.escapedName === key)),
-    )
+  const bases = ((type as ts.TypeReference).target ?? type).getBaseTypes() ?? [];
+  // The checker leaves out a base that it cannot find. In a declaration file, that is no error.
+  const written = declarations?.flatMap((d) =>
+    ts.isInterfaceDeclaration(d) ? (d.heritageClauses ?? []).flatMap(({ types }) => types) : [],
   );
+  return dates(bases) && bases.length === written?.length && harmless(type, own);
 }
 
 /** Whether a type is a Date or a union with one. */
