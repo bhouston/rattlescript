@@ -352,7 +352,6 @@ const engineBound = (z: Seq) =>
     .length()
     .div(2 ** 32)
     .le(0);
-const readsText = (e: Expr): boolean => e.kind === 'string' || e.kind === 'call' || children(e).some(readsText);
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
 
@@ -633,8 +632,8 @@ class Execution {
   private imagined = false;
   /** The strings of {@link stored}. */
   private readonly existing = new Map<number, { z: Seq; path: Bool }>();
-  /** Whether the limit of a length is assumed. */
-  private limited = false;
+  /** Whether the code reads the length of a string, so that the limit can matter. */
+  readsLength = false;
 
   // Candidate invariants refuted (or not proved) in this Houdini round.
   readonly refuted = new Map<Expr, Loop>();
@@ -658,8 +657,8 @@ class Execution {
     private options: Partial<Settings>,
     private groups: Map<string, Fn[]>,
     private throws: ReadonlySet<string>,
-    /** The functions that can make a string that is too long for every input. */
-    private lengthens: ReadonlySet<string>,
+    /** The functions whose proof needs the limit of a length, or undefined if this one may not use it. */
+    private limited: ReadonlySet<string> | undefined,
     // Candidates dropped by earlier rounds. The lowered IR stays unchanged
     // so that incremental sessions can still compare it.
     private dropped = new WeakSet<Expr>(),
@@ -1340,7 +1339,7 @@ class Execution {
     if (sort === 'object') return { sort, z: reference(this.ctx, name) };
     if (sort === 'boolean') return bool(this.ctx.Bool.const(name));
     if (sort === 'float64') return fp.floating(this.ctx.Float.const(name, this.ctx.Float.sort64()));
-    if (sort === 'string') return { sort, z: this.ctx.String.const(name) };
+    if (sort === 'string') return this.stored({ sort, z: this.ctx.String.const(name) }, this.ctx.Bool.val(true));
     const z = this.ctx.Int.const(name);
     return {
       sort,
@@ -1366,24 +1365,26 @@ class Execution {
     if (this.quantifierDepth) return result;
     const unmade = this.inClause || this.imagined;
     this.queries.push({ assume: path.implies(unmade ? z.length().ge(0) : lengthBound(result)) });
-    return unmade ? result : this.stored(result, path);
+    return this.stored(result, path);
   }
 
-  /** Remember that the string in a stored or returned value exists on this path. */
+  /** Remember that the string in an input, or in a stored or returned value, exists on this path. */
   private stored<T extends AnyTerm>(term: T, path: Bool): T {
     const z = stringIn(term)?.z;
-    if (!z || this.quantifierDepth || this.imagined) return term;
+    if (!z || this.quantifierDepth || this.inClause || this.imagined) return term;
     const before = this.existing.get(z.id());
     this.existing.set(z.id(), { z, path: before ? before.path.or(path) : path });
     return term;
   }
 
   /**
-   * What is known where a length is read, because engines limit it. Code only reads the length of a string that exists.
-   * A clause can make its string of some that do: inputs and results.
+   * What is known where a length is read, if this proof may use that engines limit it. This is true only of a string
+   * that running code has: an operation that makes a longer one throws, so the code after it does not run. A build
+   * erases clauses, so nothing throws there, and the strings that they make and get from calls can have any length. So
+   * a clause can use the limit only for the strings of {@link stored}, which its own strings can be made of.
    */
   private limits(z: Seq, path: Bool): Iterable<Bool> {
-    if (this.imagined) return [];
+    if (!this.limited || this.imagined) return [];
     if (!this.inClause) return [path.implies(engineBound(z))];
     const facts = new Map<number, Bool>();
     const seen = new Set<number>();
@@ -1393,8 +1394,7 @@ class Execution {
       const known = this.existing.get(part.id());
       const parts = part.children().filter((child) => this.ctx.isString(child));
       if (known) facts.set(part.id(), known.path.implies(engineBound(part)));
-      else if (part.children().length) parts.forEach(visit);
-      else if (part.decl().kind() === Op.Z3_OP_UNINTERPRETED) facts.set(part.id(), engineBound(part));
+      else parts.forEach(visit);
     };
     visit(z);
     return facts.values();
@@ -1415,7 +1415,7 @@ class Execution {
 
   private unexecuted<R>(run: () => R): R {
     const { inClause } = this;
-    this.inClause = true;
+    this.inClause = !!this.limited;
     try {
       return run();
     } finally {
@@ -1474,7 +1474,9 @@ class Execution {
     const scope = new Map(env).set(e.element, element);
     if (e.position) scope.set(e.position, { sort: 'number', z: index });
     // A string in an array exists. No assumption can say so here.
-    const text = !this.imagined && readsLength(e.body) ? stringIn(element) : undefined;
+    const read = readsLength(e.body);
+    this.readsLength ||= read;
+    const text = this.limited && !this.imagined && read ? stringIn(element) : undefined;
     const inside = path.and(range);
     const body = this.anyExpr(e.body, scope, text ? inside.and(engineBound(text.z)) : inside);
     this.quantifierDepth--;
@@ -2827,17 +2829,18 @@ class Execution {
             e.method === 'startsWith' ? '^' : '',
             e.method === 'endsWith' ? '$' : '',
           );
-        // The bounds make the solver slow, so state them only where the length is read.
-        if (e.method === 'length') {
+        if (e.method === 'length') this.readsLength = true;
+        // The bound on a cased string makes the solver slow, so state it only where the length is read.
+        if (e.method === 'length' && !this.limited && this.cased.has(args[0]!.z.id()))
+          this.concat(args[0]!.z as Seq, path);
+        if (e.method === 'length' && this.limited) {
           const z = args[0]!.z as Seq;
           const from = this.cased.get(z.id());
           // No code unit becomes more than three.
           if (from && (this.inClause || this.imagined)) lemma(z.length().le(from.source.length().mul(3)));
           // Nothing is read on the path of a clause that is only assumed.
-          if (!this.quantifierDepth && !this.ctx.isFalse(path)) {
-            this.limited = true;
+          if (!this.quantifierDepth && !this.ctx.isFalse(path))
             for (const assume of [...this.limits(z, path), ...replacedLengths(z)]) this.queries.push({ assume });
-          }
         }
         const grows = /^(?:replace|pad|repeat)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
@@ -3441,6 +3444,12 @@ class Execution {
     // Even when a summary is available, each internal edge must descend
     // from the caller's entry rank before using the induction hypothesis.
     const group = this.groups.get(fn.name)!;
+    // A call that never runs cannot throw, so it would say that no argument makes a string too long.
+    if (call && (this.inClause || this.imagined) && this.limited!.has(fn.name))
+      throw new Unsupported(
+        loc,
+        `Only code that runs can call ${declaredName(fn.name)}, which throws if a string gets too long. An assertion can use a const with the result`,
+      );
     const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
@@ -3513,7 +3522,6 @@ class Execution {
         }
         const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
         if (term.sort === 'number') this.queries.push({ assume: path.implies(safe(term.z)) });
-        if (term.sort === 'string') this.queries.push({ assume: path.implies(lengthBound(term)) });
         if (field.sort === 'float32' && term.sort === 'float64')
           this.queries.push({ assume: path.implies(term.z.eq(fp.fround(term.z))) });
         output.push(term);
@@ -3618,14 +3626,9 @@ class Execution {
           if (other !== map) map = this.heap!.merge(taken, other, map, { yes });
         caller.set('.' + name, map);
       }
-    if (!this.inClause)
-      for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
+    for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
-    // A few sums cannot make a string that is too long for every input, unless a precondition asks for long ones.
-    const facts = [...fn.requires, ...(fn.invariants ?? []).map(({ expr }) => expr)];
-    // A postcondition can be the first to read a length.
-    const tooLong = () => this.lengthens.has(fn.name) || (this.limited && facts.some(readsText));
-    if (!call && throws && !tooLong() && fn.ensures.length)
+    if (!call && throws && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
         message: 'Every permitted input throws, so the postconditions say nothing',
@@ -3695,8 +3698,8 @@ class Execution {
         }
       // The invariants of an object that the body reaches are preconditions too.
       if (this.live.length > assumed) satisfiable();
-      // A string that is too long ends a path as a throw does, but the report does not name the functions that make one.
-      if (tooLong() && fn.ensures.length)
+      // Without an input that returns, the limit would prove anything, here and in the callers.
+      if (this.limited && fn.ensures.length)
         this.queries.push({
           loc,
           message: 'Every permitted input throws, so the postconditions say nothing',
@@ -3795,7 +3798,7 @@ class Execution {
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
     this.words = this.usesWords(fn);
-    this.imagined = !!(fn.lemma || fn.spec);
+    this.imagined = !!this.limited && !!(fn.lemma || fn.spec);
     dependencies(fn, (e) => {
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
     });
@@ -3999,126 +4002,16 @@ function escaping(body: Stmt[]): Stmt[] {
  * function is one of them, because its contract does not say that it returns.
  */
 export function mayThrow(functions: Fn[]): Set<string> {
-  return withCallers(
-    functions.filter(({ body, trusted }) => trusted || [...statements(escaping(body))].some((s) => s.kind === 'throw')),
-    functions,
-    escaping,
-  );
-}
-
-/** The names of some functions, and of those that call one of them in the part of the body given. */
-function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body): Set<string> {
-  const found = new Set(some.map(({ name }) => name));
-  if (!found.size) return found;
-  const calls = functions.map(({ name, body }) => [name, [...calledIn(part(body)).keys()]] as const);
-  for (let size = 0; size !== found.size;) {
-    ({ size } = found);
-    for (const [name, callees] of calls) if (callees.some((callee) => found.has(callee))) found.add(name);
+  const throws = new Set<string>();
+  for (const { name, body, trusted } of functions)
+    if (trusted || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
+  if (!throws.size) return throws;
+  const calls = functions.map(({ name, body }) => [name, [...calledIn(escaping(body)).keys()]] as const);
+  for (let size = 0; size !== throws.size;) {
+    ({ size } = throws);
+    for (const [name, callees] of calls) if (callees.some((callee) => throws.has(callee))) throws.add(name);
   }
-  return found;
-}
-
-/**
- * What makes longer strings in each function. A sum in a function with any text counts, unless an operand is known to be
- * no text. If the function can throw, short inputs can be the ones that throw, so any sum is enough there. These forms do
- * not count:
- * - `slice`, `substring`, `charAt`, `at`, `trim` and `split`: no result is longer than the text that it comes from.
- *   A change of case can make a text three times as long, so it counts as two sums.
- * - The text of a number or a bigint: a safe integer has at most 17 characters, and no bigint of 2^32 digits exists.
- * - Elements, fields and results of functions that are not checked: the strings exist, so they are not too long. A
- *   precondition or an invariant can still ask for a long one, which `invoke` looks at.
- * - Trusted functions that return a number. If the contract cannot hold for a call, the call is reported.
- * - Methods of the contract packs: no contract asks for 2^32 characters. `substringData` can ask for almost as many, so
- *   any sum in a function that uses a pack counts.
- * - `map` and other callbacks: each call starts from an element, so its sums count once. `reduce` goes on with its last
- *   result, so it counts as a loop.
- */
-function lengthening(functions: Fn[], throws: ReadonlySet<string>) {
-  const isText = (sort: unknown) => /string|unknown/.test(JSON.stringify(sort) ?? '');
-  const returnsText = new Set(
-    functions.flatMap((fn) => (isText([fn.sort, fn.arrayResult, fn.fields, fn.recordResult]) ? fn.name : [])),
-  );
-  const parts = ({ name, params, body, trusted, ensures }: Fn) => {
-    // The first values of each name. Only null and undefined can make way for a value of another type.
-    const values = new Map<string, Expr[]>();
-    const define = (local: string, value: Expr) => values.set(local, [...(values.get(local) ?? []), value]);
-    let loops = false;
-    for (const s of statements(body)) {
-      if (s.kind === 'const' || s.kind === 'let') define(s.name, s.expr);
-      loops ||= s.kind === 'while';
-    }
-    const plain = new Set(params.flatMap((p) => (isText(p.sort) ? [] : p.name)));
-    const known = new Map<string, boolean>();
-    const noText = (e: Expr): boolean => {
-      if (e.kind === 'literal') return typeof (e.value ?? '') !== 'string';
-      if (e.kind === 'string') return /(?:length|ndexOf|CodeAt)$/.test(e.method);
-      if (e.kind === 'var') {
-        // Two bindings can have one name, so a value can seem to need itself.
-        if (!known.has(e.name)) {
-          known.set(e.name, false);
-          known.set(e.name, values.get(e.name)?.every(noText) ?? plain.has(e.name));
-        }
-        return known.get(e.name)!;
-      }
-      if (e.kind === 'binary')
-        return e.op === '+' ? noText(e.left) || noText(e.right) : /^(?:[-*/%&|^]|[<>=!].*)$/.test(e.op);
-      if (e.kind === 'conditional') return noText(e.yes) || noText(e.else);
-      if (e.kind === 'call') return !returnsText.has(e.name);
-      return /^(?:length|math|unary)$/.test(e.kind) || (e.kind === 'convert' && !isText(e.target));
-    };
-    const all: Expr[] = [];
-    dependencies({ requires: [], ensures: [], body }, (e) => {
-      if (e.kind === 'binding') define(e.name, e.value);
-      all.push(e);
-    });
-    const text =
-      params.some(({ sort }) => isText(sort)) ||
-      all.some(
-        (e) => /^(?:string|field|external|apply)$/.test(e.kind) || (/^(?:literal|call)$/.test(e.kind) && !noText(e)),
-      );
-    const count = (test: (e: Expr) => boolean) => all.filter(test).length;
-    return {
-      name,
-      sums:
-        (text ? count((e) => e.kind === 'binary' && e.op === '+' && !noText(e)) : 0) +
-        2 * count((e) => e.kind === 'string' && /^to.*Case/.test(e.method)),
-      // The body of a trusted function is not read.
-      grows:
-        (trusted && ensures.length > 0 && returnsText.has(name)) ||
-        count((e) => e.kind === 'string' && /^(?:replace|pad|repeat)/.test(e.method)) > 0,
-      loops: loops || all.some((e) => e.kind === 'reduce'),
-      outside: all.some((e) => e.kind === 'external'),
-      calls: all.flatMap((e) => (e.kind === 'call' ? [e.name, ...(e.callback ? [e.callback.name] : [])] : [])),
-    };
-  };
-  const found = new Map(functions.map((fn) => [fn.name, parts(fn)]));
-  /** The functions that make longer strings, and those that call them. */
-  const longer = withCallers(
-    functions.filter(({ name }) => found.get(name)!.grows || found.get(name)!.sums),
-    functions,
-  );
-  const outside = withCallers(
-    functions.filter(({ name }) => found.get(name)!.outside),
-    functions,
-  );
-  // Each sum at most doubles the length, so a few of them cannot reach the limit from short inputs and literals.
-  const doublings = new Map<string, number>();
-  const doubles = (name: string): number => {
-    if (!longer.has(name)) return 0;
-    const own = found.get(name)!;
-    if (!doublings.has(name)) {
-      // A call of itself.
-      doublings.set(name, Infinity);
-      doublings.set(
-        name,
-        own.grows || own.loops || outside.has(name) || throws.has(name)
-          ? Infinity
-          : own.calls.reduce((n, callee) => n + doubles(callee), own.sums),
-      );
-    }
-    return doublings.get(name)!;
-  };
-  return { longer, tooLong: new Set([...longer].filter((name) => doubles(name) > 12)) };
+  return throws;
 }
 
 // Every run shares one Z3 module, which is not thread safe: while a check
@@ -4157,11 +4050,11 @@ async function solveAlone(
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const throws = mayThrow(functions);
-  const { longer, tooLong } = lengthening(functions, throws);
-  const limited = withCallers(
-    functions.filter((fn) => longer.has(fn.name) && fn.ensures.length && !fn.spec && !fn.lemma),
-    functions,
-  );
+  // The functions that are proved only because a string cannot be too long, and those that call one of them.
+  const limited = new Set<string>();
+  // These and the functions that are checked, if they may use that.
+  let limits: Set<string> | undefined;
+  let readsLength = false;
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
   // Running out of memory or stack space, or a crash, leaves this function without an answer. Nothing from
@@ -4181,10 +4074,11 @@ async function solveAlone(
     let answering: Answering | undefined;
     try {
       const ctx = await contexts.create();
-      execution = new Execution(ctx, functions, settings, groups, throws, tooLong, dropped, houdini);
+      execution = new Execution(ctx, functions, settings, groups, throws, limits, dropped, houdini);
       execution.integers.allowed = integers;
       const problem = execution.build(fn, !!items);
       ({ used } = execution.integers);
+      readsLength ||= execution.readsLength;
       answering = new Answering(ctx, problem, settings, houdini);
       const diagnostic = await answering.check(items, proof);
       simplify = answering.simplify;
@@ -4285,14 +4179,9 @@ async function solveAlone(
           }
         }
         // A build erases assertions, so the code after one runs even where the call would throw.
-        for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert'))) {
-          if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
-          if (limited.has(name))
-            throw new Unsupported(
-              loc,
-              `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`,
-            );
-        }
+        if (throws.size)
+          for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert')))
+            if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
           if (!target)
@@ -4308,7 +4197,7 @@ async function solveAlone(
         }
       }
       const goals = new Map<string, ProofGoal[]>();
-      const check = async () => {
+      const each = async () => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
           if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
@@ -4318,10 +4207,33 @@ async function solveAlone(
           if (items) goals.set(fn.name, items);
         }
       };
+      // The first check knows no limit of a length, so the limit can only add proofs. The callers of a function that
+      // needs it need it too.
+      const names = members.map((fn) => fn.name);
+      const needs = members.some((fn) => [...calls.get(fn)!.keys()].some((name) => limited.has(name)));
+      const check = async () => {
+        limits = needs ? new Set([...limited, ...names]) : undefined;
+        readsLength = false;
+        const first = await each();
+        if (needs || !first || !readsLength || certify || members.some((fn) => fn.lemma || fn.spec)) return first;
+        for (const fn of members)
+          forEachLoop(fn.body, (loop) => loop.candidates?.forEach((guess) => dropped.delete(guess)));
+        limits = new Set([...limited, ...names]);
+        try {
+          const second = await each();
+          if (!second?.message.startsWith(inconclusive())) return second;
+        } catch (error) {
+          if (!(error instanceof Unsupported)) throw error;
+        }
+        // The context of the first answer is gone.
+        simplify = undefined;
+        return first;
+      };
       simplify = undefined;
       const { diagnostic, proof } = pass
         ? await pass.prove(members, inputs, check)
         : { diagnostic: await check(), proof: undefined };
+      const needed = proof ? (proof.limited ??= !!limits) : !!limits;
       if (diagnostic) {
         report.diagnostics.push(await simplest(diagnostic));
         continue;
@@ -4329,6 +4241,7 @@ async function solveAlone(
       // Publish nothing from a failed group, even if earlier members passed.
       if (proof) proofs.set(members, proof);
       verified.add(members);
+      if (needed) for (const name of names) limited.add(name);
       for (const [name, items] of goals) evidence!.set(name, items);
       report.verified.push(...members.filter((fn) => !fn.trusted && !fn.expanded).map((fn) => fn.name));
     } catch (error) {
@@ -4342,6 +4255,7 @@ async function solveAlone(
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
       if (fn.trusted || raises.has(fn.name) || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
+      limits = limited.has(fn.name) ? limited : undefined;
       const cases = await reviewFunction(fn, async (variant) => {
         try {
           return await either(async () => (await execute(variant, options)).diagnostic);

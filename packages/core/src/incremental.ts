@@ -6,6 +6,8 @@ import type { Fn, ProofDiagnostic } from './ir.js';
 export interface Proof {
   members: Fn[];
   dependencies: Proof[];
+  /** Whether it needs that a string cannot be too long. */
+  limited?: boolean;
 }
 
 export class ProofPass {
@@ -37,7 +39,7 @@ export class ProofPass {
     this.checked += count;
     const diagnostic = await check();
     if (diagnostic !== undefined) return { diagnostic };
-    const proof = { members, dependencies };
+    const proof: Proof = { members, dependencies };
     this.next.set(key, proof);
     return { proof };
   }

@@ -81,15 +81,15 @@ export function yellow(text: string): string {
 `+`, templates, `repeat`, `padStart`, `padEnd`, `replace` and `replaceAll` throw a `RangeError` where the result would be longer. As after a [`throw`](supported.md#functions-that-throw), the code that follows does not run, and postconditions hold whenever the function returns:
 
 - The report does not say `May throw` for this, because nearly every function that makes a string would be named.
-- After code that reads `(s + s).length`, a proof can use that `s` has fewer than 2^31 characters. The limit is used only for strings whose length the code or a contract reads.
-- If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`. The solver can miss this in a complicated function. If only some inputs do, the postconditions say nothing about those.
+- After code that reads `(s + s).length`, a proof can use that `s` has fewer than 2^31 characters. The limit is used only for strings whose length the code or a contract reads, and only if the proof fails without it.
+- A proof that uses the limit also needs an input for which the function returns. If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`. If only some inputs do, the postconditions say nothing about those.
 
 A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
 
-An assertion cannot call a function with postconditions that makes strings longer, itself or in a call, because a build erases assertions. Store the result in a `const` and use that in the assertion:
+A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. Store the result in a `const` and use that in the assertion:
 
 ```text
-An assertion cannot call label, which throws if a string gets too long. Store the result in a const first
+Only code that runs can call label, which throws if a string gets too long. An assertion can use a const with the result
 ```
 
 ### Computed replacements

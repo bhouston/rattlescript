@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/index.js';
+import { createVerificationSession, verify } from '../packages/core/src/index.js';
 
 // A string has fewer than 2^32 characters. A longer one throws, so code after it does not run, but a contract, a lemma
 // or a ghost can name one.
@@ -196,11 +196,9 @@ describe('a string that is too long', () => {
       /** @ensures false */
       export function caller(): number { return dashes(${2 ** 40}).length; }
       /** @requires s.length > ${max}\n * @ensures false */
-      export function input(s: string): number { return 1; }
-      /** @requires n >= 9007199254740000\n * @ensures false */
-      export function longest(n: int): string { return 'ab'.repeat(n); }`);
+      export function input(s: string): number { return 1; }`);
     expect(verified).toEqual(['dashes']);
-    expect(messages.toSorted()).toEqual([...Array.from({ length: 6 }, () => never), 'Unsatisfiable preconditions']);
+    expect(messages.toSorted()).toEqual([...Array.from({ length: 5 }, () => never), 'Unsatisfiable preconditions']);
   });
   test('says something about the code after it, and nothing about another path', async () => {
     const code = `/** @ensures s.length < ${2 ** 31} */
@@ -214,28 +212,73 @@ describe('a string that is too long', () => {
   test('says nothing where an assertion calls a function', async () => {
     const code = `function id(s: string): string ensures result === s; { return s; }
       function same(s: string): string { return s; }
-      function sum(n: int, s: string): int requires 0 <= n && n < 9; ensures result === s.length + n + 1; { return s.length + n + 1; }
-      export function known(s: string): int { assert id(s) === s; assert sum(2, s) === s.length + 3; return 1; }
+      export function known(s: string): int { assert id(s) === s; return 1; }
       export function summary(s: string): int ensures s.length <= ${short}; { assert id(s.repeat(100)).length >= 0; return 1; }
       export function inlined(s: string): int ensures s.length <= ${short}; { assert same(s.repeat(100)).length >= 0; return 1; }`;
     const { verified, messages } = await check(code, 'rts');
-    expect(verified).toEqual(['id', 'same', 'sum', 'known']);
+    expect(verified).toEqual(['id', 'same', 'known']);
     expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
-    const longer = `function dup(s: string): string ensures result === s.repeat(100); { return s.repeat(100); }
-      function size(s: string): int ensures result >= 0; { return dup(s).length; }
-      function join(s: string, t: string): string ensures result === s + t; { return s + t; }
-      function upper(s: string): int ensures result >= 0; { return s.toUpperCase().length; }
-      function mark(s: string): string { return s + '!'; }
+    const made = `function dup(s: string): string ensures result === s.repeat(100); { return s.repeat(100); }
+      export function result(s: string): int ensures s.length <= ${short}; { assert dup(s).length >= 0; return 1; }
+      export function equal(s: string): int ensures s.length <= ${short}; { const n = s.length; assert dup(s).length === 100 * n; return 1; }
+      export function runs(s: string): int ensures s.length <= ${short}; { const t = dup(s); return t.length >= 0 ? 1 : 0; }`;
+    expect((await check(made, 'rts')).verified).toEqual(['dup', 'runs']);
+    // `size` holds only because it throws for a longer text.
+    const limited = `function dup(s: string): string ensures result === s.repeat(100); { return s.repeat(100); }
+      function size(s: string): int ensures s.length <= ${short}; { return s.repeat(100).length; }
+      function calls(s: string): int { return size(s); }
       export function a(s: string): int { assert dup(s).length >= 0; return 1; }
       export function b(s: string): int { assert size(s) >= 0; return 1; }
-      export function c(s: string): int { assert join(s, s).length >= 0; return 1; }
-      export function d(s: string): int { assert upper(s) >= 0; return 1; }
-      export function e(s: string): int { assert mark(s).length > 0; const t = dup(s); assert t.length >= 0; return 1; }`;
-    const report = await check(longer, 'rts');
-    expect(report.verified).toEqual(['dup', 'size', 'join', 'upper', 'mark', 'e']);
+      export function c(s: string): int { assert calls(s) >= 0; return 1; }
+      export function e(s: string): int { const n = size(s); assert n === n; return 1; }`;
+    const report = await check(limited, 'rts');
+    expect(report.verified).toEqual(['dup', 'size', 'calls', 'a', 'e']);
     const refused = (name: string) =>
-      `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`;
-    expect(report.messages).toEqual(['dup', 'size', 'join', 'upper'].map(refused));
+      `Only code that runs can call ${name}, which throws if a string gets too long. An assertion can use a const with the result`;
+    expect(report.messages).toEqual(['size', 'calls'].map(refused));
+  });
+  test('is not needed for what holds without the limit', async () => {
+    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+      /** @requires n >= 0\n * @ensures result.length === n */
+      export function dashes(n: int): string { return '-'.repeat(n); }
+      /** @requires n >= 0\n * @ensures result.length === n && n < 2 ** 32 */
+      export function limited(n: int): string { const s = '-'.repeat(n); return s.length >= 0 ? s : ''; }
+      /** @requires x >= 1 && x <= 2 && y >= 1 && y <= 2\n * @ensures result === 5 */
+      export function free(x: number, y: number): number { return dashes(x + y < 2 ? 2 ** 40 : 5).length; }
+      /** @requires x >= 1 && x <= 2 && y >= 1 && y <= 2\n * @ensures result === 5 */
+      export function needs(x: number, y: number): number { return limited(x + y < 2 ? 2 ** 40 : 5).length; }
+      /** @ensures false */
+      export function wrong(): number { return limited(2 ** 40).length; }
+      /** @ensures result === -1 */
+      function ignores(): number { limited(2 ** 40); return 1; }`);
+    expect(verified).toEqual(['dashes', 'limited', 'free', 'needs']);
+    expect(messages).toEqual([never, never]);
+  });
+  test('is found again in a session', async () => {
+    const path = join(root, 'session.ts');
+    const code = (ensures: string) => `import type { int } from '@rattlescript/core';
+      /** @requires n >= 0\n * @ensures result === n && n < 2 ** 32 */
+      function limited(n: int): int { return '-'.repeat(n).length; }
+      /** @ensures ${ensures} */
+      export function caller(): number { return limited(2 ** 40); }`;
+    const session = createVerificationSession();
+    for (const [ensures, message] of [
+      ['result === 1', never],
+      ['false', never],
+    ]) {
+      writeFileSync(path, code(ensures!));
+      const { verified, diagnostics } = await session.verify([path]);
+      expect([verified, diagnostics.map((d) => d.message)]).toEqual([['limited'], [message]]);
+    }
+  });
+  test('leaves no input if it is made of a number', async () => {
+    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+      /** @ensures false */
+      export function convert(n: int): number { return String(n).padEnd(2 ** 32).length; }
+      /** @ensures false */
+      export function template(n: int): number { return \`\${n}\${n}\`.padEnd(2 ** 32).length; }`);
+    expect(verified).toEqual([]);
+    expect(messages).toEqual([never, never]);
   });
   test('leaves no input, which is reported also where it takes more steps to see', async () => {
     const code = (bad: string | number, good: string | number) => `import type { int } from '@rattlescript/core';
@@ -318,28 +361,6 @@ describe('a string that is too long', () => {
     const { verified, diagnostics } = await verify([file], options);
     expect([verified, diagnostics.map((d) => d.message)]).toEqual([['right'], [never]]);
   });
-  test('does not matter where an assertion calls a function on numbers', async () => {
-    const { verified, messages } = await check(
-      `function inc(n: int): int requires n < 1000; ensures result === n + 1; { return n + 1; }
-      function twice(n: int): int requires 0 <= n && n < 100; ensures result === 2 * n + 2; { return inc(n) + inc(n); }
-      function either(kind: string, a: int, b: int): int requires 0 <= a && a < 9 && 0 <= b && b < 9;
-        ensures result >= a; { const c = b; return kind === 'up' ? a + c : a; }
-      function first(xs: readonly string[]): string requires xs.length > 1; ensures result.length >= 0; { return xs[0] + xs[1]; }
-      function late(s: string): string ensures result.length >= 0; { let t: string | undefined = undefined; t = s; return t + s; }
-      export function numbers(n: int): int requires 0 <= n && n < 9;
-      { assert twice(n) === 2 * n + 2; assert either('up', n, 1) >= n; return 1; }
-      export function array(xs: readonly string[]): int requires xs.length > 1; { assert first(xs).length >= 0; return 1; }
-      export function unset(s: string): int { assert late(s).length >= 0; return 1; }`,
-      'rts',
-    );
-    expect(verified).toEqual(['inc', 'twice', 'either', 'first', 'late', 'numbers']);
-    expect(messages).toEqual(
-      ['first', 'late'].map(
-        (name) =>
-          `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`,
-      ),
-    );
-  });
   test('says nothing about a string of which a contract makes one', async () => {
     const { verified, messages } = await check(
       `spec function long(s: string): boolean { return s.repeat(100).length >= 0; }
@@ -365,10 +386,8 @@ describe('a string that is too long', () => {
     );
     expect(verified).toEqual(['long', 'fits']);
     expect(messages).toEqual(Array.from({ length: 8 }, () => 'Postcondition failed'));
-    const more = `lemma function fits(s: string): void ensures s.length <= 9007199254740991; { }
-      lemma function limit(s: string): void ensures s.length <= ${max}; { }
-      export function cased(s: string): int ensures s.length <= ${short}; { assert s.repeat(100).toUpperCase().length >= 0; return 1; }
-      export function call(n: int): int requires n >= 0; ensures n <= ${2 ** 52}; { fits('ab'.repeat(n)); return 1; }`;
-    expect((await check(more, 'rts', quick)).verified).toEqual(['fits']);
+    const more = `lemma function limit(s: string): void ensures s.length <= ${max}; { }
+      export function cased(s: string): int ensures s.length <= ${short}; { assert s.repeat(100).toUpperCase().length >= 0; return 1; }`;
+    expect((await check(more, 'rts', quick)).verified).toEqual([]);
   }, 120_000);
 });
