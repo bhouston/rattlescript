@@ -72,6 +72,15 @@ test.each<[Type, string]>([
   ["'on'|'off'", "this.f = v ? 'on' : 'no'"],
   ['Point', 'this.f = null'],
   ['Point', 'this.f = v ? new Point() : undefined'],
+  // TypeScript accepts any primitive for a class without members.
+  ['Point', 'this.f = NaN'],
+  ['Point', 'this.f = -0'],
+  ['Point', 'this.f = Number(v)'],
+  ['Point', "this.f = v + ''"],
+  ['Point', 'this.f = v ? NaN : new Point()'],
+  ['Point', 'const n = 1 - 1; this.f = n'],
+  ['Point', 'this.f ??= NaN'],
+  ['Point', '\n/** @returns {Point} */\nfunction made() { return NaN; }\nthis.f = made()'],
   ['Array<number>', "this.f = ['7', '8']"],
   ['Array<number>', "this.f[0] = 'a'"],
   ['Array<number>', 'this.f[v] = !v'],
@@ -98,6 +107,7 @@ test.each<[Type, string, string]>([
 });
 
 test.each<[Type, string]>([
+  ['Point', 'this.f = v ? this.f : new Point(); this.f ||= new Point(); this.f = v'],
   ['boolean', 'this.f = !this.f; this.f = v > 1 && !v; this.f = v'],
   ['number', 'this.f++; this.f = v ?? 0; [this.f] = [2]; ({ a: this.f } = v); for (this.f of [1]) ;'],
   ['number', 'const last = [1, 2].pop(); if (last !== undefined) this.f = last;'],

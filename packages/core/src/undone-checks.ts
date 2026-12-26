@@ -75,6 +75,30 @@ function called(value: ts.Expression, checker: ts.TypeChecker) {
   }
 }
 
+const primitive =
+  ts.TypeFlags.NumberLike |
+  ts.TypeFlags.StringLike |
+  ts.TypeFlags.BooleanLike |
+  ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.ESSymbolLike;
+
+/**
+ * Whether a type has a primitive in it that TypeScript accepts for an object of a class. It does so if the primitive has
+ * every member of the class, as a number has those of `class Box {}`.
+ */
+function standsForObject(value: ts.Type, target: ts.Type, checker: ts.TypeChecker) {
+  const parts = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+  const isObject = (type: ts.Type) => !!type.symbol?.declarations?.some(ts.isClassLike);
+  return (
+    parts(target).some(isObject) &&
+    parts(value).some(
+      (part) =>
+        part.flags & primitive &&
+        parts(target).every((type) => isObject(type) || !checker.isTypeAssignableTo(part, type)),
+    )
+  );
+}
+
 /** The type of a value that a function returns although its declared type says something else. */
 function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts.Node>): string | undefined {
   const { fn, declared } = called(value, checker) ?? {};
@@ -88,7 +112,8 @@ function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts
   if (target.flags & ts.TypeFlags.Void) return;
   const wrong = (result: ts.Expression | undefined) => {
     const type = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
-    if (!checker.isTypeAssignableTo(type, target)) return checker.typeToString(type);
+    if (!checker.isTypeAssignableTo(type, target) || standsForObject(type, target, checker))
+      return checker.typeToString(type);
     for (const inner of result ? results(result, checker) : []) {
       const found = wrongResult(inner, checker, seen);
       if (found) return found;
@@ -190,6 +215,16 @@ function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | und
 export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
   const found: HiddenMisfit[] = [];
   const store = (node: ts.Node, value: ts.Expression, target: ts.Type) => {
+    // The type of `test ? NaN : new Box()` is only Box.
+    const plain = [value, ...sources(value, checker)]
+      .map((part) => checker.getTypeAtLocation(part))
+      .find((type) => standsForObject(type, target, checker));
+    if (plain)
+      found.push({
+        store: node,
+        message: `a value of type ${checker.typeToString(plain)} is no object of ${checker.typeToString(target)}`,
+        nullable: false,
+      });
     for (const result of results(value, checker)) {
       const type = wrongResult(result, checker, new Set());
       if (type)
