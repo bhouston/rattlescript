@@ -58,7 +58,7 @@ import { setsField } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { isGlobal } from './scopes.js';
-import { notNumber, nullableDomain, unreadable, type NullableDomain } from './null-guard.js';
+import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
@@ -793,10 +793,14 @@ function lowerWith(
             views.inputs.size > 0 && ({ sort: 'object', view: true } as const)
         : undefined;
     const typed = constructs ? undefined : annotated(method);
+    const missing = constructs || typed?.supported || typed?.declared ? undefined : nullableDomain(returnType(method));
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
-      : implied || (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
-    const unsupported = result?.nullable || !((result ?? returnsVoid) || typed?.supported);
+      : missing
+        ? { sort: 'bigint', missing }
+        : implied ||
+          (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
+    const unsupported = !((result ?? returnsVoid) || typed?.supported);
     if (!returnsVoid && unsupported) return fail(method, typed?.problem ?? 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!ts.getJSDocType(node) && !plain(ts.getJSDocType(node)!);
@@ -866,7 +870,7 @@ function lowerWith(
         ? 'number'
         : returnsVoid
           ? 'boolean'
-          : returned && result?.sort !== 'object'
+          : returned && !missing && result?.sort !== 'object'
             ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
             : result!.sort,
       ...(arrayResult && { arrayResult }),
@@ -878,6 +882,7 @@ function lowerWith(
       globals,
       ...(expanded && { expanded }),
       ...(constructs && { constructs }),
+      ...(result?.nullable && { nullable: true }),
     };
     const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result };
     lowered.push(entry);
@@ -962,7 +967,10 @@ function lowerWith(
     function refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean {
       const inner = (child: ts.Expression) => refers(lowering, child, scope, mode);
       if (ts.isParenthesizedExpression(node) || isAccess(node)) return inner(node.expression);
-      if (ts.isIdentifier(node)) return scope.get(lowering.irName(node)) === 'object' || !!global(node, mode);
+      if (ts.isIdentifier(node)) {
+        const name = lowering.irName(node);
+        return scope.get(name) === 'object' || !!objects.get(name)?.missing || !!global(node, mode);
+      }
       if (ts.isNewExpression(node)) return !!made(node);
       if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword;
       const entry = entryValue(node, mode);
@@ -1108,18 +1116,24 @@ function lowerWith(
         (ts.isBinaryExpression(n) && /^(&&|\|\||\?\?)$/.test(n.operatorToken.getText()))
           ? reads(n.getChildAt(0))
           : !!ts.forEachChild(n, reads));
+      const isThis = (n: ts.Node) => n.kind === ts.SyntaxKind.ThisKeyword;
       const required = ts.getJSDocTags(getter).some(({ tagName }) => ['requires', 'numeric'].includes(tagName.text));
       if (
         getters.has(getter) ||
         required ||
         !value ||
         some(value, named) ||
-        !reads(value) ||
+        (!reads(value) && !some(value, isThis)) ||
         hasMethodCall(node.expression)
       )
         fail(
           node,
           `Getter ${object.object!.type!.name}.${node.name.text} is not a single return of an expression over fields, so it cannot be expanded`,
+        );
+      if (!reads(value))
+        fail(
+          node,
+          `Getter ${object.object!.type!.name}.${node.name.text} does not read a field on every path, so it cannot show that the object is not null. Use a method instead of the getter`,
         );
       // A getter with a contract has a check of its own.
       const claim = hasContractTag(getter) ? undefined : numericClaim(returnType(getter));
@@ -1175,7 +1189,7 @@ function lowerWith(
       } else if (!ts.isIdentifier(left) || !scope.has(lowering.irName(left))) return;
       else if (isNullable(scope.get(lowering.irName(left)))) return;
       // A type that the class does not know can include undefined.
-      else if (objects.get(lowering.irName(left))?.unsure) return;
+      else if (objects.get(lowering.irName(left))?.unsure || objects.get(lowering.irName(left))?.missing) return;
       if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return false;
       if (operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
     }
@@ -1226,6 +1240,9 @@ function lowerWith(
       const literal = (value: bigint): Nullish => ({ kind: { kind: 'literal', value, loc: location(node) } });
       if (node.kind === ts.SyntaxKind.NullKeyword || isNullLocal(node)) return literal(0n);
       if (isUndefined(node)) return literal(1n);
+      const name = ts.isIdentifier(node) && lowering.irName(node);
+      const domain = name && objects.get(name)?.missing;
+      if (domain) return { kind: { kind: 'var', name, loc: location(node) }, domain };
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
       if (entry) return nullish(lowering, entry, scope, { ...mode, post: true, entry: true });
       if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !refers(lowering, node, scope, mode)) return;
@@ -1283,6 +1300,19 @@ function lowerWith(
       return { sort: 'boolean', expr: differs ? not(expr) : expr };
     }
 
+    /** The kind of a value, which has to be one that the domain of the field or the result has. */
+    function held({ kind, domain }: Nullish, to: NullableDomain, name: string, node: ts.Node): Expr {
+      const { value } = kind as { value?: unknown };
+      const none = domain ? domain.null : value === 0n;
+      const unset = domain ? domain.undefined : value === 1n;
+      if ((none && !to.null) || (unset && !to.undefined))
+        fail(
+          node,
+          domain ? notNumber : `${name} is not declared to hold ${none ? 'null' : 'undefined'}: add it to the type`,
+        );
+      return kind;
+    }
+
     /** Store null, undefined or a number in a nullable field. */
     function storeNullish(lowering: Lowering, to: Nullish, name: string, right: ts.Expression, scope: Scope): Stmt[] {
       const loc = location(right);
@@ -1290,17 +1320,8 @@ function lowerWith(
       const field = (kind as Extract<Expr, { kind: 'field' }>).field;
       const mark = (at: Expr, value: Expr): Stmt => ({ kind: 'write', object: at, field, value, loc });
       const from = nullish(lowering, right, scope, {});
-      if (from?.domain) {
-        const { null: none, undefined: missing } = from.domain;
-        if (declared || from.declared || (none && !domain.null) || (missing && !domain.undefined))
-          fail(right, notNumber);
-        return [mark(object, from.kind)];
-      }
-      if (from) {
-        if (!((from.kind as Extract<Expr, { kind: 'literal' }>).value === 0n ? domain.null : domain.undefined))
-          fail(right, name + ' is not declared to hold ' + right.getText() + ': add it to the @type');
-        return [mark(object, from.kind)];
-      }
+      if (from?.domain && (declared || from.declared)) fail(right, notNumber);
+      if (from) return [mark(object, held(from, domain, name, right))];
       const id = temporaries++;
       const owner: Expr = { kind: 'var', name: '#nullable' + id, loc };
       if (!declared) {
@@ -1537,6 +1558,7 @@ function lowerWith(
           fail(node, 'Expected float64View(' + path + ') in the contract of the caller');
       }
       const result = created ? { type: created } : entry.result;
+      if (entry.result?.missing && !isStatement) fail(node, unreadableResult);
       return {
         sort: body.sort,
         expr: {
@@ -1557,6 +1579,7 @@ function lowerWith(
       const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
       if (shared) return shared;
       if (node.kind === ts.SyntaxKind.NullKeyword) return { sort: 'object', expr: { kind: 'null', loc } };
+      if (ts.isIdentifier(node) && objects.get(lowering.irName(node))?.missing) fail(node, unreadableResult);
       const count = counterValue(node);
       if (count !== undefined) return integer(count, loc);
       const imported =
@@ -1789,6 +1812,15 @@ function lowerWith(
       }
       if (constructs && ts.isReturnStatement(node) && !node.expression)
         return [{ kind: 'return', expr: self.expr, loc }];
+      if (missing && ts.isReturnStatement(node)) {
+        const { expression: value } = node;
+        const from: Nullish | undefined = value
+          ? nullish(lowering, value, scope, {})
+          : { kind: { kind: 'literal', value: 1n, loc } };
+        if (!from || (from.domain && from.domain.numeric !== missing.numeric))
+          return fail(node, 'Expected null, undefined or a field with the type of the result');
+        return [{ kind: 'return', expr: held(from, missing, 'The result', value ?? node), loc }];
+      }
       if (ts.isReturnStatement(node) && node.expression && result?.sort === 'object')
         return [{ kind: 'return', expr: assigned(lowering.expression(node.expression, scope, {}), result, node), loc }];
       const [local, other] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
@@ -1887,7 +1919,7 @@ function lowerWith(
 
     const forms: ObjectForms = {
       known: objects,
-      ...(result?.sort === 'object' && { result: reference(result) }),
+      ...(missing ? { result: { missing } } : result?.sort === 'object' && { result: reference(result) }),
       nullable,
       refers,
       expression,
@@ -1915,6 +1947,9 @@ function lowerWith(
     const slots = ts.getJSDocTags(method).filter(({ tagName }) => tagName.text === 'preserves');
     if (slots.length) fn.preserves = slots.flatMap(({ comment }) => permittedPaths(String(comment)).map(preserved));
     if (constructs) fn.body.push({ kind: 'return', expr: self.expr, loc: location(declaration) });
+    // The end of a method returns undefined.
+    if (missing?.undefined)
+      fn.body.push({ kind: 'return', expr: { kind: 'literal', value: 1n, loc: fn.loc }, loc: fn.loc });
     if (
       !expanded &&
       !constructs &&

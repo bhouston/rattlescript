@@ -399,7 +399,12 @@ export class Answering {
             sample.release();
           }
         }
-        let status = await attempt('solver', budget, () => solver.check());
+        const guessed = this.houdini && !!q.candidate;
+        const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
+        const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
+        if (filled) limitSolver(solver, allowed, timeoutMs);
+        let status = await attempt('solver', allowed, () => solver.check());
+        if (filled) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {
@@ -416,8 +421,8 @@ export class Answering {
           if (!witness && (q.library ?? q.optional)) skipped = true;
           else if (!witness) status = 'unknown';
         }
-        if (this.houdini && q.candidate && status !== 'unsat') {
-          problem.refuted.set(...q.candidate);
+        if (guessed && status !== 'unsat') {
+          problem.refuted.set(...q.candidate!);
           solver.pop();
           continue;
         }

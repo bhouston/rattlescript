@@ -120,7 +120,7 @@ export function f(c: int, d: int): int { ${body} }`,
     return [verified, diagnostics.map((d) => d.message)];
   };
   expect(await verdict(right)).toEqual([['f'], []]);
-  expect(await verdict(wrong)).toEqual([[], ['Postcondition failed']]);
+  expect(await verdict(wrong)).toEqual([[], [expect.stringMatching(/^Postcondition failed/)]]);
   // oxlint-disable-next-line no-new-func -- the wrong contract also fails when the code runs
   const run = new Function('c', 'd', body) as (c: number, d: number) => number;
   expect(run(7, 3)).toBe(body.includes('+ 1;') ? 8 : 7);
