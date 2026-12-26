@@ -185,3 +185,16 @@ export function count(n?: int): int {
   // A finite number can have a fraction or be too large, so it is no int.
   expect(await names('result >= 0', 'Number.isNaN')).toEqual([]);
 }, 60_000);
+
+test('a chain of nested conditions stays fast', async () => {
+  const steps = Array.from({ length: 18 }, (_, i) => `if (xs[${i}]! > 1) { if (y > 0) level = 1; }`).join('\n');
+  const code = (claim: string) => `/** @requires xs.length === 18
+ * @ensures ${claim} */
+export function chain(xs: readonly int[], y: int): number {
+  let level = 0;
+  ${steps}
+  return level * 0.5;
+}`;
+  expect((await check(code('result <= 1'))).verified).toEqual(['chain']);
+  expect((await check(code('result <= 0'))).verified).toEqual([]);
+}, 60_000);

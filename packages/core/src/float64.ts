@@ -219,15 +219,15 @@ export function each<T extends Arith | Bool>(x: FP, f: (x: FP) => T, depth = 4):
   return x.ctx.If(test, each(yes, f, depth - 1), each(no, f, depth - 1)) as T;
 }
 
-/** The values of an integer that a conditional picks from literals, as in `x < 0 ? -1 : 1`. */
-export function literals(x: Arith): FloatTerm['choices'] {
+/** The values of an integer that a conditional picks from literals, as in `x < 0 ? -1 : 1`. The arms can share terms. */
+export function literals(x: Arith, depth = 4): FloatTerm['choices'] {
   const { ctx } = x;
-  if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_ITE) return;
+  if (!depth || !ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_ITE) return;
   const [test, ...arms] = x.children() as [Bool, Arith, Arith];
   const [yes, no] = arms.map((arm) => {
     const minus = ctx.isApp(arm) && arm.decl().kind() === Op.Z3_OP_UMINUS;
     const z = minus ? (arm.arg(0) as Arith) : arm;
-    if (!ctx.isIntVal(z)) return literals(arm);
+    if (!ctx.isIntVal(z)) return literals(arm, depth - 1);
     return [{ test: ctx.Bool.val(true), value: Number(minus ? -z.value() : z.value()) }];
   });
   return yes && no && [...yes.map((choice) => ({ ...choice, test: test.and(choice.test) })), ...no];
