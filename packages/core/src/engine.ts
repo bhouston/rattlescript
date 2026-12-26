@@ -1788,9 +1788,10 @@ class Execution {
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
     };
-    // Only the fields of a record can be written in another order than the parameters.
-    // After the parameters come the values that an object literal gives to fields that the callee does not read.
-    const args = fn.records ? this.inOrder(e.args, argument).slice(0, fn.params.length) : e.args.map(argument);
+    // After the parameters come the values that the callee does not read, of parameters or of fields in an object literal.
+    // Only these and the fields of a record can be written in another order than the parameters.
+    const more = e.args.length > params.length;
+    const args = fn.records || more ? this.inOrder(e.args, argument).slice(0, params.length) : e.args.map(argument);
     // JavaScript finds the method through the object, so null throws also if the body reads no field of it.
     const [receiver] = e.args;
     if (params[0]?.name === 'this' && !(receiver!.kind === 'var' && receiver!.name === 'this'))
