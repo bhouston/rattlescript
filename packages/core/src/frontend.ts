@@ -68,7 +68,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { optionalRead, text } from './lower-strings.js';
-import { readKeys } from './read-keys.js';
+import { readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
 import {
@@ -143,6 +143,7 @@ import {
   arrayType,
   checkClaims,
   hasDate,
+  isDate,
   knownSort,
   nilOf,
   scalarUnion,
@@ -1078,7 +1079,7 @@ export function lowerBody(signature: Signature, environment: Environment) {
             !(resultType.flags & ts.TypeFlags.Unknown)
           ) {
             const [given, own] = [
-              scalarSort(resultType, param, undefined, checker, lowering.policy, !!fn.trusted),
+              scalarSort(resultType, param, undefined, checker, lowering.policy, true),
               fn.sort,
             ].map((sort) => sortParts(sort));
             const kind = (sort: Sort | undefined) => (sort && numeric(sort) ? 'number' : sort);
@@ -1126,8 +1127,9 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
   const file = node.getSourceFile().fileName;
   if (library && !library.approves(file))
     fail(node, `the contracts of ${relative(process.cwd(), file)} are not approved`);
-  if (node.typeParameters || ts.getJSDocTags(node).some(ts.isJSDocTemplateTag))
-    fail(node, 'generic functions are unsupported');
+  for (const parameter of ts.getEffectiveTypeParameterDeclarations(node))
+    if (!isDate(checker.getTypeAtLocation(parameter)))
+      fail(parameter, 'only type parameters with a constraint such as D extends Date are supported');
   const signature = checker.getSignatureFromDeclaration(node);
   if (signature && checker.getTypePredicateOfSignature(signature))
     fail(node, 'type predicates are unsupported. Return a boolean instead');
@@ -1586,6 +1588,10 @@ export function lower(
             callback = id;
             continue;
           }
+          if (!external && unreadParameter(param, checker)) {
+            firstOrder(param, 'Function parameters');
+            continue;
+          }
           const called = trusted ? undefined : functionType(param, checker, general);
           if (called) {
             firstOrder(param, 'Function parameters');
@@ -1704,6 +1710,7 @@ export function lower(
         const first = !(
           uncallable ||
           trusted ||
+          hasDate(result) ||
           fields ||
           arrayResult ||
           callback ||
@@ -1720,7 +1727,14 @@ export function lower(
             ? 'number'
             : returnsVoid || fields
               ? 'boolean'
-              : scalarSort(result, node, node.type ?? ts.getJSDocReturnType(node), checker, numericPolicy, trusts);
+              : scalarSort(
+                  result,
+                  node,
+                  node.type ?? ts.getJSDocReturnType(node),
+                  checker,
+                  numericPolicy,
+                  !external && !proofOnly(node),
+                );
         signatures.set(name, {
           declaration: node,
           policy: numericPolicy,
