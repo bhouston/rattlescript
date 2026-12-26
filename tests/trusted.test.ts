@@ -269,6 +269,88 @@ export function isEqual(value, other, equal) {
   }
 });
 
+test('an object that the caller changes is not part of an argument for a trusted function', async () => {
+  const source = (argument: string, write: string) => `interface P { n: number; k: { n: number } }
+/** @trusted
+ * @ensures true */
+export function pick(x: unknown): { readonly n: number } { return x as P; }
+/** @ensures result === 4 */
+export function use(p: P, q: P, v: number): number {
+  ${write}
+  ${write && 'const same = p;'}
+  const r = pick(${argument});
+  const before = r.n;
+  ${write}
+  return r.n === before || before !== before ? 4 : 0;
+}
+`;
+  const holding = [
+    '{ in: p }',
+    '{ p }',
+    '{ in: { in: p } }',
+    '{ in: same }',
+    '{ in: p.k }',
+    'p ?? q',
+    'p || q',
+    'v > 0 ? p : q',
+    '{ in: v > 0 ? p : q }',
+    'p as unknown',
+    'p satisfies P',
+    '{ ...p }',
+  ];
+  for (const argument of holding) {
+    const { verified, problems } = await check(source(argument, 'p.n = v;'));
+    expect(verified, argument).toEqual([]);
+    expect(problems, argument).toEqual([
+      expect.stringMatching(
+        /^9 .* is an object that this function or its callers can change, so it can be passed only/,
+      ),
+    ]);
+  }
+  // A value of a field is no object, and a function that writes nothing can pass the object on.
+  for (const argument of ['{ in: p.n }', '{ in: p.k.n, v }', 'v > 0 ? p.n : v'])
+    expect(await check(source(argument, 'p.n = v;')), argument).toMatchObject({ verified: ['use'], problems: [] });
+  for (const argument of ['{ in: p }', '{ p }', 'p || q', 'p as unknown'])
+    expect(await check(source(argument, '')), argument).toMatchObject({ verified: ['use'], problems: [] });
+});
+
+test('a field of a value that can be undefined is read with ?. in an argument that nothing reads', async () => {
+  const types = `type F = (x: number) => number;
+interface O { readonly in?: F; readonly a: { readonly in?: F } }
+export function pass(f?: F): number { return 5; }
+/** @ensures result === 5 */
+`;
+  const js = `/** @param {((x: number) => number)=} f
+ * @returns {number}
+ * @ensures result === 5 */
+export function pass(f) { return 5; }
+/** @param {any} v
+ * @returns {number}
+ * @ensures result === 5 */
+`;
+  for (const argument of ['v.in', 'v.a.in', 'v.in ?? undefined', 'v?.a.in']) {
+    expect((await check(`${types}export function use(v: any): number { return pass(${argument}); }`)).verified).toEqual(
+      ['pass'],
+    );
+    for (const isolated of [false, true])
+      expect(
+        (await check({ 'a.js': `${js}export function use(v) { return pass(${argument}); }` }, { isolated })).verified,
+        argument,
+      ).toEqual(['pass']);
+  }
+  for (const [param, argument] of [
+    ['v: any', 'v?.in'],
+    ['v: any', 'v'],
+    ['v: O', 'v.in'],
+    ['v: O', 'v.a.in'],
+    ['v?: O', 'v?.in'],
+  ])
+    expect(
+      (await check(`${types}export function use(${param}): number { return pass(${argument}); }`)).verified,
+      argument,
+    ).toEqual(['pass', 'use']);
+});
+
 test('the order of two functions does not change whether a parameter is read', async () => {
   const head = (ensures: string) => `/** @decreases n
  * @requires n >= 0n

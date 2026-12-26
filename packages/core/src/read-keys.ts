@@ -57,37 +57,50 @@ const chooses = (node: ts.Node): node is ts.BinaryExpression =>
   );
 
 /**
+ * The values that an argument can hand over: itself, or what its choices, assertions and object literals hold, as in
+ * `{ in: options?.in || date }`. Undefined if an object literal has another member, such as a spread or a method.
+ */
+export function handedOver(node: ts.Expression): ts.Expression[] | undefined {
+  if (wrapped(node)) return handedOver(node.expression);
+  const held = chooses(node)
+    ? [node.left, node.right]
+    : ts.isConditionalExpression(node)
+      ? [node.condition, node.whenTrue, node.whenFalse]
+      : ts.isObjectLiteralExpression(node)
+        ? node.properties.map((p) =>
+            ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text !== '__proto__'
+              ? p.initializer
+              : ts.isShorthandPropertyAssignment(p)
+                ? p.name
+                : undefined,
+          )
+        : undefined;
+  if (!held) return [node];
+  const found = held.map((part) => part && handedOver(part));
+  return found.every((f) => !!f) ? found.flat() : undefined;
+}
+
+/**
  * The locals in an argument that only picks among existing values, as `options?.in || date` does, or puts them in a new
  * object. Undefined for any other code. The parameters of the caller are left out, because they can have no input.
  */
 export function pickedLocals(node: ts.Expression, checker: ts.TypeChecker): ts.Identifier[] | undefined {
-  const all = (nodes: readonly ts.Expression[]) => {
-    const found = nodes.map((n) => pickedLocals(n, checker));
-    return found.every((f) => !!f) ? found.flat() : undefined;
-  };
-  if (wrapped(node)) return pickedLocals(node.expression, checker);
-  if (chooses(node)) return all([node.left, node.right]);
-  if (ts.isConditionalExpression(node)) return all([node.condition, node.whenTrue, node.whenFalse]);
-  if (ts.isObjectLiteralExpression(node)) {
-    const values = node.properties.map((p) =>
-      ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text !== '__proto__'
-        ? p.initializer
-        : ts.isShorthandPropertyAssignment(p) && parameterOf(p.name, checker)
-          ? p.name
-          : undefined,
-    );
-    return values.every((v) => !!v) ? all(values) : undefined;
-  }
   const keyword = [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword];
-  if (ts.isLiteralExpression(node) || keyword.includes(node.kind)) return [];
-  return parameterOf(node, checker) ? [] : ts.isIdentifier(node) ? [node] : undefined;
+  const others = handedOver(node)?.filter(
+    (part) => !ts.isLiteralExpression(part) && !keyword.includes(part.kind) && !parameterOf(part, checker),
+  );
+  const plain = (part: ts.Expression): part is ts.Identifier =>
+    ts.isIdentifier(part) && !ts.isShorthandPropertyAssignment(part.parent);
+  return others?.every(plain) ? others : undefined;
 }
 
-/** Whether an expression is a parameter, or a field of one, as `options?.in`. */
+/** Whether an expression is a parameter, or a field of one that reading cannot fail for, as `options?.in`. */
 function parameterOf(node: ts.Expression, checker: ts.TypeChecker): boolean {
   let root = node;
   while (ts.isPropertyAccessExpression(root)) {
     if ((checker.getSymbolAtLocation(root.name)?.flags ?? 0) & ts.SymbolFlags.Accessor) return false;
+    const nil = nilOf(checker.getTypeAtLocation(root.expression));
+    if (!root.questionDotToken && (nil.undefined || nil.null)) return false;
     root = root.expression;
   }
   const symbol = ts.isIdentifier(root) && valueSymbol(root, checker);
