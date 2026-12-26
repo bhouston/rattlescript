@@ -688,7 +688,9 @@ A scan for an extremum must visit the elements from first to last, and its accum
 
 ## Model receiver state
 
-- A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. Use `@returns {void}` on straight-line assignment methods and specify their final fields without `result`.
+- A field typed with an inline numeric record such as `@type {{start:number,count:number}}` supports writes to its named properties. For a numeric type, such as `float64` or `uint8`, declare a class for the object.
+- A method can write to the elements of a parameter such as `@param {Array<uint8>} a` at a constant index below a stated length. `Array<number>` and all numeric types work, and each write must fit the type. In a field, use `Array<number>` or `Array<float64>`.
+- Use `@returns {void}` on straight-line assignment methods and specify their final fields without `result`.
 - A constructor can declare typed data descriptors in `Object.defineProperties(this, ...)`. Mark a private constant with `/** @fixed x y z */` to model its fields as the literal constructor arguments. Name one field per constructor argument. `@fixedXYZ` is a legacy alias for `@fixed x y z`. The checker requires a class without `extends` whose constructor body is exactly `this.x = x; this.y = y; this.z = z;` for the named fields and parameters, in order. Other members must be methods or static blocks that only set boolean prototype flags. Elsewhere in the module, the constant may only appear inside a function, as a field read such as `X.x` or as an argument to a method of `this` or of a `this` field. A method that receives the constant must not mutate or keep it. Verified call paths check this, but other callers rely on it as a trusted obligation.
 - A requirement such as `@requires this.handler === null` allows the checker to skip a guarded branch beginning with `this.handler !== null`. Checked calls must preserve the restriction.
 
