@@ -268,6 +268,23 @@ describe('a string that is too long', () => {
       messages: [],
     });
   });
+  test('leaves no input for calls of functions that make it from short strings', async () => {
+    const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
+      /** @requires n >= 0\n * @ensures result.length === n\n * @decreases n */
+      export function pad(n: int): string { return n <= 0 ? '' : pad(n - 1) + 'x'; }
+      /** @ensures false */
+      export function deep(): number { return pad(2 ** 40).length; }
+      /** @ensures result.length === s.length * 16 */
+      function some(s: string): string { const a = s + s; const b = a + a; const c = b + b; return c + c; }
+      /** @ensures result.length === s.length * 65536 */
+      function many(s: string): string { return some(some(some(some(s)))); }
+      /** @ensures false */
+      export function nested(): number { return many(many('ab')).length; }
+      /** @ensures result.length === 32 */
+      export function right(): string { return some('ab'); }`);
+    expect(verified).toEqual(['pad', 'some', 'many', 'right']);
+    expect(messages).toEqual([never, never]);
+  });
   test('does not matter where an assertion calls a function on numbers', async () => {
     const { verified, messages } = await check(
       `function inc(n: int): int requires n < 1000; ensures result === n + 1; { return n + 1; }

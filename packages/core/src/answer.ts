@@ -66,7 +66,13 @@ export type Equality = { op: '===' | 'is'; left: FP; right: FP; test: Bool };
 
 export const inconclusive = (q?: Query) =>
   'Inconclusive solver result' +
-  (!q ? '' : q.expectSat ? ': could not confirm that any input satisfies the preconditions' : ' for ' + q.message);
+  (!q
+    ? ''
+    : q.short
+      ? ': could not confirm that any permitted input keeps its strings short enough'
+      : q.expectSat
+        ? ': could not confirm that any input satisfies the preconditions'
+        : ' for ' + q.message);
 
 export const failure = (q: Query, message: string): ProofDiagnostic => ({
   ...q.loc,

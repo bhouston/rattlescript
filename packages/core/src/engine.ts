@@ -352,6 +352,7 @@ const engineBound = (z: Seq) =>
     .length()
     .div(2 ** 32)
     .le(0);
+const readsText = (e: Expr): boolean => e.kind === 'string' || e.kind === 'call' || children(e).some(readsText);
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
 
@@ -657,6 +658,7 @@ class Execution {
     private options: Partial<Settings>,
     private groups: Map<string, Fn[]>,
     private throws: ReadonlySet<string>,
+    /** The functions that can make a string that is too long for every input. */
     private lengthens: ReadonlySet<string>,
     // Candidates dropped by earlier rounds. The lowered IR stays unchanged
     // so that incremental sessions can still compare it.
@@ -3617,8 +3619,9 @@ class Execution {
     if (!this.inClause)
       for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
-    // Without a sum of strings or a precondition, short inputs always return.
-    const tooLong = this.lengthens.has(fn.name) || (this.limited && (fn.requires.length || this.heap));
+    // A few sums cannot make a string that is too long for every input, unless a precondition asks for long ones.
+    const facts = [...fn.requires, ...(fn.invariants ?? []).map(({ expr }) => expr)];
+    const tooLong = this.lengthens.has(fn.name) || (this.limited && facts.some(readsText));
     if (!call && throws && !tooLong && fn.ensures.length)
       this.queries.push({
         loc,
@@ -4011,43 +4014,85 @@ function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body)
 }
 
 /**
- * The functions that can make a string that is too long, and those that call them. A sum in a function with any text
- * counts, unless an operand is known to be no text.
+ * What makes longer strings in each function. A sum in a function with any text counts, unless an operand is known to be
+ * no text.
  */
-function mayLengthen(functions: Fn[]): Set<string> {
+function lengthening(functions: Fn[]) {
   const isText = (sort: unknown) => /string|unknown/.test(JSON.stringify(sort) ?? '');
   const returnsText = new Set(
     functions.flatMap((fn) => (isText([fn.sort, fn.arrayResult, fn.fields, fn.recordResult]) ? fn.name : [])),
   );
-  const lengthens = ({ params, body }: Fn) => {
+  const parts = ({ name, params, body }: Fn) => {
     // The first values of each name. Only null and undefined can make way for a value of another type.
     const values = new Map<string, Expr[]>();
-    const define = (name: string, value: Expr) => values.set(name, [...(values.get(name) ?? []), value]);
-    for (const s of statements(body)) if (s.kind === 'const' || s.kind === 'let') define(s.name, s.expr);
-    const plain = new Set(params.flatMap(({ name, sort }) => (isText(sort) ? [] : name)));
+    const define = (local: string, value: Expr) => values.set(local, [...(values.get(local) ?? []), value]);
+    let loops = false;
+    for (const s of statements(body)) {
+      if (s.kind === 'const' || s.kind === 'let') define(s.name, s.expr);
+      loops ||= s.kind === 'while';
+    }
+    const plain = new Set(params.flatMap((p) => (isText(p.sort) ? [] : p.name)));
+    const known = new Map<string, boolean>();
     const noText = (e: Expr): boolean => {
       if (e.kind === 'literal') return typeof (e.value ?? '') !== 'string';
       if (e.kind === 'string') return /(?:length|ndexOf|CodeAt)$/.test(e.method);
-      if (e.kind === 'var') return values.get(e.name)?.every(noText) ?? plain.has(e.name);
+      if (e.kind === 'var') {
+        // Two bindings can have one name, so a value can seem to need itself.
+        if (!known.has(e.name)) {
+          known.set(e.name, false);
+          known.set(e.name, values.get(e.name)?.every(noText) ?? plain.has(e.name));
+        }
+        return known.get(e.name)!;
+      }
       if (e.kind === 'binary')
         return e.op === '+' ? noText(e.left) || noText(e.right) : /^(?:[-*/%&|^]|[<>=!].*)$/.test(e.op);
       if (e.kind === 'conditional') return noText(e.yes) || noText(e.else);
       if (e.kind === 'call') return !returnsText.has(e.name);
       return /^(?:length|math|unary)$/.test(e.kind) || (e.kind === 'convert' && !isText(e.target));
     };
-    let text = params.some(({ sort }) => isText(sort));
-    let sum = false;
-    let grows = false;
+    const all: Expr[] = [];
     dependencies({ requires: [], ensures: [], body }, (e) => {
       if (e.kind === 'binding') define(e.name, e.value);
-      text ||=
-        /^(?:string|field|external|apply)$/.test(e.kind) || ((e.kind === 'literal' || e.kind === 'call') && !noText(e));
-      sum ||= e.kind === 'binary' && e.op === '+' && !noText(e);
-      grows ||= e.kind === 'string' && /^(?:replace|pad|repeat|to.*Case)/.test(e.method);
+      all.push(e);
     });
-    return grows || (text && sum);
+    const text =
+      params.some(({ sort }) => isText(sort)) ||
+      all.some(
+        (e) => /^(?:string|field|external|apply)$/.test(e.kind) || (/^(?:literal|call)$/.test(e.kind) && !noText(e)),
+      );
+    const count = (test: (e: Expr) => boolean) => all.filter(test).length;
+    return {
+      name,
+      sums:
+        (text ? count((e) => e.kind === 'binary' && e.op === '+' && !noText(e)) : 0) +
+        2 * count((e) => e.kind === 'string' && /^to.*Case/.test(e.method)),
+      grows: count((e) => e.kind === 'string' && /^(?:replace|pad|repeat)/.test(e.method)) > 0,
+      loops: loops || all.some((e) => e.kind === 'reduce'),
+      calls: all.flatMap((e) => (e.kind === 'call' ? [e.name, ...(e.callback ? [e.callback.name] : [])] : [])),
+    };
   };
-  return withCallers(functions.filter(lengthens), functions);
+  const found = new Map(functions.map((fn) => [fn.name, parts(fn)]));
+  /** The functions that make longer strings, and those that call them. */
+  const longer = withCallers(
+    functions.filter(({ name }) => found.get(name)!.grows || found.get(name)!.sums),
+    functions,
+  );
+  // Each sum at most doubles the length, so a few of them cannot reach the limit from short inputs and literals.
+  const doublings = new Map<string, number>();
+  const doubles = (name: string): number => {
+    if (!longer.has(name)) return 0;
+    const own = found.get(name)!;
+    if (!doublings.has(name)) {
+      // A call of itself.
+      doublings.set(name, Infinity);
+      doublings.set(
+        name,
+        own.grows || own.loops ? Infinity : own.calls.reduce((n, callee) => n + doubles(callee), own.sums),
+      );
+    }
+    return doublings.get(name)!;
+  };
+  return { longer, tooLong: new Set([...longer].filter((name) => doubles(name) > 12)) };
 }
 
 // Every run shares one Z3 module, which is not thread safe: while a check
@@ -4086,9 +4131,9 @@ async function solveAlone(
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const throws = mayThrow(functions);
-  const lengthens = mayLengthen(functions);
+  const { longer, tooLong } = lengthening(functions);
   const limited = withCallers(
-    functions.filter((fn) => lengthens.has(fn.name) && fn.ensures.length && !fn.spec && !fn.lemma),
+    functions.filter((fn) => longer.has(fn.name) && fn.ensures.length && !fn.spec && !fn.lemma),
     functions,
   );
   const dropped = new WeakSet<Expr>();
@@ -4110,7 +4155,7 @@ async function solveAlone(
     let answering: Answering | undefined;
     try {
       const ctx = await contexts.create();
-      execution = new Execution(ctx, functions, settings, groups, throws, lengthens, dropped, houdini);
+      execution = new Execution(ctx, functions, settings, groups, throws, tooLong, dropped, houdini);
       execution.integers.allowed = integers;
       const problem = execution.build(fn, !!items);
       ({ used } = execution.integers);
