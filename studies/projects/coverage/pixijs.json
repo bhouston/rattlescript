@@ -1,0 +1,5255 @@
+{
+  "repository": "https://github.com/pixijs/pixijs",
+  "tag": "v8.24.0",
+  "commit": "faa85b9db4656c4cfcca7ad21a2d0049b18ff85b",
+  "tsconfig": "tsconfig.json",
+  "source": "src",
+  "rattlescript": "325e0dd4",
+  "functions": [
+    {
+      "file": "maths/misc/pow2.ts",
+      "name": "nextPow2",
+      "contract": [
+        "@numeric int",
+        "@requires 0 <= v && v <= 1073741824",
+        "@ensures power: result >= 1 && (result & (result - 1)) === 0",
+        "@ensures notSmaller: result >= v",
+        "@ensures next: implies(v > 1, result >> 1 < v)"
+      ],
+      "wrong": "@ensures result > v",
+      "changes": [
+        [
+          "v |= v >>> 16;",
+          "v |= v >>> 15;"
+        ],
+        [
+          "--v;",
+          ""
+        ],
+        [
+          "v |= v >>> 8;",
+          ""
+        ]
+      ],
+      "inputs": "[0,1,2,3,4,5,7,8,9,255,256,257,65535,65536,65537,0x1234567,0x01000001,0x20000001,1073741823,1073741824].map(x=>[x])"
+    },
+    {
+      "file": "maths/misc/pow2.ts",
+      "name": "isPow2",
+      "contract": [
+        "@numeric int",
+        "@requires 0 <= v && v <= 2147483647",
+        "@ensures power: result === (v === 1 || v === 2 || v === 4 || v === 8 || v === 16 || v === 32 || v === 64 || v === 128 || v === 256 || v === 512 || v === 1024 || v === 2048 || v === 4096 || v === 8192 || v === 16384 || v === 32768 || v === 65536 || v === 131072 || v === 262144 || v === 524288 || v === 1048576 || v === 2097152 || v === 4194304 || v === 8388608 || v === 16777216 || v === 33554432 || v === 67108864 || v === 134217728 || v === 268435456 || v === 536870912 || v === 1073741824)"
+      ],
+      "wrong": "@ensures result === (v % 2 === 0)",
+      "changes": [
+        [
+          " && (!!v)",
+          ""
+        ],
+        [
+          "v & (v - 1)",
+          "v & (v + 1)"
+        ]
+      ],
+      "inputs": "[0,1,2,3,4,5,6,7,8,1073741824,2147483647].map(x=>[x])"
+    },
+    {
+      "file": "maths/misc/pow2.ts",
+      "name": "log2",
+      "contract": [
+        "@numeric int",
+        "@requires 1 <= v && v <= 2147483647",
+        "@ensures range: 0 <= result && result <= 30",
+        "@ensures floor: 1 << result <= v && v < 2 * (1 << result)"
+      ],
+      "wrong": "@ensures 1 << result === v",
+      "changes": [
+        [
+          "v > 0xFF ?",
+          "v > 0xFFF ?"
+        ],
+        [
+          "(v >> 1)",
+          "v"
+        ],
+        [
+          "v > 0x3 ?",
+          "v > 0x4 ?"
+        ]
+      ],
+      "inputs": "[1,2,3,4,5,7,8,15,16,17,255,256,300,4095,4096,65535,65536,1073741824,2147483647].map(x=>[x])"
+    },
+    {
+      "file": "assets/utils/copySearchParams.ts",
+      "name": "copySearchParams",
+      "contract": [
+        "@ensures same: implies(!sourceUrl.includes('?'), result === targetUrl)",
+        "@ensures added: result === targetUrl || result.startsWith(targetUrl + '?')"
+      ],
+      "wrong": "@ensures implies(sourceUrl.includes('?'), result !== targetUrl)",
+      "changes": [
+        [
+          "[1]",
+          "[0]"
+        ],
+        [
+          "`?${",
+          "`${"
+        ],
+        [
+          "targetUrl +=",
+          "targetUrl ="
+        ]
+      ],
+      "inputs": "['','a','?','a?b=1','a?b=1?c','http://x/y?z=2&w=3','varying vec2 v;','texture2D(gl_FragColor)','#version 300 es','#version 300 es\\nx','x#version 300 es','abc','😀?é'].flatMap((a,i,l)=>l.map(b=>[a,b]))"
+    },
+    {
+      "file": "assets/utils/isSingleItem.ts",
+      "name": "isSingleItem",
+      "contract": [
+        "@ensures array: result === !Array.isArray(item)"
+      ],
+      "wrong": "@ensures result",
+      "changes": [
+        [
+          "!Array.isArray(item)",
+          "Array.isArray(item)"
+        ]
+      ],
+      "inputs": "[[[]],[[1]],[1],['a'],[null],[undefined],[{length:0}]]"
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/glFormatToGPUFormat.ts",
+      "name": "glFormatToGPUFormat",
+      "contract": [
+        "@ensures r8: implies(glInternalFormat === 33321, result === 'r8unorm')",
+        "@ensures depth: implies(glInternalFormat === 36012, result === 'depth32float')"
+      ],
+      "wrong": "@ensures result === 'r8unorm'",
+      "changes": [
+        [
+          "[glInternalFormat]",
+          "[glInternalFormat + 2]"
+        ]
+      ],
+      "inputs": "[[33321],[36012]]"
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/vkFormatToGPUFormat.ts",
+      "name": "vkFormatToGPUFormat",
+      "contract": [
+        "@ensures rgba8: implies(vkFormat === 37, result === 'rgba8unorm')",
+        "@ensures srgb: implies(vkFormat === 43, result === 'rgba8unorm-srgb')"
+      ],
+      "wrong": "@ensures result === 'rgba8unorm'",
+      "changes": [
+        [
+          "[vkFormat]",
+          "[vkFormat + 6]"
+        ]
+      ],
+      "inputs": "[[37],[43]]"
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/getTextureFormatFromKTXTexture.ts",
+      "name": "getTextureFormatFromKTXTexture",
+      "contract": [
+        "@ensures ktx2: implies(ktxTexture.classId === 2 && ktxTexture.vkFormat === 37, result === 'rgba8unorm')",
+        "@ensures ktx1: implies(ktxTexture.classId !== 2 && ktxTexture.glInternalformat === 33321, result === 'r8unorm')"
+      ],
+      "wrong": "@ensures implies(ktxTexture.vkFormat === 37, result === 'rgba8unorm')",
+      "changes": [
+        [
+          "=== 2",
+          "!== 2"
+        ],
+        [
+          "=== 2",
+          "=== 3"
+        ]
+      ],
+      "inputs": "[1,2,3].map(c=>[{classId:c,vkFormat:37,glInternalformat:33321}])"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/preprocessors/addProgramDefines.ts",
+      "name": "addProgramDefines",
+      "contract": [
+        "@ensures same: implies(isES300, result === src)",
+        "@ensures defines: implies(!isES300, result.includes('#ifdef GL_ES'))",
+        "@ensures vertex: implies(!isES300 && !isFragment, result.includes(src))"
+      ],
+      "wrong": "@ensures result.includes(src)",
+      "changes": [
+        [
+          "if (isES300)",
+          "if (!isES300)"
+        ],
+        [
+          "#define out varying\n        #endif\n        ${src}",
+          "#define out varying\n        #endif\n        ${src.trim()}"
+        ]
+      ],
+      "inputs": "[...['','a','?','a?b=1','a?b=1?c','http://x/y?z=2&w=3','varying vec2 v;','texture2D(gl_FragColor)','#version 300 es','#version 300 es\\nx','x#version 300 es','abc','😀?é'],'out vec4 finalColor; x',' y '].flatMap(a=>[[a,true,true],[a,false,true],[a,false,false],[a,false,undefined]])"
+    },
+    {
+      "file": "rendering/renderers/gpu/buffer/UboBatch.ts",
+      "name": "UboBatch.clear",
+      "contract": [
+        "@ensures start: this.byteIndex === 0"
+      ],
+      "wrong": "@ensures this.byteIndex === old(this.byteIndex)",
+      "changes": [
+        [
+          "= 0",
+          "= 256"
+        ]
+      ],
+      "judge": "(()=>{const u=new m.UboBatch({minUniformOffsetAlignment:256}); u.byteIndex=512; u.clear(); return u.byteIndex===0})()"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothBuildData.ts",
+      "name": "SmoothBuildData.clear",
+      "contract": [
+        "@ensures empty: this.verts.length === 0 && this.joints.length === 0",
+        "@ensures sizes: this.vertexSize === 0 && this.indexSize === 0"
+      ],
+      "wrong": "@ensures this.vertexSize === old(this.vertexSize)",
+      "changes": [
+        [
+          "this.joints.length = 0;",
+          ""
+        ],
+        [
+          "this.indexSize = 0",
+          "this.indexSize = this.vertexSize + 1"
+        ]
+      ],
+      "judge": "(()=>{const u=new m.SmoothBuildData(); u.verts.push(1); u.joints.push(2); u.vertexSize=3; u.indexSize=4; u.clear(); return u.verts.length===0&&u.joints.length===0&&u.vertexSize===0&&u.indexSize===0})()"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothBuildData.ts",
+      "name": "SmoothBuildData.destroy",
+      "contract": [
+        "@ensures empty: this.verts.length === 0 && this.joints.length === 0",
+        "@ensures kept: Object.is(this.vertexSize, old(this.vertexSize)) && Object.is(this.indexSize, old(this.indexSize))"
+      ],
+      "wrong": "@ensures this.vertexSize === 0",
+      "changes": [
+        [
+          "this.verts.length = 0;",
+          ""
+        ],
+        [
+          "this.joints.length = 0;",
+          "this.joints.length = 0; this.vertexSize = 0;"
+        ]
+      ],
+      "judge": "(()=>{const u=new m.SmoothBuildData(); u.verts.push(1); u.joints.push(2); u.vertexSize=3; u.indexSize=4; u.destroy(); return u.verts.length===0&&u.joints.length===0&&u.vertexSize===3&&u.indexSize===4})()"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/migrateFragmentFromV7toV8.ts",
+      "name": "migrateFragmentFromV7toV8",
+      "contract": [
+        "@ensures output: result.includes('out vec4 finalColor;')",
+        "@ensures kept: implies(!fragmentShader.includes('texture2D') && !fragmentShader.includes('gl_FragColor') && !fragmentShader.includes('varying'), result.includes(fragmentShader))"
+      ],
+      "wrong": "@ensures !result.includes('varying')",
+      "changes": [
+        [
+          "${fragmentShader}",
+          "${fragmentShader.trim()}"
+        ],
+        [
+          "out vec4 finalColor;",
+          "out vec3 finalColor;"
+        ],
+        [
+          "'varying'",
+          "'v'"
+        ]
+      ],
+      "inputs": "[...['','a','?','a?b=1','a?b=1?c','http://x/y?z=2&w=3','varying vec2 v;','texture2D(gl_FragColor)','#version 300 es','#version 300 es\\nx','x#version 300 es','abc','😀?é'],' x ','v','varyvaryingg'].map(x=>[x])"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/preprocessors/insertVersion.ts",
+      "name": "insertVersion",
+      "contract": [
+        "@ensures same: implies(!isES300, result === src)",
+        "@ensures first: implies(isES300, result === '#version 300 es\\n' + src)"
+      ],
+      "wrong": "@ensures result.startsWith('#version 300 es')",
+      "changes": [
+        [
+          "if (!isES300)",
+          "if (isES300)"
+        ],
+        [
+          "es\\n",
+          "es "
+        ],
+        [
+          "300 es",
+          "310 es"
+        ]
+      ],
+      "inputs": "['','a','?','a?b=1','a?b=1?c','http://x/y?z=2&w=3','varying vec2 v;','texture2D(gl_FragColor)','#version 300 es','#version 300 es\\nx','x#version 300 es','abc','😀?é'].flatMap(a=>[[a,true],[a,false]])"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/preprocessors/stripVersion.ts",
+      "name": "stripVersion",
+      "contract": [
+        "@ensures same: implies(!isES300, result === src)",
+        "@ensures none: implies(!src.includes('#version 300 es'), result === src)",
+        "@ensures removed: implies(isES300 && src.includes('#version 300 es'), result.length === src.length - 15)"
+      ],
+      "wrong": "@ensures !result.includes('#version 300 es')",
+      "changes": [
+        [
+          "if (!isES300) return src;",
+          ""
+        ],
+        [
+          "es', ''",
+          "es', ' '"
+        ]
+      ],
+      "inputs": "['','a','?','a?b=1','a?b=1?c','http://x/y?z=2&w=3','varying vec2 v;','texture2D(gl_FragColor)','#version 300 es','#version 300 es\\nx','x#version 300 es','abc','😀?é'].flatMap(a=>[[a,true],[a,false]])"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/isIntegerFormat.ts",
+      "name": "isIntegerFormat",
+      "contract": [
+        "@ensures integer: result === (format.endsWith('uint') || format.endsWith('sint'))"
+      ],
+      "wrong": "@ensures result === format.endsWith('uint')",
+      "changes": [
+        [
+          "'int'",
+          "'uint'"
+        ],
+        [
+          "endsWith",
+          "startsWith"
+        ]
+      ],
+      "inputs": "[['r8uint'],['r8sint'],['r8unorm'],['bgra8unorm'],['rgba32float'],['stencil8']]"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "collapseSpaces",
+      "contract": [
+        "@ensures notPre: result === (whiteSpace !== 'pre')"
+      ],
+      "wrong": "@ensures result === (whiteSpace === 'normal')",
+      "changes": [
+        [
+          "'pre-line'",
+          "'pre'"
+        ]
+      ],
+      "inputs": "[['normal'],['pre'],['pre-line']]"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "collapseNewlines",
+      "contract": [
+        "@ensures onlyNormal: implies(whiteSpace === 'pre' || whiteSpace === 'pre-line', !result) && implies(whiteSpace === 'normal', result)"
+      ],
+      "wrong": "@ensures result === (whiteSpace !== 'pre')",
+      "changes": [
+        [
+          "===",
+          "!=="
+        ]
+      ],
+      "inputs": "[['normal'],['pre'],['pre-line']]"
+    }
+  ],
+  "builtInOnly": [
+    {
+      "file": "maths/point/pointInTriangle.ts",
+      "name": "pointInTriangle"
+    },
+    {
+      "file": "utils/misc/NOOP.ts",
+      "name": "NOOP"
+    }
+  ],
+  "blocked": [
+    {
+      "file": "assets/BackgroundLoader.ts",
+      "name": "BackgroundLoader.add",
+      "cause": "TS2564 Property '_isActive' has no initializer and is not definitely assigned in the constructor.",
+      "at": "assets/BackgroundLoader.ts:51"
+    },
+    {
+      "file": "assets/BackgroundLoader.ts",
+      "name": "BackgroundLoader._next",
+      "cause": "TS2769 No overload matches this call."
+    },
+    {
+      "file": "assets/BackgroundLoader.ts",
+      "name": "BackgroundLoader.active",
+      "cause": "TS2564 Property '_isActive' has no initializer and is not definitely assigned in the constructor.",
+      "at": "assets/BackgroundLoader.ts:51"
+    },
+    {
+      "file": "assets/detections/utils/testImageFormat.ts",
+      "name": "testImageFormat",
+      "cause": "Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one"
+    },
+    {
+      "file": "assets/detections/utils/testVideoFormat.ts",
+      "name": "testVideoFormat",
+      "cause": "inWorker is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its v"
+    },
+    {
+      "file": "assets/loader/parsers/loadWebFont.ts",
+      "name": "getFontFamilyName",
+      "cause": "TS18048 'options' is possibly 'undefined'.",
+      "at": "assets/loader/parsers/loadWebFont.ts:171"
+    },
+    {
+      "file": "assets/loader/parsers/textures/loadTextures.ts",
+      "name": "loadImageBitmap",
+      "cause": "TS2322 Type '<T>(url: string, asset: ResolvedAsset<TextureSourceOptions<any>>, loader: Loader) => Promise<Texture<TextureSource<any>>>' is not assignable to type '<T>(url",
+      "at": "assets/loader/parsers/textures/loadTextures.ts:127"
+    },
+    {
+      "file": "assets/loader/parsers/textures/loadVideoTextures.ts",
+      "name": "crossOrigin",
+      "cause": "TS2322 Type '(url: string, asset: ResolvedAsset<LoadVideoData>, loader: Loader) => Promise<Texture<TextureSource<any>>>' is not assignable to type '<T>(url: string, resol",
+      "at": "assets/loader/parsers/textures/loadVideoTextures.ts:191"
+    },
+    {
+      "file": "assets/loader/parsers/textures/loadVideoTextures.ts",
+      "name": "preloadVideo",
+      "cause": "TS2322 Type '(url: string, asset: ResolvedAsset<LoadVideoData>, loader: Loader) => Promise<Texture<TextureSource<any>>>' is not assignable to type '<T>(url: string, resol",
+      "at": "assets/loader/parsers/textures/loadVideoTextures.ts:191"
+    },
+    {
+      "file": "assets/loader/parsers/textures/loadVideoTextures.ts",
+      "name": "determineCrossOrigin",
+      "cause": "TS2322 Type '(url: string, asset: ResolvedAsset<LoadVideoData>, loader: Loader) => Promise<Texture<TextureSource<any>>>' is not assignable to type '<T>(url: string, resol",
+      "at": "assets/loader/parsers/textures/loadVideoTextures.ts:191"
+    },
+    {
+      "file": "assets/loader/parsers/textures/utils/createTexture.ts",
+      "name": "createTexture",
+      "cause": "TS2564 Property '_source' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/rendering/renderers/shared/texture/Texture.ts:168"
+    },
+    {
+      "file": "assets/resolver/Resolver.ts",
+      "name": "getUrlExtension",
+      "cause": "TS2532 Object is possibly 'undefined'."
+    },
+    {
+      "file": "assets/utils/checkDataUrl.ts",
+      "name": "checkDataUrl",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
+    },
+    {
+      "file": "assets/utils/checkExtension.ts",
+      "name": "checkExtension",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "assets/utils/convertToList.ts",
+      "name": "convertToList",
+      "cause": "A type parameter can only be joined with null or undefined, found string | T | (string | T)[]. Give each type a parameter of its own"
+    },
+    {
+      "file": "assets/utils/createStringVariations.ts",
+      "name": "createStringVariations",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]"
+    },
+    {
+      "file": "compressed-textures/astc/parseASTC.ts",
+      "name": "parseASTC",
+      "cause": "TS2564 Property '_sharedResourceId' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/rendering/renderers/shared/texture/TextureStyle.ts:82"
+    },
+    {
+      "file": "compressed-textures/basis/utils/createLevelBuffers.ts",
+      "name": "createLevelBuffers",
+      "cause": "Uint8Array is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "compressed-textures/basis/utils/createTextureOptionsFromBasis.ts",
+      "name": "createTextureOptionsFromBasis",
+      "cause": "Expected bigint, number, boolean or string, found BasisTextureConstructor"
+    },
+    {
+      "file": "compressed-textures/basis/utils/gpuFormatToBasisTranscoderFormat.ts",
+      "name": "gpuFormatToBasisTranscoderFormat",
+      "cause": "transcoderFormat may be the name of a member of Object.prototype, such as toString. Test Object.hasOwn(gpuFormatToBasisTranscoderFormatMap, transcoderFormat) first"
+    },
+    {
+      "file": "compressed-textures/basis/utils/setBasisTranscoderPath.ts",
+      "name": "setBasisTranscoderPath",
+      "cause": "Expected bigint, number, boolean or string, found Partial"
+    },
+    {
+      "file": "compressed-textures/basis/worker/loadBasisOnWorker.ts",
+      "name": "loadBasisOnWorker",
+      "cause": "Expected bigint, number, boolean or string, found Promise"
+    },
+    {
+      "file": "compressed-textures/dds/parseDDS.ts",
+      "name": "parseDDS",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]",
+      "at": "src/rendering/renderers/shared/texture/TextureStyle.ts:82"
+    },
+    {
+      "file": "compressed-textures/ktx/parseKTX.ts",
+      "name": "parseKTX",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]",
+      "at": "src/rendering/renderers/shared/texture/TextureStyle.ts:82"
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/convertFormatIfRequired.ts",
+      "name": "convertFormatIfRequired",
+      "cause": "TS2538 Type 'undefined' cannot be used as an index type."
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/createLevelBuffersFromKTX.ts",
+      "name": "createLevelBuffersFromKTX",
+      "cause": "Uint8Array is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/createTextureOptionsFromKTX.ts",
+      "name": "createTextureOptionsFromKTX",
+      "cause": "TS2538 Type 'undefined' cannot be used as an index type.",
+      "at": "src/compressed-textures/ktx2/utils/convertFormatIfRequired.ts:29"
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/gpuFormatToKTXBasisTranscoderFormat.ts",
+      "name": "gpuFormatToKTXBasisTranscoderFormat",
+      "cause": "transcoderFormat may be the name of a member of Object.prototype, such as toString. Test Object.hasOwn(gpuFormatToBasisTranscoderFormatMap, transcoderFormat) first"
+    },
+    {
+      "file": "compressed-textures/ktx2/utils/setKTXTranscoderPath.ts",
+      "name": "setKTXTranscoderPath",
+      "cause": "Expected bigint, number, boolean or string, found Partial"
+    },
+    {
+      "file": "compressed-textures/ktx2/worker/loadKTX2onWorker.ts",
+      "name": "loadKTX2onWorker",
+      "cause": "Expected bigint, number, boolean or string, found Promise"
+    },
+    {
+      "file": "dom/CanvasObserver.ts",
+      "name": "CanvasObserver.canvas",
+      "cause": "TS2564 Property '_canvas' has no initializer and is not definitely assigned in the constructor.",
+      "at": "dom/CanvasObserver.ts:18"
+    },
+    {
+      "file": "dom/CanvasObserver.ts",
+      "name": "CanvasObserver.ensureAttached",
+      "cause": "TS2564 Property '_canvas' has no initializer and is not definitely assigned in the constructor.",
+      "at": "dom/CanvasObserver.ts:18"
+    },
+    {
+      "file": "dom/CanvasObserver.ts",
+      "name": "CanvasObserver._attachObserver",
+      "cause": "TS2564 Property '_canvas' has no initializer and is not definitely assigned in the constructor.",
+      "at": "dom/CanvasObserver.ts:18"
+    },
+    {
+      "file": "dom/CanvasObserver.ts",
+      "name": "CanvasObserver.destroy",
+      "cause": "TS2352 Conversion of type 'HTMLElement' to type 'null' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the ex"
+    },
+    {
+      "file": "environment/autoDetectEnvironment.ts",
+      "name": "loadEnvironmentExtensions",
+      "cause": "Unsupported top-level statement: ExpressionStatement. It runs when the module loads and is not checked. Move it to another file",
+      "at": "src/extensions/Extensions.ts:428"
+    },
+    {
+      "file": "environment/autoDetectEnvironment.ts",
+      "name": "autoDetectEnvironment",
+      "cause": "Unsupported top-level statement: ExpressionStatement. It runs when the module loads and is not checked. Move it to another file",
+      "at": "src/extensions/Extensions.ts:428"
+    },
+    {
+      "file": "extensions/Extensions.ts",
+      "name": "normalizeExtensionPriority",
+      "cause": "TS2322 Type 'string | undefined' is not assignable to type 'string'.",
+      "at": "extensions/Extensions.ts:429"
+    },
+    {
+      "file": "filters/CanvasFilterSystem.ts",
+      "name": "isCanvasFilterCapable",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Filter[]'.",
+      "at": "filters/CanvasFilterSystem.ts:46"
+    },
+    {
+      "file": "filters/defaults/blur/gl/generateBlurFragSource.ts",
+      "name": "generateBlurFragSource",
+      "cause": "GAUSSIAN_VALUES is an imported constant whose contents are unknown here. The value [0.153388, 0.221461, 0.250301] is unknown. Use literals, operators, earlier constants o"
+    },
+    {
+      "file": "filters/defaults/blur/gl/generateBlurGlProgram.ts",
+      "name": "generateBlurGlProgram",
+      "cause": "TS2322 Type '(src: string, options: EnsurePrecisionOptions, isFragment: boolean) => string' is not assignable to type '(source: string, options: any, isFragment?: boolean",
+      "at": "src/rendering/renderers/gl/shader/GlProgram.ts:60"
+    },
+    {
+      "file": "filters/defaults/blur/gl/generateBlurVertSource.ts",
+      "name": "generateBlurVertSource",
+      "cause": "Expected local with initializer",
+      "issue": 803
+    },
+    {
+      "file": "filters/defaults/blur/gpu/generateBlurProgram.ts",
+      "name": "generateBlurProgram",
+      "cause": "TS2564 Property '_cacheKey' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/rendering/renderers/gpu/shader/GpuProgram.ts:136"
+    },
+    {
+      "file": "math-extras/util.ts",
+      "name": "floatEqual",
+      "cause": "An import without a name is unsupported, because it only runs the code of the module",
+      "at": "src/math-extras/rectangleExtras.ts:9"
+    },
+    {
+      "file": "math-extras/util.ts",
+      "name": "lineIntersection",
+      "cause": "An import without a name is unsupported, because it only runs the code of the module",
+      "at": "src/math-extras/rectangleExtras.ts:9"
+    },
+    {
+      "file": "math-extras/util.ts",
+      "name": "segmentIntersection",
+      "cause": "An import without a name is unsupported, because it only runs the code of the module",
+      "at": "src/math-extras/rectangleExtras.ts:9"
+    },
+    {
+      "file": "maths/misc/getOrientationOfPoints.ts",
+      "name": "getOrientationOfPoints",
+      "cause": "Array index out of bounds. No inferred invariant proves it. Write an invariant for the loop at line 20"
+    },
+    {
+      "file": "maths/misc/squaredDistanceToLineSegment.ts",
+      "name": "squaredDistanceToLineSegment",
+      "cause": "Expected local with initializer",
+      "issue": 803
+    },
+    {
+      "file": "rendering/batcher/gl/utils/checkMaxIfStatementsInShader.ts",
+      "name": "checkMaxIfStatementsInShader",
+      "cause": "TS2769 No overload matches this call."
+    },
+    {
+      "file": "rendering/batcher/gl/utils/maxRecommendedTextures.ts",
+      "name": "getMaxTexturesPerBatch",
+      "cause": "TS2345 Argument of type 'number | null' is not assignable to parameter of type 'number'."
+    },
+    {
+      "file": "rendering/batcher/gpu/generateGPULayout.ts",
+      "name": "generateGPULayout",
+      "cause": "GPUBindGroupLayoutEntry is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "rendering/batcher/gpu/generateLayout.ts",
+      "name": "generateLayout",
+      "cause": "Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "rendering/batcher/gpu/getTextureBatchBindGroup.ts",
+      "name": "getTextureBatchBindGroup",
+      "cause": "TS2322 Type 'null' is not assignable to type 'number[]'.",
+      "at": "src/rendering/renderers/gpu/shader/BindGroup.ts:121"
+    },
+    {
+      "file": "rendering/batcher/shared/BatchTextureArray.ts",
+      "name": "BatchTextureArray.clear",
+      "cause": "TS2322 Type 'null' is not assignable to type 'TextureSource<any>'."
+    },
+    {
+      "file": "rendering/high-shader/compileHighShaderToProgram.ts",
+      "name": "compileHighShaderGpuProgram",
+      "cause": "TS2322 Type '(src: string, options: EnsurePrecisionOptions, isFragment: boolean) => string' is not assignable to type '(source: string, options: any, isFragment?: boolean",
+      "at": "src/rendering/renderers/gl/shader/GlProgram.ts:60"
+    },
+    {
+      "file": "rendering/high-shader/compileHighShaderToProgram.ts",
+      "name": "compileHighShaderGlProgram",
+      "cause": "TS2322 Type '(src: string, options: EnsurePrecisionOptions, isFragment: boolean) => string' is not assignable to type '(source: string, options: any, isFragment?: boolean",
+      "at": "src/rendering/renderers/gl/shader/GlProgram.ts:60"
+    },
+    {
+      "file": "rendering/high-shader/compiler/compileHighShader.ts",
+      "name": "compileHighShader",
+      "cause": "TS18048 'a' is possibly 'undefined'.",
+      "at": "rendering/high-shader/compiler/compileHighShader.ts:110"
+    },
+    {
+      "file": "rendering/high-shader/compiler/compileHighShader.ts",
+      "name": "compileHighShaderGl",
+      "cause": "TS18048 'a' is possibly 'undefined'.",
+      "at": "rendering/high-shader/compiler/compileHighShader.ts:110"
+    },
+    {
+      "file": "rendering/high-shader/compiler/utils/addBits.ts",
+      "name": "addBits",
+      "cause": "Pass a record directly to a verified function or read its fields by name"
+    },
+    {
+      "file": "rendering/high-shader/compiler/utils/compileHooks.ts",
+      "name": "compileHooks",
+      "cause": "Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "rendering/high-shader/compiler/utils/compileInputs.ts",
+      "name": "compileInputs",
+      "cause": "Expected bigint, number, boolean or string, found an array of any. Array parameters need elements that are scalars, or objects of an interface or object type, in a type s"
+    },
+    {
+      "file": "rendering/high-shader/compiler/utils/compileOutputs.ts",
+      "name": "compileOutputs",
+      "cause": "Expected bigint, number, boolean or string, found an array of any. Array parameters need elements that are scalars, or objects of an interface or object type, in a type s"
+    },
+    {
+      "file": "rendering/high-shader/compiler/utils/formatShader.ts",
+      "name": "formatShader",
+      "cause": "Unsupported regular expression /([\\n{}])/: a group"
+    },
+    {
+      "file": "rendering/high-shader/compiler/utils/injectBits.ts",
+      "name": "injectBits",
+      "cause": "for...in is unsupported. Use for...of over a readonly array or a counted for loop"
+    },
+    {
+      "file": "rendering/high-shader/shader-bits/generateTextureBatchBit.ts",
+      "name": "generateTextureBatchBit",
+      "cause": "textureBatchBitGpuCache is a module constant whose contents are unknown here. The code textureBatchBitGpuCache[maxTextures] in line 74 can change it or pass it on. Remove"
+    },
+    {
+      "file": "rendering/high-shader/shader-bits/generateTextureBatchBit.ts",
+      "name": "generateTextureBatchBitGl",
+      "cause": "textureBatchBitGlCache is a module constant whose contents are unknown here. The code textureBatchBitGlCache[maxTextures] in line 150 can change it or pass it on. Remove "
+    },
+    {
+      "file": "rendering/mask/MaskEffectManager.ts",
+      "name": "MaskEffectManagerClass.init",
+      "cause": "TS2322 Type '((options: any) => boolean) | undefined' is not assignable to type '(item: any) => boolean'."
+    },
+    {
+      "file": "rendering/mask/MaskEffectManager.ts",
+      "name": "MaskEffectManagerClass.add",
+      "cause": "TS2322 Type '((options: any) => boolean) | undefined' is not assignable to type '(item: any) => boolean'.",
+      "at": "rendering/mask/MaskEffectManager.ts:44"
+    },
+    {
+      "file": "rendering/mask/MaskEffectManager.ts",
+      "name": "MaskEffectManagerClass.getMaskEffect",
+      "cause": "TS2322 Type '((options: any) => boolean) | undefined' is not assignable to type '(item: any) => boolean'.",
+      "at": "rendering/mask/MaskEffectManager.ts:44"
+    },
+    {
+      "file": "rendering/mask/MaskEffectManager.ts",
+      "name": "MaskEffectManagerClass.returnMaskEffect",
+      "cause": "TS2322 Type '((options: any) => boolean) | undefined' is not assignable to type '(item: any) => boolean'.",
+      "at": "rendering/mask/MaskEffectManager.ts:44"
+    },
+    {
+      "file": "rendering/mask/utils/addMaskBounds.ts",
+      "name": "addMaskBounds",
+      "cause": "TS2564 Property '_rectangle' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/scene/container/bounds/Bounds.ts:158"
+    },
+    {
+      "file": "rendering/mask/utils/addMaskLocalBounds.ts",
+      "name": "addMaskLocalBounds",
+      "cause": "TS2345 Argument of type 'Container<ContainerChild> | null' is not assignable to parameter of type 'Container<ContainerChild>'.",
+      "at": "rendering/mask/utils/addMaskLocalBounds.ts:50"
+    },
+    {
+      "file": "rendering/renderers/autoDetectRenderer.ts",
+      "name": "autoDetectRenderer",
+      "cause": "TS2454 Variable 'RendererClass' is used before being assigned."
+    },
+    {
+      "file": "rendering/renderers/canvas/utils/canUseNewCanvasBlendModes.ts",
+      "name": "canUseNewCanvasBlendModes",
+      "cause": "TS18047 'context' is possibly 'null'."
+    },
+    {
+      "file": "rendering/renderers/canvas/utils/mapCanvasBlendModesToPixi.ts",
+      "name": "mapCanvasBlendModesToPixi",
+      "cause": "TS18047 'context' is possibly 'null'.",
+      "at": "src/rendering/renderers/canvas/utils/canUseNewCanvasBlendModes.ts:12"
+    },
+    {
+      "file": "rendering/renderers/gl/geometry/utils/getGlTypeFromFormat.ts",
+      "name": "getGlTypeFromFormat",
+      "cause": "infoMap is a module constant whose contents are unknown here. The value GL_TYPES.UNSIGNED_BYTE is unknown. Use literals, operators, earlier constants of the file and Math"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/GenerateShaderSyncCode.ts",
+      "name": "generateShaderSyncCode",
+      "cause": "TS18048 'offset' is possibly 'undefined'.",
+      "at": "src/rendering/renderers/shared/buffer/BufferResource.ts:106"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/GlProgramData.ts",
+      "name": "GlProgramData.destroy",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Record<string, any>'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/getBatchSamplersUniformGroup.ts",
+      "name": "getBatchSamplersUniformGroup",
+      "cause": "TS2322 Type 'boolean | undefined' is not assignable to type 'boolean'.",
+      "at": "src/rendering/renderers/shared/shader/UniformGroup.ts:194"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/compileShader.ts",
+      "name": "compileShader",
+      "cause": "TS2769 No overload matches this call."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/defaultValue.ts",
+      "name": "defaultValue",
+      "cause": "TS2322 Type 'null' is not assignable to type 'number | boolean | Float32Array<ArrayBufferLike> | Int32Array<ArrayBufferLike> | Uint32Array<ArrayBufferLike> | boolean[]'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/ensureAttributes.ts",
+      "name": "ensureAttributes",
+      "cause": "TS2345 Argument of type 'VertexFormat | undefined' is not assignable to parameter of type 'VertexFormat'.",
+      "at": "rendering/renderers/gl/shader/program/ensureAttributes.ts:65"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/extractAttributesFromGlProgram.ts",
+      "name": "extractAttributesFromGlProgram",
+      "cause": "TS18047 'attribData' is possibly 'null'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/extractFragmentOutputMaskFromGlProgram.ts",
+      "name": "extractFragmentOutputMaskFromGlProgram",
+      "cause": "OUTPUT_REGEX is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass i"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/generateProgram.ts",
+      "name": "generateProgram",
+      "cause": "TS2345 Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/getMaxFragmentPrecision.ts",
+      "name": "getMaxFragmentPrecision",
+      "cause": "TS18047 'shaderFragment' is possibly 'null'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/getTestContext.ts",
+      "name": "getTestContext",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/getUboData.ts",
+      "name": "getUboData",
+      "cause": "TS2769 No overload matches this call."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/getUniformData.ts",
+      "name": "getUniformData",
+      "cause": "TS18047 'uniformData' is possibly 'null'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/logProgramError.ts",
+      "name": "logProgramError",
+      "cause": "WebGLProgram is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/mapSize.ts",
+      "name": "mapSize",
+      "cause": "type may be the name of a member of Object.prototype, such as toString. Test Object.hasOwn(GLSL_TO_SIZE, type) first"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/mapType.ts",
+      "name": "mapType",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Dict<string>'.",
+      "at": "rendering/renderers/gl/shader/program/mapType.ts:4"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/mapType.ts",
+      "name": "mapGlToVertexFormat",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Dict<string>'.",
+      "at": "rendering/renderers/gl/shader/program/mapType.ts:4"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/preprocessors/ensurePrecision.ts",
+      "name": "ensurePrecision",
+      "cause": "Unverified callee ensureSamplerPrecision"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/program/preprocessors/setProgramName.ts",
+      "name": "setProgramName",
+      "cause": "fragmentNameCache is a module constant whose contents are unknown here. The code isFragment ? fragmentNameCache : VertexNameCache in line 18 can change it or pass it on. "
+    },
+    {
+      "file": "rendering/renderers/gl/shader/utils/createUboElementsSTD40.ts",
+      "name": "createUboElementsSTD40",
+      "cause": "TS18048 'uboElement.data.size' is possibly 'undefined'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/utils/createUboSyncSTD40.ts",
+      "name": "createUboSyncFunctionSTD40",
+      "cause": "TS2345 Argument of type 'string | undefined' is not assignable to parameter of type 'string'.",
+      "at": "src/rendering/renderers/shared/shader/utils/compileBufferSync.ts:63"
+    },
+    {
+      "file": "rendering/renderers/gl/shader/utils/generateArraySyncSTD40.ts",
+      "name": "generateArraySyncSTD40",
+      "cause": "TS18048 'uboElement.data.size' is possibly 'undefined'."
+    },
+    {
+      "file": "rendering/renderers/gl/shader/utils/generateUniformsSync.ts",
+      "name": "generateUniformsSync",
+      "cause": "TS2345 Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "file": "rendering/renderers/gl/state/mapWebGLBlendModesToPixi.ts",
+      "name": "mapWebGLBlendModesToPixi",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gl/texture/uploaders/glUploadCubeTextureResource.ts",
+      "name": "createGlUploadCubeTextureResource",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gl/texture/utils/applyStyleParams.ts",
+      "name": "applyStyleParams",
+      "cause": "TS2538 Type 'undefined' cannot be used as an index type."
+    },
+    {
+      "file": "rendering/renderers/gl/texture/utils/getSupportedGlCompressedTextureFormats.ts",
+      "name": "getSupportedGlCompressedTextureFormats",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gl/texture/utils/mapFormatToGlFormat.ts",
+      "name": "mapFormatToGlFormat",
+      "cause": "WebGL2RenderingContext is a built-in object. Pass the values that the function needs instead",
+      "at": "src/rendering/renderers/gl/context/GlRenderingContext.ts:8"
+    },
+    {
+      "file": "rendering/renderers/gl/texture/utils/mapFormatToGlInternalFormat.ts",
+      "name": "mapFormatToGlInternalFormat",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gl/texture/utils/mapFormatToGlType.ts",
+      "name": "mapFormatToGlType",
+      "cause": "WebGL2RenderingContext is a built-in object. Pass the values that the function needs instead",
+      "at": "src/rendering/renderers/gl/context/GlRenderingContext.ts:8"
+    },
+    {
+      "file": "rendering/renderers/gl/texture/utils/mapViewDimensionToGlTarget.ts",
+      "name": "mapViewDimensionToGlTarget",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gl/texture/utils/unpremultiplyAlpha.ts",
+      "name": "unpremultiplyAlpha",
+      "cause": "Uint8Array is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "rendering/renderers/gpu/buffer/UboBatch.ts",
+      "name": "UboBatch.addEmptyGroup",
+      "cause": "Field data is given a value of another type in line 71: Type 'null' is not assignable to type 'Float32Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "rendering/renderers/gpu/buffer/UboBatch.ts",
+      "name": "UboBatch.addGroup",
+      "cause": "Field data is given a value of another type in line 71: Type 'null' is not assignable to type 'Float32Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "rendering/renderers/gpu/buffer/UboBatch.ts",
+      "name": "UboBatch.destroy",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Float32Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "rendering/renderers/gpu/pipeline/PipelineSystem.ts",
+      "name": "bakeOverridesIntoSource",
+      "cause": "TS2564 Property 'CONTEXT_UID' has no initializer and is not definitely assigned in the constructor.",
+      "at": "rendering/renderers/gpu/pipeline/PipelineSystem.ts:212"
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuDepthCopy.ts",
+      "name": "GpuDepthCopy.copy",
+      "cause": "TS2322 Type 'null' is not assignable to type 'GPUTexture | GPUTextureView'."
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuDepthCopy.ts",
+      "name": "GpuDepthCopy._createVariant",
+      "cause": "TS2322 Type 'null' is not assignable to type 'GPUTexture | GPUTextureView'.",
+      "at": "rendering/renderers/gpu/renderTarget/GpuDepthCopy.ts:36"
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuDepthCopy.ts",
+      "name": "GpuDepthCopy._createPipeline",
+      "cause": "TS2322 Type 'null' is not assignable to type 'GPUTexture | GPUTextureView'.",
+      "at": "rendering/renderers/gpu/renderTarget/GpuDepthCopy.ts:36"
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuMsaaRestore.ts",
+      "name": "GpuMsaaRestore.copy",
+      "cause": "TS2454 Variable 'depthStencil' is used before being assigned.",
+      "at": "rendering/renderers/gpu/renderTarget/GpuMsaaRestore.ts:183"
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuMsaaRestore.ts",
+      "name": "GpuMsaaRestore.draw",
+      "cause": "TS2454 Variable 'depthStencil' is used before being assigned.",
+      "at": "rendering/renderers/gpu/renderTarget/GpuMsaaRestore.ts:183"
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuMsaaRestore.ts",
+      "name": "GpuMsaaRestore._getModule",
+      "cause": "TS2454 Variable 'depthStencil' is used before being assigned.",
+      "at": "rendering/renderers/gpu/renderTarget/GpuMsaaRestore.ts:183"
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuMsaaRestore.ts",
+      "name": "GpuMsaaRestore._createPipeline",
+      "cause": "TS2454 Variable 'depthStencil' is used before being assigned."
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/calculateProjection.ts",
+      "name": "calculateProjection",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/createUboElementsWGSL.ts",
+      "name": "createUboElementsWGSL",
+      "cause": "TS18048 'uboElement.data.size' is possibly 'undefined'."
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/createUboSyncFunctionWGSL.ts",
+      "name": "createUboSyncFunctionWGSL",
+      "cause": "TS2345 Argument of type 'string | undefined' is not assignable to parameter of type 'string'.",
+      "at": "src/rendering/renderers/shared/shader/utils/compileBufferSync.ts:63"
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/extractAttributesFromGpuProgram.ts",
+      "name": "extractAttributesFromGpuProgram",
+      "cause": "Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/extractFragmentOutputMaskFromGpuProgram.ts",
+      "name": "extractFragmentOutputMaskFromGpuProgram",
+      "cause": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/extractStructAndGroups.ts",
+      "name": "extractStructAndGroups",
+      "cause": "TS2531 Object is possibly 'null'."
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/generateArraySyncWGSL.ts",
+      "name": "generateArraySyncWGSL",
+      "cause": "TS18048 'uboElement.data.size' is possibly 'undefined'.",
+      "at": "src/rendering/renderers/gpu/shader/utils/createUboElementsWGSL.ts:68"
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/generateGpuLayoutGroups.ts",
+      "name": "generateGpuLayoutGroups",
+      "cause": "Expected bigint, number, boolean or string, found ProgramPipelineLayoutDescription, which is an array. Declare array results as readonly number[]"
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/generateLayoutHash.ts",
+      "name": "generateLayoutHash",
+      "cause": "Index signatures are unsupported here. Declare each field by name",
+      "at": "src/rendering/renderers/gpu/shader/GpuProgram.ts:24"
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/utils/removeStructAndGroupDuplicates.ts",
+      "name": "removeStructAndGroupDuplicates",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/GpuMsaaTexture.ts",
+      "name": "GpuMsaaTexture.destroy",
+      "cause": "TS2322 Type 'null' is not assignable to type 'GPUTexture'."
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/uploaders/gpuUploadCubeTextureResource.ts",
+      "name": "createGpuUploadCubeTextureResource",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/utils/Gpu3dMipmapGenerator.ts",
+      "name": "assertMipmap3dTexture",
+      "cause": "MIPMAP_3D_FORMATS is a lookup table. The supported reads are includes(value), length and MIPMAP_3D_FORMATS[index]"
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/utils/Gpu3dMipmapGenerator.ts",
+      "name": "Gpu3dMipmapGenerator._getMipmapPipeline",
+      "cause": "Unsupported statement: ExpressionStatement"
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/utils/Gpu3dMipmapGenerator.ts",
+      "name": "Gpu3dMipmapGenerator.generateMipmap",
+      "cause": "Expected float64, got string"
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/utils/GpuMipmapGenerator.ts",
+      "name": "GpuMipmapGenerator._getMipmapPipeline",
+      "cause": "Unsupported type of the field _pipelines"
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/utils/GpuMipmapGenerator.ts",
+      "name": "GpuMipmapGenerator.generateMipmap",
+      "cause": "Expected a supported @return type"
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/utils/getSupportedGPUCompressedTextureFormats.ts",
+      "name": "getSupportedGPUCompressedTextureFormats",
+      "cause": "TS2531 Object is possibly 'null'."
+    },
+    {
+      "file": "rendering/renderers/shared/buffer/utils/fastCopy.ts",
+      "name": "fastCopy",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined. An alias wit"
+    },
+    {
+      "file": "rendering/renderers/shared/geometry/utils/buildUvs.ts",
+      "name": "buildUvs",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Matrix'."
+    },
+    {
+      "file": "rendering/renderers/shared/geometry/utils/buildUvs.ts",
+      "name": "buildSimpleUvs",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Matrix'.",
+      "at": "rendering/renderers/shared/geometry/utils/buildUvs.ts:27"
+    },
+    {
+      "file": "rendering/renderers/shared/geometry/utils/ensureIsBuffer.ts",
+      "name": "ensureIsBuffer",
+      "cause": "TS2564 Property '_updateSize' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/rendering/renderers/shared/buffer/Buffer.ts:164"
+    },
+    {
+      "file": "rendering/renderers/shared/geometry/utils/getAttributeInfoFromFormat.ts",
+      "name": "getAttributeInfoFromFormat",
+      "cause": "Expected a readonly data field"
+    },
+    {
+      "file": "rendering/renderers/shared/geometry/utils/getGeometryBounds.ts",
+      "name": "getGeometryBounds",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/shared/geometry/utils/transformVertices.ts",
+      "name": "transformVertices",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/shared/instructions/InstructionSet.ts",
+      "name": "InstructionSet.reset",
+      "cause": "Expected bigint, number, boolean or string",
+      "at": "src/utils/data/uid.ts:45"
+    },
+    {
+      "file": "rendering/renderers/shared/instructions/InstructionSet.ts",
+      "name": "InstructionSet.destroy",
+      "cause": "Expected bigint, number, boolean or string",
+      "at": "src/utils/data/uid.ts:45"
+    },
+    {
+      "file": "rendering/renderers/shared/instructions/InstructionSet.ts",
+      "name": "InstructionSet.add",
+      "cause": "Expected bigint, number, boolean or string",
+      "at": "src/utils/data/uid.ts:45"
+    },
+    {
+      "file": "rendering/renderers/shared/instructions/InstructionSet.ts",
+      "name": "InstructionSet.log",
+      "cause": "Expected bigint, number, boolean or string",
+      "at": "src/utils/data/uid.ts:45"
+    },
+    {
+      "file": "rendering/renderers/shared/renderTarget/isRenderingToScreen.ts",
+      "name": "isRenderingToScreen",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/shared/shader/ShaderOverrides.ts",
+      "name": "ShaderOverrides.from",
+      "cause": "Expected a unique synchronous instance method ShaderOverrides.from"
+    },
+    {
+      "file": "rendering/renderers/shared/shader/utils/compileBufferSync.ts",
+      "name": "compileBufferSync",
+      "cause": "TS2345 Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "file": "rendering/renderers/shared/shader/utils/getDefaultUniformValue.ts",
+      "name": "getDefaultUniformValue",
+      "cause": "TS2322 Type 'null' is not assignable to type 'number | boolean | Float32Array<ArrayBufferLike> | Int32Array<ArrayBufferLike> | Uint32Array<ArrayBufferLike> | boolean[]'."
+    },
+    {
+      "file": "rendering/renderers/shared/shader/utils/stripShaderComments.ts",
+      "name": "stripShaderComments",
+      "cause": "Unsupported regular expression /\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*$/m: the m flag"
+    },
+    {
+      "file": "rendering/renderers/shared/state/getAdjustedBlendModeBlend.ts",
+      "name": "getAdjustedBlendModeBlend",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/TextureUvs.ts",
+      "name": "TextureUvs.set",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/TextureUvs.ts",
+      "name": "TextureUvs.toString",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry.size",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]",
+      "at": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts:175"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry.set",
+      "cause": "Expected a parameter with a supported JSDoc type"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry.remove",
+      "cause": "Expected an object with a known class"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry.getFittingWidth",
+      "cause": "Expected a parameter with a supported JSDoc type"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry.getFittingHeight",
+      "cause": "Expected a parameter with a supported JSDoc type"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry.hasWidth",
+      "cause": "Expected an object with a known class"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry.hasHeight",
+      "cause": "Expected an object with a known class"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry._getFittingAxis",
+      "cause": "Assignment only supported for let locals and parameters"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/ScreenSizeRegistry.ts",
+      "name": "ScreenSizeRegistry._update",
+      "cause": "Expected to spread an array binding, literal, map, filter, slice or array-returning call"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/getCanvasTexture.ts",
+      "name": "getCanvasTexture",
+      "cause": "TS2322 Type 'Texture<CanvasSource> | undefined' is not assignable to type 'Texture<CanvasSource>'."
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/getCanvasTexture.ts",
+      "name": "hasCachedCanvasTexture",
+      "cause": "TS2322 Type 'Texture<CanvasSource> | undefined' is not assignable to type 'Texture<CanvasSource>'.",
+      "at": "rendering/renderers/shared/texture/utils/getCanvasTexture.ts:43"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/getSupportedCompressedTextureFormats.ts",
+      "name": "getSupportedCompressedTextureFormats",
+      "cause": "TS2531 Object is possibly 'null'.",
+      "at": "src/rendering/renderers/gpu/texture/utils/getSupportedGPUCompressedTextureFormats.ts:12"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/getSupportedTextureFormats.ts",
+      "name": "getSupportedTextureFormats",
+      "cause": "TS2531 Object is possibly 'null'.",
+      "at": "src/rendering/renderers/gpu/texture/utils/getSupportedGPUCompressedTextureFormats.ts:12"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/getTexelRangeBoxes.ts",
+      "name": "getTexelRangeBoxes",
+      "cause": "Unsupported ++ as a value, except at the start of a while condition. Update count in its own statement"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/textureFrom.ts",
+      "name": "autoDetectSource",
+      "cause": "Unsupported top-level statement: ExpressionStatement. It runs when the module loads and is not checked. Move it to another file",
+      "at": "src/assets/cache/Cache.ts:75"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/textureFrom.ts",
+      "name": "resourceToTexture",
+      "cause": "Unsupported top-level statement: ExpressionStatement. It runs when the module loads and is not checked. Move it to another file",
+      "at": "src/assets/cache/Cache.ts:75"
+    },
+    {
+      "file": "rendering/renderers/shared/texture/utils/textureFrom.ts",
+      "name": "textureFrom",
+      "cause": "Unsupported top-level statement: ExpressionStatement. It runs when the module loads and is not checked. Move it to another file",
+      "at": "src/assets/cache/Cache.ts:75"
+    },
+    {
+      "file": "rendering/renderers/shared/utils/createIdFromString.ts",
+      "name": "createIdFromString",
+      "cause": "idHash is a module constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its val"
+    },
+    {
+      "file": "rendering/renderers/shared/utils/parseFunctionBody.ts",
+      "name": "parseFunctionBody",
+      "cause": "A call of fn could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the s"
+    },
+    {
+      "file": "scene/container/bounds/getFastGlobalBounds.ts",
+      "name": "getFastGlobalBounds",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/container/bounds/getGlobalBounds.ts",
+      "name": "getGlobalBounds",
+      "cause": "TS18048 'target.effects' is possibly 'undefined'.",
+      "at": "scene/container/bounds/getGlobalBounds.ts:83"
+    },
+    {
+      "file": "scene/container/bounds/getGlobalBounds.ts",
+      "name": "updateTransformBackwards",
+      "cause": "TS18048 'target.effects' is possibly 'undefined'.",
+      "at": "scene/container/bounds/getGlobalBounds.ts:83"
+    },
+    {
+      "file": "scene/container/bounds/getLocalBounds.ts",
+      "name": "getLocalBounds",
+      "cause": "TS18048 'target.effects' is possibly 'undefined'.",
+      "at": "scene/container/bounds/getLocalBounds.ts:59"
+    },
+    {
+      "file": "scene/container/bounds/getRenderableBounds.ts",
+      "name": "getGlobalRenderableBounds",
+      "cause": "TS2454 Variable 'tempRect' is used before being assigned.",
+      "at": "src/maths/shapes/Polygon.ts:204"
+    },
+    {
+      "file": "scene/container/container-mixins/getGlobalMixin.ts",
+      "name": "bgr2rgb",
+      "cause": "TS18048 'target.effects' is possibly 'undefined'.",
+      "at": "src/scene/container/bounds/getGlobalBounds.ts:82"
+    },
+    {
+      "file": "scene/container/utils/assignWithIgnore.ts",
+      "name": "assignWithIgnore",
+      "cause": "Parameter defaults must be closed constant expressions without parameters or calls"
+    },
+    {
+      "file": "scene/container/utils/checkChildrenDidChange.ts",
+      "name": "checkChildrenDidChange",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/container/utils/clearList.ts",
+      "name": "clearList",
+      "cause": "Expected bigint, number, boolean or string, found an array of unknown. Array parameters need elements that are scalars, or objects of an interface or object type, in a ty"
+    },
+    {
+      "file": "scene/container/utils/collectAllRenderables.ts",
+      "name": "collectAllRenderables",
+      "cause": "TS2345 Argument of type 'null' is not assignable to parameter of type 'RenderLayer'."
+    },
+    {
+      "file": "scene/container/utils/definedProps.ts",
+      "name": "definedProps",
+      "cause": "Only an array literal assigned to a local can be mutated with push or index assignment"
+    },
+    {
+      "file": "scene/container/utils/executeInstructions.ts",
+      "name": "executeInstructions",
+      "cause": "TS2722 Cannot invoke an object which is possibly 'undefined'."
+    },
+    {
+      "file": "scene/container/utils/multiplyColors.ts",
+      "name": "multiplyColors",
+      "cause": "Unverified callee multiplyHexColors"
+    },
+    {
+      "file": "scene/container/utils/multiplyHexColors.ts",
+      "name": "multiplyHexColors",
+      "cause": "Inconclusive solver result for Unsafe integer arithmetic. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help"
+    },
+    {
+      "file": "scene/container/utils/updateLocalTransform.ts",
+      "name": "updateLocalTransform",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/container/utils/updateRenderGroupTransforms.ts",
+      "name": "updateRenderGroupTransforms",
+      "cause": "TS2345 Argument of type 'null' is not assignable to parameter of type 'Observer<ObservablePoint>'.",
+      "at": "src/scene/container/Container.ts:45"
+    },
+    {
+      "file": "scene/container/utils/updateRenderGroupTransforms.ts",
+      "name": "updateRenderGroupTransform",
+      "cause": "TS2345 Argument of type 'null' is not assignable to parameter of type 'Observer<ObservablePoint>'.",
+      "at": "src/scene/container/Container.ts:45"
+    },
+    {
+      "file": "scene/container/utils/updateRenderGroupTransforms.ts",
+      "name": "updateTransformAndChildren",
+      "cause": "TS2345 Argument of type 'null' is not assignable to parameter of type 'Observer<ObservablePoint>'.",
+      "at": "src/scene/container/Container.ts:45"
+    },
+    {
+      "file": "scene/container/utils/updateWorldTransform.ts",
+      "name": "updateWorldTransform",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/container/utils/validateRenderables.ts",
+      "name": "validateRenderables",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothSegmentPacker.ts",
+      "name": "SmoothSegmentPacker.updateBufferSize",
+      "cause": "JOINT_TYPE is an enum, which is unsupported in checked code. Declare a constant for each value, or a union of the values as a type"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothSegmentPacker.ts",
+      "name": "SmoothSegmentPacker.packInterleavedGeometry",
+      "cause": "JOINT_TYPE is an enum, which is unsupported in checked code. Declare a constant for each value, or a union of the values as a type"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/batcher/SmoothShader.ts",
+      "name": "getSmoothGlProgram",
+      "cause": "TS2322 Type '(src: string, options: EnsurePrecisionOptions, isFragment: boolean) => string' is not assignable to type '(source: string, options: any, isFragment?: boolean",
+      "at": "src/rendering/renderers/gl/shader/GlProgram.ts:60"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/batcher/SmoothShader.ts",
+      "name": "getSmoothGpuProgram",
+      "cause": "TS2322 Type '(src: string, options: EnsurePrecisionOptions, isFragment: boolean) => string' is not assignable to type '(source: string, options: any, isFragment?: boolean",
+      "at": "src/rendering/renderers/gl/shader/GlProgram.ts:60"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/batcher/smoothShaderSource.ts",
+      "name": "generateSmoothGlSource",
+      "cause": "Expected a readonly data field"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/batcher/smoothShaderSource.ts",
+      "name": "generateSmoothWgslSource",
+      "cause": "Name each field in this pattern, without rest elements, defaults or computed keys"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/builders/SmoothCircleBuilder.ts",
+      "name": "buildSmoothCirclePath",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/builders/SmoothCircleBuilder.ts",
+      "name": "buildSmoothCircleFill",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/builders/SmoothCircleBuilder.ts",
+      "name": "buildSmoothCircleLine",
+      "cause": "JOINT_TYPE is an enum, which is unsupported in checked code. Declare a constant for each value, or a union of the values as a type"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/builders/buildSmoothContextData.ts",
+      "name": "buildSmoothContextData",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Matrix'.",
+      "at": "scene/graphics-smooth/shared/builders/buildSmoothContextData.ts:415"
+    },
+    {
+      "file": "scene/graphics-smooth/shared/builders/buildSmoothFill.ts",
+      "name": "buildSmoothFill",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
+    },
+    {
+      "file": "scene/graphics-smooth/shared/builders/buildSmoothLine.ts",
+      "name": "buildSmoothLine",
+      "cause": "JOINT_TYPE is an enum, which is unsupported in checked code. Declare a constant for each value, or a union of the values as a type"
+    },
+    {
+      "file": "scene/graphics/gpu/colorToUniform.ts",
+      "name": "colorToUniform",
+      "cause": "Index assignment is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased"
+    },
+    {
+      "file": "scene/graphics/gpu/colorToUniform.ts",
+      "name": "color32BitToUniform",
+      "cause": "Index assignment is supported only on a local array initialized with an array literal in this function. Parameters and other bindings may be aliased"
+    },
+    {
+      "file": "scene/graphics/shared/AbstractBatchableGraphics.ts",
+      "name": "AbstractBatchableGraphics.blendMode",
+      "cause": "TS2564 Property 'texture' has no initializer and is not definitely assigned in the constructor.",
+      "at": "scene/graphics/shared/AbstractBatchableGraphics.ts:21"
+    },
+    {
+      "file": "scene/graphics/shared/AbstractBatchableGraphics.ts",
+      "name": "AbstractBatchableGraphics.color",
+      "cause": "TS2564 Property 'texture' has no initializer and is not definitely assigned in the constructor.",
+      "at": "scene/graphics/shared/AbstractBatchableGraphics.ts:21"
+    },
+    {
+      "file": "scene/graphics/shared/AbstractBatchableGraphics.ts",
+      "name": "AbstractBatchableGraphics.transform",
+      "cause": "TS2564 Property 'texture' has no initializer and is not definitely assigned in the constructor.",
+      "at": "scene/graphics/shared/AbstractBatchableGraphics.ts:21"
+    },
+    {
+      "file": "scene/graphics/shared/AbstractBatchableGraphics.ts",
+      "name": "AbstractBatchableGraphics.reset",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Graphics'."
+    },
+    {
+      "file": "scene/graphics/shared/AbstractBatchableGraphics.ts",
+      "name": "AbstractBatchableGraphics.destroy",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Graphics'."
+    },
+    {
+      "file": "scene/graphics/shared/buildCommands/buildAdaptiveBezier.ts",
+      "name": "buildAdaptiveBezier",
+      "cause": "TS2345 Argument of type 'number | undefined' is not assignable to parameter of type 'number'."
+    },
+    {
+      "file": "scene/graphics/shared/buildCommands/buildAdaptiveQuadratic.ts",
+      "name": "buildAdaptiveQuadratic",
+      "cause": "TS2345 Argument of type 'number | undefined' is not assignable to parameter of type 'number'."
+    },
+    {
+      "file": "scene/graphics/shared/buildCommands/buildArc.ts",
+      "name": "buildArc",
+      "cause": "Array parameter points is changed here, but a checked function can only read it. Build a new array with map or push instead"
+    },
+    {
+      "file": "scene/graphics/shared/buildCommands/buildArcTo.ts",
+      "name": "buildArcTo",
+      "cause": "Array parameter points is changed here, but a checked function can only read it. Build a new array with map or push instead"
+    },
+    {
+      "file": "scene/graphics/shared/buildCommands/buildArcToSvg.ts",
+      "name": "buildArcToSvg",
+      "cause": "TS2345 Argument of type 'number | undefined' is not assignable to parameter of type 'number'.",
+      "at": "src/scene/graphics/shared/buildCommands/buildAdaptiveBezier.ts:40"
+    },
+    {
+      "file": "scene/graphics/shared/buildCommands/buildLine.ts",
+      "name": "buildLine",
+      "cause": "TS18048 'alignment' is possibly 'undefined'."
+    },
+    {
+      "file": "scene/graphics/shared/buildCommands/buildPixelLine.ts",
+      "name": "buildPixelLine",
+      "cause": "Array parameter vertices can only be read here, or passed directly to a checked function. To return it or give it another name, declare it as readonly number[]"
+    },
+    {
+      "file": "scene/graphics/shared/path/roundShape.ts",
+      "name": "roundedShapeArc",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/graphics/shared/path/roundShape.ts",
+      "name": "roundedShapeQuadraticCurve",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/graphics/shared/svg/SVGExporter.ts",
+      "name": "graphicsContextToSvg",
+      "cause": "TS2345 Argument of type 'GraphicsPath | undefined' is not assignable to parameter of type 'GraphicsPath'."
+    },
+    {
+      "file": "scene/graphics/shared/svg/SVGParser.ts",
+      "name": "SVGParser",
+      "cause": "TS2345 Argument of type '{ context: GraphicsContext | undefined; defs: {}; path: GraphicsPath; }' is not assignable to parameter of type 'Session'."
+    },
+    {
+      "file": "scene/graphics/shared/svg/buildSVGDefinitions.ts",
+      "name": "SVGDefsCollector.addStyle",
+      "cause": "TS2564 Property '_arrayRgba' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/color/Color.ts:225"
+    },
+    {
+      "file": "scene/graphics/shared/svg/buildSVGDefinitions.ts",
+      "name": "SVGDefsCollector.build",
+      "cause": "TS2564 Property '_arrayRgba' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/color/Color.ts:225"
+    },
+    {
+      "file": "scene/graphics/shared/svg/buildSVGPath.ts",
+      "name": "buildSVGPath",
+      "cause": "Only direct calls to verified functions are supported",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/graphics/shared/svg/buildSVGStyle.ts",
+      "name": "buildSVGFillAttributes",
+      "cause": "TS2564 Property '_arrayRgba' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/color/Color.ts:225"
+    },
+    {
+      "file": "scene/graphics/shared/svg/buildSVGStyle.ts",
+      "name": "buildSVGStrokeAttributes",
+      "cause": "TS2564 Property '_arrayRgba' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/color/Color.ts:225"
+    },
+    {
+      "file": "scene/graphics/shared/svg/parseSVGDefinitions.ts",
+      "name": "parseSVGDefinitions",
+      "cause": "TS2345 Argument of type 'string | null' is not assignable to parameter of type 'ColorSource'.",
+      "at": "scene/graphics/shared/svg/parseSVGDefinitions.ts:100"
+    },
+    {
+      "file": "scene/graphics/shared/svg/parseSVGFloatAttribute.ts",
+      "name": "parseSVGFloatAttribute",
+      "cause": "SVGElement is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "scene/graphics/shared/svg/parseSVGPath.ts",
+      "name": "parseSVGPath",
+      "cause": "TS2322 Type 'SubPath | undefined' is not assignable to type 'SubPath | null'."
+    },
+    {
+      "file": "scene/graphics/shared/svg/parseSVGStyle.ts",
+      "name": "parseSVGStyle",
+      "cause": "TS2322 Type 'ConvertedStrokeStyle | null' is not assignable to type 'StrokeStyle'."
+    },
+    {
+      "file": "scene/graphics/shared/svg/utils/extractSvgUrlId.ts",
+      "name": "extractSvgUrlId",
+      "cause": "String method match is unsupported"
+    },
+    {
+      "file": "scene/graphics/shared/svg/utils/fillOperations.ts",
+      "name": "checkForNestedPattern",
+      "cause": "Unsupported array method sort. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce"
+    },
+    {
+      "file": "scene/graphics/shared/svg/utils/fillOperations.ts",
+      "name": "getFillInstructionData",
+      "cause": "Unsupported array method sort. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/graphics/shared/svg/utils/pathOperations.ts",
+      "name": "extractSubpaths",
+      "cause": "TS2564 Property '_shapePath' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/scene/graphics/shared/path/GraphicsPath.ts:46"
+    },
+    {
+      "file": "scene/graphics/shared/svg/utils/pathOperations.ts",
+      "name": "calculatePathArea",
+      "cause": "TS2564 Property '_shapePath' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/scene/graphics/shared/path/GraphicsPath.ts:46"
+    },
+    {
+      "file": "scene/graphics/shared/svg/utils/pathOperations.ts",
+      "name": "appendSVGPath",
+      "cause": "TS2564 Property '_shapePath' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/scene/graphics/shared/path/GraphicsPath.ts:46"
+    },
+    {
+      "file": "scene/graphics/shared/utils/buildContextBatches.ts",
+      "name": "buildContextBatches",
+      "cause": "TS2322 Type 'Texture<TextureSource<any>> | null' is not assignable to type 'Texture<TextureSource<any>>'.",
+      "at": "scene/graphics/shared/utils/buildContextBatches.ts:261"
+    },
+    {
+      "file": "scene/graphics/shared/utils/buildGeometryFromPath.ts",
+      "name": "buildGeometryFromPath",
+      "cause": "TS2322 Type 'null' is not assignable to type 'Matrix | undefined'."
+    },
+    {
+      "file": "scene/graphics/shared/utils/convertFillInputToFillStyle.ts",
+      "name": "toFillStyle",
+      "cause": "TS2322 Type 'null' is not assignable to type 'ConvertedFillStyle'."
+    },
+    {
+      "file": "scene/graphics/shared/utils/convertFillInputToFillStyle.ts",
+      "name": "toStrokeStyle",
+      "cause": "TS2322 Type 'null' is not assignable to type 'ConvertedStrokeStyle'."
+    },
+    {
+      "file": "scene/graphics/shared/utils/generateTextureFillMatrix.ts",
+      "name": "generateTextureMatrix",
+      "cause": "TS18049 'style.texture' is possibly 'null' or 'undefined'."
+    },
+    {
+      "file": "scene/graphics/shared/utils/getMaxMiterRatio.ts",
+      "name": "getMaxMiterRatio",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/graphics/shared/utils/triangulateWithHoles.ts",
+      "name": "triangulateWithHoles",
+      "cause": "earcut is an imported constant whose value is unknown here. Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its "
+    },
+    {
+      "file": "scene/mesh-perspective/utils/applyProjectiveTransformationToPlane.ts",
+      "name": "applyProjectiveTransformationToPlane",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/mesh-perspective/utils/compute2DProjections.ts",
+      "name": "compute2DProjection",
+      "cause": "Expected bigint, number, boolean or string, found Matrix3x3"
+    },
+    {
+      "file": "scene/mesh/shared/getTextureDefaultMatrix.ts",
+      "name": "getTextureDefaultMatrix",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/particle-container/shared/utils/createIndicesForQuads.ts",
+      "name": "createIndicesForQuads",
+      "cause": "A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined. An alias wit"
+    },
+    {
+      "file": "scene/particle-container/shared/utils/generateParticleUpdateFunction.ts",
+      "name": "generateParticleUpdateFunction",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/sprite-tiling/utils/applyMatrix.ts",
+      "name": "applyMatrix",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/sprite-tiling/utils/setPositions.ts",
+      "name": "setPositions",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/sprite-tiling/utils/setUvs.ts",
+      "name": "setUvs",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/text-bitmap/utils/bitmapTextSplit.ts",
+      "name": "bitmapTextSplit",
+      "cause": "TS2322 Type 'BitmapText | undefined' is not assignable to type 'BitmapText'."
+    },
+    {
+      "file": "scene/text-bitmap/utils/getBitmapTextLayout.ts",
+      "name": "getBitmapTextLayout",
+      "cause": "TS2322 Type 'null' is not assignable to type 'string'."
+    },
+    {
+      "file": "scene/text-bitmap/utils/resolveCharacters.ts",
+      "name": "resolveCharacters",
+      "cause": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as "
+    },
+    {
+      "file": "scene/text-html/utils/extractFontFamilies.ts",
+      "name": "extractFontFamilies",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/text-html/utils/getFontCss.ts",
+      "name": "getFontCss",
+      "cause": "TS2454 Variable 'cacheableAssets' is used before being assigned.",
+      "at": "src/assets/cache/Cache.ts:75"
+    },
+    {
+      "file": "scene/text-html/utils/getSVGUrl.ts",
+      "name": "getSVGUrl",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/text-html/utils/getTemporaryCanvasFromImage.ts",
+      "name": "getTemporaryCanvasFromImage",
+      "cause": "TS2322 Type 'ICanvasRenderingContext2D | null' is not assignable to type 'ICanvasRenderingContext2D'.",
+      "at": "src/rendering/renderers/shared/texture/CanvasPool.ts:93"
+    },
+    {
+      "file": "scene/text-html/utils/loadFontAsBase64.ts",
+      "name": "loadFontAsBase64",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/text-html/utils/loadFontCSS.ts",
+      "name": "loadFontCSS",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/text-html/utils/loadSVGImage.ts",
+      "name": "loadSVGImage",
+      "cause": "Expected bigint, number, boolean or string, found Promise"
+    },
+    {
+      "file": "scene/text-html/utils/measureHtmlText.ts",
+      "name": "measureHtmlText",
+      "cause": "TS2322 Type 'null' is not assignable to type 'SVGSVGElement'.",
+      "at": "src/scene/text-html/HTMLTextRenderData.ts:48"
+    },
+    {
+      "file": "scene/text-html/utils/textStyleToCSS.ts",
+      "name": "textStyleToCSS",
+      "cause": "TS2345 Argument of type 'Record<string, HTMLTextStyleOptions> | undefined' is not assignable to parameter of type 'Record<string, HTMLTextStyleOptions>'."
+    },
+    {
+      "file": "scene/text/AbstractText.ts",
+      "name": "ensureTextOptions",
+      "cause": "TS2322 Type 'null' is not assignable to type 'number'.",
+      "at": "scene/text/AbstractText.ts:255"
+    },
+    {
+      "file": "scene/text/canvas/utils/fontStringFromTextStyle.ts",
+      "name": "fontStringFromTextStyle",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/text/canvas/utils/getCanvasFillStyle.ts",
+      "name": "getCanvasFillStyle",
+      "cause": "TS18047 'fillStyle.texture' is possibly 'null'."
+    },
+    {
+      "file": "scene/text/canvas/utils/measureTaggedText.ts",
+      "name": "measureTaggedText",
+      "cause": "TS18048 'tagStyles' is possibly 'undefined'.",
+      "at": "src/scene/text/canvas/utils/parseTaggedText.ts:149"
+    },
+    {
+      "file": "scene/text/canvas/utils/measureTaggedText.ts",
+      "name": "wordWrapTaggedLines",
+      "cause": "TS18048 'tagStyles' is possibly 'undefined'.",
+      "at": "src/scene/text/canvas/utils/parseTaggedText.ts:149"
+    },
+    {
+      "file": "scene/text/canvas/utils/measureTaggedText.ts",
+      "name": "tokenizeTaggedRuns",
+      "cause": "TS18048 'tagStyles' is possibly 'undefined'.",
+      "at": "src/scene/text/canvas/utils/parseTaggedText.ts:149"
+    },
+    {
+      "file": "scene/text/canvas/utils/parseTaggedText.ts",
+      "name": "hasTagStyles",
+      "cause": "TS18048 'tagStyles' is possibly 'undefined'.",
+      "at": "scene/text/canvas/utils/parseTaggedText.ts:152"
+    },
+    {
+      "file": "scene/text/canvas/utils/parseTaggedText.ts",
+      "name": "hasTagMarkup",
+      "cause": "TS18048 'tagStyles' is possibly 'undefined'.",
+      "at": "scene/text/canvas/utils/parseTaggedText.ts:152"
+    },
+    {
+      "file": "scene/text/canvas/utils/parseTaggedText.ts",
+      "name": "parseTaggedText",
+      "cause": "TS18048 'tagStyles' is possibly 'undefined'."
+    },
+    {
+      "file": "scene/text/canvas/utils/parseTaggedText.ts",
+      "name": "getPlainText",
+      "cause": "TS18048 'tagStyles' is possibly 'undefined'.",
+      "at": "scene/text/canvas/utils/parseTaggedText.ts:152"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "isNewline",
+      "cause": "NEWLINES_SET is a module constant whose contents are unknown here. List the elements in the initializer, as in new Set([10, 13])"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "isBreakingSpace",
+      "cause": "BREAKING_SPACES_SET is a module constant whose contents are unknown here. List the elements in the initializer, as in new Set([10, 13])"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "isCollapsibleSpace",
+      "cause": "COLLAPSIBLE_SPACES_SET is a module constant whose contents are unknown here. List the elements in the initializer, as in new Set([10, 13])"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "isBreakAfterChar",
+      "cause": "BREAK_AFTER_CHARS_SET is a module constant whose contents are unknown here. List the elements in the initializer, as in new Set([10, 13])"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "trimRight",
+      "cause": "Calls inside contracts are unsupported"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "tokenize",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]"
+    },
+    {
+      "file": "scene/text/canvas/utils/textTokenization.ts",
+      "name": "getCharacterGroups",
+      "cause": "A call of splitFn could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for "
+    },
+    {
+      "file": "scene/text/canvas/utils/wordWrap.ts",
+      "name": "wordWrap",
+      "cause": "TS18047 'context' is possibly 'null'."
+    },
+    {
+      "file": "scene/text/utils/canvasTextSplit.ts",
+      "name": "canvasTextSplit",
+      "cause": "TS18048 'runsByLine' is possibly 'undefined'.",
+      "at": "scene/text/utils/canvasTextSplit.ts:338"
+    },
+    {
+      "file": "scene/text/utils/generateTextStyleKey.ts",
+      "name": "generateTextStyleKey",
+      "cause": "TS2322 Type 'string | undefined' is not assignable to type 'string | number'.",
+      "at": "scene/text/utils/generateTextStyleKey.ts:75"
+    },
+    {
+      "file": "scene/text/utils/getPo2TextureFromSource.ts",
+      "name": "getPo2TextureFromSource",
+      "cause": "TS2345 Argument of type 'TEXTURE_FORMATS | undefined' is not assignable to parameter of type 'TEXTURE_FORMATS'.",
+      "at": "src/rendering/renderers/shared/texture/TexturePool.ts:291"
+    },
+    {
+      "file": "scene/text/utils/updateTextBounds.ts",
+      "name": "updateTextBounds",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "scene/text/utils/warnIgnoredTextureStyle.ts",
+      "name": "warnIgnoredTextureStyle",
+      "cause": "TS2564 Property '_sharedResourceId' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/rendering/renderers/shared/texture/TextureStyle.ts:89"
+    },
+    {
+      "file": "unsafe-eval/particle/generateParticleUpdatePolyfill.ts",
+      "name": "generateParticleUpdatePolyfill",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "unsafe-eval/shader/generateShaderSyncPolyfill.ts",
+      "name": "generateShaderSyncPolyfill",
+      "cause": "TS18048 'offset' is possibly 'undefined'.",
+      "at": "src/rendering/renderers/shared/buffer/BufferResource.ts:106"
+    },
+    {
+      "file": "unsafe-eval/ubo/generateUboSyncPolyfill.ts",
+      "name": "generateUboSyncPolyfillSTD40",
+      "cause": "TS18048 'uboElement.data.size' is possibly 'undefined'."
+    },
+    {
+      "file": "unsafe-eval/ubo/generateUboSyncPolyfill.ts",
+      "name": "generateUboSyncPolyfillWGSL",
+      "cause": "TS18048 'uboElement.data.size' is possibly 'undefined'."
+    },
+    {
+      "file": "unsafe-eval/uniforms/generateUniformsSyncPolyfill.ts",
+      "name": "generateUniformsSyncPolyfill",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "utils/browser/detectVideoAlphaMode.ts",
+      "name": "detectVideoAlphaMode",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "utils/browser/isSafari.ts",
+      "name": "isSafari",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "utils/browser/isWebGLSupported.ts",
+      "name": "isWebGLSupported",
+      "cause": "TS2564 Property '_roundPixels' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/rendering/renderers/shared/system/AbstractRenderer.ts:257"
+    },
+    {
+      "file": "utils/browser/isWebGPUSupported.ts",
+      "name": "isWebGPUSupported",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "utils/browser/isWebKit.ts",
+      "name": "isWebKit",
+      "cause": "Only direct calls to verified functions are supported",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "utils/browser/unsafeEvalSupported.ts",
+      "name": "unsafeEvalSupported",
+      "cause": "unsafeEval is a module variable that can change. Declare it with const, or pass its value as a parameter"
+    },
+    {
+      "file": "utils/canvas/getCanvasBoundingBox.ts",
+      "name": "getCanvasBoundingBox",
+      "cause": "TS18047 '_internalContext' is possibly 'null'.",
+      "at": "utils/canvas/getCanvasBoundingBox.ts:18"
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.int8View",
+      "cause": "Field _int8View is given a value of another type in line 161: Type 'null' is not assignable to type 'Int8Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.uint8View",
+      "cause": "Field _uint8View is given a value of another type in line 162: Type 'null' is not assignable to type 'Uint8Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.int16View",
+      "cause": "Field _int16View is given a value of another type in line 163: Type 'null' is not assignable to type 'Int16Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.int32View",
+      "cause": "Field _int32View is given a value of another type in line 164: Type 'null' is not assignable to type 'Int32Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.float64View",
+      "cause": "Field _float64Array is given a value of another type in line 165: Type 'null' is not assignable to type 'Float64Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.bigUint64View",
+      "cause": "Field _bigUint64Array is given a value of another type in line 166: Type 'null' is not assignable to type 'BigUint64Array<ArrayBufferLike>'."
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.view",
+      "cause": "Unsupported expression: ElementAccessExpression"
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.destroy",
+      "cause": "TS2322 Type 'null' is not assignable to type 'ArrayBufferLike'."
+    },
+    {
+      "file": "utils/data/ViewableBuffer.ts",
+      "name": "ViewableBuffer.sizeOf",
+      "cause": "Expected a unique synchronous instance method ViewableBuffer.sizeOf"
+    },
+    {
+      "file": "utils/data/clean.ts",
+      "name": "cleanHash",
+      "cause": "Index signatures are unsupported here. Declare each field by name"
+    },
+    {
+      "file": "utils/data/clean.ts",
+      "name": "cleanArray",
+      "cause": "Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]"
+    },
+    {
+      "file": "utils/data/removeItems.ts",
+      "name": "removeItems",
+      "cause": "Expected bigint, number, boolean or string, found an array of any. Array parameters need elements that are scalars, or objects of an interface or object type, in a type s"
+    },
+    {
+      "file": "utils/data/uid.ts",
+      "name": "uid",
+      "cause": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "utils/data/uid.ts",
+      "name": "resetUids",
+      "cause": "uidCache is a module constant whose contents are unknown here. The code uidCache[name] in line 50 can change it or pass it on. Remove that use, or write Object.freeze(..."
+    },
+    {
+      "file": "utils/data/updateQuadBounds.ts",
+      "name": "updateQuadBounds",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "utils/logging/logDebugTexture.ts",
+      "name": "logDebugTexture",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    },
+    {
+      "file": "utils/logging/logScene.ts",
+      "name": "logScene",
+      "cause": "TS2564 Property '_texture' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/scene/sprite/Sprite.ts:177"
+    },
+    {
+      "file": "utils/logging/logScene.ts",
+      "name": "logRenderGroupScene",
+      "cause": "TS2564 Property '_texture' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/scene/sprite/Sprite.ts:177"
+    },
+    {
+      "file": "utils/logging/warn.ts",
+      "name": "warn",
+      "cause": "Only simple required parameters are supported"
+    },
+    {
+      "file": "utils/network/getResolutionOfUrl.ts",
+      "name": "getResolutionOfUrl",
+      "cause": "TS2564 Property '_rootPath' has no initializer and is not definitely assigned in the constructor.",
+      "at": "src/assets/resolver/Resolver.ts:125"
+    },
+    {
+      "file": "utils/sayHello.ts",
+      "name": "sayHello",
+      "cause": "`_originalWidth` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set `_originalWidth` first",
+      "at": "src/scene/sprite-nine-slice/NineSliceGeometry.ts:116"
+    }
+  ],
+  "blockedClasses": [
+    {
+      "file": "accessibility/AccessibilitySystem.ts",
+      "class": "AccessibilitySystem",
+      "methods": 24,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "parameter property",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "app/Application.ts",
+      "class": "Application",
+      "methods": 7,
+      "causes": [
+        "type parameters",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "app/ResizePlugin.ts",
+      "class": "ResizePlugin",
+      "methods": 2,
+      "causes": [
+        "initialized static field"
+      ],
+      "issues": []
+    },
+    {
+      "file": "app/TickerPlugin.ts",
+      "class": "TickerPlugin",
+      "methods": 2,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "assets/Assets.ts",
+      "class": "AssetsClass",
+      "methods": 16,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "assets/loader/Loader.ts",
+      "class": "Loader",
+      "methods": 6,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "assets/resolver/Resolver.ts",
+      "class": "Resolver",
+      "methods": 20,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "color/Color.ts",
+      "class": "Color",
+      "methods": 27,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "culling/Culler.ts",
+      "class": "Culler",
+      "methods": 2,
+      "causes": [
+        "initialized static field"
+      ],
+      "issues": []
+    },
+    {
+      "file": "culling/CullerPlugin.ts",
+      "class": "CullerPlugin",
+      "methods": 2,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "dom/DOMContainer.ts",
+      "class": "DOMContainer",
+      "methods": 4,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "dom/DOMPipe.ts",
+      "class": "DOMPipe",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "events/EventBoundary.ts",
+      "class": "EventBoundary",
+      "methods": 34,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "events/EventSystem.ts",
+      "class": "EventSystem",
+      "methods": 20,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "events/FederatedEvent.ts",
+      "class": "FederatedEvent",
+      "methods": 11,
+      "causes": [
+        "implements",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "events/FederatedMouseEvent.ts",
+      "class": "FederatedMouseEvent",
+      "methods": 15,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "events/FederatedPointerEvent.ts",
+      "class": "FederatedPointerEvent",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "filters/CanvasFilterSystem.ts",
+      "class": "CanvasFilterSystem",
+      "methods": 9,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "filters/Filter.ts",
+      "class": "Filter",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "filters/FilterEffect.ts",
+      "class": "FilterEffect",
+      "methods": 1,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "filters/FilterPipe.ts",
+      "class": "FilterPipe",
+      "methods": 4,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "filters/FilterSystem.ts",
+      "class": "FilterSystem",
+      "methods": 22,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "filters/defaults/alpha/AlphaFilter.ts",
+      "class": "AlphaFilter",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "filters/defaults/blur/BlurFilter.ts",
+      "class": "BlurFilter",
+      "methods": 11,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "filters/defaults/blur/BlurFilterPass.ts",
+      "class": "BlurFilterPass",
+      "methods": 6,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "filters/defaults/color-matrix/ColorMatrixFilter.ts",
+      "class": "ColorMatrixFilter",
+      "methods": 26,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "filters/defaults/displacement/DisplacementFilter.ts",
+      "class": "DisplacementFilter",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "filters/defaults/noise/NoiseFilter.ts",
+      "class": "NoiseFilter",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "filters/mask/MaskFilter.ts",
+      "class": "MaskFilter",
+      "methods": 6,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "gif/GifSource.ts",
+      "class": "GifSource",
+      "methods": 2,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "gif/GifSprite.ts",
+      "class": "GifSprite",
+      "methods": 13,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "html-source/ElementImageSource.ts",
+      "class": "ElementImageSource",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "html-source/HTMLSource.ts",
+      "class": "HTMLSource",
+      "methods": 7,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "maths/matrix/Matrix.ts",
+      "class": "Matrix",
+      "methods": 23,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "maths/point/ObservablePoint.ts",
+      "class": "ObservablePoint",
+      "methods": 8,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "maths/point/Point.ts",
+      "class": "Point",
+      "methods": 7,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "maths/shapes/Circle.ts",
+      "class": "Circle",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "maths/shapes/Ellipse.ts",
+      "class": "Ellipse",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "maths/shapes/Polygon.ts",
+      "class": "Polygon",
+      "methods": 15,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "maths/shapes/Rectangle.ts",
+      "class": "Rectangle",
+      "methods": 22,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "maths/shapes/RoundedRectangle.ts",
+      "class": "RoundedRectangle",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "maths/shapes/Triangle.ts",
+      "class": "Triangle",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "prepare/PrepareBase.ts",
+      "class": "PrepareBase",
+      "methods": 7,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "prepare/PrepareQueue.ts",
+      "class": "PrepareQueue",
+      "methods": 3,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "prepare/PrepareSystem.ts",
+      "class": "PrepareSystem",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "prepare/PrepareUpload.ts",
+      "class": "PrepareUpload",
+      "methods": 6,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/batcher/canvas/CanvasBatchAdaptor.ts",
+      "class": "CanvasBatchAdaptor",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/batcher/gl/GlBatchAdaptor.ts",
+      "class": "GlBatchAdaptor",
+      "methods": 4,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/batcher/gpu/GpuBatchAdaptor.ts",
+      "class": "GpuBatchAdaptor",
+      "methods": 2,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/batcher/shared/Batcher.ts",
+      "class": "Batch",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/batcher/shared/Batcher.ts",
+      "class": "Batcher",
+      "methods": 14,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/batcher/shared/BatcherPipe.ts",
+      "class": "BatcherPipe",
+      "methods": 9,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/batcher/shared/DefaultBatcher.ts",
+      "class": "DefaultBatcher",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/mask/alpha/AlphaMask.ts",
+      "class": "AlphaMask",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/mask/alpha/AlphaMaskPipe.ts",
+      "class": "AlphaMaskPipe",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/mask/color/CanvasColorMaskPipe.ts",
+      "class": "CanvasColorMaskPipe",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/mask/color/ColorMask.ts",
+      "class": "ColorMask",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/mask/color/ColorMaskPipe.ts",
+      "class": "ColorMaskPipe",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/mask/scissor/ScissorMask.ts",
+      "class": "ScissorMask",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/mask/stencil/CanvasStencilMaskPipe.ts",
+      "class": "CanvasStencilMaskPipe",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/mask/stencil/StencilMask.ts",
+      "class": "StencilMask",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/mask/stencil/StencilMaskPipe.ts",
+      "class": "StencilMaskPipe",
+      "methods": 4,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/canvas/CanvasContextSystem.ts",
+      "class": "CanvasContextSystem",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/canvas/CanvasLimitsSystem.ts",
+      "class": "CanvasLimitsSystem",
+      "methods": 1,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/canvas/renderTarget/CanvasRenderTargetAdaptor.ts",
+      "class": "CanvasRenderTargetAdaptor",
+      "methods": 10,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/canvas/texture/CanvasTextureSystem.ts",
+      "class": "CanvasTextureSystem",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/GlBackBufferSystem.ts",
+      "class": "GlBackBufferSystem",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/GlColorMaskSystem.ts",
+      "class": "GlColorMaskSystem",
+      "methods": 1,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/GlEncoderSystem.ts",
+      "class": "GlEncoderSystem",
+      "methods": 4,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/GlLimitsSystem.ts",
+      "class": "GlLimitsSystem",
+      "methods": 2,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/GlStencilSystem.ts",
+      "class": "GlStencilSystem",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/buffer/GlBuffer.ts",
+      "class": "GlBuffer",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/buffer/GlBufferSystem.ts",
+      "class": "GlBufferSystem",
+      "methods": 16,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/context/GlContextSystem.ts",
+      "class": "GlContextSystem",
+      "methods": 12,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/geometry/GlGeometrySystem.ts",
+      "class": "GlGeometryGpuData",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/geometry/GlGeometrySystem.ts",
+      "class": "GlGeometrySystem",
+      "methods": 14,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/renderTarget/GlRenderTargetAdaptor.ts",
+      "class": "GlRenderTargetAdaptor",
+      "methods": 26,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/renderTarget/GlRenderTargetSystem.ts",
+      "class": "GlRenderTargetSystem",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/shader/GlProgram.ts",
+      "class": "GlProgram",
+      "methods": 3,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/shader/GlShaderSystem.ts",
+      "class": "GlShaderSystem",
+      "methods": 10,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/shader/GlUniformGroupSystem.ts",
+      "class": "GlUniformGroupSystem",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/state/GlStateSystem.ts",
+      "class": "GlStateSystem",
+      "methods": 17,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/texture/GlTexture.ts",
+      "class": "GlTexture",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gl/texture/GlTextureSystem.ts",
+      "class": "GlTextureSystem",
+      "methods": 28,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/BindGroupSystem.ts",
+      "class": "GpuBindGroupEntry",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/BindGroupSystem.ts",
+      "class": "BindGroupSystem",
+      "methods": 4,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/GpuColorMaskSystem.ts",
+      "class": "GpuColorMaskSystem",
+      "methods": 2,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/GpuDeviceSystem.ts",
+      "class": "GpuDeviceSystem",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/GpuEncoderSystem.ts",
+      "class": "GpuEncoderSystem",
+      "methods": 26,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/GpuLimitsSystem.ts",
+      "class": "GpuLimitsSystem",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/GpuStencilSystem.ts",
+      "class": "GpuStencilSystem",
+      "methods": 4,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/GpuUniformBatchPipe.ts",
+      "class": "GpuUniformBatchPipe",
+      "methods": 10,
+      "causes": [
+        "initialized static field"
+      ],
+      "issues": []
+    },
+    {
+      "file": "rendering/renderers/gpu/buffer/GpuBufferSystem.ts",
+      "class": "GpuBufferData",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/buffer/GpuBufferSystem.ts",
+      "class": "GpuBufferSystem",
+      "methods": 10,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/pipeline/PipelineSystem.ts",
+      "class": "PipelineSystem",
+      "methods": 21,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/renderTarget/GpuRenderTargetAdaptor.ts",
+      "class": "GpuRenderTargetAdaptor",
+      "methods": 17,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/BindGroup.ts",
+      "class": "BindGroup",
+      "methods": 11,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/GpuProgram.ts",
+      "class": "GpuProgram",
+      "methods": 5,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/shader/GpuShaderSystem.ts",
+      "class": "GpuShaderSystem",
+      "methods": 4,
+      "causes": [
+        "initialized static field"
+      ],
+      "issues": []
+    },
+    {
+      "file": "rendering/renderers/gpu/state/GpuStateSystem.ts",
+      "class": "GpuStateSystem",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/GpuTextureSystem.ts",
+      "class": "GPUTextureGpuData",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/gpu/texture/GpuTextureSystem.ts",
+      "class": "GpuTextureSystem",
+      "methods": 19,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/GCSystem.ts",
+      "class": "GCSystem",
+      "methods": 15,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/SchedulerSystem.ts",
+      "class": "SchedulerSystem",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/background/BackgroundSystem.ts",
+      "class": "BackgroundSystem",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/blendModes/BlendModePipe.ts",
+      "class": "BlendModePipe",
+      "methods": 10,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/buffer/Buffer.ts",
+      "class": "Buffer",
+      "methods": 10,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/buffer/BufferResource.ts",
+      "class": "BufferResource",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/extract/ExtractSystem.ts",
+      "class": "ExtractSystem",
+      "methods": 9,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/extract/GenerateTextureSystem.ts",
+      "class": "GenerateTextureSystem",
+      "methods": 2,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/geometry/Geometry.ts",
+      "class": "Geometry",
+      "methods": 11,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/renderTarget/GlobalUniformSystem.ts",
+      "class": "GlobalUniformSystem",
+      "methods": 10,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/renderTarget/RenderTarget.ts",
+      "class": "RenderTarget",
+      "methods": 18,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/renderTarget/RenderTargetSystem.ts",
+      "class": "RenderTargetSystem",
+      "methods": 27,
+      "causes": [
+        "implements",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/shader/Shader.ts",
+      "class": "Shader",
+      "methods": 4,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/shader/UboSystem.ts",
+      "class": "UboSystem",
+      "methods": 8,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/shader/UniformGroup.ts",
+      "class": "UniformGroup",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/startup/HelloSystem.ts",
+      "class": "HelloSystem",
+      "methods": 1,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/state/State.ts",
+      "class": "State",
+      "methods": 11,
+      "causes": [
+        "initialized static field"
+      ],
+      "issues": []
+    },
+    {
+      "file": "rendering/renderers/shared/system/AbstractRenderer.ts",
+      "class": "AbstractRenderer",
+      "methods": 20,
+      "causes": [
+        "extends",
+        "type parameters",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/system/SystemRunner.ts",
+      "class": "SystemRunner",
+      "methods": 8,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/CanvasPool.ts",
+      "class": "CanvasPoolClass",
+      "methods": 9,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/CubeTexture.ts",
+      "class": "CubeTexture",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/RenderTexture.ts",
+      "class": "RenderTexture",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/RenderableGCSystem.ts",
+      "class": "RenderableGCSystem",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/Texture.ts",
+      "class": "Texture",
+      "methods": 8,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/TextureGCSystem.ts",
+      "class": "TextureGCSystem",
+      "methods": 8,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/TextureMatrix.ts",
+      "class": "TextureMatrix",
+      "methods": 4,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/TexturePool.ts",
+      "class": "TexturePoolClass",
+      "methods": 14,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/TextureStyle.ts",
+      "class": "TextureStyle",
+      "methods": 8,
+      "causes": [
+        "extends",
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/TextureView.ts",
+      "class": "TextureView",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/sources/BufferImageSource.ts",
+      "class": "BufferImageSource",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/sources/CanvasSource.ts",
+      "class": "CanvasSource",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/sources/CubeTextureSource.ts",
+      "class": "CubeTextureSource",
+      "methods": 4,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/sources/ExternalSource.ts",
+      "class": "ExternalSource",
+      "methods": 5,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/sources/ImageSource.ts",
+      "class": "ImageSource",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/sources/TextureSource.ts",
+      "class": "TextureSource",
+      "methods": 24,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters",
+        "initialized static field",
+        "optional member or parameter",
+        "parameter property"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/texture/sources/VideoSource.ts",
+      "class": "VideoSource",
+      "methods": 19,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "rendering/renderers/shared/view/ViewSystem.ts",
+      "class": "ViewSystem",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/container/Container.ts",
+      "class": "Container",
+      "methods": 35,
+      "causes": [
+        "extends",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/container/CustomRenderPipe.ts",
+      "class": "CustomRenderPipe",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/container/RenderContainer.ts",
+      "class": "RenderContainer",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "scene/container/RenderGroup.ts",
+      "class": "RenderGroup",
+      "methods": 26,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/container/RenderGroupPipe.ts",
+      "class": "RenderGroupPipe",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/container/RenderGroupSystem.ts",
+      "class": "RenderGroupSystem",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/container/bounds/Bounds.ts",
+      "class": "Bounds",
+      "methods": 29,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/canvas/CanvasSmoothGraphicsPipe.ts",
+      "class": "CanvasSmoothGraphicsPipe",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/gl/GlSmoothGraphicsAdaptor.ts",
+      "class": "GlSmoothGraphicsAdaptor",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/gpu/GpuSmoothGraphicsAdaptor.ts",
+      "class": "GpuSmoothGraphicsAdaptor",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/BatchableSmoothGraphics.ts",
+      "class": "BatchableSmoothGraphics",
+      "methods": 5,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/DashLineShader.ts",
+      "class": "DashLineShader",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothGraphics.ts",
+      "class": "SmoothGraphics",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothGraphicsContextSystem.ts",
+      "class": "SmoothGraphicsContextRenderData",
+      "methods": 2,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothGraphicsContextSystem.ts",
+      "class": "SmoothGraphicsContextSystem",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/SmoothGraphicsPipe.ts",
+      "class": "SmoothGraphicsPipe",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/batcher/SmoothBatcher.ts",
+      "class": "SmoothBatcher",
+      "methods": 6,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics-smooth/shared/batcher/SmoothBatcher.ts",
+      "class": "SmoothTexturedBatcher",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics/canvas/CanvasGraphicsAdaptor.ts",
+      "class": "CanvasGraphicsAdaptor",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/canvas/CanvasGraphicsContextSystem.ts",
+      "class": "CanvasGraphicsContextSystem",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics/canvas/CanvasGraphicsPipe.ts",
+      "class": "CanvasGraphicsPipe",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/gl/AbstractGlGraphicsAdaptor.ts",
+      "class": "AbstractGlGraphicsAdaptor",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "type parameters"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/gl/GlGraphicsAdaptor.ts",
+      "class": "GlGraphicsAdaptor",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics/gpu/AbstractGpuGraphicsAdaptor.ts",
+      "class": "AbstractGpuGraphicsAdaptor",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "type parameters"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/gpu/GpuGraphicsAdaptor.ts",
+      "class": "GpuGraphicsAdaptor",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/AbstractGraphicsContextSystem.ts",
+      "class": "AbstractGraphicsContextRenderData",
+      "methods": 2,
+      "causes": [
+        "type parameters"
+      ],
+      "issues": []
+    },
+    {
+      "file": "scene/graphics/shared/AbstractGraphicsContextSystem.ts",
+      "class": "AbstractGpuGraphicsContext",
+      "methods": 2,
+      "causes": [
+        "implements",
+        "type parameters"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/AbstractGraphicsContextSystem.ts",
+      "class": "AbstractGraphicsContextSystem",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "type parameters"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/AbstractGraphicsPipe.ts",
+      "class": "GraphicsGpuData",
+      "methods": 1,
+      "causes": [
+        "implements",
+        "type parameters"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/AbstractGraphicsPipe.ts",
+      "class": "AbstractGraphicsPipe",
+      "methods": 11,
+      "causes": [
+        "implements",
+        "type parameters"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/BatchableGraphics.ts",
+      "class": "BatchableGraphics",
+      "methods": 5,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/Graphics.ts",
+      "class": "Graphics",
+      "methods": 57,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/GraphicsContext.ts",
+      "class": "GraphicsContext",
+      "methods": 47,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter",
+        "initialized static field"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/GraphicsContextSystem.ts",
+      "class": "GpuGraphicsContext",
+      "methods": 2,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/GraphicsContextSystem.ts",
+      "class": "GraphicsContextRenderData",
+      "methods": 2,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/GraphicsContextSystem.ts",
+      "class": "GraphicsContextSystem",
+      "methods": 5,
+      "causes": [
+        "extends",
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/GraphicsPipe.ts",
+      "class": "GraphicsPipe",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/fill/FillGradient.ts",
+      "class": "FillGradient",
+      "methods": 6,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/fill/FillPattern.ts",
+      "class": "FillPattern",
+      "methods": 4,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/path/GraphicsPath.ts",
+      "class": "GraphicsPath",
+      "methods": 28,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "scene/graphics/shared/path/ShapePath.ts",
+      "class": "ShapePath",
+      "methods": 26,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "scene/layers/RenderLayer.ts",
+      "class": "RenderLayer",
+      "methods": 18,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/mesh-perspective/PerspectiveMesh.ts",
+      "class": "PerspectiveMesh",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/mesh-perspective/PerspectivePlaneGeometry.ts",
+      "class": "PerspectivePlaneGeometry",
+      "methods": 2,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/mesh-plane/MeshPlane.ts",
+      "class": "MeshPlane",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/mesh-plane/PlaneGeometry.ts",
+      "class": "PlaneGeometry",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/mesh-simple/MeshRope.ts",
+      "class": "MeshRope",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/mesh-simple/MeshSimple.ts",
+      "class": "MeshSimple",
+      "methods": 2,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/mesh-simple/RopeGeometry.ts",
+      "class": "RopeGeometry",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/mesh/gl/GlMeshAdaptor.ts",
+      "class": "GlMeshAdaptor",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/mesh/gpu/GpuMeshAdapter.ts",
+      "class": "GpuMeshAdapter",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/mesh/shared/BatchableMesh.ts",
+      "class": "BatchableMesh",
+      "methods": 11,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/mesh/shared/Mesh.ts",
+      "class": "Mesh",
+      "methods": 9,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/mesh/shared/MeshGeometry.ts",
+      "class": "MeshGeometry",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/mesh/shared/MeshPipe.ts",
+      "class": "MeshGpuData",
+      "methods": 1,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/mesh/shared/MeshPipe.ts",
+      "class": "MeshPipe",
+      "methods": 9,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/particle-container/canvas/CanvasParticleContainerAdaptor.ts",
+      "class": "CanvasParticleContainerAdaptor",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/particle-container/gl/GlParticleContainerAdaptor.ts",
+      "class": "GlParticleContainerAdaptor",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/particle-container/gpu/GpuParticleContainerAdaptor.ts",
+      "class": "GpuParticleContainerAdaptor",
+      "methods": 1,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/particle-container/shared/Particle.ts",
+      "class": "Particle",
+      "methods": 3,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/particle-container/shared/ParticleBuffer.ts",
+      "class": "ParticleBuffer",
+      "methods": 4,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/particle-container/shared/ParticleContainer.ts",
+      "class": "ParticleContainer",
+      "methods": 22,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/particle-container/shared/ParticleContainerPipe.ts",
+      "class": "ParticleContainerPipe",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/sprite-animated/AnimatedSprite.ts",
+      "class": "AnimatedSprite",
+      "methods": 14,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/sprite-nine-slice/NineSliceGeometry.ts",
+      "class": "NineSliceGeometry",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/sprite-nine-slice/NineSliceSprite.ts",
+      "class": "NineSliceSprite",
+      "methods": 15,
+      "causes": [
+        "extends",
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/sprite-nine-slice/NineSliceSpritePipe.ts",
+      "class": "NineSliceSpriteGpuData",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "scene/sprite-nine-slice/NineSliceSpritePipe.ts",
+      "class": "NineSliceSpritePipe",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/sprite-nine-slice/canvas/CanvasNineSliceSpritePipe.ts",
+      "class": "CanvasNineSliceSpritePipe",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/sprite-tiling/TilingSprite.ts",
+      "class": "TilingSprite",
+      "methods": 16,
+      "causes": [
+        "extends",
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/sprite-tiling/TilingSpritePipe.ts",
+      "class": "TilingSpriteGpuData",
+      "methods": 1,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/sprite-tiling/TilingSpritePipe.ts",
+      "class": "TilingSpritePipe",
+      "methods": 9,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/sprite-tiling/canvas/CanvasTilingSpritePipe.ts",
+      "class": "CanvasTilingSpritePipe",
+      "methods": 5,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/sprite-tiling/shader/TilingSpriteShader.ts",
+      "class": "TilingSpriteShader",
+      "methods": 1,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/sprite/BatchableSprite.ts",
+      "class": "BatchableSprite",
+      "methods": 4,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/sprite/Sprite.ts",
+      "class": "Sprite",
+      "methods": 11,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/sprite/SpritePipe.ts",
+      "class": "SpritePipe",
+      "methods": 7,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/AbstractBitmapFont.ts",
+      "class": "AbstractBitmapFont",
+      "methods": 6,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/AbstractBitmapTextPipe.ts",
+      "class": "BitmapTextGraphics",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "implements"
+      ],
+      "issues": [
+        505,
+        801
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/AbstractBitmapTextPipe.ts",
+      "class": "AbstractBitmapTextPipe",
+      "methods": 8,
+      "causes": [
+        "implements"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/BitmapFont.ts",
+      "class": "BitmapFont",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/BitmapText.ts",
+      "class": "BitmapText",
+      "methods": 3,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/CanvasBitmapTextPipe.ts",
+      "class": "CanvasBitmapTextPipe",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/DynamicBitmapFont.ts",
+      "class": "DynamicBitmapFont",
+      "methods": 7,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/text-bitmap/GpuBitmapTextPipe.ts",
+      "class": "BitmapTextPipe",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "initialized static field"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/text-html/BatchableHTMLText.ts",
+      "class": "BatchableHTMLText",
+      "methods": 1,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/text-html/HTMLText.ts",
+      "class": "HTMLText",
+      "methods": 4,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/text-html/HTMLTextPipe.ts",
+      "class": "HTMLTextPipe",
+      "methods": 10,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/text-html/HTMLTextRenderData.ts",
+      "class": "HTMLTextRenderData",
+      "methods": 1,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "scene/text-html/HTMLTextStyle.ts",
+      "class": "HTMLTextStyle",
+      "methods": 9,
+      "causes": [
+        "extends"
+      ],
+      "issues": [
+        505
+      ]
+    },
+    {
+      "file": "scene/text-html/HTMLTextSystem.ts",
+      "class": "HTMLTextSystem",
+      "methods": 11,
+      "causes": [
+        "implements",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/text-split/AbstractSplitText.ts",
+      "class": "AbstractSplitText",
+      "methods": 10,
+      "causes": [
+        "extends",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/text-split/SplitBitmapText.ts",
+      "class": "SplitBitmapText",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/text-split/SplitText.ts",
+      "class": "SplitText",
+      "methods": 2,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/text/AbstractText.ts",
+      "class": "AbstractText",
+      "methods": 12,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/text/Text.ts",
+      "class": "Text",
+      "methods": 1,
+      "causes": [
+        "extends",
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/text/TextStyle.ts",
+      "class": "TextStyle",
+      "methods": 32,
+      "causes": [
+        "extends",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        802
+      ]
+    },
+    {
+      "file": "scene/text/canvas/CanvasTextMetrics.ts",
+      "class": "CanvasTextMetrics",
+      "methods": 16,
+      "causes": [
+        "optional member or parameter",
+        "initialized static field"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "scene/text/canvas/CanvasTextPipe.ts",
+      "class": "CanvasTextPipe",
+      "methods": 10,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "scene/text/shared/AbstractTextSystem.ts",
+      "class": "AbstractTextSystem",
+      "methods": 9,
+      "causes": [
+        "implements",
+        "optional member or parameter"
+      ],
+      "issues": [
+        801,
+        802
+      ]
+    },
+    {
+      "file": "scene/view/ViewContainer.ts",
+      "class": "ViewContainer",
+      "methods": 7,
+      "causes": [
+        "extends",
+        "implements",
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        505,
+        801,
+        802
+      ]
+    },
+    {
+      "file": "spritesheet/Spritesheet.ts",
+      "class": "Spritesheet",
+      "methods": 7,
+      "causes": [
+        "type parameters",
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "ticker/Ticker.ts",
+      "class": "Ticker",
+      "methods": 17,
+      "causes": [
+        "initialized static field",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "ticker/TickerListener.ts",
+      "class": "TickerListener",
+      "methods": 4,
+      "causes": [
+        "type parameters"
+      ],
+      "issues": []
+    },
+    {
+      "file": "utils/data/GCManagedHash.ts",
+      "class": "GCManagedHash",
+      "methods": 4,
+      "causes": [
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "utils/global/globalHooks.ts",
+      "class": "ApplicationInitHook",
+      "methods": 2,
+      "causes": [
+        "initialized static field"
+      ],
+      "issues": []
+    },
+    {
+      "file": "utils/global/globalHooks.ts",
+      "class": "RendererInitHook",
+      "methods": 2,
+      "causes": [
+        "implements",
+        "initialized static field"
+      ],
+      "issues": [
+        801
+      ]
+    },
+    {
+      "file": "utils/misc/Transform.ts",
+      "class": "Transform",
+      "methods": 6,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "utils/pool/Pool.ts",
+      "class": "Pool",
+      "methods": 7,
+      "causes": [
+        "type parameters",
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    },
+    {
+      "file": "utils/pool/PoolGroup.ts",
+      "class": "PoolGroupClass",
+      "methods": 6,
+      "causes": [
+        "optional member or parameter"
+      ],
+      "issues": [
+        802
+      ]
+    }
+  ]
+}
