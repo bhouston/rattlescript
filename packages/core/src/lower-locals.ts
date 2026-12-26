@@ -185,7 +185,7 @@ function appends({ expression, argumentExpression: index }: ts.ElementAccessExpr
 
 // Returns undefined when `update` is not an assignment, ++ or -- expression.
 export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
-  const { checker, declaration, policy, mixed, float64, mutable } = lowering;
+  const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
   const assignment =
     ts.isBinaryExpression(update) &&

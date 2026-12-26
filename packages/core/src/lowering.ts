@@ -22,7 +22,6 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
-import { javascriptFile } from './extensions.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { ifPresent } from './tagged-unions.js';
 import { bindings } from './records.js';
