@@ -289,6 +289,35 @@ describe('a string that is too long', () => {
     expect(verified).toEqual(['pad', 'some', 'many', 'right']);
     expect(messages).toEqual([never, never, never]);
   });
+  test('leaves no input if all others throw', async () => {
+    const code = (least: number) => `
+      /** @ensures result.length === 5 */
+      export function direct(s: string): string { if (s.length < ${least}) throw new Error('short'); return s + 'ab'; }
+      function atLeast(s: string): void { if (s.length < ${least}) throw new Error('short'); }
+      /** @ensures result.length === 5 */
+      export function called(s: string): string { atLeast(s); return s + 'ab'; }`;
+    expect(await check(code(max))).toMatchObject({ verified: ['atLeast'], messages: [never, never] });
+    const right = code(3).replaceAll('result.length === 5', 'result.length >= 5');
+    expect(await check(right)).toMatchObject({ verified: ['direct', 'atLeast', 'called'], messages: [] });
+  });
+  test('leaves no input for a library object that is as long', async () => {
+    const file = join(root, 'text.js');
+    const code = (name: string, ensures: string, value: string) =>
+      `/**\n * @param {Text} t\n * @returns {number}\n * @requires t.length === ${max}\n * @ensures ${ensures}\n */
+      export function ${name}(t) { return ${value}; }\n`;
+    const part = `t.substringData(0, ${max})`;
+    writeFileSync(
+      file,
+      code('right', `result === ${max}`, `${part}.length`) + code('wrong', 'false', `(${part} + 'ab').length`),
+    );
+    const options = {
+      isolated: true,
+      numericMode: 'mixed' as const,
+      compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] },
+    };
+    const { verified, diagnostics } = await verify([file], options);
+    expect([verified, diagnostics.map((d) => d.message)]).toEqual([['right'], [never]]);
+  });
   test('does not matter where an assertion calls a function on numbers', async () => {
     const { verified, messages } = await check(
       `function inc(n: int): int requires n < 1000; ensures result === n + 1; { return n + 1; }

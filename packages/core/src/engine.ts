@@ -3621,8 +3621,9 @@ class Execution {
     path = this.ctx.Or(...exits.map((exit) => exit.path));
     // A few sums cannot make a string that is too long for every input, unless a precondition asks for long ones.
     const facts = [...fn.requires, ...(fn.invariants ?? []).map(({ expr }) => expr)];
-    const tooLong = this.lengthens.has(fn.name) || (this.limited && facts.some(readsText));
-    if (!call && throws && !tooLong && fn.ensures.length)
+    // A postcondition can be the first to read a length.
+    const tooLong = () => this.lengthens.has(fn.name) || (this.limited && facts.some(readsText));
+    if (!call && throws && !tooLong() && fn.ensures.length)
       this.queries.push({
         loc,
         message: 'Every permitted input throws, so the postconditions say nothing',
@@ -3693,7 +3694,7 @@ class Execution {
       // The invariants of an object that the body reaches are preconditions too.
       if (this.live.length > assumed) satisfiable();
       // A string that is too long ends a path as a throw does, but the report does not name the functions that make one.
-      if (tooLong && fn.ensures.length)
+      if (tooLong() && fn.ensures.length)
         this.queries.push({
           loc,
           message: 'Every permitted input throws, so the postconditions say nothing',
@@ -4015,18 +4016,20 @@ function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body)
 
 /**
  * What makes longer strings in each function. A sum in a function with any text counts, unless an operand is known to be
- * no text. These forms do not count:
+ * no text. If the function can throw, short inputs can be the ones that throw, so any sum is enough there. These forms do
+ * not count:
  * - `slice`, `substring`, `charAt`, `at`, `trim` and `split`: no result is longer than the text that it comes from.
  *   A change of case can make a text three times as long, so it counts as two sums.
  * - The text of a number or a bigint: a safe integer has at most 17 characters, and no bigint of 2^32 digits exists.
  * - Elements, fields and results of functions that are not checked: the strings exist, so they are not too long. A
  *   precondition or an invariant can still ask for a long one, which `invoke` looks at.
  * - Trusted functions that return a number. If the contract cannot hold for a call, the call is reported.
- * - Methods of the contract packs: they return no text that is longer than their inputs by more than a few characters.
+ * - Methods of the contract packs: no contract asks for 2^32 characters. `substringData` can ask for almost as many, so
+ *   any sum in a function that uses a pack counts.
  * - `map` and other callbacks: each call starts from an element, so its sums count once. `reduce` goes on with its last
  *   result, so it counts as a loop.
  */
-function lengthening(functions: Fn[]) {
+function lengthening(functions: Fn[], throws: ReadonlySet<string>) {
   const isText = (sort: unknown) => /string|unknown/.test(JSON.stringify(sort) ?? '');
   const returnsText = new Set(
     functions.flatMap((fn) => (isText([fn.sort, fn.arrayResult, fn.fields, fn.recordResult]) ? fn.name : [])),
@@ -4080,6 +4083,7 @@ function lengthening(functions: Fn[]) {
         (trusted && ensures.length > 0 && returnsText.has(name)) ||
         count((e) => e.kind === 'string' && /^(?:replace|pad|repeat)/.test(e.method)) > 0,
       loops: loops || all.some((e) => e.kind === 'reduce'),
+      outside: all.some((e) => e.kind === 'external'),
       calls: all.flatMap((e) => (e.kind === 'call' ? [e.name, ...(e.callback ? [e.callback.name] : [])] : [])),
     };
   };
@@ -4087,6 +4091,10 @@ function lengthening(functions: Fn[]) {
   /** The functions that make longer strings, and those that call them. */
   const longer = withCallers(
     functions.filter(({ name }) => found.get(name)!.grows || found.get(name)!.sums),
+    functions,
+  );
+  const outside = withCallers(
+    functions.filter(({ name }) => found.get(name)!.outside),
     functions,
   );
   // Each sum at most doubles the length, so a few of them cannot reach the limit from short inputs and literals.
@@ -4099,7 +4107,9 @@ function lengthening(functions: Fn[]) {
       doublings.set(name, Infinity);
       doublings.set(
         name,
-        own.grows || own.loops ? Infinity : own.calls.reduce((n, callee) => n + doubles(callee), own.sums),
+        own.grows || own.loops || outside.has(name) || throws.has(name)
+          ? Infinity
+          : own.calls.reduce((n, callee) => n + doubles(callee), own.sums),
       );
     }
     return doublings.get(name)!;
@@ -4143,7 +4153,7 @@ async function solveAlone(
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const throws = mayThrow(functions);
-  const { longer, tooLong } = lengthening(functions);
+  const { longer, tooLong } = lengthening(functions, throws);
   const limited = withCallers(
     functions.filter((fn) => longer.has(fn.name) && fn.ensures.length && !fn.spec && !fn.lemma),
     functions,
