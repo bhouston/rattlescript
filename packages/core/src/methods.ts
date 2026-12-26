@@ -11,6 +11,7 @@ import {
   changes,
   classBinding,
   intrinsics,
+  foreignWrites,
   memberKey,
   moduleWrites,
   reflected,
@@ -31,7 +32,6 @@ import {
   castType,
   changed,
   fieldChanges,
-  elementType,
   foreignName,
   placesOf,
   replaces,
@@ -127,17 +127,26 @@ export const supportedClass =
   'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
   'static blocks, parameter properties and optional fields';
 
+/** The name of a type if it is a global one, such as that of a built-in object, and none that its file declares. */
+const globalName = ({ file, name, hidden }: ClassRef) =>
+  hidden ||
+  typedef({ file, name }) ||
+  file.statements.some((s) => declares(s, name) || (ts.isImportDeclaration(s) && importsName(s.importClause, name))) ||
+  importTags(file).some((tag) => importsName(tag.importClause, name))
+    ? undefined
+    : name;
+
+/** The type of the elements, if the type is an array. */
+function elementType(type: ts.TypeNode) {
+  if (ts.isArrayTypeNode(type)) return type.elementType;
+  if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array' || type.typeArguments?.length !== 1) return;
+  const ref = { file: type.getSourceFile(), name: 'Array' };
+  return hides(type, 'Array') || !globalName(ref) ? undefined : type.typeArguments[0];
+}
+
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
-  if (
-    type &&
-    ts.isTypeReferenceNode(type) &&
-    ts.isIdentifier(type.typeName) &&
-    type.typeName.text === 'Array' &&
-    type.typeArguments?.length === 1
-  ) {
-    const element = namedType(type.typeArguments[0]);
-    if (element) return { file: type.getSourceFile(), name: 'Array', element };
-  }
+  const element = type && ts.isTypeReferenceNode(type) && namedType(elementType(type));
+  if (element) return { file: type.getSourceFile(), name: 'Array', element };
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
   const file = type.getSourceFile();
   const { text } = type.typeName;
@@ -205,14 +214,11 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
   }
 }
 
-export function isNumberArray(type: ts.TypeNode | undefined) {
-  return (
-    !!type &&
-    ts.isTypeReferenceNode(type) &&
-    type.typeName.getText() === 'Array' &&
-    type.typeArguments?.length === 1 &&
-    type.typeArguments[0]?.kind === ts.SyntaxKind.NumberKeyword
-  );
+/** The type of the elements of `Array<number>` or of an array of a numeric type. */
+export function numberElement(type: ts.TypeNode | undefined): string | undefined {
+  const element = type && ts.isTypeReferenceNode(type) && elementType(type);
+  if (!element) return;
+  return element.kind === ts.SyntaxKind.NumberKeyword ? 'number' : jsdocNumericName(element);
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
@@ -358,8 +364,8 @@ function containerOf(node: ts.Expression): string | undefined {
 
 function containerType(type: ts.TypeNode | undefined) {
   if (type && ts.isArrayTypeNode(type)) return 'Array';
-  const name = namedType(type)?.name ?? '';
-  return container.test(name) ? name.replace('Readonly', '') : undefined;
+  const ref = namedType(type);
+  return ref && container.test(ref.name) ? globalName(ref)?.replace('Readonly', '') : undefined;
 }
 
 function enclosingParameter(name: ts.Identifier) {
@@ -511,7 +517,7 @@ const declares = (s: ts.Statement, name: string) =>
 
 // The declaration a name denotes only if the module never binds it again.
 export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
-  if (node.name && moduleWrites(node.getSourceFile()).bindings.has(node.name.text))
+  if (node.name && foreignWrites(node.getSourceFile()).bindings.has(node.name.text))
     throw new Error(node.name.text + ' is assigned or declared again in this file, so its declaration may not run');
   return node;
 }
@@ -588,11 +594,11 @@ const browserProperty = (name: string, key: string): boolean =>
 // Whether a type that is not imported and no class still says that `key` is data:
 // a list of properties in its file, or a built-in or browser type. JavaScript has
 // no global `TypedArray`, but its specification gives all typed arrays that name.
-const declaresData = (type: ClassRef, key: string) =>
-  ['Object', key === 'length' && 'TypedArray'].includes(type.name) ||
-  !!builtin(type.name) ||
-  !!typedef(type) ||
-  browserProperty(type.name, key);
+const declaresData = (type: ClassRef, key: string) => {
+  const name = globalName(type);
+  if (!name) return !!typedef(type);
+  return ['Object', key === 'length' && 'TypedArray'].includes(name) || !!builtin(name) || browserProperty(name, key);
+};
 
 /**
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
@@ -611,39 +617,50 @@ export const anyIndex = '[]';
 
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
+  private readonly parsed: Map<string, ts.SourceFile>;
 
   constructor(
     private roots: ts.SourceFile[] = [],
     private checked?: MethodSources,
-  ) {}
+  ) {
+    this.parsed = checked?.parsed ?? new Map();
+  }
 
   private load(path: string) {
     if (!this.consulting) this.checked?.used.add(resolve(path));
-    const cached = this.files.get(path) ?? this.consulted.get(path);
-    if (cached && !this.consulting) this.files.set(path, cached);
+    const known = this.files.get(path);
+    if (known) return known;
+    const source = this.read(path);
+    // A name that a module declares changes nothing in another file, so it only matters where the file is checked.
+    if (this.consulting) for (const problem of foreignWrites(source).refused.values()) throw problem;
+    else {
+      refuseTrustedCode(source);
+      this.files.set(path, source);
+    }
+    return source;
+  }
+
+  /** The syntax of a file, whatever its code does. */
+  private read(path: string) {
+    const cached = this.files.get(path) ?? this.parsed.get(path);
     if (cached) return cached;
     const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
-    const source =
-      this.checked?.parsed.get(path) ??
-      ts.createSourceFile(
-        path,
-        text,
-        ts.ScriptTarget.ES2022,
-        true,
-        javascriptFile.test(path) ? ts.ScriptKind.JS : path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
-    this.checked?.parsed.set(path, source);
+    const source = ts.createSourceFile(
+      path,
+      text,
+      ts.ScriptTarget.ES2022,
+      true,
+      javascriptFile.test(path) ? ts.ScriptKind.JS : path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
-    refuseTrustedCode(source);
-    (this.consulting ? this.consulted : this.files).set(path, source);
+    this.parsed.set(path, source);
     return source;
   }
 
   // Finding where a stored value comes from may read modules that the checked
   // method does not depend on. They must not affect any other check.
-  private consulted = new Map<string, ts.SourceFile>();
   private consulting = false;
   private consult<T>(find: () => T): T {
     const outer = this.consulting;
@@ -1178,14 +1195,13 @@ export class Methods {
     return seen;
   }
 
-  /** The files of the run, with those that they import. */
+  /** The files of the run, with those that they import. What a method relies on is not known if one cannot be read. */
   private program() {
     if (this.all) return this.all;
     const files = new Map(this.roots.map((file) => [resolve(file.fileName), file]));
     const add = (path: string) => {
       if (files.has(path) || !(this.checked?.generated?.has(path) || ts.sys.fileExists(path))) return;
-      const file = this.known(() => this.consult(() => this.load(path)));
-      if (file) files.set(path, file);
+      files.set(path, this.read(path));
     };
     for (const path of this.checked?.inputs ?? []) add(resolve(path));
     // The loop also reaches the files that it adds.
@@ -1331,7 +1347,7 @@ export class Methods {
         if (value !== 'unseen') this.plainValue(value, key, false);
     if (type?.record) return;
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
-    if (type && holdsSize(type.name, key)) return;
+    if (type && holdsSize(globalName(type) ?? '', key)) return;
     const cls = type && this.classDeclaration(type);
     if (!cls) {
       const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
@@ -1685,7 +1701,8 @@ export class Methods {
   // declared type, a declaration that creates an array literal says the same.
   arrayField(type: ClassRef, key: string) {
     const declared = this.fieldTypeNode(type, key);
-    if (declared) return ts.isArrayTypeNode(declared) || namedType(declared)?.name === 'Array';
+    const ref = namedType(declared);
+    if (declared) return ts.isArrayTypeNode(declared) || (!!ref && globalName(ref) === 'Array');
     const cls = this.classDeclaration(type);
     const value = cls && this.fieldDeclaration(cls, key)?.value;
     return !!value && ts.isArrayLiteralExpression(value);
@@ -1841,7 +1858,10 @@ export class Methods {
   // The class that a type names, or the kind of value it holds, if it is known.
   private kindOf(type: Member): ts.ClassDeclaration | string | undefined {
     if (typeof type === 'string') return type;
-    if (jsdocNumericName(type)) return 'number';
+    // A type of TypeScript under a numeric name says nothing about the value, and is no error in a file that is not checked.
+    const own = (s: ts.Statement) =>
+      (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && s.name.text === type.getText();
+    if (!type.getSourceFile().statements.some(own) && jsdocNumericName(type)) return 'number';
     const kind = literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
     if (kind) return kind;
     if (elementType(type)) return 'Array';
@@ -1851,10 +1871,17 @@ export class Methods {
 
   private kindOfName(ref: ClassRef): ts.ClassDeclaration | string | undefined {
     if (this.bound(ref) || typedef(ref)) return;
-    const cls = this.known(() => this.classDeclaration(ref));
+    let cls: ts.ClassDeclaration | undefined;
+    try {
+      cls = this.classDeclaration(ref);
+    } catch {
+      // It is a class that cannot be read, also under the name of a built-in object.
+      return;
+    }
     // Any object of its shape may stand for an interface.
     if (cls) return ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural') ? undefined : cls;
-    return this.imported(ref) ? undefined : builtin(ref.name);
+    const name = globalName(ref);
+    return name && builtin(name);
   }
 
   // The class or function that a name denotes, or undefined if its module
@@ -1927,8 +1954,7 @@ export class Methods {
   }
 
   private numericName(ref: ClassRef, members: 'every' | 'some' = 'every', seen: readonly ts.Node[] = []): boolean {
-    if ((ref.name === 'Object' && !this.bound(ref)) || ref.name === 'Function' || this.classDeclaration(ref))
-      return false;
+    if (['Object', 'Function'].includes(globalName(ref) ?? '') || this.classDeclaration(ref)) return false;
     const alias = typedef(ref);
     if (
       !alias ||
@@ -2048,7 +2074,7 @@ export class Methods {
 
   private declarationOrigins(name: ts.Identifier, node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
     const { parent } = name;
-    if (ts.isClassLike(parent) && !moduleWrites(name.getSourceFile()).bindings.has(name.text))
+    if (ts.isClassLike(parent) && !foreignWrites(name.getSourceFile()).bindings.has(name.text))
       return [{ literal: node }];
     if (!(ts.isParameter(parent) || ts.isVariableDeclaration(parent)) || parent.name !== name) return [{}];
     const type = ts.getJSDocType(parent) ?? parent.type;
@@ -2078,7 +2104,7 @@ export class Methods {
       const file = node.getSourceFile();
       const { parent } = binding;
       const value = ts.isVariableDeclaration(parent) && parent.initializer ? unwrapped(parent.initializer) : parent;
-      if (ts.isClassLike(value) && !moduleWrites(file).bindings.has(text)) cls = value;
+      if (ts.isClassLike(value) && !foreignWrites(file).bindings.has(text)) cls = value;
       else if (ts.findAncestor(binding, (n) => ts.isFunctionLike(n) || ts.isBlock(n))) return {};
       else cls = this.known(() => this.declaration({ file, name: text }, ts.isClassDeclaration));
     }

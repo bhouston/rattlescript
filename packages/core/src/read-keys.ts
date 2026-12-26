@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { readParts, trustedBody } from './contract-expression.js';
 import { hasDate, nilOf } from './declared-sorts.js';
+import { platformFile } from './library.js';
 import { implementation, resolveSymbol } from './module-scope.js';
 import { pureParameters } from './module-writes.js';
 import { namesOf } from './scopes.js';
@@ -33,28 +34,85 @@ function called({ expression }: ts.CallExpression, checker: ts.TypeChecker) {
   return value && ts.isArrowFunction(value) ? value : undefined;
 }
 
-const isCallable = (type: ts.Type) => {
-  const types = type.isUnion() ? type.types : [type];
-  const values = types.filter((t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)));
-  return !!values.length && values.every((t) => t.flags & ts.TypeFlags.Object && t.getCallSignatures().length);
+const parts = (type: ts.Type, checker: ts.TypeChecker) => {
+  const value = checker.getNonNullableType(type);
+  return value.isUnion() ? value.types : [value];
 };
+const builtIn = (type: ts.Type) => type.symbol?.declarations?.some((d) => platformFile(d.getSourceFile()));
+/** Whether a type is that of a function. JSDoc often says only `Function`. */
+export const isCallable = (type: ts.Type) =>
+  !!(type.flags & ts.TypeFlags.Object) &&
+  (type.getCallSignatures().length > 0 || (type.symbol?.name === 'Function' && !!builtIn(type)));
 
-/** Whether an expression is a parameter that is a function, or a property of a parameter that is one, as `options?.in`. */
-export function functionGiven(node: ts.Expression, checker: ts.TypeChecker): boolean {
+const wrapped = (node: ts.Node): node is ts.ParenthesizedExpression | ts.AssertionExpression | ts.NonNullExpression =>
+  ts.isParenthesizedExpression(node) ||
+  ts.isAssertionExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isNonNullExpression(node);
+
+const chooses = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) &&
+  [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.QuestionQuestionToken].includes(
+    node.operatorToken.kind,
+  );
+
+/**
+ * The values that an argument can hand over: itself, or what its choices, assertions and object literals hold, as in
+ * `{ in: options?.in || date }`. Undefined if an object literal has another member, such as a spread or a method.
+ */
+export function handedOver(node: ts.Expression): ts.Expression[] | undefined {
+  if (wrapped(node)) return handedOver(node.expression);
+  const held = chooses(node)
+    ? [node.left, node.right]
+    : ts.isConditionalExpression(node)
+      ? [node.condition, node.whenTrue, node.whenFalse]
+      : ts.isObjectLiteralExpression(node)
+        ? node.properties.map((p) =>
+            ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text !== '__proto__'
+              ? p.initializer
+              : ts.isShorthandPropertyAssignment(p)
+                ? p.name
+                : undefined,
+          )
+        : undefined;
+  if (!held) return [node];
+  const found = held.map((part) => part && handedOver(part));
+  return found.every((f) => !!f) ? found.flat() : undefined;
+}
+
+/**
+ * The locals in an argument that only picks among existing values, as `options?.in || date` does, or puts them in a new
+ * object. Undefined for any other code. The parameters of the caller are left out, because they can have no input.
+ */
+export function pickedLocals(node: ts.Expression, checker: ts.TypeChecker): ts.Identifier[] | undefined {
+  const keyword = [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword];
+  const others = handedOver(node)?.filter(
+    (part) => !ts.isLiteralExpression(part) && !keyword.includes(part.kind) && !parameterOf(part, checker),
+  );
+  const plain = (part: ts.Expression): part is ts.Identifier =>
+    ts.isIdentifier(part) && !ts.isShorthandPropertyAssignment(part.parent);
+  return others?.every(plain) ? others : undefined;
+}
+
+/** Whether an expression is a parameter, or a field of one that reading cannot fail for, as `options?.in`. */
+function parameterOf(node: ts.Expression, checker: ts.TypeChecker): boolean {
   let root = node;
-  while (ts.isPropertyAccessExpression(root)) root = root.expression;
+  while (ts.isPropertyAccessExpression(root)) {
+    if ((checker.getSymbolAtLocation(root.name)?.flags ?? 0) & ts.SymbolFlags.Accessor) return false;
+    const nil = nilOf(checker.getTypeAtLocation(root.expression));
+    if (!root.questionDotToken && (nil.undefined || nil.null)) return false;
+    root = root.expression;
+  }
   const symbol = ts.isIdentifier(root) && valueSymbol(root, checker);
-  return !!symbol && !!symbol.valueDeclaration && ts.isParameter(symbol.valueDeclaration)
-    ? isCallable(checker.getTypeAtLocation(node))
-    : false;
+  return !!symbol && !!symbol.valueDeclaration && ts.isParameter(symbol.valueDeclaration);
 }
 
 const without = new WeakMap<ts.ParameterDeclaration, boolean>();
 /** The parameters that the first question has led to so far, while it is open. */
 let visited: ts.ParameterDeclaration[] | undefined;
 /**
- * Whether a parameter has no input, because no check reads it. It can be undefined. In a trusted function it is a
- * function or an object that the contract does not mention. Any other function can only pass it on as such an argument.
+ * Whether a parameter has no input, because no check reads it. In a trusted function, the contract does not mention it,
+ * and it can be a function, an object or any value. Any other function can only pass it on as such an argument.
  */
 export function unreadParameter(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
   const known = without.get(param);
@@ -83,7 +141,20 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
   const trusted = !!trustedBody(topLevel(parent));
   const object = (t: ts.Type) =>
     !!(t.flags & ts.TypeFlags.Object) && !hasDate(t) && !checker.isArrayType(t) && !checker.isTupleType(t);
-  const value = checker.getNonNullableType(type);
+  // An object that must be passed has an input for each field, so that a call proves a type such as uint8.
+  const data = (t: ts.Type, depth = 0): boolean =>
+    depth > 5 ||
+    (builtIn(t) && t.symbol.name !== 'Object') ||
+    checker.getPropertiesOfType(t).every((p) => {
+      const readonly = p.declarations?.every((d) => ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Readonly);
+      const inner = parts(checker.getTypeOfSymbol(p), checker);
+      return !!readonly && !inner.some(isCallable) && inner.filter(object).every((i) => data(i, depth + 1));
+    });
+  const members = parts(type, checker);
+  const absent = checker.isOptionalParameter(param) || nilOf(type).undefined;
+  const unused =
+    !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
+    (members.every(object) && (absent || !members.every((t) => data(t))));
   const uses = (part: ts.Node): boolean =>
     ts.isIdentifier(part) && part !== name && valueSymbol(part, checker) === valueSymbol(name as ts.Identifier, checker)
       ? !passedOn(part, checker)
@@ -92,19 +163,28 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
     ts.isIdentifier(name) &&
     !param.initializer &&
     !param.dotDotDotToken &&
-    (checker.isOptionalParameter(param) || nilOf(type).undefined) &&
-    (isCallable(type) || (trusted && (value.isUnion() ? value.types : [value]).every(object))) &&
+    (members.some(isCallable) || (trusted && unused)) &&
     !pureParameters(parent).includes(name.text) &&
     !readParts(parent as ts.FunctionLikeDeclaration).some(uses)
   );
 }
 
-/** Whether an expression is only an argument for a parameter that no check reads. */
+/** Whether an expression is only part of an argument for a parameter that no check reads. */
 function passedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
-  const { parent } = node;
-  if (!ts.isCallExpression(parent) || !functionGiven(node, checker)) return false;
-  const taken = called(parent, checker)?.parameters[parent.arguments.indexOf(node)];
-  return !!taken && unreadParameter(taken, checker);
+  let argument: ts.Node = node;
+  while (
+    wrapped(argument.parent) ||
+    chooses(argument.parent) ||
+    ts.isConditionalExpression(argument.parent) ||
+    ts.isObjectLiteralExpression(argument.parent) ||
+    ts.isPropertyAssignment(argument.parent) ||
+    ts.isShorthandPropertyAssignment(argument.parent)
+  )
+    argument = argument.parent;
+  const call = argument.parent;
+  if (!ts.isCallExpression(call)) return false;
+  const taken = called(call, checker)?.parameters[call.arguments.indexOf(argument as ts.Expression)];
+  return !!taken && !!pickedLocals(argument as ts.Expression, checker) && unreadParameter(taken, checker);
 }
 
 /**
@@ -153,6 +233,7 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
   /** What the code around an expression reads from its value. */
   const ofValue = (node: ts.Expression): Keys => {
     const { parent } = node;
+    if (passedOn(node, checker)) return new Map();
     if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return ofValue(parent);
     if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
       if (passedOn(parent, checker)) return new Map();
