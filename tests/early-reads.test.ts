@@ -759,13 +759,12 @@ describe('a derived class with an early read', () => {
       root('/** @returns {void} */\n  hook() {}', 'this.n = 0; this.hook();') +
         derived('/** @returns {void} */\n  hook() { if (this.late) this.n = 2; }'),
     ],
-    [
-      'a base class that reads it with a calculated key',
-      ['Root.get'],
-      root(`/** @returns {boolean}
-   * @ensures result */
-  has() { const k = 'la' + 'te'; return this[k] !== undefined; }`) + derived(),
-    ],
+    ['a base class with a key that is added up', [], root("has() { return this['la' + 'te']; }") + derived()],
+    ['a base class with a key in a parameter', [], root('has(k) { return this[k]; }') + derived()],
+    ['a base class with a calculated key in a pattern', [], root('has(k) { const { [k]: x } = this; }') + derived()],
+    ['a base class with a number as a key', ['Root.get'], root('at() { return [1, 2][this.n]; }') + derived()],
+    ['a base class with an escape in a name', [], root('has() { return this.l\\u0061te; }') + derived()],
+    ['a base class with an escape in a key', [], root("has() { return this['\\x6cate']; }") + derived()],
     [
       'a base class that spreads itself',
       ['Root.get'],

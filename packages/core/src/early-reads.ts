@@ -204,6 +204,20 @@ const undeclaredField = (cls: string, key: string) =>
 /** Why a field of a class at the top level of a file can have no value in a new object. */
 export type UnsetField = (file: string, cls: string, key: string) => string | undefined;
 
+/** Whether a class can name a field: also in a comment, with an escape, or with a calculated key. */
+function mayName(cls: ts.ClassLikeDeclaration, key: string, checker: ts.TypeChecker) {
+  const text = cls.getFullText();
+  const other = ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike;
+  const calculated = (node: ts.Node): boolean => {
+    const name = ts.isElementAccessExpression(node)
+      ? node.argumentExpression
+      : ts.isComputedPropertyName(node) && node.expression;
+    if (name && !ts.isStringLiteralLike(name) && !(checker.getTypeAtLocation(name).flags & other)) return true;
+    return !!ts.forEachChild(node, calculated);
+  };
+  return text.includes(key) || text.includes('\\') || calculated(cls);
+}
+
 /**
  * The classes whose objects can have a field without a value because of a read in the constructor, each with that read,
  * and the fields that the constructor does not certainly set. An object of a derived class can stand for one of its base
@@ -236,7 +250,7 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     if (early) mark(early, chain);
     for (const read of tests ?? []) {
       // The value goes no further, so it does not matter to a base class that never names the field.
-      const named = chain.findLastIndex((at) => at.getFullText().includes(read.key));
+      const named = chain.findLastIndex((at) => mayName(at, read.key, checker));
       // The name can also come from an interface.
       mark(read, named < 0 ? chain : chain.slice(0, named + 1));
     }
