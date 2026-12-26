@@ -104,8 +104,7 @@ test.each(['(number[])', 'Mutable', '(Mutable)', 'Array<number>'])('%s is number
   const { verified, messages } = await check(
     `${types}export function f(xs: readonly number[]): ${type} { return xs.map((x) => x); }`,
   );
-  expect(verified).toEqual([]);
-  expect(messages).toEqual([expect.stringContaining('Declare array results as readonly number[]')]);
+  expect({ verified, messages }).toEqual({ verified: ['f'], messages: [] });
 });
 
 const expected = 'Expected bigint, number, boolean or string';
