@@ -362,6 +362,9 @@ export function g(d: A): number { return d.getTime(); }`;
     'interface A extends Date { getTime: () => number }',
     "interface A extends Date { ['getTime']: () => number }",
     'interface A extends Date { [Symbol.toPrimitive](hint: string): any }',
+    "declare const k: 'getTime'; interface A extends Date { [k]: () => number }",
+    "declare const k: 'getTime'; interface B extends Date { [k]: () => number } interface A extends B, Date {}",
+    'interface A extends Date { [k: string]: any }',
     'interface A extends Date {} interface A { getTime(): number }',
   ])
     expect((await check(time(types))).verified, types).toEqual([]);

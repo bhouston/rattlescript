@@ -168,10 +168,18 @@ export function isDate(type: ts.Type): boolean {
     return true;
   if (!(flags & ts.SymbolFlags.Interface) || type.isClass()) return false;
   const bases = type.getBaseTypes() ?? [];
-  const own = [...(members?.keys() ?? [])].map(String);
+  // The table of the symbol has the signatures, but no member with a constant or a symbol as its key.
+  const named = type
+    .getProperties()
+    .filter((p) => p.declarations?.some((d) => declarations?.some((i) => i === d.parent)));
+  const own = [...(members?.keys() ?? []), ...named.map((p) => p.escapedName)].map(String);
   return (
     !!bases.length &&
-    bases.every((base) => isDate(base) && own.every((key) => key.startsWith('__@') && !base.getProperty(key)))
+    bases.every(
+      (base) =>
+        isDate(base) &&
+        own.every((key) => key.startsWith('__@') && !base.getProperties().some((p) => p.escapedName === key)),
+    )
   );
 }
 
