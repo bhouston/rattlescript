@@ -216,6 +216,19 @@ test.each<[string, string, Record<string, string>?]>([
     `export { default as Base } from './one.js';`,
     { 'one.js': `import { Base } from './base.js';\nexport default ((C) => C)(Base);` },
   ],
+  ...['before', 'after'].map((place): [string, string, Record<string, string>] => {
+    const type = `/** @typedef {import('./five.js').Base} Base */`;
+    const star = `export * from './base.js';`;
+    const index = place === 'before' ? `${type}\n${star}` : `${star}\n${type}\nexport const x = 1;`;
+    return [`a type ${place} export *`, index, { 'five.js': base(5) }];
+  }),
+  [
+    'a type of a module on the way',
+    `export * from './one.js';\nexport * from './base.js';`,
+    { 'one.js': `/** @typedef {{ size: number }} Base */\nexport * from './base.js';` },
+  ],
+  ['a function type in place of export *', `/** @callback Base */\nexport * from './base.js';`],
+  ['a path that Node decodes', `export { Base } from './on%65.js';`, { 'on%65.js': base(1), 'one.js': base(5) }],
   ['a cycle', `export { Base } from './one.js';`, { 'one.js': `export { Base } from './index.js';` }],
   ['a class that is assigned again', `export { Base } from './one.js';`, { 'one.js': base(1) + 'Base = class {};' }],
   ['a name that is not there', `export * from './one.js';`, { 'one.js': base(1, 'class Base') }],
@@ -256,6 +269,34 @@ export class User {
   expect((await check({ ...files, 'main.js': main('') })).verified).toEqual(['User.call']);
   for (const change of ['Renamed.prototype.get1 = () => 2;', 'class Sub extends Renamed { get1() { return 2; } }'])
     expect((await check({ ...files, 'main.js': main(change) })).verified).toEqual([]);
+});
+
+test('a module between the program and a class can change the class', async () => {
+  const main = `import { Base } from './index.js';
+export class User {
+  /** @param {Base} base
+   * @ensures result === 1
+   * @returns {number} */
+  call(base) { return base.get1(); }
+  /** @param {Base} base
+   * @ensures Object.is(result, base.size)
+   * @returns {number} */
+  read(base) { return base.size; }
+}`;
+  const run = async (change: string, two = `export * from './index.js';`) => {
+    const one = `import { Base } from './base.js';\n${change}\nexport { Base };`;
+    const files = { 'base.js': base(1), 'one.js': one, 'two.js': two, 'index.js': `export * from './one.js';` };
+    return (await check({ ...files, 'main.js': main })).verified;
+  };
+  const both = ['User.call', 'User.read'];
+  expect(await run('')).toEqual(both);
+  expect(await run('class Other { get1() { return 2; } }\nOther.prototype.get2 = () => 2;')).toEqual(both);
+  expect(await run('Base.prototype.get1 = () => 2;')).toEqual(['User.read']);
+  expect(await run('class Sub extends Base { get1() { return 2; } }')).toEqual(['User.read']);
+  expect(await run(`Object.defineProperty(Base.prototype, 'size', { get() { return 2; } });`)).not.toContain(
+    'User.read',
+  );
+  expect(await run(`/** @param {Base} b */\nexport function f(b) { b.size = 'a'; }`)).not.toContain('User.read');
 });
 
 test('finds a helper through a re-export', async () => {

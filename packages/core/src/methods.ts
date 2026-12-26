@@ -655,6 +655,9 @@ export class Methods {
     }
   }
 
+  // The modules through which a class was found. They run with it and can change it.
+  private between = new Set<ts.SourceFile>();
+
   /**
    * The declaration that a module exports under a name, also through other modules. It is null if the name can mean
    * something else, and undefined if the module does not export it. `seen` stops at modules that lead back to each other.
@@ -669,10 +672,16 @@ export class Methods {
     if (seen.includes(place)) return;
     const inner = [...seen, place];
     const file = this.load(path);
-    const own = (name: string) => this.declaration({ file, name }, match, file.statements, inner) ?? null;
+    // A type of that name takes its place in comments.
+    if (typedef({ file, name })) return null;
+    const through = (found: T | null | undefined) => {
+      if (found) this.between.add(file);
+      return found;
+    };
+    const own = (name: string) => through(this.declaration({ file, name }, match, file.statements, inner) ?? null);
     const from = (module: ts.Expression, name: string) => {
       const target = ts.isStringLiteral(module) && importedScript(path, module.text);
-      return target ? this.exported(target, name, match, inner) : null;
+      return target ? through(this.exported(target, name, match, inner)) : null;
     };
     for (const s of file.statements) {
       if (ts.isExportAssignment(s) && name === 'default')
@@ -1048,11 +1057,15 @@ export class Methods {
   }
   private all?: ts.SourceFile[];
 
-  // The checked file may also patch or derive from a class that it imports.
+  // The files beside its own that may change or derive from a class: the checked files and the modules between.
+  private others() {
+    return [...this.roots, ...this.between];
+  }
+
   private *writers(chain: Iterable<ts.ClassDeclaration>) {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
     for (const file of own) yield { file, ...moduleWrites(file) };
-    for (const file of this.roots)
+    for (const file of this.others())
       if (!own.has(file)) yield { file, ...moduleWrites(file), properties: moduleWrites(file).foreign };
   }
 
@@ -1108,7 +1121,7 @@ export class Methods {
     }
   }
 
-  // Whether a class in the same file or a checked file derives from `cls` and
+  // Whether a class in the same file, a checked file or a module between them derives from `cls` and
   // declares `key`.
   private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
     return this.derived(cls, ({ members }) =>
@@ -1130,7 +1143,7 @@ export class Methods {
         return other;
       return ts.forEachChild(other, visit);
     };
-    for (const file of new Set([cls.getSourceFile(), ...this.roots])) {
+    for (const file of new Set([cls.getSourceFile(), ...this.others()])) {
       const found = visit(file);
       if (found) return found;
     }
@@ -1288,7 +1301,7 @@ export class Methods {
   private stored(type: ClassRef | undefined, key: string): Stored[] {
     const cls = type && this.classDeclaration(type);
     const chain = cls ? [...this.chain(cls)] : [];
-    const files = new Set([...chain.map((c) => c.getSourceFile()), ...this.roots]);
+    const files = new Set([...chain.map((c) => c.getSourceFile()), ...this.others()]);
     return [
       ...chain.flatMap((c) => storedValues(c, key)),
       ...[...files]
@@ -1614,7 +1627,7 @@ export class Methods {
   }
 
   private filesOf(cls: ts.ClassDeclaration) {
-    return new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.roots]);
+    return new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.others()]);
   }
 
   private places(cls: ts.ClassDeclaration, key: string) {
