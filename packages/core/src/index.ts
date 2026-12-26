@@ -9,6 +9,7 @@
  */
 export * from './annotations.js';
 export * from './verify.js';
+export { suggestContracts, type ContractSuggestion, type ContractSuggestionReport } from './suggest-contracts.js';
 export type { FieldAccess, Permissions } from './field-access.js';
 export type { Support, Premise } from './premises.js';
 export type { Location } from './ir.js';

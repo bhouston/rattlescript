@@ -234,7 +234,7 @@ The function reads the value that a field has when it is called. No checked func
 A field has to be plain data in every object of the class. These are errors where a function reads them, and other functions can still read the rest:
 
 - **Getters, setters, methods and `accessor` fields,** and a field with a decorator, because reading it can run code. Pass the value of `view.pixels` as a parameter of its own.
-- **A field that a new object may not have,** such as `width!: number`, `declare width: number`, or one that the constructor only assigns in an `if`. Give it an initializer, assign it in the constructor outside of `if`, or add `undefined` to its type.
+- **A field that a new object may not have,** such as `width!: number`, `declare width: number`, `width: number = undefined!`, or one that the constructor deletes or only assigns in an `if`. Give it an initializer, assign it in the constructor outside of `if`, or add `undefined` to its type.
 - **A field that a subclass or base class replaces** with an accessor or a method, or that a subclass declares again without a value. An abstract field and one that a built-in base class has too, such as `message` in a subclass of `Error`, count here.
 - **[Parameter properties](unsupported.md#parameter-properties).** Declare the field, and assign it in the constructor.
 
@@ -281,7 +281,7 @@ export class Timer {
 
 RattleScript rejects a method if its code or its contract reads a field that some path through the constructor may not set, as here, with an assignment only in an `if`, or in a subclass that declares the field again: `start can be undefined in a new Timer`. This includes a `@requires` about the field. The same holds for a field in a JavaScript file that has no `@type` and gets a number that can be `undefined`, such as an optional parameter. The other methods are checked, also one that only sets it, such as `begin`. If a statement of a method outside of `if` and loops stores the field, its `@ensures` and the code below that statement can read it. Give the field an initial value, or set it on every path, for example in each arm of an `if`. The same holds for a field that only an interface with the name of the class declares. If its type is `any` or a union such as `number | undefined`, or if it comes from an index signature, the class must declare the field itself. RattleScript follows statements of the constructor, `super(...)`, and methods and setters called on `this`. It does not count a value that a callback, a helper function or a pattern such as `[this.x] = pair` stores. If you add `undefined` to its type instead, a method can store the field and [compare it with `undefined`](#clear-a-cache-or-reset-an-optional-field), but not calculate with it.
 
-In a constructor, a read that only tests the value is accepted, as in `if (this.cache === undefined)`. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](#check-field-assumptions-in-library-tests).
+In a constructor, a read that only tests the value is accepted, as in `if (this.cache === undefined)`. The same holds in a method that the constructor calls, but not in one with a contract, in a method of a class with an `@invariant`, or in one that such a method calls: a proof takes the field as set there. With `--isolated`, RattleScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](#check-field-assumptions-in-library-tests).
 
 **Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
 
@@ -293,6 +293,17 @@ In a constructor, a read that only tests the value is accepted, as in `if (this.
 - code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
 
 Set each field at the top of the constructor, before `this` goes to other code.
+
+**A value can hide that it is missing.** RattleScript treats `undefined!`, `null as any` and the like as no value where a class field or a constructor stores them. In a method they count as a [value of another type](#when-a-method-is-rejected).
+
+**An interface can stand for such an object.** With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. RattleScript looks for the places where the code uses an object of a class as an interface or as a type such as `{ start: number }`: arguments, results, stores, casts, and elements of an array. It rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
+
+RattleScript assumes that a constructor does none of these:
+
+- call a method that other code replaces, through `Object.assign(this, options)` with `options: any`, in a subclass whose base class cannot be told, such as `class Slow extends mixin(Timer)`, or in a subclass of another object that it passes `this` to
+- write a field through a setter that `Object.defineProperty` hides on the object
+- copy `undefined` from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
+- set a field that the class does not declare only with `this.start ??= value` in JavaScript
 
 ### `throw` in a method
 
@@ -616,6 +627,7 @@ With `@ensures Object.is(result, old(this.total))` the check fails, because the 
 RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
 
 - A getter that does anything else, such as updating a counter or calling a method.
+- A getter that can give its result without reading a field, such as `get me() { return this; }`, on an object other than `this`. `null.me` throws, and the expression of the getter does not show that. Use a method instead.
 - A comparison with `===` or `!==` of a value whose type has a name that can also mean a number, `null` or `undefined`, as with `@typedef {Inner | null} Data`. Write `Inner | null` at the parameter or field.
 - A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
@@ -676,9 +688,29 @@ class Holder {
 }
 ```
 
-`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters or results that can be `null` are not supported.
+`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters that can be `null` are not supported.
+
+A result can be `null` too. Write `@returns {?Box}`, and check the result of a call as you check a field:
+
+```js
+  /** @returns {?Box}
+   * @ensures result === this.box */
+  current() {
+    return this.box;
+  }
+  /** @returns {number}
+   * @ensures this.box === null || Object.is(result, this.box.size) */
+  currentSize() {
+    const box = this.current();
+    return box === null ? 0 : box.size;
+  }
+```
+
+A method with `@returns {Box}` has to prove that its result is not `null`.
 
 If RattleScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too. The same goes for a name that can also mean a number or `null`.
+
+The same goes for a result such as `{?Texture}`, `{Texture | undefined}` or `{?number}`. The method can return `null`, `undefined` or a field with such a type, if the result type lists each of the two that the field can hold. An empty body and `return;` return `undefined`. A contract can compare the result with `null` and `undefined`, but cannot use its value, not even a number. Other methods can call the method only as a statement. In a counterexample, `0` is `null`, `1` is `undefined` and any other number is a present value.
 
 The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
 

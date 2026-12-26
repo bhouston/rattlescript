@@ -29,6 +29,7 @@ import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
+import { resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
 
 /**
@@ -280,6 +281,8 @@ export interface Numbers {
   names: Map<ts.VariableDeclaration, string>;
   /** The integers that get a value of another numeric type. */
   widened: Set<ts.VariableDeclaration>;
+  /** Whether the accumulator of a `reduce` that starts at an integer holds any number. */
+  folds: boolean;
 }
 
 /**
@@ -312,7 +315,7 @@ export class Lowering {
   readonly unreachable = new Map<ts.Node, ts.Statement>();
   /** The value of each `++` or `--` in a loop test, whose update is lowered as a statement before the test. */
   readonly updates = new Map<ts.Expression, Typed>();
-  numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set() };
+  numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set(), folds: false };
   /** The locals that start as undefined because their declaration gives them no value. */
   readonly unset = new Set<string>();
   /** The arrays without a name that a statement reads, which its first statements make. See `unnamed`. */
@@ -534,9 +537,7 @@ export class Lowering {
     }
     const { declaration } = this;
     const returned = ts.isReturnStatement(parent) ? ts.findAncestor(at, ts.isFunctionLike) : parent;
-    return (
-      returned === declaration && this.restricts(declaration.type ?? ts.getJSDocReturnType(declaration), this.fn.sort)
-    );
+    return returned === declaration && this.restricts(resultAnnotation(declaration), this.fn.sort);
   }
 
   restricts(type: ts.TypeNode | undefined, sort: Param['sort']) {

@@ -34,7 +34,7 @@ async function check(files: Record<string, string>, contractsOnly = true) {
 const contains = (text: string) => expect.stringContaining(text);
 const one = '/** @ensures result === 1 */\nexport function one(): number { return 1; }\n';
 // Not supported, so a check of it reports a problem.
-const broken = 'export async function broken(): Promise<void> { await null; }\n';
+const broken = 'export function* broken(): Generator<number> { yield 1; }\n';
 
 test('a function without a contract is checked only if one with a contract uses it', async () => {
   const helper = 'const twice = (x: bigint): bigint => half(x) * 4n;\n';
@@ -64,7 +64,7 @@ test('nothing is reported for the code that no contract needs', async () => {
   };
   expect(await check(files)).toEqual({ verified: ['one'], problems: [], without: 6, calls: undefined });
   const all = await check({ 'a.ts': one + broken }, false);
-  expect(all).toEqual({ verified: ['one'], problems: [contains('async function')], without: undefined });
+  expect(all).toEqual({ verified: ['one'], problems: [contains('generator function')], without: undefined });
 }, 60000);
 
 test('a file in which no function has a contract is fine beside others, but not alone', async () => {
@@ -152,7 +152,10 @@ export function isBuffer(x) { return !!moduleExports && x === 1; }
   ])
     expect(await check({ 'a.js': f + free + `export function g() { ${code} }\n` })).toMatchObject({
       verified: [],
-      problems: [contains('CommonJS require and module.exports are unsupported')],
+      problems: [
+        contains('CommonJS require and module.exports are unsupported'),
+        contains('f is not checked. A problem in a.js:'),
+      ],
     });
 }, 60000);
 
@@ -407,6 +410,29 @@ test.each<[string, string[]]>([
   ['function f<K extends string>(o: { [P in K]: number }, p: Record<K, number>): void { Object.assign(o, p); }', both],
   ["function f<K extends 'w' | 'z'>(o: Record<K, number>, k: K): void { o[k] = 100; }", []],
   ['function f<K extends string>(o: Record<K, number>, k: K): number { return o[k]; }', []],
+  ['function f<K extends string>(o: Record<K, string | number>, k: K): void { o[k] = 100; }', both],
+  ['function f<K extends string, T>(o: Record<K, T>, k: K, v: T): void { o[k] = v; }', both],
+  // A function that gets a shape as a dictionary.
+  [
+    'const low = (o: Record<string, number>): void => set(o, "n");\nexport function f(l: { n: number }[]): void { l.forEach(low); }\n' +
+      set,
+    both,
+  ],
+  [
+    'const low = (_i: number, o: Record<string, number>): void => set(o, "n");\nexport function f(g: (h: (i: number, o: { n: number }) => void) => void): void { g(low); }\n' +
+      set,
+    both,
+  ],
+  [
+    'const low = (o: Record<string, number>): void => set(o, "n");\nexport function f(l: { z: number }[]): void { l.forEach(low); }\n' +
+      set,
+    [],
+  ],
+  [
+    'const low = (o: Record<string, unknown>): void => void o;\nexport function f(l: { n: number }[]): void { l.forEach(low); }\n' +
+      set,
+    [],
+  ],
   // A class with the same members.
   ['class Same { n = 0; w = 0; get size(): number { return 1; } up(): void { this.n++; } }', []],
   ['class Same { n = 0; up(): void { this.n++; } }\nexport function f(o: Leaf): Same { return o; }', both],
@@ -550,6 +576,41 @@ test('the code of a function with @trusted needs no other function', async () =>
   });
 }, 60000);
 
+test.each([
+  ['a type error that stops the file from loading', 'let x = 1;\nlet x = 2;\n', 'b.ts:1 TS2451'],
+  ['an import that cannot be found', "import './nothing';\n", 'b.ts:1 TS2882'],
+  ['a suppression of the whole file', '// @ts-nocheck\n', 'b.ts:1 TypeScript diagnostic suppressions'],
+  ['a missing reference', '/// <reference path="./nothing.d.ts" />\n', 'b.ts:1 TS6053'],
+  ['a missing module', "import { nothing } from './nothing.js';\nexport const c = nothing;\n", 'b.ts:1 TS2307'],
+  ['code that can replace any name', "export const c = (): number => eval('1');\n", 'b.ts:1 eval is unsupported'],
+])(
+  '%s names each function with a contract that it stops',
+  async (_, start, found) => {
+    const use = "import { b } from './b';\n/** @ensures result === 1 */\nexport const f = (): number => b();\n";
+    const files = { 'a.ts': use + one + 'export function plain(): number { return 1; }\n', 'b.ts': start };
+    files['b.ts'] += 'export const b = (): number => 1;\n';
+    const { verified, problems } = await check(files);
+    expect(verified).toEqual([]);
+    expect(problems).toContainEqual(contains(found));
+    const [place, message] = [found.slice(0, 6), found.slice(7)];
+    for (const [line, name] of [
+      [3, 'f'],
+      [5, 'one'],
+    ])
+      expect(
+        problems.filter((p) => p.startsWith(`a.ts:${line} ${name} is not checked. A problem in ${place} `)),
+      ).toEqual([contains(message)]);
+    expect(problems.join()).not.toMatch(/(plain|b) is not checked/);
+  },
+  60000,
+);
+
+test('a function that a problem of its own stops gets no second message', async () => {
+  const bad = '/** @ensures result === */\nexport function bad(): number { return 1; }\n';
+  const { problems } = await check({ 'a.ts': one + bad });
+  expect(problems).toEqual([contains('a.ts:3 Expected'), contains('a.ts:2 one is not checked. A problem in a.ts:3 ')]);
+}, 30000);
+
 test('the evidence is that of a check of all functions', async () => {
   const dir = project({ 'a.ts': one + 'export function two(): number { return 2; }\n' });
   const { files, compilerOptions } = loadProject([], { project: dir });
@@ -611,7 +672,7 @@ test('rts check leaves functions without a contract out of a project, unless --a
   expect(run()).toMatchObject({ status: 0, stdout: contains(line), stderr: '' });
   expect(JSON.parse(run('--json').stdout)).toMatchObject({ verified: ['one'], withoutContract: 1 });
   for (const args of [['--all'], ['a.ts'], ['--require-postconditions']])
-    expect(run(...args)).toMatchObject({ status: 1, stderr: contains('async function') });
+    expect(run(...args)).toMatchObject({ status: 1, stderr: contains('generator function') });
   writeFileSync(join(cwd, 'a.ts'), broken);
   expect(run()).toMatchObject({ status: 2, stdout: '', stderr: contains('No file with contracts') });
 }, 60000);

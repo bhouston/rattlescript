@@ -17,6 +17,7 @@ import { binary as scalarBinary, common, compoundOperator, numeric, type Typed }
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
+import { parsedLocal } from './zod-schemas.js';
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
   const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
@@ -24,7 +25,10 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   // A var here behaves like let. See `checkVars`.
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
-    const record = !ghost && d.initializer && (createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
+    const record =
+      !ghost &&
+      d.initializer &&
+      (parsedLocal(lowering, d, scope) ?? createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;

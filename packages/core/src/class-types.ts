@@ -36,7 +36,7 @@ function cast(node: ts.Expression) {
 const optional = (property: ts.Symbol) => !!(property.flags & ts.SymbolFlags.Optional);
 
 /** The classes that a type names. */
-function classesOf(declared: ts.Type, checker: ts.TypeChecker): ts.ClassLikeDeclaration[] {
+export function classesOf(declared: ts.Type, checker: ts.TypeChecker): ts.ClassLikeDeclaration[] {
   const type = checker.getBaseConstraintOfType(declared) ?? declared;
   if (type.isIntersection()) return type.types.flatMap((member) => classesOf(member, checker));
   // TypeScript gives every class a type parameter for `this`, so its type refers to a target.
