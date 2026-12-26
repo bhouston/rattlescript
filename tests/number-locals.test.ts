@@ -247,6 +247,53 @@ test('a session uses the version that was proved', async () => {
   expect(await run(2 ** 53 + 2)).toEqual({ verified: ['two'], checked: 1, reused: 1 });
 });
 
+// Each edit leaves the version with integers as it is, also its positions.
+const int = `import type { int } from '@rattlescript/core';`;
+test.each([
+  [
+    'edit.js',
+    ['// the value     ', '/** @type {int} */'],
+    (text: string) => `/** @returns {number}\n * @ensures result === 9007199254740992 */
+export function two() {
+  ${text}
+  let r = 9007199254740991;
+  r += 1; r += 1; return r;
+}
+/** @returns {number}\n * @ensures result === 9007199254740992 */
+export function caller() { return two(); }`,
+  ],
+  [
+    'edit.ts',
+    ['let r     ', 'let r: int'],
+    (text: string) => `${int}\n/** @ensures result === 9007199254740992 */
+export function two(): number { ${text} = 9007199254740991; r += 1; r += 1; return r; }
+/** @ensures result === 9007199254740992 */
+export function caller(): number { return two(); }`,
+  ],
+  [
+    'reduce.ts',
+    ['a     ', 'a: int'],
+    (text: string) => `${int}\n/** @ensures true */
+export function sum(xs: readonly int[]): number { return xs.reduce((${text}, x) => a + x, 0); }
+/** @ensures true */
+export function caller(xs: readonly int[]): number { return sum(xs); }`,
+  ],
+] as const)('a session checks again after an edit of a type alone in %s', async (name, [plain, typed], code) => {
+  const session = createVerificationSession();
+  const file = join(dir, name);
+  const run = async (text: string) => {
+    writeFileSync(file, code(text));
+    const { verified, reused, diagnostics } = await session.verify([file]);
+    const fresh = await verify([file]);
+    expect({ verified, diagnostics }).toEqual({ verified: fresh.verified, diagnostics: fresh.diagnostics });
+    return [verified.length, reused];
+  };
+  expect(await run(plain)).toEqual([2, 0]);
+  expect(await run(plain)).toEqual([2, 2]);
+  expect(await run(typed)).toEqual([0, 0]);
+  expect(await run(plain)).toEqual([2, 0]);
+});
+
 test('the range of a number is checked where a number is an integer by default', async () => {
   const code = (tag: string) => `
     /** ${tag}\n * @ensures true */

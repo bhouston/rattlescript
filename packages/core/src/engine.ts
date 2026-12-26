@@ -13,7 +13,7 @@ import {
 import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
-import type { ProofPass, Proof } from './incremental.js';
+import type { ProofPass, Proof, Wider } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
@@ -3927,7 +3927,7 @@ async function solveAlone(
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
     /** The same functions with fewer integers. */
-    wider?: Map<Fn, () => Fn | undefined>;
+    wider?: Map<Fn, () => Wider | undefined>;
   } = {},
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
@@ -4077,7 +4077,11 @@ async function solveAlone(
         }
       }
       const goals = new Map<string, ProofGoal[]>();
-      const check = async (widened = new Set<string>()): Promise<ProofDiagnostic | undefined> => {
+      const versions = (name: string) => {
+        const other = wider?.get(members.find((fn) => fn.name === name)!)?.();
+        return other?.map(([, version]) => version);
+      };
+      const check = async (widened: Proof['widened'] = new Map()): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
           if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
@@ -4088,8 +4092,11 @@ async function solveAlone(
           const wide =
             diagnostic?.kind === 'overflow' && !tape && !certify && !widened.has(fn.name) && wider?.get(fn)?.();
           if (wide) {
-            widened.add(fn.name);
-            Object.assign(fn, wide);
+            widened.set(
+              fn.name,
+              wide.map(([, version]) => version),
+            );
+            for (const [old, version] of wide) Object.assign(old, version);
             goals.clear();
             return check(widened);
           }
@@ -4099,10 +4106,12 @@ async function solveAlone(
       };
       simplify = undefined;
       const { diagnostic, proof } = pass
-        ? await pass.prove(members, inputs, check)
+        ? await pass.prove(members, inputs, check, versions)
         : { diagnostic: await check(), proof: undefined };
       // A reused proof can be one of another version.
-      for (const fn of members) if (proof?.widened.has(fn.name)) Object.assign(fn, wider?.get(fn)?.());
+      for (const fn of members)
+        if (proof?.widened.has(fn.name))
+          for (const [old, version] of wider?.get(fn)?.() ?? []) Object.assign(old, version);
       if (diagnostic) {
         report.diagnostics.push(await simplest(diagnostic));
         continue;

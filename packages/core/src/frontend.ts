@@ -1,5 +1,6 @@
 import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
+import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
 import { boundNames, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
@@ -969,7 +970,7 @@ function neededIntegers(body: Stmt[]): Map<string, Location> {
  * Returns the same function where only the locals that code needs as an integer are one, for a proof that finds that
  * an integer can leave the safe range. It is undefined if that changes nothing.
  */
-function inferNumbers(signature: Signature, environment: Environment): () => Fn | undefined {
+function inferNumbers(signature: Signature, environment: Environment): () => Wider | undefined {
   const start = copyBody(signature.fn);
   const numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set(), folds: false };
   lowerNumbers(signature, environment, numbers);
@@ -988,7 +989,7 @@ function inferNumbers(signature: Signature, environment: Environment): () => Fn 
     }
     // The playground has no `isDeepStrictEqual`.
     const text = (body: Stmt[]) => JSON.stringify(body, (_, v) => (typeof v === 'bigint' ? `${v}n` : v));
-    return text(fn.body) === text(signature.fn.body) ? undefined : fn;
+    return text(fn.body) === text(signature.fn.body) ? undefined : [[signature.fn, fn]];
   };
 }
 
@@ -1313,7 +1314,7 @@ export function lower(
   diagnostics: Diagnostic[];
   signatures: Map<string, Signature>;
   /** The same functions with fewer integers. See `inferNumbers`. */
-  wider: Map<Fn, () => Fn | undefined>;
+  wider: Map<Fn, () => Wider | undefined>;
   unsupported: Set<string>;
   /** Library types that the rejected code uses. */
   unmodeled: Set<string>;
@@ -1956,7 +1957,7 @@ export function lower(
       sources.filter(isNative).forEach(checkUse);
     });
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
-  const wider = new Map<Fn, () => Fn | undefined>();
+  const wider = new Map<Fn, () => Wider | undefined>();
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.
     if (unsupported.has(entry.fn.name)) continue;
