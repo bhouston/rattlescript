@@ -15,6 +15,8 @@ import {
   typescriptFile,
 } from './extensions.js';
 import { contracted, lower } from './frontend.js';
+import { numberWarnings } from './number-warnings.js';
+import { sourceProgram } from './class-types.js';
 import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
@@ -468,13 +470,16 @@ async function checkGroup(
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
-    for (const { declaration, functions: found, returnsVoid, policy } of methods) {
+    for (const { declaration, functions: found, returnsVoid, policy, wider } of methods) {
       const [method, ...callees] = found;
       const fn = { ...method!, name: names.get(declaration)! };
       for (const each of [fn, ...callees])
         signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
       functions.push(fn);
       expanded.push(...callees);
+      lowered.wider.set(fn, () =>
+        wider()?.map((version, i) => (i ? [callees[i - 1]!, version] : [fn, { ...version, name: fn.name }])),
+      );
     }
     // Report in the order of the source.
     const place = ({ loc }: Fn) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
@@ -514,6 +519,7 @@ async function checkGroup(
     tape,
     policy: config.requirePostconditions ? policy : undefined,
     unsupported,
+    wider: lowered.wider,
   });
   for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
   diagnostics.push(...failures);
@@ -1003,6 +1009,22 @@ function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked
   });
 }
 
+// Read the files as they were written, because a check reads a rewritten form of them.
+function warnNumbers({ program, options, sourceHost, native, parsedSource }: LoadedProgram, files: string[]) {
+  const written = sourceProgram(files, options, sourceHost);
+  return [program, written]
+    .flatMap((from) =>
+      numberWarnings(
+        files
+          .filter((file) => native.has(file) === (from === program))
+          .flatMap((file) => from.getSourceFile(file) ?? []),
+        from.getTypeChecker(),
+        isImplementation(from),
+      ),
+    )
+    .map((d) => (native.has(resolve(d.file)) ? parsedSource(d.file)!.original(d) : { ...d, file: resolve(d.file) }));
+}
+
 function validate(paths: string[], build: boolean, config: Options) {
   for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
     const limit = config[name];
@@ -1078,6 +1100,7 @@ export async function analyze(
     for (const type of methods.unmodeled) unmodeled.add(type);
     for (const file of methods.checked?.loaded.used ?? []) if (!selected.classes.generated.has(file)) used.add(file);
   }
+  const warnings = config.warnNumberTypes && warnNumbers(loaded, files);
   // An isolated check reports only on its own files, also for an import that runs.
   const typesOnly = config.isolated ? [] : unreadContracts(checked, used);
   for (const { contracts } of typesOnly) total += contracts;
@@ -1101,6 +1124,7 @@ export async function analyze(
     ...(withoutContract && { withoutContract }),
     ...(uncheckedCalls.length && { uncheckedCalls }),
     ...(typesOnly.length && { typesOnly }),
+    ...(warnings && { warnings }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };
 }

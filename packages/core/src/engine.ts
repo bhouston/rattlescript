@@ -13,7 +13,7 @@ import {
 import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
-import type { ProofPass, Proof } from './incremental.js';
+import type { ProofPass, Proof, Wider } from './incremental.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
@@ -141,7 +141,7 @@ import {
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { patienceMs } from './solver-limits.js';
-import { admitted, instantiate, isValue, NullableElements, special, strictlyEqual } from './generics.js';
+import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
 let context: Promise<Context> | undefined;
@@ -757,8 +757,16 @@ class Execution {
       // An integer has the sign of a zero apart.
       return input.sort === 'number' ? [input.z, minusZero(input)] : [input.z];
     });
+    // A field such as `.id` is a function of the values of one type parameter, which a call can replace with another.
+    const object = args.at(0);
+    if (name.startsWith('.') && object?.sort !== 'generic')
+      throw new Unsupported(
+        loc,
+        `A call gives the type parameter of this value the type ${object?.sort}, and the field ${name.slice(1)} of such a value is unknown. Call the function with a value of a type parameter that declares the field`,
+      );
+    const owner = object?.sort === 'generic' && name.startsWith('.') ? parameterOf(object.type) : '';
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
+      this.ctx.Function.declare(`#apply ${part}${owner}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };
@@ -780,8 +788,8 @@ class Execution {
   }
 
   private notNull(value: ObjectTerm, message: string, loc: Location, path: Bool) {
-    // Only a field that can be null, or a null literal, leads to null.
-    if (this.heap!.fields.some((field) => field.nullable))
+    // Only a field or a result that can be null leads to null.
+    if ([...this.heap!.fields, ...this.functions].some(({ nullable }) => nullable))
       this.queries.push({ loc, message, formula: path.and(this.heap!.isNull(value)) });
   }
 
@@ -1387,6 +1395,7 @@ class Execution {
     if (sort === 'number') {
       this.queries.push({
         loc,
+        kind: 'overflow',
         message: 'Unsafe integer arithmetic',
         formula: path.and(safe(z).not()),
       });
@@ -2058,6 +2067,7 @@ class Execution {
             this.queries.push({
               loc,
               message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
               formula: path.and(valid.and(safe(z)).not()),
             });
             return { sort: 'number', z, original: source.z, negativeZero };
@@ -2087,6 +2097,7 @@ class Execution {
             loc,
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
+            hint: e.hint,
             formula: path.and(guard ? guard.not() : this.ctx.Bool.val(true)).and(this.isSafe(fp.floating(value)).not()),
           });
           return {
@@ -3597,9 +3608,11 @@ class Execution {
       }
     }
     if (!call) {
-      for (const exit of exits)
-        if (exit.result.sort === 'object')
-          this.refuse(this.heap!.isGlobal(exit.result), 'Cannot return a scratch object', loc, exit.path);
+      for (const { result, path, loc: at } of exits)
+        if (result.sort === 'object') {
+          this.refuse(this.heap!.isGlobal(result), 'Cannot return a scratch object', loc, path);
+          if (!fn.nullable) this.notNull(result, 'The result can be null', at, path);
+        }
       // An invariant can lead to more objects.
       for (const object of this.live)
         for (const leave of [...exits, ...thrown]) {
@@ -3943,6 +3956,7 @@ async function solveAlone(
     policy,
     tape,
     unsupported,
+    wider,
   }: {
     policy?: (fn: Fn) => string | undefined;
     tape?: ProofTape;
@@ -3950,6 +3964,8 @@ async function solveAlone(
     review?: ReviewCase[];
     evidence?: Map<string, ProofGoal[]>;
     unsupported?: Set<string>;
+    /** The same functions with fewer integers. */
+    wider?: Map<Fn, () => Wider | undefined>;
   } = {},
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
@@ -4100,20 +4116,48 @@ async function solveAlone(
         }
       }
       const goals = new Map<string, ProofGoal[]>();
-      const check = async () => {
+      const versions = (name: string) => {
+        const other = wider?.get(members.find((fn) => fn.name === name)!)?.();
+        return other?.map(([, version]) => version);
+      };
+      const first = new Map<Fn, ProofDiagnostic>();
+      const check = async (widened: Proof['widened'] = new Map()): Promise<ProofDiagnostic | undefined> => {
         for (const fn of members) {
           // The callers of an expanded function run its body, but a callback is never run there.
           if (fn.trusted || (fn.expanded && !fn.growthObligation)) continue;
           let items: ProofGoal[] | undefined;
           const diagnostic = await either(() => prove(fn, (items = evidence && [])), fn.body);
+          // An integer that can leave the safe range is a float64. Its callers use that version too. A linear
+          // certificate covers no float64.
+          const wide =
+            diagnostic?.kind === 'overflow' && !tape && !certify && !widened.has(fn.name) && wider?.get(fn)?.();
+          if (wide) {
+            first.set(fn, diagnostic);
+            widened.set(
+              fn.name,
+              wide.map(([, version]) => version),
+            );
+            for (const [old, version] of wide) Object.assign(old, version);
+            goals.clear();
+            return check(widened);
+          }
+          if (first.has(fn) && diagnostic?.message.startsWith(inconclusive())) {
+            // The answer about integers says more, but its context is gone.
+            simplify = undefined;
+            return first.get(fn);
+          }
           if (diagnostic) return diagnostic;
           if (items) goals.set(fn.name, items);
         }
       };
       simplify = undefined;
       const { diagnostic, proof } = pass
-        ? await pass.prove(members, inputs, check)
+        ? await pass.prove(members, inputs, check, versions)
         : { diagnostic: await check(), proof: undefined };
+      // A reused proof can be one of another version.
+      for (const fn of members)
+        if (proof?.widened.has(fn.name))
+          for (const [old, version] of wider?.get(fn)?.() ?? []) Object.assign(old, version);
       if (diagnostic) {
         report.diagnostics.push(await simplest(diagnostic));
         continue;

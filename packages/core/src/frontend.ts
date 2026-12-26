@@ -1,6 +1,8 @@
 import { withUpdates } from './lower-updates.js';
 import { checkArrayReads } from './array-reads.js';
+import type { Wider } from './incremental.js';
 import { numericRefinement, predicate } from './numeric-refinement.js';
+import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   elementShape,
@@ -18,11 +20,12 @@ import {
 } from './records.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
+import { genericField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
-import { changes, freshTag, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
+import { changes, foreignWrites, freshTag, replacesDeclarations, type ModuleWrites } from './module-writes.js';
 import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
 import {
   either,
@@ -201,6 +204,19 @@ import type { TrustedDeclaration } from './assumptions.js';
 export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
   (ts.isCallExpression(node) && !!marker(checker, node)) ||
   !!ts.forEachChild(node, (child) => contracted(child, checker));
+
+// A numeric type of this package states a range, so a function with one in its signature has a contract too.
+const namesRange = (node: ts.Node, checker: ts.TypeChecker): boolean =>
+  (ts.isTypeNode(node) && !!numericAnnotationName(node, checker)) ||
+  !!ts.forEachChild(node, (child) => namesRange(child, checker));
+/** Whether a statement or function has a contract of its own. */
+export const statesContract = (node: ts.Node, checker: ts.TypeChecker) =>
+  contracted(node, checker) ||
+  hasContractTag(topLevel(node)) ||
+  ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
+    [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
+      (type) => type && namesRange(type, checker),
+    ));
 
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
@@ -550,6 +566,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Expected the global Math object');
     return { sort: 'float64', expr: { loc, kind: 'literal', floating: true, value: Math.PI } };
   }
+  const ofParameter = genericField(lowering, node, scope, mode);
+  if (ofParameter) return ofParameter;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
   const field = recordValue(lowering, node, scope, mode);
@@ -954,6 +972,19 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   );
 }
 
+/** The parameters whose type is a plain `number` that can hold any number. */
+const plainNumbers = ({ fn, declaration }: Signature, checker: ts.TypeChecker) =>
+  new Set(
+    declaration.parameters.flatMap((parameter) => {
+      if (!ts.isIdentifier(parameter.name)) return [];
+      const name = parameter.name.text;
+      const input = fn.params.find((p) => p.name === name);
+      const annotation = parameter.type ?? ts.getJSDocType(parameter);
+      return input?.sort === 'float64' && !numericAnnotationName(annotation, checker) ? name : [];
+    }),
+  );
+const bodyExpressions = (body: Stmt[]) => [...statements(body)].flatMap((s) => expressions(s));
+
 /** The locals and parameters that code needs as an integer, for an index, a 32-bit operator or another conversion. */
 function neededIntegers(body: Stmt[]): Map<string, Location> {
   const uses = new Map<string, Location>();
@@ -980,66 +1011,117 @@ function neededIntegers(body: Stmt[]): Map<string, Location> {
  * Lower a function. A number is a float64, also in a local that starts at an integer. The checker keeps such a local as
  * an integer only if each value that it gets has an integer type, or if code needs an integer of it. This only lowers
  * the function again, once for each group of locals that turn out to be of the other kind.
+ *
+ * Returns the same function where only the locals that code needs as an integer are one, for a proof that finds that
+ * an integer can leave the safe range. It is undefined if that changes nothing.
  */
-function inferNumbers(signature: Signature, environment: Environment) {
+function inferNumbers(signature: Signature, environment: Environment): () => Wider | undefined {
+  const start = copyBody(signature.fn);
+  const numbers = noNumbers();
+  lowerNumbers(signature, environment, numbers);
+  return () => {
+    // Where a number is an integer by default, the range is part of its type.
+    if (signature.policy.defaultSort !== 'float64') return undefined;
+    const fn = copyBody(start);
+    try {
+      lowerNumbers({ ...signature, fn }, environment, withoutIntegers(numbers));
+    } catch (e) {
+      if (!(e instanceof Unsupported)) throw e;
+      return undefined;
+    }
+    return sameBodies([fn], [signature.fn]) ? undefined : [[signature.fn, fn]];
+  };
+}
+
+export const noNumbers = (): Numbers => ({
+  floats: new Set(),
+  whole: new Map(),
+  names: new Map(),
+  widened: new Set(),
+  folds: false,
+});
+
+/** The same locals, where only those that code needs as an integer are one. */
+export function withoutIntegers({ floats, whole, names }: Numbers): Numbers {
+  const integers = [...names.keys()].filter((d) => !whole.has(d));
+  return { ...noNumbers(), floats: new Set([...floats, ...integers]), whole: new Map(whole), folds: true };
+}
+
+export function sameBodies(some: Fn[], others: Fn[]): boolean {
+  // The playground has no `isDeepStrictEqual`.
+  const text = (functions: Fn[]) =>
+    JSON.stringify(
+      functions.map(({ body }) => body),
+      (_, v) => (typeof v === 'bigint' ? `${v}n` : v),
+    );
+  return text(some) === text(others);
+}
+
+const copyBody = ({ params, requires, ensures, body, ...rest }: Fn): Fn => ({
+  ...rest,
+  params: params.map((p) => ({ ...p })),
+  requires: [...requires],
+  ensures: [...ensures],
+  body: [...body],
+});
+
+function lowerNumbers(signature: Signature, environment: Environment, numbers: Numbers) {
   const { fn, preconditions } = signature;
-  const copy = ({ params, requires, ensures, body, ...rest }: Fn): Fn => ({
-    ...rest,
-    params: params.map((p) => ({ ...p })),
-    requires: [...requires],
-    ensures: [...ensures],
-    body: [...body],
-  });
-  const start = copy(fn);
-  const numbers: Numbers = { floats: new Set(), whole: new Map(), names: new Map(), widened: new Set() };
+  const start = copyBody(fn);
+  while (lowerOnce(signature, environment, numbers)) {
+    for (const key of Object.keys(fn)) delete fn[key as keyof Fn];
+    Object.assign(fn, copyBody(start));
+    signature.preconditions = preconditions;
+  }
+}
+
+/** Lower a body. Returns true if locals turned out to be of the other kind, so that it has to be lowered again. */
+export function lowerOnce(signature: Signature, environment: Environment, numbers: Numbers): boolean {
   const { floats, whole, names, widened } = numbers;
   const keep = (d: ts.VariableDeclaration, loc: Location, loop?: boolean) => {
     whole.set(d, { loc, ...(loop && { loop }) });
     floats.delete(d);
   };
-  for (;;) {
-    names.clear();
-    widened.clear();
-    try {
-      lowerBody(signature, environment, numbers);
-      const more = [...widened].filter((d) => !whole.has(d));
-      const uses = more.length ? undefined : neededIntegers(fn.body);
-      const found = [...floats].filter((d) => uses?.has(names.get(d)!));
-      if (!more.length && !found.length) return;
-      for (const d of more) floats.add(d);
-      for (const d of found) keep(d, uses!.get(names.get(d)!)!);
-    } catch (e) {
-      if (!(e instanceof Unsupported)) throw e;
-      // Only an integer has a remainder, and only one can count the passes of a loop.
-      const loop = ts.isWhileStatement(e.node) || ts.isForStatement(e.node);
-      const at = ts.isWhileStatement(e.node)
-        ? e.node.expression
-        : ts.isForStatement(e.node)
-          ? e.node.condition
-          : e.node;
-      const found = [...names.keys()].filter(
-        (d) =>
-          !whole.has(d) &&
-          (floats.has(d) || d.type || ts.getJSDocType(d)) &&
-          at &&
-          mention(at, d.name, environment.checker),
-      );
-      if (!found.length) throw e;
-      for (const d of found) keep(d, location(at!), loop);
+  names.clear();
+  widened.clear();
+  try {
+    lowerBody(signature, environment, numbers);
+    const more = [...widened].filter((d) => !whole.has(d));
+    const uses = more.length ? undefined : neededIntegers(signature.fn.body);
+    const found = [...floats].filter((d) => uses?.has(names.get(d)!));
+    if (!more.length && !found.length) {
+      const { requires, ensures, body } = signature.fn;
+      const exprs = [...requires, ...ensures.map(({ expr }) => expr), ...bodyExpressions(body)];
+      suggestIntegers(exprs, plainNumbers(signature, environment.checker));
+      return false;
     }
-    for (const key of Object.keys(fn)) delete fn[key as keyof Fn];
-    Object.assign(fn, copy(start));
-    signature.preconditions = preconditions;
+    for (const d of more) floats.add(d);
+    for (const d of found) keep(d, uses!.get(names.get(d)!)!);
+  } catch (e) {
+    if (!(e instanceof Unsupported)) throw e;
+    // Only an integer has a remainder, and only one can count the passes of a loop.
+    const loop = ts.isWhileStatement(e.node) || ts.isForStatement(e.node);
+    const at = ts.isWhileStatement(e.node) ? e.node.expression : ts.isForStatement(e.node) ? e.node.condition : e.node;
+    const found = [...names.keys()].filter(
+      (d) =>
+        !whole.has(d) &&
+        (floats.has(d) || d.type || ts.getJSDocType(d)) &&
+        at &&
+        mention(at, d.name, environment.checker),
+    );
+    if (!found.length) throw e;
+    for (const d of found) keep(d, location(at!), loop);
   }
+  return true;
 }
 
-export function lowerBody(signature: Signature, environment: Environment, numbers?: Numbers) {
+function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement);
-  if (numbers) lowering.numbers = numbers;
+  lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
@@ -1303,6 +1385,8 @@ export function lower(
   functions: Fn[];
   diagnostics: Diagnostic[];
   signatures: Map<string, Signature>;
+  /** The same functions with fewer integers. See `inferNumbers`. */
+  wider: Map<Fn, () => Wider | undefined>;
   unsupported: Set<string>;
   /** Library types that the rejected code uses. */
   unmodeled: Set<string>;
@@ -1329,18 +1413,9 @@ export function lower(
   const assumed = new Set<string>();
   let fatal: Diagnostic | undefined;
   let owner: string | undefined;
-  // A numeric type of this package states a range, so a function with one in its signature has a contract too.
-  const namesRange = (node: ts.Node): boolean =>
-    (ts.isTypeNode(node) && !!numericAnnotationName(node, checker)) || !!ts.forEachChild(node, namesRange);
-  const states = (node: ts.Node) =>
-    contracted(node, checker) ||
-    hasContractTag(topLevel(node)) ||
-    ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
-      [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
-        (type) => type && namesRange(type),
-      ));
   /** Whether a statement or function is left out, unless a function with a contract uses it. */
-  const optional = (node: ts.Node) => contractsOnly && !isNative(node.getSourceFile()) && !states(node);
+  const optional = (node: ts.Node) =>
+    contractsOnly && !isNative(node.getSourceFile()) && !statesContract(node, checker);
   function attempt(action: () => void, external?: LibraryImport) {
     owner = undefined;
     try {
@@ -2004,6 +2079,7 @@ export function lower(
       sources.filter(isNative).forEach(checkUse);
     });
   const environment = { signatures, checker, libs, constants, functions: names, predicates, projected };
+  const wider = new Map<Fn, () => Wider | undefined>();
   for (const entry of signatures.values()) {
     // An import that the function uses was already rejected.
     if (unsupported.has(entry.fn.name)) continue;
@@ -2024,7 +2100,7 @@ export function lower(
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker);
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
-      inferNumbers(entry, environment);
+      wider.set(entry.fn, inferNumbers(entry, environment));
     }, externals.get(entry.declaration));
   }
   for (const [name, problem] of unknownTypes) {
@@ -2070,7 +2146,11 @@ export function lower(
       });
       const found = replacesDeclarations(file, script, trustedBodies);
       if (found) attempt(() => fail(found, replacesNames(found)));
-      const writes = moduleWrites(file);
+      const writes = foreignWrites(file);
+      // A name that an import gives is never a global, also not in a file that may run as a script.
+      const global =
+        !isModule(file, checker) && writes.shadowing.find(({ node }) => !ts.findAncestor(node, ts.isImportDeclaration));
+      if (global) throw global;
       for (const name of writes.properties) replaced.add(name);
       for (const [body, problem] of writes.refused) if (!trustedBodies.has(body)) unknown ??= problem;
       written.set(file, writes);
@@ -2246,6 +2326,7 @@ export function lower(
       ? []
       : [...signatures.values()].flatMap(({ fn, uncallable }) => (uncallable || unsupported.has(fn.name) ? [] : [fn])),
     diagnostics,
+    wider,
     unsupported,
     unmodeled,
     fatal,

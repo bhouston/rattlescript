@@ -9,6 +9,7 @@ import type { Heap } from './heap.js';
 import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
+import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
@@ -44,6 +45,8 @@ export interface Query {
   message: string;
   formula: Bool;
   expectSat?: boolean;
+  /** A type that would make this obligation unnecessary. */
+  hint?: string;
   /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
   optional?: boolean;
   /** The formula says that a value is null or undefined where an expression needs another one. */
@@ -70,6 +73,7 @@ export const failure = (q: Query, message: string): ProofDiagnostic => ({
   ...q.loc,
   message,
   kind: q.kind ?? 'other',
+  ...(q.hint && { hint: q.hint }),
 });
 
 // Without a model, a satisfiable query is reported as inconclusive.
@@ -472,7 +476,8 @@ export class Answering {
                 : limit === 'time'
                   ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
                   : '. The solver gave up. Tighter bounds may help';
-          return failure(q, inconclusive(q) + advice);
+          const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
+          return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
         if (found) {
           const describe = (model: Model) => {
@@ -634,7 +639,7 @@ export class Answering {
               return {
                 ...(model ? describe(model) : shown),
                 ...(irrelevant.length ? { irrelevant } : {}),
-                ...(special ? { hint: this.specialHint(special, model, q.clause) } : {}),
+                ...(special && !q.hint ? { hint: this.specialHint(special, model, q.clause) } : {}),
               };
             } finally {
               model?.release();

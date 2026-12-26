@@ -42,6 +42,8 @@ export interface FloatTerm {
   choices?: { test: Bool; value: number }[];
   /** The value as an integer, for a time value and what is calculated from one. */
   whole?: Whole;
+  /** The value is this one % 1. */
+  fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
   time?: boolean;
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
@@ -265,6 +267,14 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         };
       return floating(a.add(rounding, b));
     case '-':
+      // x % 1 is exact, so x - x % 1 is the integral part of x. A zero is never -0, because x - x is 0.
+      if (right.fractionOf?.eqIdentity(a)) {
+        const whole = math(ctx, 'trunc', [a])!;
+        const sort = ctx.Float.sort64();
+        const finite = classify('isFinite', left);
+        const value = ctx.If(finite, ctx.If(whole.isZero(), ctx.Float.zero(sort), whole), ctx.Float.NaN(sort));
+        return { ...floating(value), nanCondition: finite.not(), finiteCondition: finite };
+      }
       // Correct rounding is monotone and +1 is exactly representable.
       if (right.atMostOneOrNaN && a.eqIdentity(one))
         return { ...floating(a.sub(rounding, b)), nonnegativeOrNaN: true, nanCondition: classify('isNaN', right) };
@@ -311,6 +321,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         ...floating(ctx.If(whole.or(finite.and(inRange.not())), zero, rest)),
         nanCondition: finite.not(),
         zeroCondition: whole,
+        fractionOf: a,
       };
     }
   }
