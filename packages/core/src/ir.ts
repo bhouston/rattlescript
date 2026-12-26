@@ -608,7 +608,10 @@ export interface Report {
   /** With `contractsOnly`, how many functions have no contract, are not needed by one that has, and were not checked. */
   withoutContract?: number;
   /** Where code without a contract calls or names a function with a precondition. Nothing checks that it holds there. */
-  uncheckedCalls?: (Location & { name: string })[];
+  uncheckedCalls?: (Location & {
+    /** The name that the code uses. */
+    name: string;
+  })[];
   /** Files with contracts that were not checked because only their types are imported. They count in `unchecked`. */
   typesOnly?: {
     /** Path of the file. */
