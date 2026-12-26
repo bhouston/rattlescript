@@ -500,6 +500,7 @@ type Origin = Pick<ImportUse, 'module' | 'name'>;
 export function importUse(id: ts.Identifier, sources: ts.SourceFile[], checker: ts.TypeChecker): ImportUse | undefined {
   // `seen` stops at modules that re-export each other.
   function exported(module: ts.StringLiteral, name: string, seen: Set<ts.Symbol>): Origin | undefined {
+    // A module that is not installed has no symbol.
     const symbol = checker.getSymbolAtLocation(module);
     const file = symbol?.declarations?.find(ts.isSourceFile);
     if (name === '*' || !symbol || !file || !sources.includes(file)) return { module, name };
