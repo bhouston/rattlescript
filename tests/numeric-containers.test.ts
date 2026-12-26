@@ -78,6 +78,36 @@ test('an array of plain numbers does not stand in for one of integers', async ()
   expect((await check(cls(result('int')))).verified).toEqual([]);
 });
 
+test.each(['number', 'float64'])('a write of %s cannot leave another value in an array of integers', async (wide) => {
+  const nothing = { verified: [], messages: ['Conflicting declared types for the field 0'] };
+  const given = `/** @param {Array<int>} a
+   * @requires a.length === 3`;
+  const field = `${given}
+   * @requires this.xs.length === 3
+   * @requires a === this.xs
+   * @ensures a[0] !== 0.1 */
+  put(a) { a[1] = 1; this.xs[0] = 0.1; }`;
+  expect(await check(cls(field))).toEqual(nothing);
+  const callee = `${given}
+   * @ensures true */
+  outer(a) { a[1] = 1; this.inner(a); }
+  /** @param {Array<${wide}>} b
+   * @requires b.length === 3
+   * @ensures b[0] === 0.1 */
+  inner(b) { b[0] = 0.1; }`;
+  expect(await check(cls(callee))).toEqual({ verified: ['C.inner'], messages: ['Expected the declared class'] });
+  expect((await check(cls(callee.replace('<int>', `<${wide}>`)))).verified).toEqual(['C.outer', 'C.inner']);
+  const local = `${given}
+   * @ensures a[0] !== 0.1 */
+  put(a) {
+    /** @type {Array<${wide}>} */
+    const b = a;
+    b[0] = 0.1;
+    a[1] = 1;
+  }`;
+  expect((await check(cls(local))).verified).toEqual([]);
+});
+
 test('a method can still read an array of a numeric type at any index', async () => {
   const code = `/** @param {Array<int>} a
    * @returns {boolean}
