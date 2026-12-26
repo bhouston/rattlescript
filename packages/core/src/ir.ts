@@ -568,8 +568,8 @@ export interface Fn {
   // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
   invariants?: { class: string; expr: Expr }[];
   // For each class whose invariant a write to an object in a field can break: one more object of the class, which the
-  // method does not know. No other object of the class shares the objects in its `own` fields.
-  others?: { class: string; own: string[] }[];
+  // method does not know.
+  others?: string[];
   // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
