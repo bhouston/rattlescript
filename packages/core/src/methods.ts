@@ -675,7 +675,7 @@ export class Methods {
     // A type of that name takes its place in comments.
     if (typedef({ file, name })) return null;
     const through = (found: T | null | undefined) => {
-      if (found) this.between.add(file);
+      if (found && found.getSourceFile() !== file) this.between.add(file);
       return found;
     };
     const own = (name: string) => through(this.declaration({ file, name }, match, file.statements, inner) ?? null);
