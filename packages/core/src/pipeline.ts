@@ -302,8 +302,11 @@ function checkTypes(
         diagnostics.push({ file, line: line + 1, column: character + 1, message: dropped.message });
       }
     }
-    const { others = [], ...annotationError } = annotationErrors.get(file) ?? { message: '' };
-    if ('file' in annotationError) diagnostics.push(annotationError, ...others);
+    const rejection = annotationErrors.get(file);
+    if (rejection) {
+      const { others, ...first } = rejection;
+      diagnostics.push(...(others ? [first, ...others] : [rejection]));
+    }
     if (acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;
@@ -359,6 +362,38 @@ interface GroupResult {
 const ownTrusted = (signature: CheckedSignature | undefined) =>
   !!signature?.trusted && signature.trusted.package === undefined;
 
+// A problem that no single function owns stops a whole group. Each function with a contract in it gets a message with that
+// problem, unless it has one of its own.
+function stoppedFunctions(
+  files: string[],
+  stop: Diagnostic | undefined,
+  diagnostics: readonly Diagnostic[],
+  { program, checker, rejectedSources, parsedSource }: LoadedProgram,
+): Diagnostic[] {
+  if (!stop) return [];
+  const original = (d: Diagnostic) => parsedSource(d.file)?.original(d) ?? d;
+  const cause = original(stop);
+  return files.flatMap((file) => {
+    const rejected = rejectedSources.get(file);
+    const source = rejected ?? program.getSourceFile(file);
+    if (!source) return [];
+    return source.statements.flatMap((node) => {
+      const name = ts.isFunctionDeclaration(node) ? node.body && node.name : constArrow(node)?.name;
+      if (!name || !(hasContractTag(node) || (!rejected && contracted(node, checker)))) return [];
+      const at = { ...location(name), file };
+      const [first, last] = [node.getStart(source, true), node.end].map(
+        (position) => source.getLineAndCharacterOfPosition(position).line + 1,
+      );
+      const own = (d: Diagnostic) =>
+        (d.file === file && first! <= d.line && d.line <= last!) || d.message.startsWith(`${name.getText(source)} `);
+      if (diagnostics.some(own)) return [];
+      const place = `${basename(cause.file)}:${cause.line}`;
+      const message = `${name.getText(source)} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
+      return [original({ ...at, message })];
+    });
+  });
+}
+
 // Type check, lower and solve one group of connected modules.
 async function checkGroup(
   files: string[],
@@ -373,9 +408,12 @@ async function checkGroup(
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
   const untrusted: Untrusted = new Map([...loaded.untrusted, ...types.untrusted]);
   let patchedClasses: string[] = [];
-  const rejected = (): GroupResult => ({
+  const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
-    diagnostics,
+    diagnostics:
+      config.contractsOnly && !config.projected
+        ? [...diagnostics, ...stoppedFunctions(files, stop, diagnostics, loaded)]
+        : diagnostics,
     failures: [],
     unchecked: files.reduce((sum, file) => {
       const source = rejectedSources.get(file) ?? program.getSourceFile(file);
@@ -414,7 +452,7 @@ async function checkGroup(
       diagnostics.push(...found.diagnostics);
       ({ patchedClasses } = found);
     }
-    return rejected();
+    return rejected(diagnostics[0] ?? loaded.diagnostics.find((d) => files.includes(d.file)));
   }
   const lowered = lowerAll(
     // Nothing is left of a file if each of its methods was lowered from the source itself.
@@ -450,7 +488,7 @@ async function checkGroup(
   diagnostics.push(...lowered.diagnostics.filter((d) => !diagnostics.includes(d)));
   diagnostics.push(...files.flatMap((file) => parsedSource(file)?.problems ?? []));
   for (const type of lowered.unmodeled) unmodeled.add(type);
-  if (diagnostics.length && (config.failFast || !functions.length)) return rejected();
+  if (diagnostics.length && (config.failFast || !functions.length)) return rejected(lowered.fatal);
   if (pass && usage)
     for (const fn of functions) {
       const effects = usage.get(resolve(sourceOfMethod(fn.loc.file) ?? fn.loc.file));
@@ -699,6 +737,7 @@ async function checkProgram(
   const suppressed = [...loaded.suppressions.values()].flat();
   const original = found.map((d): ProofDiagnostic => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
+    if (loaded.placed.has(d)) return { ...d, file };
     return parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
   });
   original.push(...suppressed);
