@@ -390,3 +390,44 @@ test.each([
   const { problems } = await check({ 'a.ts': text + added + same });
   expect(problems.filter((p) => /TS\d/.test(p))).toEqual([]);
 });
+
+test.each([
+  ['the type with the error', 'N.V'],
+  ['a type that leads to it', 'N.W'],
+  ['a type that leads to it from another namespace', 'M.X'],
+])('a hidden error in a namespace rejects a function that uses %s', async (_, type) => {
+  const code = `declare namespace N {
+interface B { m: number }
+// @ts-ignore
+interface V extends B { m: string }
+type W = V;
+}
+declare namespace M { interface X extends N.W {} type Y = number }`;
+  const files = { 'a.ts': reads(code, type), 'b.ts': one };
+  const { verified, problems } = await check(files);
+  expect(verified).toEqual(['one']);
+  expect(problems).toContain('a.ts:3 f');
+});
+
+test('a hidden error in what a file adds to a namespace of a package', async () => {
+  const files = {
+    'v.ts': 'interface W { width: string }\n// @ts-ignore\nexport interface V extends W { width: number }\n',
+    'aug.d.ts':
+      "import type { V } from './v.ts';\ndeclare module 'lib' { namespace Lib { interface B extends V {} interface C { free: number } } }\ndeclare global { namespace Own { interface C { free: number } interface D extends V {} } }\n",
+    'node_modules/lib/package.json': '{ "name": "lib", "types": "index.d.ts" }',
+    'node_modules/lib/index.d.ts':
+      'export namespace Lib { interface B { free: number } interface A extends B {} interface C {} }\n',
+  };
+  // Only the type leads to the error. No name of the function is a field with it.
+  const read = async (type: string, field: string) => {
+    const main = `import type { Lib } from 'lib';
+function width(v: { ${field}: number }): number { return v.${field}; }
+/** @ensures result <= 0 || result > 0 || result !== result */
+export function read(o: ${type}): number { return width(o); }\n`;
+    const { verified } = await check({ ...files, 'main.ts': main }, {}, ['main.ts', 'v.ts', 'aug.d.ts']);
+    return verified.includes('read');
+  };
+  expect(await read('Lib.A', 'width')).toBe(false);
+  expect(await read('Own.D', 'width')).toBe(false);
+  expect(await read('Own.C', 'free')).toBe(true);
+});
