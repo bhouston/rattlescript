@@ -1344,9 +1344,28 @@ class Execution {
 
   // Totalize the projection outside the guarded safe range. The conversion
   // obligation still rejects every reachable non-integer or out-of-range input.
-  private project(x: FP) {
-    const n = this.ctx.ToInt(x.toReal());
-    return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+  private project(x: FP): Arith {
+    return fp.each(x, (value) => {
+      const known = fp.constant(value);
+      if (Number.isSafeInteger(known)) return this.ctx.Int.val(known!);
+      const n = this.ctx.ToInt(value.toReal());
+      return this.ctx.If(safe(n), n, this.ctx.Int.val(0));
+    });
+  }
+
+  private isSafe(x: fp.FloatTerm): Bool {
+    if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
+    return fp.each(x.z, (z) => fp.classify('isSafeInteger', fp.floating(z)));
+  }
+
+  /** Whether the code or a contract tests that the value is a safe integer, in each arm of a conditional. */
+  private checked(x: FP): boolean {
+    let every = true;
+    fp.each(x, (z) => {
+      every &&= this.checkedIntegers.has(z.id()) || Number.isSafeInteger(fp.constant(z));
+      return this.ctx.Bool.val(true);
+    });
+    return this.checkedIntegers.has(x.id()) || (every && !!fp.arms(x));
   }
 
   // A concatenation throws a RangeError beyond 2^53 - 1 code units, so a
@@ -2035,6 +2054,8 @@ class Execution {
             const z = this.ctx.Float.val(arg.value, this.ctx.Float.sort64());
             return { ...fp.floating(minus ? z.neg() : z), integer: source };
           }
+          const choices = !source.negativeZero && fp.literals(source.z);
+          if (choices) return { ...fp.choose(this.ctx, choices), integer: source };
         }
         const value =
           source.sort === 'float64'
@@ -2081,9 +2102,7 @@ class Execution {
             kind: e.message ? 'needed-integer' : undefined,
             message: e.message ?? 'Conversion to int requires a safe integer',
             hint: e.hint,
-            formula: path
-              .and(guard ? guard.not() : this.ctx.Bool.val(true))
-              .and(fp.classify('isSafeInteger', fp.floating(value)).not()),
+            formula: path.and(guard ? guard.not() : this.ctx.Bool.val(true)).and(this.isSafe(fp.floating(value)).not()),
           });
           return {
             sort: 'number',
@@ -2189,7 +2208,10 @@ class Execution {
           return {
             sort: v.sort,
             z: v.z.neg(),
-            negativeZero: v.sort === 'number' ? v.z.eq(0).and(minusZero(v).not()) : undefined,
+            negativeZero:
+              v.sort === 'number' && !(this.ctx.isIntVal(v.z) && v.z.value() !== 0n)
+                ? v.z.eq(0).and(minusZero(v).not())
+                : undefined,
             ...(v.sort === 'number' && { word: word(() => toWord(v).neg()) }),
           };
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
@@ -2366,11 +2388,11 @@ class Execution {
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
               const x = a.integer ? b : a;
-              if (!this.checkedIntegers.has(x.z.id())) return bool(test);
+              if (!this.checked(x.z)) return bool(test);
               const left = a.integer?.z ?? this.project(a.z);
               const right = b.integer?.z ?? this.project(b.z);
               const exact = compareIntegers(e.op, left, right);
-              if (exact) return bool(this.ctx.If(fp.classify('isSafeInteger', x), exact, test));
+              if (exact) return bool(this.ctx.If(this.isSafe(x), exact, test));
             }
             return bool(test);
           }
