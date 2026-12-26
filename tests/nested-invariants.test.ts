@@ -848,3 +848,43 @@ test.each([
   expect(verified.includes('Inner.m')).toBe(verifies);
   if (!verifies) expect(diagnostics.map(({ message }) => message)).toContainEqual(expect.stringContaining('c.js'));
 });
+
+// A type that a file declares itself is never the built-in or numeric type of the same name.
+test.each([
+  ['an alias', 'type Map = Holder;', 'Map'],
+  ['an alias with a parameter', 'type Date<T> = Holder & { t?: T };', 'Date<number>'],
+  ['an interface', 'interface Promise extends Holder {}', 'Promise'],
+  ['a class with a parameter', 'class Array<T> extends Holder { t?: T }', 'Array<number>'],
+  ['an import', "import type { Named as Array } from './b.js';", 'Array<number>'],
+  ['a numeric name', 'type int = Holder;', 'int'],
+])('a store through a type with the name of a built-in: %s', async (_, own, type) => {
+  const files = (value: string) => ({
+    'a.ts': `/** @invariant this.a.length === 2
+ * @invariant this.a[0] <= 5 */
+export class List { a: Array<number>; constructor() { this.a = [0, 1]; } }
+export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
+  /** @requires this.xs.length === 2
+   * @ensures true */
+  m(): number { this.xs[0] = 100; return 1; }
+}
+`,
+    'b.ts': "import { Holder } from './a.js';\nexport type Named<T> = Holder & { t?: T };\n",
+    'c.ts': `import { Holder, List } from './a.js';
+${own}
+export function f(h: ${type}, l: List): void { h.xs = ${value}; }
+`,
+  });
+  const names = ['a.ts', 'b.ts', 'c.ts'];
+  expect((await checkFiles(files('l.a'), names, false)).verified).not.toContain('Holder.m');
+  expect((await checkFiles(files('[...l.a]'), names, false)).verified).toContain('Holder.m');
+});
+
+test('a numeric name that a file declares as a number is no error', async () => {
+  const text = `type int = number;
+/** @ensures Object.is(result, x) */
+export function same(x: int): int { return x; }
+/** @ensures Number.isInteger(result) */
+export function whole(x: int): int { return x; }
+`;
+  expect((await checkFiles({ 'a.ts': text }, ['a.ts'], false)).verified).toEqual(['same']);
+});
