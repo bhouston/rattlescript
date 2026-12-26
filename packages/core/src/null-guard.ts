@@ -2,9 +2,9 @@ import ts from 'typescript';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 
 export const notNumber = 'A nullable field is not a number: compare it with === null or === undefined';
-/** Why code cannot use the value of a field that is neither a number nor an object that can be told. */
+/** Why code cannot use the value of a field that is neither a number nor an object of a known class. */
 export const unreadable = (key: string, type: ts.TypeNode) =>
-  `Nothing is known here about the type ${type.getText()} of the field ${key} apart from null. Compare it with null, set it to null or copy it to a field that can be null too`;
+  `The value of the field ${key} cannot be used here, because its type ${type.getText()} names no class that is found. Import the class with \`import\` or \`@import\`, or only compare the field with null, set it to null or copy it to a field that can be null too`;
 
 // A field may hold null or undefined only if its declaration says so, as in
 // `@type {number|null}`, `@type {?Array<number>}` or `@type {number|undefined}`.
