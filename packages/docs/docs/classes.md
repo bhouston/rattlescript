@@ -390,6 +390,57 @@ A method can store an object in a field and state which object the field holds. 
 
 The field type is never inferred, and `null`, `undefined` and nullable types are unsupported. The checker rejects a field that shares its name with an accessor or method of the class or of a base class, and a base class it cannot resolve. A read through another object that may alias the one written can see the store, unless a precondition such as `@requires this !== other` separates them. As with numeric fields, the assumption report lists the field as a writable own data property.
 
+## Keep a Map or a Set in a field
+
+A field can hold a `Map`, `Set`, `WeakMap` or `WeakSet`. Declare its type where the constructor creates it:
+
+```js
+class Layers {
+  constructor() {
+    /** @type {Set<number>} */
+    this.dirty = new Set();
+    /** @type {Map<string, string>} */
+    this.names = new Map();
+  }
+  /**
+   * @param {number} index
+   * @ensures this.dirty.has(index)
+   */
+  touch(index) {
+    this.dirty.add(index);
+  }
+  /**
+   * @param {string} id
+   * @param {string} name
+   * @requires !this.names.has(id)
+   * @ensures this.names.get(id) === name
+   * @ensures this.names.size === old(this.names.size) + 1
+   */
+  register(id, name) {
+    this.names.set(id, name);
+  }
+}
+```
+
+A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` as statements, and replace the map with `new Map()` without arguments. A contract can also read an entry with `get`:
+
+- `this.names.get(k) === v` says that the key is there and that its value equals `v`. So `this.names.get(k) !== v` is true for a missing key. Use `has` to say whether a key is there. `v` cannot be `undefined`, and it cannot be another `get`.
+- Keys compare as in JavaScript: `NaN` is one key, `0` and `-0` are one key, and objects compare by identity. The value `NaN` equals nothing, also not itself.
+- `old(this.names.get(k) === v)` and `old(this.names.has(k))` read the map at entry. `old(this.names).has(k)` reads the map that the field held at entry as it is now.
+
+Keys are `number`, a numeric type, `string` or a class that is found. Values are `number`, `float64`, `string` or such a class. A `boolean`, a numeric type with a range such as `uint8`, a literal union, a value that can be `null`, an array and another map are rejected as values, because code that is not checked can store something else. The keys of a `WeakMap` or `WeakSet` are objects, and these have no `size` or `clear`.
+
+Two fields can hold the same map, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`. Code that is not checked can also change the map between two calls of a method. So a method knows about its content only what its `@requires` says, and an `@invariant` cannot use a map. The other fields of the class can have an invariant.
+
+Unsupported here are:
+
+- `get` in code, the result of `delete`, and calls in a chain such as `this.names.set('a', 1).set('b', 2)`
+- Iteration, `forEach`, `keys`, `values` and `entries`
+- A map as an argument, a local, a result or a condition, so also a getter that returns it. A comparison of two maps, or of a map with `null`, is supported
+- A map from anywhere else, as in `this.names = names` or `new Map(entries)`
+- A method with a `ReadonlyMap` or `ReadonlySet` parameter that also uses a map in a field
+- A map for which a class in the checked files extends `Map`, or the same for another collection
+
 ## Name an entry value
 
 An isolated instance method can use `@snapshot name = expression` to name a scalar value before the first write. Later snapshots and postconditions may refer to it. The name must be fresh and cannot be used in executable code or preconditions.

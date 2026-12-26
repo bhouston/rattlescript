@@ -298,7 +298,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'null' }
   // A new object without any field. Only the first argument of a call of a constructor is one.
   | { kind: 'new' }
-  // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view.
+  // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view
+  // or, for a field with `keys`, the value for a key.
   | { kind: 'field'; object: Expr; field: string; index?: Expr; entry?: boolean }
 );
 /**
@@ -508,6 +509,8 @@ export interface HeapField {
   nullable?: boolean;
   /** The class of a reference, if the class has invariants. */
   class?: string;
+  /** The sort of the key, if each object has a value for every key, as the entries of a map. */
+  keys?: Sort;
 }
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.

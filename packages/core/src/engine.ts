@@ -748,10 +748,15 @@ class Execution {
     return path;
   }
 
-  /** The object of a field access, or the element of a view, which must be inside it. */
-  private place({ object, index }: { object: Expr; index?: Expr }, env: Env, path: Bool): Place {
+  /** The object of a field access, the entry of a map or the element of a view, which must be inside it. */
+  private place(access: { object: Expr; field: string; index?: Expr }, env: Env, path: Bool): Place {
+    const { object, index } = access;
     const value = this.object(object, env, path);
     if (!index) return value;
+    if (this.heap!.fields.find(({ name }) => name === access.field)?.keys) {
+      const key = this.expr(index, env, path);
+      return { ...value, key: { sort: key.sort, z: keyOf(this.ctx, key) } as Term };
+    }
     const at = this.expr(index, env, path).z as Arith;
     this.queries.push({
       loc: index.loc,
@@ -3246,16 +3251,18 @@ class Execution {
         continue;
       }
       if (stmt.kind === 'write') {
+        const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
+        // The entries of a map with another type, which nothing reads.
+        if (!field && stmt.field.startsWith('#')) continue;
         const object = this.place(stmt, env, path);
         const key = '.' + stmt.field;
-        const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
         const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
         this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
-        if (value.sort === 'object') {
-          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value!.loc, path);
+        if (value.sort === 'object' && stmt.value) {
+          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value.loc, path);
           const leaks = this.heap!.among(value, this.unfinished);
           if (leaks) this.leaks.push({ path: path.and(leaks), loc: stmt.loc });
         }
