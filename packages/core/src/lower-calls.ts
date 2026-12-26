@@ -34,6 +34,7 @@ import {
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
+import { functionGiven, unreadParameter } from './read-keys.js';
 import type { CheckedFunction } from './module-scope.js';
 import {
   convert,
@@ -437,7 +438,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const inputs = parameters.map((p) => p.name.getText());
   // Omitted trailing arguments take their constant defaults or are undefined.
   const defaults = parameters.map((p) => p.initializer);
-  const optional = inputs.map((input) => {
+  const unreadInputs = parameters.map((p) => unreadParameter(p, checker));
+  const optional = inputs.map((input, i) => {
+    if (unreadInputs[i]) return true;
     const sort = target.fn.params.find((p) => p.name === input)?.sort;
     return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
   });
@@ -534,6 +537,14 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const unread: Expr[] = [];
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
+    if (unreadInputs[i]) {
+      if (passed && !isUndefined(lowering, passed, scope) && !functionGiven(passed, checker))
+        fail(
+          passed,
+          `No check reads ${input} of ${target.fn.name}. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`,
+        );
+      return [];
+    }
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);

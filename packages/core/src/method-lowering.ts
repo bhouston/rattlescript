@@ -19,7 +19,7 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerBody } from './frontend.js';
-import { declaredName, fieldsRead, isArray, isCollection } from './ir.js';
+import { declaredName, fieldsRead, isArray, isCollection, isNullable } from './ir.js';
 import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
@@ -193,7 +193,21 @@ function plain(node: ts.TypeNode): boolean {
   return !!node.typeArguments?.every(plain);
 }
 
-/** The test and the annotations of a loop run, and the contract of a method does not. */
+const canBeUndefined = (type: ts.TypeNode | undefined) => !!type && unionMembers(type).includes('undefined');
+
+/** A type without null and undefined, or undefined if several types are left. */
+function present(type: ts.TypeNode): ts.TypeNode | undefined {
+  const rest = unionMembers(type).filter((member) => typeof member !== 'string');
+  return rest.length === 1 ? rest[0] : undefined;
+}
+
+/** Whether a parameter without a default is a scalar that can be undefined. */
+function optionalScalar(param: ts.ParameterDeclaration): boolean {
+  const type = ts.getJSDocType(param);
+  const value = !param.initializer && canBeUndefined(type) && present(type!);
+  return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
+}
+
 /** The first value of a local. Undefined if two locals have the name. */
 function firstValue(body: ts.Node, name: string): ts.Expression | undefined {
   const declared: ts.VariableDeclaration[] = [];
@@ -207,6 +221,23 @@ function firstValue(body: ts.Node, name: string): ts.Expression | undefined {
   return declared.length === 1 ? (declared[0]!.initializer ?? assigned) : undefined;
 }
 
+/** `out ||= new C()` or `out ??= new C()`. */
+const isObjectDefault = (
+  node: ts.Node,
+): node is ts.BinaryExpression & { left: ts.Identifier; right: ts.NewExpression } =>
+  ts.isBinaryExpression(node) &&
+  [ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken].includes(node.operatorToken.kind) &&
+  ts.isIdentifier(node.left) &&
+  ts.isNewExpression(node.right);
+
+/** The default that a body gives a parameter before anything else reads it, also a contract. */
+function bodyDefault({ body }: Callable, name: string): ts.NewExpression | undefined {
+  const first = body!.statements.find((node) => some(node, (at) => ts.isIdentifier(at) && at.text === name));
+  const effect = first && ts.isExpressionStatement(first) && first.expression;
+  return effect && isObjectDefault(effect) && effect.left.text === name ? effect.right : undefined;
+}
+
+/** The test and the annotations of a loop run, and the contract of a method does not. */
 const inLoop = (node: ts.Node) => !!ts.findAncestor(node, (parent) => ts.isIterationStatement(parent, false));
 
 /** The statement in the file that has the contracts as code. Both files have the same statements in the same places. */
@@ -323,10 +354,23 @@ function lowerWith(
     };
   }
 
+  /** The value of a parameter without an argument. A body can give an object in its first use of the parameter. */
+  function defaultOf(method: Callable, param: ts.ParameterDeclaration): ts.Expression | undefined {
+    if (param.initializer || !ts.isIdentifier(param.name)) return param.initializer;
+    const { text } = param.name;
+    return bodyDefault(withContract(sources, method).declaration, text) && bodyDefault(method, text);
+  }
+
   /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
     const node = param ? ts.getJSDocType(param) : returnType(method);
     if (!node) return;
+    if (param && !param.initializer && defaultOf(method, param)) {
+      // The body replaces null and undefined.
+      const given = present(node);
+      const declared = given && declaredType(given);
+      return { declared, supported: declared?.sort === 'object', problem: undefined };
+    }
     const { declaration, checker } = withContract(sources, method);
     const copy = param ? declaration.parameters[method.parameters.indexOf(param)]! : declaration;
     const array = arrayType(param ? ts.getJSDocType(copy) : returnType(copy), checker);
@@ -699,13 +743,22 @@ function lowerWith(
       : [];
     const objects = new Map<string, ObjectType>();
     const accesses: Access[] = [];
+    let nullable = false;
     for (const [i, param] of method.parameters.entries()) {
       const given = annotated(method, param);
       const declared = given?.declared;
-      if (!given?.supported || declared?.nullable)
-        fail(param, given?.problem ?? 'Expected a parameter with a supported JSDoc type');
+      const optional = !given?.supported && optionalScalar(param);
+      if ((!given?.supported && !optional) || declared?.nullable)
+        fail(
+          param,
+          given?.problem ??
+            (canBeUndefined(ts.getJSDocType(param))
+              ? 'Only a number, bigint, boolean or string can be undefined here. Give the parameter a default, such as `new C()` for an object of a class'
+              : 'Expected a parameter with a supported JSDoc type'),
+        );
+      nullable ||= optional;
       // An omitted string is a field of the receiver.
-      const fallback = param.initializer;
+      const fallback = defaultOf(method, param);
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const readsField = !!fields && stringDefault(param, fields);
       // A call records what the default reads. The method itself can be called without the argument too.
@@ -714,7 +767,7 @@ function lowerWith(
         needsValue(type, key, param);
         if (!expanded) accesses.push({ root: 'this', key, kind: 'read' });
       }
-      const created = declared?.type && !declared.union && methods.freshDefault(param);
+      const created = declared?.type && !declared.union && methods.freshDefault(fallback, method);
       const fresh = !!created && methods.sameType(created, declared.type!);
       if (fallback && !scalarDefault(param) && !readsField && !fresh && !(declared?.array && isEmptyArray(fallback)))
         fail(param, 'Unsupported parameter default');
@@ -727,7 +780,7 @@ function lowerWith(
         sort:
           views.integers.has(name) && isPlain(declared)
             ? 'number'
-            : (declared?.sort ?? parameterSort(declaration.parameters[i]!, checker, policy)),
+            : (declared?.sort ?? parameterSort(declaration.parameters[i]!, checker, policy, optional)),
         ...(declared?.class && { class: declared.class }),
       });
     }
@@ -1056,6 +1109,7 @@ function lowerWith(
         if (!objects.get(lowering.irName(left.expression))?.union) return;
         place(lowering, left, scope, mode);
       } else if (!ts.isIdentifier(left) || !scope.has(lowering.irName(left))) return;
+      else if (isNullable(scope.get(lowering.irName(left)))) return;
       // A type that the class does not know can include undefined.
       else if (objects.get(lowering.irName(left))?.unsure) return;
       if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return false;
@@ -1264,7 +1318,8 @@ function lowerWith(
     function made(node: ts.NewExpression): ClassRef | undefined {
       const { expression: callee, parent } = node;
       // The checker of this file does not know the names in a default of another one.
-      if (ts.isParameter(parent) && parent.initializer === node) return methods.freshDefault(parent);
+      const given = (ts.isParameter(parent) && parent.initializer === node) || isObjectDefault(parent);
+      if (given) return methods.freshDefault(node, ts.findAncestor(node, ts.isFunctionLike)!);
       if (callee.getText() === 'this.constructor') return self.object!.type;
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
       if (
@@ -1323,9 +1378,12 @@ function lowerWith(
         // The application can replace it, and nothing says what the replacement keeps.
         if (!target.body!.statements.length) fail(node, 'A call of the empty method ' + name + ' needs a requirement');
       }
-      const args = target.parameters.map(({ name, initializer }, i) => {
+      const args = target.parameters.map((param, i) => {
+        const { name } = param;
         const arg = node.arguments?.[i];
+        const initializer = defaultOf(target, param);
         const omitted = !arg || (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
+        if (omitted && optionalScalar(param)) return { omitted };
         const written =
           omitted && !initializer && ts.isMethodDeclaration(target) && overloadDefault(target, name.getText());
         return {
@@ -1336,6 +1394,7 @@ function lowerWith(
       });
       const sizes = passedSizes(target, receiver?.object?.path, (i) => {
         const { arg, omitted } = args[i]!;
+        if (!arg) return;
         const refer = !omitted && !hasMethodCall(arg) && refers(lowering, arg, scope, mode);
         return refer ? lowering.expression(arg, scope, mode).object?.path : fixed(arg);
       });
@@ -1364,15 +1423,17 @@ function lowerWith(
         const { name, sort: kind } = formals[i]!;
         const sort = kind as Sort;
         // A default can read a field of the receiver and the arguments before it.
-        const value = omitted
-          ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
-          : lowering.expression(arg, scope, mode);
+        const value: Typed = !arg
+          ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc: location(node) } }
+          : omitted
+            ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
+            : lowering.expression(arg, scope, mode);
         // It is evaluated after the calls in the arguments, and each of them runs once.
-        if (omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
+        if (arg && omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
           fail(node, 'Unsupported default after another call');
         paths.set(name, value.object?.path);
         const type = annotated(target, target.parameters[i]!)?.declared;
-        const expr = assigned(value, { ...type, sort }, arg);
+        const expr = assigned(value, { ...type, sort }, arg ?? node);
         values.set(name, { sort, expr });
         return expr;
       });
@@ -1707,6 +1768,11 @@ function lowerWith(
       const effect = node.expression;
       if (ts.isPrefixUnaryExpression(effect) || ts.isPostfixUnaryExpression(effect))
         return store(lowering, effect, scope);
+      // The value that the parameter has from the start. See `defaultOf`.
+      if (isObjectDefault(effect) && objects.has(effect.left.text)) {
+        const param = checker.getSymbolAtLocation(effect.left)?.valueDeclaration;
+        if (param && ts.isParameter(param) && bodyDefault(declaration, effect.left.text) === effect.right) return [];
+      }
       if (ts.isBinaryExpression(effect))
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;
@@ -1736,6 +1802,7 @@ function lowerWith(
     const forms: ObjectForms = {
       known: objects,
       ...(result?.sort === 'object' && { result: reference(result) }),
+      nullable,
       refers,
       expression,
       statement,
