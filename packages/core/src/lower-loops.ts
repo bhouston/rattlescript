@@ -103,6 +103,7 @@ function loop(
   lowering.loops--;
   const inferred: { invariant?: string; decreases?: string } = {};
   const candidates: Expr[] = [];
+  const filled: Expr[] = [];
   // Unique, so that no loop inside this one changes it.
   const start = '#start' + node.pos;
   const before: Stmt[] = [];
@@ -121,7 +122,9 @@ function loop(
     if (!invariants.length) {
       const { index, sort, limit, guesses } = candidate;
       inferred.invariant = candidate.bounds;
-      candidates.push(...guess(index, sort, limit, scope, body, fn, candidate.down, guesses));
+      const found = guess(index, sort, limit, scope, body, fn, candidate.down, guesses);
+      candidates.push(...found.guesses);
+      filled.push(...found.filled);
       const loc = location(node);
       if (candidate.start) before.push({ kind: 'const', name: start, expr: { kind: 'var', name: index, loc }, loc });
     }
@@ -146,7 +149,7 @@ function loop(
     if (s.kind === 'assign' && s.expr.kind === 'store' && s.expr.append && scope.has(s.name)) {
       const { index: left, name, loc } = s.expr;
       if (left.kind === 'var' && scope.has(left.name))
-        candidates.unshift({ kind: 'binary', op: '===', left, right: { kind: 'length', name, loc }, loc });
+        filled.unshift({ kind: 'binary', op: '===', left, right: { kind: 'length', name, loc }, loc });
     }
   // The value before a postfix update is a safe integer, so the test can compute it from the value after.
   if (update && ts.isPostfixUnaryExpression(update)) {
@@ -168,7 +171,7 @@ function loop(
       inferred,
       body,
       update: tail,
-      ...(candidates.length && { candidates }),
+      ...((candidates.length || filled.length) && { candidates: [...candidates, ...filled], filled: new Set(filled) }),
     },
   ];
 }

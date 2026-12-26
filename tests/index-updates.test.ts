@@ -243,3 +243,28 @@ export function f(xs) {
   expect(own.messages).toContain('Postcondition failed');
   expect(own.messages).not.toContain('No inferred invariant proves it');
 });
+
+test('many guesses do not displace the ones that prove a contract', async () => {
+  const path = join(dir, 'many.ts');
+  const code = (highest: string) => `import { forall, type int } from '@rattlescript/core';
+/** @requires xs.length <= 1000
+ * @ensures forall(0, xs.length, (k) => xs[k]! <= result) */
+export function largest(xs: readonly int[]): int {
+  let result: int = 0; let m: int = 0;
+  for (const x of xs) { if (x > ${highest}) m = x; if (x < result) result = x; }
+  return m;
+}
+/** @requires xs.length <= 1000
+ * @ensures result.length === xs.length && forall(0, xs.length, (k) => result[k] === xs[k])
+ * @ensures forall(0, result.length, (k) => result[k] === xs[k]) */
+export function copy(xs: readonly int[]): readonly int[] {
+  const r: int[] = []; const s: int[] = []; const t: int[] = []; let c: int = 0;
+  for (const x of xs) { s.push(x); t.push(1); r.push(x); if (x > 0) c++; }
+  const one: int[] = [1];
+  return one[c > xs.length ? 1 : 0]! === 1 ? r : s;
+}
+`;
+  const names = async (highest: string) => (writeFileSync(path, code(highest)), (await verify([path])).verified);
+  expect(await names('m')).toEqual(['largest', 'copy']);
+  expect(await names('m + 1')).not.toContain('largest');
+});

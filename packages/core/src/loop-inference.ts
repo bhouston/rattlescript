@@ -179,7 +179,8 @@ function countdown(guard: Extract<Expr, { kind: 'binary' }>, scope: Scope, body:
 
 // Houdini-style candidate invariants for a loop without explicit ones. These
 // are guesses: the engine drops each candidate it cannot prove inductive
-// (refuted or inconclusive) and rechecks the survivors like user clauses.
+// (refuted or inconclusive) and rechecks the survivors like user clauses. Those
+// about an array that the loop fills are apart, so that they never displace others.
 const maxCandidates = 24;
 
 export function guess(
@@ -193,7 +194,7 @@ export function guess(
   down: Expr | undefined,
   // Tried after the others, so the limit never drops another guess for one of these.
   bounds: Expr[],
-): Expr[] {
+): { guesses: Expr[]; filled: Expr[] } {
   const { loc } = limit;
   const num = (value: number, s: Sort | undefined = sort): Expr => ({
     kind: 'literal',
@@ -256,11 +257,12 @@ export function guess(
   }
   const out: Expr[] = [];
   const seen = new Set<string>();
-  const add = (e: Expr) => {
+  const filled: Expr[] = [];
+  const add = (e: Expr, to = out) => {
     const k = key(e);
-    if (out.length >= maxCandidates || seen.has(k)) return;
+    if (to.length >= maxCandidates || seen.has(k)) return;
     seen.add(k);
-    out.push(e);
+    to.push(e);
   };
   // The type of a variable restricts each value that the body assigns, as in `let side: 'left' | 'right'`.
   const items = [...statements(body)];
@@ -339,9 +341,10 @@ export function guess(
       });
       // The local can have the name of the result.
       if (!changed || (v !== result && mentions(weak, result))) continue;
-      add(weak);
+      const to = v && fn.arrayResult ? filled : out;
+      add(weak, to);
       // An early return can leave the opposite fact about the visited prefix.
-      if (weak.kind === 'quantifier') add({ kind: 'unary', op: '!', operand: weak, loc });
+      if (weak.kind === 'quantifier') add({ kind: 'unary', op: '!', operand: weak, loc }, to);
     }
   }
   // Bounds on counters and accumulators, scaled by constants from the contract.
@@ -405,11 +408,11 @@ export function guess(
   if (sort === 'number')
     for (const [name, count] of pushed)
       if (scope.has(name) && !(limit.kind === 'length' && limit.name === name))
-        add(bin('<=', { kind: 'length', name, loc }, count === 1 ? i : bin('*', num(count), i)));
-  bounds.forEach(add);
+        add(bin('<=', { kind: 'length', name, loc }, count === 1 ? i : bin('*', num(count), i)), filled);
+  bounds.forEach((e) => add(e));
   // After the bounds, which keep the distance of a countdown in range.
   if (down) fill(within(down));
-  return out;
+  return { guesses: out, filled };
 }
 
 // A shift by a literal and a nonnegative literal mask have their own candidates.

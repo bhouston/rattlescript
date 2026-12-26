@@ -424,6 +424,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
       update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
+      /** The candidates about an array that the loop fills, which get fewer solver steps. */
+      filled?: Set<Expr>;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
   // Ends the path. The values only make the message, so nothing depends on them but their own checks.

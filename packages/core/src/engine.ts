@@ -3801,7 +3801,7 @@ class Execution {
   }
 }
 
-const maxRounds = 8;
+const maxRounds = 40;
 
 function forEachLoop(body: Stmt[], visit: (loop: Loop) => void) {
   for (const s of statements(body)) if (s.kind === 'while') visit(s);
