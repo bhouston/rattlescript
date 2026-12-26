@@ -729,8 +729,7 @@ export async function balance(p: Promise<bigint>): Promise<bigint> {
 
 In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@returns {Promise<bigint>}`.
 
-- **`await p` gives any value of the type of the promise.** Here `raw` is any bigint. A promise settles once, so each `await` of the same parameter gives the same value. Two parameters can hold different values.
-- **A `Promise<T>` parameter is taken to be a promise of the standard library,** as with [objects of a class](classes.md#objects-of-a-class). TypeScript also accepts an object of a subclass that replaces `then`, and an object literal with the members of a promise. Such a value can give a different result at each `await`, and no proof covers it.
+- **`await p` gives any value of the type of the promise.** Here `raw` is any bigint. Each `await` of a promise gives a value of its own, also two of the same parameter, because an object of a subclass of `Promise` can answer differently each time. Await once and keep the value in a `const`.
 - **A rejected promise throws at the `await`.** A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](#functions-that-throw).
 - **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`.
 - **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise. In a `try` statement they are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.

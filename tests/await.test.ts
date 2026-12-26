@@ -88,7 +88,7 @@ test.each([
     `/** @ensures result */
     export async function f(p: Promise<bigint>, q: Promise<bigint>): Promise<boolean> { return (await p) === (await q); }`,
     `/** @ensures result */
-    export async function f(p: Promise<bigint>, q: Promise<bigint>): Promise<boolean> { return (await p) === (await p); }`,
+    export async function f(p: Promise<bigint>, q: Promise<bigint>): Promise<boolean> { const a = await p; await q; return a === a; }`,
     'Postcondition failed',
     () => [Promise.resolve(1n), Promise.resolve(2n)],
     (r: boolean) => r,
@@ -187,12 +187,37 @@ test.each([
   expect(passed.verified).toContain('f');
 });
 
-test('each await of one promise gives the same value', async () => {
-  const source = `
+test('each await of one promise gives a value of its own', async () => {
+  const same = `
 /** @ensures result === 0n */
 export async function f(p: Promise<bigint>): Promise<bigint> { const a = await p; const b = await p; return a - b; }`;
-  expect(await check(source)).toMatchObject({ verified: ['f'], messages: [] });
-  expect(await run(source, 'f').f(Promise.resolve(5n))).toBe(0n);
+  const failed = await check(same);
+  expect(failed).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  expect(failed.diagnostics[0]).toHaveProperty('counterexample');
+  // Node agrees: a subclass of Promise can have a then that answers differently each time.
+  class Counting extends Promise<bigint> {
+    count = 0n;
+    // oxlint-disable-next-line unicorn/no-thenable -- the test needs an object that replaces then
+    override then<A, B>(done?: ((value: bigint) => A | PromiseLike<A>) | null): Promise<A | B> {
+      return Promise.resolve(this.count++).then(done);
+    }
+  }
+  expect(await run(same, 'f').f(new Counting(() => {}))).toBe(-1n);
+  const once = same.replace('const b = await p;', 'const b = a;');
+  expect(await check(once)).toMatchObject({ verified: ['f'], messages: [] });
+  // In a loop, each iteration reads a value of its own too.
+  const loop = `
+/** @ensures result */
+export async function f(p: Promise<bigint>): Promise<boolean> {
+  const first = await p;
+  let i = 0;
+  let same = true;
+  /** @invariant same */
+  while (i < 2) { const next = await p; same = same && next === first; i++; }
+  return same;
+}`;
+  expect((await check(loop)).verified).toEqual([]);
+  expect(await run(loop, 'f').f(new Counting(() => {}))).toBe(false);
 });
 
 test('only a function that can be rejected is listed as one that may throw', async () => {

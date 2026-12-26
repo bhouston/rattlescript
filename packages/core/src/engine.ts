@@ -747,7 +747,9 @@ class Execution {
   private readonly fractional = new Set<string>();
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
-  private apply({ name, sort, loc, args: given }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+  private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
+    // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
+    const read = fresh ? ` await ${this.fresh++}` : '';
     const inputs = args.flatMap((arg, i) => {
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
       const { value } = given[i] as { value?: number };
@@ -758,7 +760,7 @@ class Execution {
       return input.sort === 'number' ? [input.z, minusZero(input)] : [input.z];
     });
     const call = (part: string, result: AnySort) =>
-      this.ctx.Function.declare(`#apply ${part}${name}`, ...inputs.map((z) => z.sort), result).call(...inputs);
+      this.ctx.Function.declare(`#apply ${part}${name}${read}`, ...inputs.map((z) => z.sort), result).call(...inputs);
     const { Int, Bool, Float, String } = this.ctx;
     if (isGeneric(sort)) return { sort: 'generic', type: sort, z: call('', Int.sort()) as Arith };
     if (sort === 'bigint') return { sort, z: call('', Int.sort()) as Arith };

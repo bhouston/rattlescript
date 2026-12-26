@@ -54,8 +54,8 @@ export function resultAnnotation(node: ts.SignatureDeclaration): ts.TypeNode | u
 }
 
 /**
- * The value of a parameter of the type `Promise<T>`. A promise settles once, so each `await` of it gives the same value,
- * like a call of a function without arguments. Undefined for any other parameter.
+ * The type of the value that a parameter of the type `Promise<T>` gives. Each `await` of it gives a value of its own,
+ * because an object of a subclass can have a `then` that answers differently each time. Undefined for any other parameter.
  */
 export function promiseType(
   param: ts.ParameterDeclaration,
@@ -164,7 +164,7 @@ export function awaited(
       fail(node, `${name} is a promise. Read its value with await ${name}`);
     return {
       sort: promise.sort,
-      expr: { kind: 'apply', loc: location(node), name: name!, sort: promise.sort, args: [] },
+      expr: { kind: 'apply', loc: location(node), name: name!, sort: promise.sort, args: [], fresh: true },
     };
   }
   const called = ts.isCallExpression(value) && !value.questionDotToken && lowering.signatureOf(value.expression);
