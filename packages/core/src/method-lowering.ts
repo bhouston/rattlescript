@@ -205,10 +205,15 @@ function present(type: ts.TypeNode): ts.TypeNode | undefined {
   return rest.length === 1 ? rest[0] : undefined;
 }
 
+/** Whether a caller can leave the argument out, which gives undefined. A tag can say so with `[x]`. */
+const canBeOmitted = (param: ts.ParameterDeclaration) =>
+  !param.initializer &&
+  (canBeUndefined(ts.getJSDocType(param)) || ts.getJSDocParameterTags(param).some((tag) => tag.isBracketed));
+
 /** Whether a parameter without a default is a scalar that can be undefined. */
 function optionalScalar(param: ts.ParameterDeclaration): boolean {
   const type = ts.getJSDocType(param);
-  const value = !param.initializer && canBeUndefined(type) && present(type!);
+  const value = !!type && canBeOmitted(param) && present(type);
   return !!value && (scalars.has(value.kind) || !!jsdocNumericName(value));
 }
 
@@ -777,18 +782,18 @@ function lowerWith(
     for (const [i, param] of method.parameters.entries()) {
       const given = annotated(method, param);
       const declared = given?.declared;
-      const optional = !given?.supported && optionalScalar(param);
-      if ((!given?.supported && !optional) || declared?.nullable)
-        fail(
-          param,
-          given?.problem ??
-            (canBeUndefined(ts.getJSDocType(param))
-              ? 'Only a number, bigint, boolean or string can be undefined here. Give the parameter a default, such as `new C()` for an object of a class'
-              : 'Expected a parameter with a supported JSDoc type'),
-        );
-      nullable ||= optional;
       // An omitted string is a field of the receiver.
       const fallback = defaultOf(method, param);
+      const optional = !fallback && optionalScalar(param);
+      const omitted = !fallback && !optional && canBeOmitted(param);
+      if ((!given?.supported && !optional) || omitted || declared?.nullable)
+        fail(
+          param,
+          omitted
+            ? 'Only a number, bigint, boolean or string can be undefined here. Give the parameter a default, such as `new C()` for an object of a class'
+            : (given?.problem ?? 'Expected a parameter with a supported JSDoc type'),
+        );
+      nullable ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const readsField = !!fields && stringDefault(param, fields);
       // A call records what the default reads. The method itself can be called without the argument too.
@@ -806,11 +811,10 @@ function lowerWith(
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name });
       params.push({
         name,
-        // Every argument is there, so `[x]` in a tag does not add undefined to its type.
         sort:
-          views.integers.has(name) && isPlain(declared)
+          views.integers.has(name) && isPlain(declared) && !optional
             ? 'number'
-            : (declared?.sort ?? parameterSort(declaration.parameters[i]!, checker, policy, optional)),
+            : (!optional && declared?.sort) || parameterSort(declaration.parameters[i]!, checker, policy, optional),
         ...(declared?.class && { class: declared.class }),
       });
     }
