@@ -155,8 +155,6 @@ const unproved: Record<string, RegExp> = {
   // Functions in JavaScript cannot return a record.
   halves: /^JSDoc functions cannot return a new object|^Unverified callee halves/,
   inventory: /^TS2322/,
-  // The type of a local variable is gone.
-  samples: /invariant|Conversion|Expected/i,
 };
 
 describe('every native example', () => {
