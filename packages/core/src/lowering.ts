@@ -555,6 +555,8 @@ export class Lowering {
     at: ts.Node,
     sort: Param['sort'] | undefined,
   ): { expr: Expr; refinement: string } | undefined {
+    // The heap has the types of the elements of an array that the program can change.
+    if (sort === 'object') return;
     if (isNullable(sort)) {
       const inner = this.freshCallbackBinding();
       const { base } = sortParts(sort);
