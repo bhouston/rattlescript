@@ -565,6 +565,67 @@ ${includes}`,
     expect(verified.filter((name) => name === 'abs')).toEqual(expected);
   });
 
+  const absJs =
+    '/** @param {number} x\n * @returns {number}\n * @ensures Object.is(result, Math.abs(x)) */\nexport function abs(x) { return Math.abs(x); }\n';
+  const imported = ['Symbol', 'Map', 'Set', 'Promise', 'DataView', 'isNaN', 'globalThis'];
+  const importsOf = (name: string) => [`import ${name} from './own.js';`, `import { ${name} } from './own.js';`];
+
+  describe.each(imported)('an import with the name %s', (name) => {
+    test.each(['js', 'ts'])('changes nothing in other .%s files', async (ext) => {
+      for (const line of importsOf(name)) {
+        const { verified } = await all({
+          [`a.${ext}`]: `import { abs } from './b.js';\n${line}\nexport const kept = ${name};\nexport const run = (/** @type {any} */ f${ext === 'ts' ? ': any' : ''}) => { f(abs(1)); };\n/** @ensures true */\nexport function bad() { return run(1); }\n`,
+          [`own.${ext}`]: `const own = { size: -1 };\nexport default own;\nexport { own as ${name} };\n`,
+          [`b.${ext}`]: ext === 'ts' ? abs : absJs,
+        });
+        expect(verified, line).toEqual(['abs']);
+      }
+    });
+  });
+
+  // The class has the members of the built-ins, but its size is -1 and it holds everything.
+  const own = `/** @template [K=any], [V=any] */
+export class Own {
+  size = -1;
+  /** @param {any} [xs] */ constructor(xs) { this.xs = xs; }
+  /** @param {any} k */ has(k) { return true; }
+  /** @param {any} k @returns {any} */ add(k) { return this; }
+  /** @param {any} k @param {any} [v] @returns {any} */ set(k, v) { return this; }
+}
+/** @param {any} x */
+export const isNaN = (x) => true;
+export { Own as Map, Own as Set, Own as Symbol, Own as Promise, Own as DataView };
+`;
+  test.each([
+    ['Map', 'number', 'result === 0', '@Map<number, number>@ return m.size;'],
+    ['Map', 'boolean', '!result', '@Map<number, number>@ return m.has(1);'],
+    ['Map', 'number', 'result === 1', '@Map<number, number>@ m.set(1, 2); return m.size;'],
+    ['Map', 'boolean', 'result === (x instanceof Map)', 'return x instanceof Map;'],
+    ['Set', 'number', 'result === 0', '@Set<number>@ return m.size;'],
+    ['Set', 'number', 'result === 1', '@Set<number>@ m.add(1); return m.size;'],
+    ['Symbol', 'boolean', 'result === (x instanceof Symbol)', 'return x instanceof Symbol;'],
+    ['Promise', 'boolean', 'result === (x instanceof Promise)', 'return x instanceof Promise;'],
+    ['DataView', 'boolean', 'result === (x instanceof DataView)', 'return x instanceof DataView;'],
+    ['isNaN', 'boolean', '!result', 'return isNaN(1);'],
+  ])('a function does not use the built-in %s in place of an import: %s, %s, %s', async (name, type, ensures, body) => {
+    const id = '/** @ensures result === 1 */\nexport function id() { return 1; }\n';
+    // A local with the type between the signs.
+    const local = (replacement: string) => body.replace(/@(.*)@/, replacement);
+    const code = {
+      js: `/** @param {unknown} x\n * @returns {${type}}\n * @ensures ${ensures} */\nexport function f(x) { ${local(`\n/** @type {$1} */\nconst m = new ${name}();`)} }\n${id}`,
+      ts: `/** @ensures ${ensures} */\nexport function f(x: unknown): ${type} { ${local(`const m: $1 = new ${name}();`)} }\n${id}`,
+    };
+    const exported = `${own}export default ${name === 'isNaN' ? 'isNaN' : 'Own'};\n`;
+    for (const [ext, text] of Object.entries(code)) {
+      for (const line of importsOf(name)) {
+        const { verified } = await all({ [`a.${ext}`]: `${line}\n${text}`, 'own.js': exported });
+        expect(verified, line).toContain('id');
+        expect(verified, line).not.toContain('f');
+      }
+      expect((await all({ [`a.${ext}`]: text })).verified).toEqual(['f', 'id']);
+    }
+  });
+
   test('a file with another error still tells what it changes', async () => {
     const { verified, messages } = await all({
       'a.ts': counter,
