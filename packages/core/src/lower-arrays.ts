@@ -10,7 +10,17 @@ import {
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { instantiateSort } from './generics.js';
-import { arrayOf, elementSort, isArray, isCollection, isGeneric, isNullable, nullable, sortParts } from './ir.js';
+import {
+  arrayOf,
+  elementSort,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  nullable,
+  sortParts,
+  statements,
+} from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
 import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
@@ -678,10 +688,44 @@ export function arrayValue(
   return result;
 }
 
+/** Whether the function made the array that an expression gives, so that nothing else holds it. */
+export function isNewArray(lowering: Lowering, expr: Expr): boolean {
+  switch (expr.kind) {
+    case 'array':
+      return lowering.mutable.has(expr.name) || lowering.newArrays.has(expr.name);
+    case 'conditional':
+      return isNewArray(lowering, expr.yes) && isNewArray(lowering, expr.else);
+    case 'call':
+      return !!lowering.signatures.get(expr.name)?.fn.newArray;
+    case 'iterate':
+      return expr.method === 'map' || expr.method === 'filter';
+    default:
+      return ['elements', 'join', 'slice', 'parts', 'pick'].includes(expr.kind);
+  }
+}
+
+/** Refuse to return an array that is not new, if the result type lets a caller change it. */
+export function refuseShared({ fn }: Lowering, node: ts.Expression) {
+  if (fn.newArray)
+    fail(
+      node,
+      `A caller can change a result of this type, but ${fn.name} may not have made this array. Return a copy, as in ${fn.recordResult ? 'xs.slice()' : '[...xs]'}, or declare the result as a readonly array`,
+    );
+}
+
+/** Remember the constants that hold a new array. */
+export function noteArrays(lowering: Lowering, made: Stmt[]) {
+  for (const s of statements(made))
+    if (s.kind === 'const' && isNewArray(lowering, s.expr)) lowering.newArrays.add(s.name);
+}
+
 // `const r: number[] = []` or `let r = [a, b]` that the body later mutates.
 export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name: string, scope: Scope): Stmt[] {
   const { checker, fn, policy, mutable } = lowering;
   const init = d.initializer!;
+  const made = ts.isCallExpression(init) ? lowering.signatureOf(init.expression)?.fn : undefined;
+  if (made?.arrayResult)
+    fail(d, `A checked function can only read the array that ${made.name} returns. Build a new array with map or push`);
   if (!ts.isArrayLiteralExpression(init))
     fail(d, 'Only an array literal assigned to a local can be mutated with push or index assignment');
   const values = init.elements.map((e) => {
