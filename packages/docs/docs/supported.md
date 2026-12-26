@@ -326,7 +326,7 @@ export function noonUTC(date: Date): Date {
 ```
 
 - **Proof.** Each `return` has to give `new Date(x)`, a `Date` that the function makes in a `const`, the call of a function with `@fresh`, `null` or `undefined`, also as an arm of a conditional.
-- **[Trusted functions](contracts.md#trust-a-function-of-your-own).** The tag is assumed. It is false for a function that can return its argument or an object that it keeps, also if a function that a caller passes in does so.
+- **[Trusted functions](contracts.md#trust-a-function-of-your-own).** The tag is assumed. It is false for a function that can return its argument or an object that it keeps, also if a function that a caller passes in does so. A false `@fresh` can make a false claim verify, like any other false contract of a trusted function: a caller that changes the result then also changes the argument, and the proof does not see it.
 - **Caller.** A `const` for the result follows [the rules for `new Date(x)`](#change-a-date) if the function calls a setter on it. Otherwise it is like any other `Date`.
 - **Subclasses.** The setters of a new `Date` of a subclass, and its getters in UTC, are assumed to work like those of `Date`, with any time zone for the local setters.
 - The tag is supported only for a top-level function that returns a `Date`, also beside `null` or `undefined`.
