@@ -1613,7 +1613,8 @@ export class C {
     return this.e;
   }
 }`,
-    message: 'Cannot compare a value whose type may name a number by identity',
+    message:
+      'Cannot compare a value whose type may name a number, null or undefined by identity. Write its type here, such as Box | null',
   },
   {
     name: 'js brace',
@@ -4372,7 +4373,12 @@ test.each([
     const report = await check({ name: '', isolated, source: declared + readsPoint, extra: siblings });
     expect(report.verified).toEqual([]);
     expect(report.diagnostics.map((d) => d.message)).toContainEqual(
-      expect.stringMatching(/^Cannot resolve Point, so x may be an accessor/),
+      // A named re-export leads to the class with the getter.
+      expect.stringMatching(
+        declared.includes("{ Point } from './index.js")
+          ? /^Getter Point.x is not a single return/
+          : /^Cannot resolve Point, so x may be an accessor/,
+      ),
     );
   }
 });
