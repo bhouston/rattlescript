@@ -4021,6 +4021,7 @@ function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body)
  * - The text of a number or a bigint: a safe integer has at most 17 characters, and no bigint of 2^32 digits exists.
  * - Elements, fields and results of functions that are not checked: the strings exist, so they are not too long. A
  *   precondition or an invariant can still ask for a long one, which `invoke` looks at.
+ * - Trusted functions that return a number. If the contract cannot hold for a call, the call is reported.
  * - Methods of the contract packs: they return no text that is longer than their inputs by more than a few characters.
  * - `map` and other callbacks: each call starts from an element, so its sums count once. `reduce` goes on with its last
  *   result, so it counts as a loop.
@@ -4076,7 +4077,7 @@ function lengthening(functions: Fn[]) {
         2 * count((e) => e.kind === 'string' && /^to.*Case/.test(e.method)),
       // The body of a trusted function is not read.
       grows:
-        (trusted && ensures.length > 0) ||
+        (trusted && ensures.length > 0 && returnsText.has(name)) ||
         count((e) => e.kind === 'string' && /^(?:replace|pad|repeat)/.test(e.method)) > 0,
       loops: loops || all.some((e) => e.kind === 'reduce'),
       calls: all.flatMap((e) => (e.kind === 'call' ? [e.name, ...(e.callback ? [e.callback.name] : [])] : [])),
