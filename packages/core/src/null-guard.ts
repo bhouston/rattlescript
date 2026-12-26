@@ -2,6 +2,9 @@ import ts from 'typescript';
 import { jsdocNumericName } from './jsdoc-numeric.js';
 
 export const notNumber = 'A nullable field is not a number: compare it with === null or === undefined';
+/** Why code cannot use the value of a field that is neither a number nor an object that can be told. */
+export const unreadable = (key: string, type: ts.TypeNode) =>
+  `Nothing is known here about the type ${type.getText()} of the field ${key} apart from null. Compare it with null, set it to null or copy it to a field that can be null too`;
 
 // A field may hold null or undefined only if its declaration says so, as in
 // `@type {number|null}`, `@type {?Array<number>}` or `@type {number|undefined}`.
@@ -15,6 +18,7 @@ const isUndefined = (t: ts.TypeNode) => t.kind === ts.SyntaxKind.UndefinedKeywor
 
 export function nullableDomain(type: ts.TypeNode | undefined): NullableDomain | undefined {
   if (!type) return;
+  if (ts.isParenthesizedTypeNode(type)) return nullableDomain(type.type);
   const members = ts.isJSDocNullableType(type) ? [type.type] : ts.isUnionTypeNode(type) ? [...type.types] : [];
   const domain: NullableDomain = {
     null: ts.isJSDocNullableType(type) || members.some(isNull),

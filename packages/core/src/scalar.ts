@@ -42,6 +42,8 @@ export interface ObjectType {
   union?: ClassRef[];
   /** Whether a type can also name a number. NaN is not equal to itself, unlike an object. */
   unsure?: true;
+  /** Set if a value of the type is certainly null or an object, so that only null is false in a test. */
+  known?: true;
   array?: true;
   /** The class of the elements of an array of objects. */
   elements?: ClassRef;
@@ -120,8 +122,14 @@ export function either(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, me
   return kinds && ![x, y].some((base) => base === 'object' || isGeneric(base)) ? 'unknown' : common(a, b, node, fail);
 }
 /** Whether a value is true where JavaScript only tests it. False are '', 0, -0, NaN, 0n, null, undefined and false. */
-export function truth({ sort, expr }: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
+export function truth(
+  { sort, expr, object }: Typed,
+  node: ts.Node,
+  fail: (node: ts.Node, message: string) => never,
+): Expr {
   if (sort === 'boolean') return expr;
+  if (object?.known)
+    return { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc: expr.loc }, loc: expr.loc };
   if (sort === 'object') fail(node, 'An object is unsupported as a condition. Compare it with null or undefined');
   if (isGeneric(sortParts(sort).base)) fail(node, opaque('A condition', sort));
   const { loc } = expr;
