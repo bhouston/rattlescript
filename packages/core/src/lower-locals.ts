@@ -3,7 +3,7 @@ import { arraySort, declared, nilOf, primitive, refuseAny, scalarSort } from './
 import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { aliasing, arrayValue, mutableLocal } from './lower-arrays.js';
+import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
@@ -128,9 +128,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       sort,
     );
   };
-  return list.declarations.flatMap((d) =>
-    !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d),
-  );
+  return list.declarations.flatMap((d) => {
+    const made = !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d);
+    noteArrays(lowering, made);
+    return made;
+  });
 }
 
 /** A local that starts as undefined. Each read where TypeScript leaves undefined out has to prove that it has a value. */

@@ -555,8 +555,10 @@ export interface Fn {
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
   callbackContext?: string;
-  // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
+  // The result is an array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
+  newArray?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element.
