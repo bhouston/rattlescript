@@ -566,6 +566,7 @@ With `@ensures Object.is(result, old(this.total))` the check fails, because the 
 RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
 
 - A getter that does anything else, such as updating a counter or calling a method.
+- A getter that can give its result without reading a field, such as `get me() { return this; }`, on an object other than `this`. `null.me` throws, and the expression of the getter does not show that. Use a method instead.
 - A comparison with `===` or `!==` of a value whose type has a name that can also mean a number, `null` or `undefined`, as with `@typedef {Inner | null} Data`. Write `Inner | null` at the parameter or field.
 - A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
@@ -626,9 +627,29 @@ class Holder {
 }
 ```
 
-`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters or results that can be `null` are not supported.
+`this.box !== null`, `!this.box` and `this.box && this.box.size > 0` in a condition work too, and so does a constant, as in `const box = this.box; if (!box) return 0;`. A call or a store in between that can set the field to `null` ends what the check shows. A method can store `null`, an object or the value of another such field in it. `this.box !== undefined` is true, since the constructor has to set the field. Optional chaining, `??` and parameters that can be `null` are not supported.
+
+A result can be `null` too. Write `@returns {?Box}`, and check the result of a call as you check a field:
+
+```js
+  /** @returns {?Box}
+   * @ensures result === this.box */
+  current() {
+    return this.box;
+  }
+  /** @returns {number}
+   * @ensures this.box === null || Object.is(result, this.box.size) */
+  currentSize() {
+    const box = this.current();
+    return box === null ? 0 : box.size;
+  }
+```
+
+A method with `@returns {Box}` has to prove that its result is not `null`.
 
 If RattleScript does not find the type, as in `{?Texture}` for a class of a package, a method can only compare the field with `null`, set it to `null` and copy it to a field that can be `null` too. The same goes for a name that can also mean a number or `null`.
+
+The same goes for a result such as `{?Texture}`, `{Texture | undefined}` or `{?number}`. The method can return `null`, `undefined` or a field with such a type, if the result type lists each of the two that the field can hold. An empty body and `return;` return `undefined`. A contract can compare the result with `null` and `undefined`, but cannot use its value, not even a number. Other methods can call the method only as a statement. In a counterexample, `0` is `null`, `1` is `undefined` and any other number is a present value.
 
 The existing `@requires this.listener === null` precondition still specializes a method to an absent collaborator.
 

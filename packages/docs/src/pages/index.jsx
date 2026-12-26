@@ -88,7 +88,7 @@ const comparison = [
     'Help with writing contracts',
     [
       ['Infers loop invariants', 502, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
-      ['Suggests contracts', 499, 'No', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Suggests contracts', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
       ['Reads Zod schemas', 501, 'No', 'No', 'Yes', 'No', 'No', 'No'],
       ['Handwritten lemmas', 504, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
     ],
