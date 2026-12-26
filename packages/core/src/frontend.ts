@@ -89,7 +89,7 @@ import {
   push,
   recordCall,
   reduce,
-  refuseShared,
+  refuseSharedArray,
   search,
   withoutName,
 } from './lower-arrays.js';
@@ -718,7 +718,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     if (!array)
       fail(value, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
     noteArrays(lowering, before);
-    if (!isNewArray(lowering, array.expr)) refuseShared(lowering, value);
+    if (!isNewArray(lowering, array.expr)) refuseSharedArray(lowering, value);
     return [...before, { loc, kind: 'return', expr: array.expr }];
   }
   if (fn.fields) {
