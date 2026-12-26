@@ -632,7 +632,7 @@ class Execution {
   private imagined = false;
   /** The strings of {@link stored}. */
   private readonly existing = new Map<number, { z: Seq; path: Bool }>();
-  /** Whether the limit of a length could leave no input that returns. */
+  /** Whether the limit of a length is assumed. */
   private limited = false;
 
   // Candidate invariants refuted (or not proved) in this Houdini round.
@@ -657,6 +657,7 @@ class Execution {
     private options: Partial<Settings>,
     private groups: Map<string, Fn[]>,
     private throws: ReadonlySet<string>,
+    private lengthens: ReadonlySet<string>,
     // Candidates dropped by earlier rounds. The lowered IR stays unchanged
     // so that incremental sessions can still compare it.
     private dropped = new WeakSet<Expr>(),
@@ -2835,8 +2836,6 @@ class Execution {
           }
         }
         const grows = /^(?:replace|pad|repeat)/.test(e.method);
-        // These can make a string that is too long for any input.
-        if (/^(?:pad|repeat)/.test(e.method) && !this.inClause) this.limited = true;
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
       case 'sequence': {
@@ -3618,7 +3617,9 @@ class Execution {
     if (!this.inClause)
       for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
-    if (!call && throws && fn.ensures.length)
+    // Without a sum of strings or a precondition, short inputs always return.
+    const tooLong = this.lengthens.has(fn.name) || (this.limited && (fn.requires.length || this.heap));
+    if (!call && throws && !tooLong && fn.ensures.length)
       this.queries.push({
         loc,
         message: 'Every permitted input throws, so the postconditions say nothing',
@@ -3689,12 +3690,13 @@ class Execution {
       // The invariants of an object that the body reaches are preconditions too.
       if (this.live.length > assumed) satisfiable();
       // A string that is too long ends a path as a throw does, but the report does not name the functions that make one.
-      if (!throws && this.limited && fn.ensures.length)
+      if (tooLong && fn.ensures.length)
         this.queries.push({
           loc,
           message: 'Every permitted input throws, so the postconditions say nothing',
           formula: path,
           expectSat: true,
+          short: true,
         });
     }
     if (made) this.unfinished.pop();
@@ -4009,8 +4011,8 @@ function withCallers(some: Fn[], functions: Fn[], part = (body: Stmt[]) => body)
 }
 
 /**
- * The functions whose guarantees can hold only because a string that is too long throws, and those that call them. A sum
- * in a function with any text counts, unless an operand is known to be no text.
+ * The functions that can make a string that is too long, and those that call them. A sum in a function with any text
+ * counts, unless an operand is known to be no text.
  */
 function mayLengthen(functions: Fn[]): Set<string> {
   const isText = (sort: unknown) => /string|unknown/.test(JSON.stringify(sort) ?? '');
@@ -4045,11 +4047,7 @@ function mayLengthen(functions: Fn[]): Set<string> {
     });
     return grows || (text && sum);
   };
-  const all = withCallers(functions.filter(lengthens), functions);
-  return withCallers(
-    functions.filter((fn) => all.has(fn.name) && fn.ensures.length && !fn.spec && !fn.lemma),
-    functions,
-  );
+  return withCallers(functions.filter(lengthens), functions);
 }
 
 // Every run shares one Z3 module, which is not thread safe: while a check
@@ -4088,7 +4086,11 @@ async function solveAlone(
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const throws = mayThrow(functions);
-  let lengthens: Set<string> | undefined;
+  const lengthens = mayLengthen(functions);
+  const limited = withCallers(
+    functions.filter((fn) => lengthens.has(fn.name) && fn.ensures.length && !fn.spec && !fn.lemma),
+    functions,
+  );
   const dropped = new WeakSet<Expr>();
   const certify = !!tape || !!options.requireCertificates;
   // Running out of memory or stack space, or a crash, leaves this function without an answer. Nothing from
@@ -4108,7 +4110,7 @@ async function solveAlone(
     let answering: Answering | undefined;
     try {
       const ctx = await contexts.create();
-      execution = new Execution(ctx, functions, settings, groups, throws, dropped, houdini);
+      execution = new Execution(ctx, functions, settings, groups, throws, lengthens, dropped, houdini);
       execution.integers.allowed = integers;
       const problem = execution.build(fn, !!items);
       ({ used } = execution.integers);
@@ -4214,7 +4216,7 @@ async function solveAlone(
         // A build erases assertions, so the code after one runs even where the call would throw.
         for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert'))) {
           if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
-          if ((lengthens ??= mayLengthen(functions)).has(name))
+          if (limited.has(name))
             throw new Unsupported(
               loc,
               `An assertion cannot call ${name}, which throws if a string gets too long. Store the result in a const first`,

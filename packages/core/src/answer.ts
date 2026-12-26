@@ -46,6 +46,8 @@ export interface Query {
   expectSat?: boolean;
   /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
   optional?: boolean;
+  /** Most inputs satisfy it if their strings are short. */
+  short?: boolean;
   /** The formula says that a value is null or undefined where an expression needs another one. */
   missing?: true;
   // The path to a library call, whose contract must not contradict itself there.
@@ -372,7 +374,8 @@ export class Answering {
         if (
           !tape &&
           q.expectSat &&
-          (problem.hasGuardedIntegers ||
+          (q.short ||
+            problem.hasGuardedIntegers ||
             fn.params.some((p) => p.sort === 'float32') ||
             args.filter((a) => a.sort === 'float64').length >= 4)
         ) {
@@ -381,7 +384,11 @@ export class Answering {
           try {
             limitSolver(sample, resourceLimits.sample, timeoutMs);
             sample.add(solver.assertions());
-            for (const arg of args) if (arg.sort === 'float64') sample.add(arg.z.eq(one));
+            for (const arg of args) {
+              if (arg.sort === 'float64') sample.add(arg.z.eq(one));
+              const text = q.short && stringIn(arg);
+              if (text) sample.add(text.z.length().le(1));
+            }
             if ((await attempt('sample', resourceLimits.sample, () => sample.check(), sample)) === 'sat') {
               witness?.release();
               witness = modelOf(sample);

@@ -238,7 +238,7 @@ describe('a string that is too long', () => {
     expect(report.messages).toEqual(['dup', 'size', 'join', 'upper'].map(refused));
   });
   test('leaves no input, which is reported also where it takes more steps to see', async () => {
-    const code = (bad: string | number, good: string | number) => `
+    const code = (bad: string | number, good: string | number) => `import type { int } from '@rattlescript/core';
       /** @requires x >= 1 && x <= 2 && y >= 1 && y <= 2\n * @ensures ${bad === good ? 'result === 6' : 'false'} */
       export function sum(x: number, y: number): number { return '.'.repeat(x + y >= 2 ? ${bad} : 5).length; }
       /** @requires scale >= 1 && scale <= 4\n * @ensures result.length === ${bad === good ? 6 : 3} */
@@ -248,13 +248,25 @@ describe('a string that is too long', () => {
         return pad.length > 0 ? pad : '   ';
       }
       /** @ensures ${bad === good ? 'result === 6' : 'false'} */
-      export function caller(): number { return sum(1, 1); }`;
+      export function caller(): number { return sum(1, 1); }
+      /** @requires n >= 0\n * @ensures result === n && result < 2 ** 32 */
+      export function dashes(n: int): int { return '-'.repeat(n).length; }
+      /** @ensures ${bad === good ? 'result === 6' : 'false'} */
+      export function summary(): number { return dashes(${bad}); }
+      /** @requires x >= 1 && x <= 2 && y >= 1 && y <= 2\n * @ensures ${bad === good ? 'result === 6' : 'false'} */
+      export function throwing(x: number, y: number): number {
+        if (x > 5) throw new Error('no');
+        return '.'.repeat(x + y >= 2 ? ${bad} : 5).length;
+      }`;
     const wrong = await check(code('2 ** 32', 6), 'ts');
-    expect(wrong.verified).toEqual([]);
-    expect(wrong.messages).toHaveLength(3);
+    expect(wrong.verified).toEqual(['dashes']);
+    expect(wrong.messages).toHaveLength(5);
     for (const message of wrong.messages)
       expect(message).toMatch(/Every permitted input throws|^Unverified callee sum$/);
-    expect(await check(code(6, 6), 'ts')).toMatchObject({ verified: ['sum', 'gap', 'caller'], messages: [] });
+    expect(await check(code(6, 6), 'ts')).toMatchObject({
+      verified: ['sum', 'gap', 'caller', 'dashes', 'summary', 'throwing'],
+      messages: [],
+    });
   });
   test('does not matter where an assertion calls a function on numbers', async () => {
     const { verified, messages } = await check(
