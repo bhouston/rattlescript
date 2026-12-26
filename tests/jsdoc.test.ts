@@ -390,6 +390,7 @@ test('ignores unrelated custom tags, prose, and string contents', async () => {
   const path = fixture(`/**
  * Use @ensure as an example of a typo.
  * @required by the caller
+ * @trustee of the estate
  * @ensure-safe custom metadata
  */
 export function identity(){ return true; }`);

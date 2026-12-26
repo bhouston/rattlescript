@@ -53,6 +53,7 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - Never restate the implementation. `@ensures result === Math.floor(items / perPage)` above a function that returns the same expression proves nothing useful.
 - Prefer promises a caller cares about: the range, what stays unchanged, what "not found" means, that nothing is lost, rounding bounded from both sides.
 - Never rewrite working code only to suit the checker without saying so.
+- Never add `@trusted` to a function only to make a check pass. It makes RattleScript assume the contract without reading the body. Ask first, test the function, and name each one that the report lists as trusted.
 - Never call a function verified if it was unsupported, inconclusive, unchecked, or edited after the last check.
 - "Verified" means the stated contract holds within the tool's model. Do not say "correct" or "bug-free".
 
