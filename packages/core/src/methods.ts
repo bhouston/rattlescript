@@ -595,8 +595,14 @@ const declaresData = (type: ClassRef, key: string) =>
   !!typedef(type) ||
   browserProperty(type.name, key);
 
-/** Where a class is written. A module can be read twice, so a node does not identify it. */
-const classPlace = (cls: ts.ClassLikeDeclaration) => resolve(cls.getSourceFile().fileName) + ':' + cls.pos;
+/**
+ * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
+ * neither a node nor its position identifies a class.
+ */
+const classPlace = (cls: ts.ClassLikeDeclaration) =>
+  resolve(cls.getSourceFile().fileName).replace(/(\.[cm]?tsx?)\.js$/, '$1') +
+  ':' +
+  (ts.isClassDeclaration(cls) && cls.name && ts.isSourceFile(cls.parent) ? cls.name.text : cls.pos);
 const includesClass = (classes: ts.ClassLikeDeclaration[], cls: ts.ClassLikeDeclaration) =>
   classes.some((c) => c === cls || classPlace(c) === classPlace(cls));
 
@@ -1014,11 +1020,25 @@ export class Methods {
   /** The first place that may store an array in the field which is not new. */
   private oldArray(cls: ts.ClassDeclaration, field: string): ts.Node | undefined {
     const files = this.program();
+    // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So the rest
+    // counts where the original has it.
+    const generated = files.filter((file) => this.checked?.generated?.has(resolve(file.fileName)));
+    const kept = new Set(
+      generated.flatMap((file) => file.statements.filter(ts.isClassDeclaration).map((c) => classPlace(c))),
+    );
+    const counts = (node: ts.Node) => {
+      const file = node.getSourceFile();
+      const top = ts.findAncestor(node, ({ parent }) => parent === file)!;
+      const checked = ts.isClassDeclaration(top) && kept.has(classPlace(top));
+      return generated.includes(file) ? checked : !checked;
+    };
     // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
     const reflects = (node: ts.Node): ts.Node | undefined => {
       const call = reflected(node) ?? '';
       if (ts.isCallExpression(node) && ['assign', 'defineProperties', 'defineProperty', 'set'].includes(call)) {
         const [target, ...rest] = node.arguments;
+        // `Object.assign(...[q, { xs }])` and `Reflect.set({}, 'xs', ...[xs, q])`
+        if ((call === 'set' ? node.arguments : [target]).some((a) => a && ts.isSpreadElement(a))) return node;
         const objects = call === 'defineProperty' || call === 'set' ? undefined : rest;
         const other = objects
           ? objects.every(
@@ -1034,6 +1054,7 @@ export class Methods {
     };
     const changes = files
       .flatMap(fieldChanges)
+      .filter(({ node }) => counts(node))
       // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
       .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
       .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
@@ -1047,8 +1068,8 @@ export class Methods {
       return !value || contains(value, assigns) || !results(value).every(isNew);
     });
     if (old) return old.node;
-    for (const file of files) {
-      const found = reflects(file);
+    for (const statement of files.flatMap((file) => [...file.statements])) {
+      const found = counts(statement) && reflects(statement);
       if (found) return found;
     }
   }
@@ -1083,9 +1104,11 @@ export class Methods {
     };
     for (const path of this.checked?.inputs ?? []) add(resolve(path));
     // The loop also reaches the files that it adds.
-    for (const file of files.values())
+    for (const file of files.values()) {
+      if (this.checked?.generated?.has(resolve(file.fileName + '.js'))) add(resolve(file.fileName + '.js'));
       for (const name of relativeNames(file))
         for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) add(path);
+    }
     return (this.all = [...files.values()]);
   }
   private all?: ts.SourceFile[];
@@ -1475,6 +1498,8 @@ export class Methods {
   private checkStored(cls: ts.ClassDeclaration, key: string, node: ts.TypeNode | undefined) {
     const own = node ? [] : [...this.chain(cls)].flatMap((c) => storedValues(c, key));
     const held = this.program()
+      // TypeScript itself checks what the other files store.
+      .filter((file) => javascriptFile.test(file.fileName))
       .flatMap((file) => placesOf(file).get(key) ?? [])
       .filter((place) => this.mayHold(place.object, cls) === true)
       .flatMap((place) => placeValue(place) ?? []);
@@ -1923,7 +1948,7 @@ export class Methods {
     if (ts.isClassLike(parent) && !moduleWrites(name.getSourceFile()).bindings.has(name.text))
       return [{ literal: node }];
     if (!(ts.isParameter(parent) || ts.isVariableDeclaration(parent)) || parent.name !== name) return [{}];
-    const type = ts.getJSDocType(parent);
+    const type = ts.getJSDocType(parent) ?? parent.type;
     if (type) {
       // A default takes the place of undefined.
       const types = unionMembers(type).filter((member) => member !== 'undefined' || !parent.initializer);
@@ -1994,7 +2019,7 @@ export class Methods {
       (fn as ts.MethodDeclaration).asteriskToken
     )
       return {};
-    const type = ts.getJSDocReturnType(fn) ?? ts.getJSDocType(fn);
+    const type = ts.getJSDocReturnType(fn) ?? ts.getJSDocType(fn) ?? fn.type;
     const lost = type ? undefined : lostSignature(fn);
     if (lost) throw new Error(lost);
     return type ? typed(type) : {};

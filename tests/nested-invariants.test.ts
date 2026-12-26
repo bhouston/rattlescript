@@ -444,6 +444,8 @@ export class Log {
     ['a pattern', list() + holder('[0, 1]') + share('[h.xs] = [q.a];'), 'Holder.m'],
     ['a calculated key', list() + holder('[0, 1]') + share('h[k] = q.a;'), 'Holder.m'],
     ['Object.assign', list() + holder('[0, 1]') + share('Object.assign(h, { xs: q.a });'), 'Holder.m'],
+    ['a spread target', list() + holder('[0, 1]') + share('Object.assign(...[h, { xs: q.a }]);'), 'Holder.m'],
+    ['a spread receiver', list() + holder('[0, 1]') + share("Reflect.set({}, 'xs', ...[q.a, h]);"), 'Holder.m'],
     [
       'an object in the array',
       inner() +
@@ -531,6 +533,73 @@ export class Sub extends Holder {
     ['other fields', '/** @param {Holder} h */\nexport function id(h) { Object.assign(h, { id: 1, name: 2 }); }'],
   ])('holds with a reflective call for %s', async (_, code) => {
     expect((await check(list() + holder('[0, 1]') + code + '\n')).verified).toContain('Holder.m');
+  });
+
+  describe('in TypeScript', () => {
+    const listTs = `
+/** @invariant this.a.length === 2
+ * @invariant this.a[0] <= 5 */
+export class List { a: Array<number>; constructor() { this.a = [0, 1]; }
+  /** @requires this.a.length === 2
+   * @ensures result === true */
+  r(): boolean { return this.a[0]! <= 5; } }
+`;
+    const holderTs = (members = '') => `
+export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
+  /** @requires this.xs.length === 2
+   * @ensures true */
+  m(): number { this.xs[0] = 100; return 1; }
+  ${members}}
+`;
+    // The code is in the file of the classes, in that of Holder, or in one of its own.
+    const layouts = (members: string, code: string): Record<string, string>[] => [
+      { 'a.ts': listTs + holderTs(members) + code },
+      { 'a.ts': listTs, 'b.ts': "import { List } from './a.js';\nexport { List };\n" + holderTs(members) + code },
+      {
+        'a.ts': listTs + holderTs(members),
+        'c.ts': "import { Holder, List } from './a.js';\nexport { Holder, List };\n" + code,
+      },
+    ];
+    const verdicts = async (members: string, code: string) => {
+      const verified = [];
+      for (const files of layouts(members, code))
+        verified.push((await checkFiles(files, Object.keys(files), false)).verified.includes('Holder.m'));
+      return verified;
+    };
+
+    test.each([
+      ['no other store', '', ''],
+      ['a copy in the class', 'take(l: List) { this.xs = [...l.a]; }\n', ''],
+      ['a new array elsewhere', '', 'export function f(h: Holder) { h.xs = [3]; }'],
+      ['a value at a calculated index', '', 'export function f(r: number[], i: number) { r[i] = 1; }'],
+      [
+        'a field of a class that is not checked',
+        '',
+        'export class Q { xs: Array<number>; b?: number; constructor(xs: Array<number>) { this.xs = xs; this.xs[0] = 1; } }',
+      ],
+    ])('holds with %s', async (_, members, code) => {
+      expect(await verdicts(members, code)).toEqual([true, true, true]);
+    });
+
+    test.each([
+      ['a method', 'take(l: List) { this.xs = l.a; }\n', ''],
+      ['a function', '', 'export function f(h: Holder, l: List) { h.xs = l.a; }'],
+      ['an alias of the type', '', 'type H = Holder;\nexport function f(h: H, l: List) { h.xs = l.a; }'],
+      ['an interface', '', 'interface HasXs { xs: number[] }\nexport function f(h: HasXs, l: List) { h.xs = l.a; }'],
+      ['a type parameter', '', 'export function f<T extends Holder>(h: T, l: List) { h.xs = l.a; }'],
+      ['a cast', '', 'export function f(h: unknown, l: List) { (h as Holder).xs = l.a; }'],
+      ['a calculated key', '', "export function f(h: Holder, l: List, k: 'xs') { h[k] = l.a; }"],
+      ['Object.assign', '', 'export function f(h: Holder, l: { xs: number[] }) { Object.assign(h, l); }'],
+      [
+        'a subclass that is not checked',
+        '',
+        'export class D extends Holder { b?: number; t(l: List) { this.xs = l.a; } }',
+      ],
+      ['an element', '', 'export function f(hs: Holder[], l: List) { hs[0]!.xs = l.a; }'],
+      ['a result', '', 'function g(): Holder { return new Holder(); }\nexport function f(l: List) { g().xs = l.a; }'],
+    ])('can be broken by a store in %s', async (_, members, code) => {
+      expect(await verdicts(members, code)).toEqual([false, false, false]);
+    });
   });
 
   test('names the store', async () => {
