@@ -26,6 +26,8 @@ Not checked: 14 other project files
 
 Only files with contracts of their own are read. A file that only calls functions with contracts is left out too, unless you name it. If no file in the project has a contract, the command fails with exit code 2. With `--json`, `withoutContract` is the number of functions and `skippedFiles` lists the files. What is not checked is never reported as verified.
 
+A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files then gets an error that names the problem and its place.
+
 A parameter or result with a [numeric type](numbers.md) of `@rattlescript/core`, such as `uint8`, counts as a contract. Every declaration of a `.rts` file is checked.
 
 An unsupported form or a type error in a function that no proof uses does not fail the command. The code of such a function still counts where it can make a proof wrong:
