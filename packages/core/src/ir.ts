@@ -277,7 +277,8 @@ export type Expr = { loc: Location } & (
   // that lower `name.push(...values)` and `name[index] = value`.
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
-  | { kind: 'store'; name: string; index: Expr; value: Expr }
+  /** `append` lets the index be the length, where the store adds an element. */
+  | { kind: 'store'; name: string; index: Expr; value: Expr; append?: boolean }
   // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
   // last argument. Only the fact that it is a function is known.
   | { kind: 'sequence'; op: string; args: Expr[] }
@@ -581,7 +582,7 @@ export interface Fn {
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
   void?: boolean;
-  // Declared by a library. Calls assume its contract, and the empty body is never checked.
+  // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
   loc: Location;
   // Unique in a run, and shown in reports. See functionNames.
@@ -598,6 +599,8 @@ export interface Fn {
 export interface Report {
   /** Names of functions whose obligations were established. */
   verified: string[];
+  /** Names of the functions with `@trusted`, whose contracts were assumed and not checked. Absent if there are none. */
+  trusted?: string[];
   /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
   /** The names in `verified` whose code can throw, itself or in a call. Their postconditions hold whenever they return. */

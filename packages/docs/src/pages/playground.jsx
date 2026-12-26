@@ -66,7 +66,7 @@ function Report({ run, source, onLocate }) {
     <>
       <h2 className={title === 'Verified' ? styles.good : styles.bad}>{title}</h2>
       {run.source !== source && <p>The code has changed since this check.</p>}
-      {title === 'Nothing to check' && <p>No top-level function was found.</p>}
+      {title === 'Nothing to check' && !report.trusted && <p>No top-level function was found.</p>}
       {report.diagnostics.map((d, i) => (
         <section key={i} className={styles.diagnostic}>
           <p>
@@ -122,6 +122,11 @@ function Report({ run, source, onLocate }) {
           </p>
         );
       })}
+      {report.trusted?.map((name) => (
+        <p key={name}>
+          ? <strong>{name}</strong> is trusted, not checked.
+        </p>
+      ))}
       {report.unchecked > 0 && <p>{plural(report.unchecked, 'function')} not checked.</p>}
       <p className={styles.note}>Checked in {(elapsedMs / 1000).toFixed(2)} s in this browser.</p>
     </>
