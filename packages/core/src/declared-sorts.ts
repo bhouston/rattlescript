@@ -156,29 +156,6 @@ const platformDate = (type: ts.Type) => {
 };
 
 /**
- * Whether the checker found every base and every member that the declarations of a type have, also in each base. It
- * leaves out one with a name that it cannot find, and that is no error in a declaration file. A mapped type can come
- * from such a type, so it does not count.
- */
-function complete(type: ts.Type, seen = new Set<ts.Type>()): boolean {
-  if (seen.has(type) || platformDate(type)) return true;
-  seen.add(type);
-  if (type.isIntersection()) return type.types.every((part) => complete(part, seen));
-  const declarations = type.getSymbol()?.declarations ?? [];
-  const found = new Set(type.getProperties().flatMap((p) => p.declarations ?? []));
-  const bases = ((type as ts.TypeReference).target ?? type).getBaseTypes() ?? [];
-  let written = 0;
-  for (const d of declarations) {
-    if (!ts.isInterfaceDeclaration(d) && !ts.isClassLike(d) && !ts.isTypeLiteralNode(d)) return false;
-    if (![...d.members].every((member) => found.has(member))) return false;
-    if (!ts.isTypeLiteralNode(d))
-      for (const { token, types } of d.heritageClauses ?? [])
-        if (token === ts.SyntaxKind.ExtendsKeyword) written += types.length;
-  }
-  return bases.length === written && bases.every((base) => complete(base, seen));
-}
-
-/**
  * Whether a type beside Date adds nothing that a value could answer in another way than a Date: it has no signature, and
  * only symbols of the project as keys, such as `[constructFromSymbol]` of date-fns.
  */
@@ -187,7 +164,7 @@ function harmless(type: ts.Type, own = type.getProperties()): boolean {
   // Only the checker gives every index signature.
   const { checker } = type as ts.Type & { checker: ts.TypeChecker };
   if (type.getCallSignatures().length || type.getConstructSignatures().length) return false;
-  if (checker.getIndexInfosOfType(type).length || !complete(type)) return false;
+  if (checker.getIndexInfosOfType(type).length) return false;
   return own.every(({ escapedName }) => {
     // The key of a unique symbol, as in `__@toPrimitive@12`. Date has only symbols of the platform.
     const symbol = /^__@(.*)@\d+$/.exec(String(escapedName))?.[1];

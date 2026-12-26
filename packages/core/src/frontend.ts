@@ -125,6 +125,7 @@ import {
   takesNever,
 } from './tagged-unions.js';
 import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
+import { addsToPrototype, oldClassUnsupported, unsupportedStyle } from './unsupported-styles.js';
 import { tableOf } from './constant-tables.js';
 import {
   arrowBinding,
@@ -205,6 +206,8 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
     return native
       ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
       : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them';
+  if (addsToPrototype(node)) return oldClassUnsupported;
+  if (commonJs(node)) return commonJsUnsupported;
   const kind = (): string => {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
@@ -680,7 +683,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       ts.isConditionalExpression(strip(read)) && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(read));
     if (chosen || makesArray(lowering, read)) withoutName(read, mode);
   }
-  return fail(node, `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
+  return fail(node, unsupportedStyle(node, checker) ?? `Unsupported expression: ${ts.SyntaxKind[node.kind]}`);
 }
 
 function refuseOpaque(node: ts.Expression, sort: Param['sort'] | undefined) {
@@ -844,14 +847,18 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (ts.isWhileStatement(node)) return whileLoop(lowering, node, scope);
   if (ts.isForStatement(node)) return forLoop(lowering, node, scope);
   if (ts.isForOfStatement(node)) return forOf(lowering, node, scope);
-  if (ts.isLabeledStatement(node)) fail(node, 'Labeled statements, break and continue are unsupported');
+  if (ts.isLabeledStatement(node))
+    fail(node, 'Labels are unsupported. Move the inner loop to a function of its own, and return from it');
   if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
     const jump = ts.isBreakStatement(node) ? 'break' : 'continue';
     if (!lowering.loops && !(jump === 'break' && lowering.switches)) fail(node, `Unsupported ${jump} outside a loop`);
     return [{ loc, kind: jump }];
   }
   if (ts.isForInStatement(node))
-    fail(node, 'for...in is unsupported. Use for...of over a readonly array or a counted for loop');
+    fail(
+      node,
+      'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array',
+    );
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
@@ -933,7 +940,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const late = called && ['requires', 'ensures', 'decreases'].includes(called);
   return fail(
     node,
-    `Unsupported statement: ${ts.SyntaxKind[node.kind]}` + (late ? '. Put requires, ensures and decreases first.' : ''),
+    unsupportedStyle(node, checker) ??
+      `Unsupported statement: ${ts.SyntaxKind[node.kind]}` +
+        (late ? '. Put requires, ensures and decreases first.' : ''),
   );
 }
 
@@ -1215,6 +1224,8 @@ export function lower(
 } {
   const signatures = new Map<string, Signature>();
   const diagnostics: Diagnostic[] = [];
+  // The functions with types that are not known.
+  const unknownTypes = new Map<string, Diagnostic>();
   // A failure inside one function only removes that function. Its callers
   // then fail as unverified callees. Anything else makes the module unusable.
   const unsupported = new Set<string>();
@@ -1284,7 +1295,7 @@ export function lower(
           distrust &&
           node.declarationList.declarations.find((d) => !unknown.has(d) && !literalDeclaration(d) && !tableOf(d));
         if (unsafe) {
-          diagnostics.push(distrust(unsafe.name.getText()));
+          diagnostics.push(distrust(unsafe.name.getText(), unsafe.name));
           fatal = true;
         }
       }
@@ -1415,12 +1426,15 @@ export function lower(
           (owner !== undefined || relative || ts.isExportDeclaration(node) || ts.isExportAssignment(node))
         ) {
           const name = ts.isVariableDeclaration(item) ? item.name : ts.isFunctionDeclaration(node) && node.name;
-          // Each overload is a declaration of the same function.
-          if (owner === undefined || !unsupported.has(owner))
-            diagnostics.push(distrust(name ? name.getText() : 'this statement'));
-          if (owner === undefined) fatal = true;
-          else unsupported.add(owner);
-          return;
+          const problem = distrust(name ? name.getText() : 'this statement', name || node);
+          if (owner !== undefined && distrust.last) unknownTypes.set(owner, problem);
+          else {
+            // Each overload is a declaration of the same function.
+            if (owner === undefined || !unsupported.has(owner)) diagnostics.push(problem);
+            if (owner === undefined) fatal = true;
+            else unsupported.add(owner);
+            return;
+          }
         }
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
         if (
@@ -1863,6 +1877,10 @@ export function lower(
       if (!projected && !entry.fn.trusted) checkClaims(declaration, checker);
       lowerBody(entry, environment);
     }, externals.get(entry.declaration));
+  }
+  for (const [name, problem] of unknownTypes) {
+    if (!unsupported.has(name)) diagnostics.push(problem);
+    unsupported.add(name);
   }
   // A lowered function changes nothing outside itself. Any other code can replace a built-in object or method.
   for (const [declaration, name] of names)

@@ -19,6 +19,7 @@ test.each([
   ['type Age = object where valid;', 'Expected type Name = scalar where predicate;'],
   ['type Age = number where valid; type Age = number where older;', 'Expected type Name = scalar where predicate;'],
   ['function f() ensures true; {}', 'Expected a function contract after an explicit return type'],
+  ['function f(): [int, int] ensures true; {}', 'Expected a function contract after an explicit return type'],
   ['function f(): void requires true; assert true; {}', 'Misplaced contract clause'],
   ['function f(): void requires true;', 'Expected a block following the contract'],
 ])('rejects invalid native syntax %s', (text, message) => {
