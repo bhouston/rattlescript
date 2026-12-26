@@ -455,6 +455,27 @@ test('the evidence is that of a check of all functions', async () => {
   expect(evidence).toEqual(all.evidence.filter(({ name }) => name === 'one'));
 }, 30000);
 
+test.each([
+  ['extends another class', 'class B {}\nexport class C extends B {'],
+  ['has the static field n with a value', 'export class C {\n  static n: number = 0;'],
+  ['has the computed member name [Symbol.iterator]', 'export class C {\n  [Symbol.iterator](): void {}'],
+  ['has an implements clause', 'interface I {}\nexport class C implements I {'],
+  ['has a static block', 'export class C {\n  static { console.log(); }'],
+])(
+  'a file counts if its only contracts are in a class that %s',
+  async (reason, start) => {
+    const end = '\n  /** @returns {number}\n   * @ensures result === 1 */\n  get(): number { return 2; }\n}\n';
+    const line = start.startsWith('export') ? 1 : 2;
+    const found = `b.ts:${line} Unsupported top-level class. Its contracts are not checked, because it ${reason}.`;
+    const files = { 'a.ts': one, 'b.ts': start + end };
+    for (const contractsOnly of [true, false])
+      expect(await check(files, contractsOnly)).toMatchObject({ verified: ['one'], problems: [contains(found)] });
+    // Without a contract, the class is left out.
+    expect(await check({ 'a.ts': one, 'b.ts': (start + end).replace('@ensures', '') })).toMatchObject({ problems: [] });
+  },
+  60000,
+);
+
 test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });
   const run = (...args: string[]) => {

@@ -20,7 +20,7 @@ import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { contractClass, inert } from './methods.js';
+import { contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import { changes, moduleWrites, replacesDeclarations, type ModuleWrites } from './module-writes.js';
 import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
@@ -187,10 +187,13 @@ export const contracted = (node: ts.Node, checker: ts.TypeChecker): boolean =>
 
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
-  if (ts.isClassDeclaration(node))
-    return native
-      ? 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file'
+  if (ts.isClassDeclaration(node)) {
+    if (native) return 'Unsupported top-level class in a .rts file. Declare classes in a .ts or .js file';
+    const part = hasContractTag(node) && uncheckedPart(node);
+    return part
+      ? `Unsupported top-level class. Its contracts are not checked, because it ${part}. Remove that, or move the contracts to functions`
       : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them';
+  }
   const kind = (): string => {
     if (ts.isFunctionDeclaration(node)) {
       if (node.asteriskToken) return 'a generator function. Checked functions return one value';
@@ -1510,6 +1513,7 @@ export function lower(
             // There is nothing to add a contract to.
             if (
               ts.isClassDeclaration(node) &&
+              !hasContractTag(node) &&
               !node.members.some((m) => ts.isMethodDeclaration(m) || ts.isAccessor(m))
             ) {
               if (!contractsOnly) skipped++;
@@ -2053,7 +2057,9 @@ export function lower(
     const methods = sources
       .flatMap((file) => file.statements.filter((s) => ts.isClassDeclaration(s) && !contractClass(s)))
       .flatMap((cls) =>
-        (cls as ts.ClassDeclaration).members.filter((m) => ts.isMethodDeclaration(m) || ts.isAccessor(m)),
+        (cls as ts.ClassDeclaration).members.filter(
+          (m) => (ts.isMethodDeclaration(m) || ts.isAccessor(m)) && !hasContractTag(m),
+        ),
       );
     const withoutContract = out.size + skipped + methods.length;
     const strict = new Set<string>();

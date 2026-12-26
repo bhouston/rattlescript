@@ -170,24 +170,27 @@ export const classInvariants = (cls: ts.ClassDeclaration) =>
 
 // Declarations that run no code when the module loads, so no proof can
 // depend on them. They are reported but do not stop other functions.
-export function inert(node: ts.Node) {
-  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
-  return (
-    ts.isClassDeclaration(node) &&
-    !node.heritageClauses &&
-    !ts.getDecorators(node) &&
-    node.members.every(
-      (m) =>
-        (ts.isMethodDeclaration(m) ||
-          ts.isConstructorDeclaration(m) ||
-          ts.isGetAccessorDeclaration(m) ||
-          ts.isSetAccessorDeclaration(m) ||
-          (ts.isPropertyDeclaration(m) &&
-            !(m.initializer && ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))) &&
-        !(m.name && ts.isComputedPropertyName(m.name)) &&
-        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
-    )
-  );
+export const inert = (node: ts.Node) =>
+  ts.isInterfaceDeclaration(node) ||
+  ts.isTypeAliasDeclaration(node) ||
+  (ts.isClassDeclaration(node) && !uncheckedPart(node));
+
+/** What the default check does not support in a class, in words that follow "because it". */
+export function uncheckedPart(cls: ts.ClassDeclaration) {
+  if (cls.heritageClauses)
+    return cls.heritageClauses.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
+      ? 'extends another class'
+      : 'has an implements clause';
+  if (ts.getDecorators(cls)) return 'has a decorator';
+  for (const m of cls.members) {
+    if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
+    if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
+    if (m.name && ts.isComputedPropertyName(m.name)) return 'has the computed member name ' + m.name.getText();
+    if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
+    if (ts.isPropertyDeclaration(m) && m.initializer && isStaticMember(m))
+      return `has the static field ${m.name.getText()} with a value`;
+    if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
+  }
 }
 
 export function isNumberArray(type: ts.TypeNode | undefined) {
