@@ -229,14 +229,17 @@ export function f(xs) {
   const r = [];
   let k = 0;
   ${invariant}
-  for (let i = 0; i < xs.length; i++) { r[k++] = 1; if (xs[i] > 1) r.push(2); }
+  for (let i = 0; i < xs.length; i++) { r[k++] = 1; if (xs[i] > 1) k = 0; }
   return r;
 }
 `;
   expect((await check(loop(''))).messages).toContain('No inferred invariant proves it');
   const own = await check(
-    loop('/** @invariant 0 <= i && i <= xs.length && k >= 0 && k <= r.length\n   * @decreases xs.length - i */'),
+    loop(
+      '/** @invariant 0 <= i && i <= xs.length && 0 <= k && k <= i && k <= r.length\n   * @decreases xs.length - i */',
+    ),
   );
   expect(own.verified).toEqual([]);
+  expect(own.messages).toContain('Postcondition failed');
   expect(own.messages).not.toContain('No inferred invariant proves it');
 });
