@@ -2022,6 +2022,8 @@ class Execution {
             const z = this.ctx.Float.val(arg.value, this.ctx.Float.sort64());
             return { ...fp.floating(minus ? z.neg() : z), integer: source };
           }
+          const choices = !source.negativeZero && fp.literals(source.z);
+          if (choices) return { ...fp.choose(this.ctx, choices), integer: source };
         }
         const value =
           source.sort === 'float64'
@@ -2174,7 +2176,10 @@ class Execution {
           return {
             sort: v.sort,
             z: v.z.neg(),
-            negativeZero: v.sort === 'number' ? v.z.eq(0).and(minusZero(v).not()) : undefined,
+            negativeZero:
+              v.sort === 'number' && !(this.ctx.isIntVal(v.z) && v.z.value() !== 0n)
+                ? v.z.eq(0).and(minusZero(v).not())
+                : undefined,
             ...(v.sort === 'number' && { word: word(() => toWord(v).neg()) }),
           };
         throw new Unsupported(loc, 'Unsupported unary operation ' + e.op);
