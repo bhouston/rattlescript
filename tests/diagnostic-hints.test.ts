@@ -22,7 +22,7 @@ test.each([
   ],
   [
     fn('readonly Date[]', 'number', 'result >= 0', 'return 0;'),
-    'Date is supported only in parameters of top-level functions. Use a timestamp number here, such as date.getTime()',
+    'Date is supported only in parameters and results of top-level functions. Use a timestamp number here, such as date.getTime()',
   ],
   [fn('string', 'string', 'result.length >= 0', 'return x.normalize();'), 'String method normalize is unsupported'],
   [
@@ -168,17 +168,16 @@ export function f(x: number): { readonly start: number; readonly end: number } {
   expect((await messages(callable))[0]).toMatch(/^Expected bigint, number, boolean or string/);
 });
 
-test('suggests a timestamp for a Date result', async () => {
-  const message =
-    'Date is supported only in parameters of top-level functions. Use a timestamp number here, such as date.getTime()';
-  // Date parameters have getters in the ES contracts, but a Date result is unsupported.
+test('suggests the time value for a new Date as a result', async () => {
   expect(
     await messages(fixture(fn('Date', 'number', 'result !== result || result <= 6', 'return x.getDay();'))),
   ).toEqual([]);
   expect(
     await messages(fixture(fn('Date', 'number', 'result !== result || result <= 5', 'return x.getDay();'))),
   ).toEqual([expect.stringMatching(/^Postcondition failed/)]);
-  expect(await messages(fixture(fn('number', 'Date', 'true', 'return new Date(x);')))).toEqual([message]);
+  expect(await messages(fixture(fn('number', 'Date', 'true', 'return new Date(x);')))).toEqual([
+    expect.stringMatching(/^new Date\(x\) is supported only as/),
+  ]);
 });
 
 test('explains imports in isolated functions', async () => {
