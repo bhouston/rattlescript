@@ -295,9 +295,12 @@ export function classesAsJavaScript(
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
       if (dropped && hasContractTag(dropped))
         return { unsupported: dropped, message: 'Contracts are unsupported in the value of a static field' };
-      if (dropped) remove(dropped, (member.type ?? member.exclamationToken ?? member.name).end);
-      else typeSyntax(member);
+      if (!dropped) typeSyntax(member);
       if (ts.isPropertyDeclaration(member)) {
+        const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
+        const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
+        // Without it, a field named `get` or `set` would join the next member.
+        edits.push({ start, end: member.end, text: ';' });
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.type) {
           document(member, ['@type {' + type(member.type) + '}']);

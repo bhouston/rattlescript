@@ -42,6 +42,23 @@ describe('a class with a static field that has a value', () => {
     expect(messages).toEqual(['Postcondition failed']);
   });
 
+  test.each(['static get = 5', 'static set = 5', 'static get: number = 5', 'static set: number', 'set!: number'])(
+    '%s without a semicolon before a method',
+    async (member) => {
+      const code = (ensures: string) => `export class T {
+  n: number = 0;
+  ${member}
+  /** @ensures ${ensures} */
+  value(x: number): number { return x; }
+}
+`;
+      const right = await check(code('Object.is(result, x)'));
+      expect(right).toEqual({ verified: ['T.value'], messages: [] });
+      const wrong = await check(code('Object.is(result, x + 1)'));
+      expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed'] });
+    },
+  );
+
   test('in JavaScript', async () => {
     const code = `export class T {
   static max = 60;
