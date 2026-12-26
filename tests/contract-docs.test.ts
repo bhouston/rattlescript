@@ -148,7 +148,6 @@ const load = (javascript: string) =>
 const unproved: Record<string, RegExp> = {
   // Loop and reduce invariants are proof steps and do not appear in the output.
   arrays: /^Inductive|^Reduce|invariant|Conversion/i,
-  build: /invariant|Postcondition|safe integer|bounds/i,
   // A JSDoc comment in JavaScript cannot declare a callback parameter.
   callbacks: /found IncreasingBigInt|^Only direct calls to verified/,
   'growing-step': /found GrowingStep|^Only direct calls to verified/,
