@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { convert, scalar, type Typed } from './scalar.js';
 import type { Expr, Location, Sort } from './ir.js';
 import type { Library } from './library.js';
+import type { TrustedDeclaration } from './assumptions.js';
 
 export interface ExternalMethod {
   name: string;
@@ -14,6 +15,8 @@ export interface ExternalMethod {
   sort: Sort | 'void';
   requires: Expr[];
   ensures: Expr[];
+  /** What the report of assumptions says of a method that no pack declares, such as the `parse` of a schema. */
+  declaration?: TrustedDeclaration;
 }
 
 type Reject = (node: ts.Node, message: string) => never;

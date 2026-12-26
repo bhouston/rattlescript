@@ -285,3 +285,31 @@ test('leaves names alone that no contract in scope calls', async () => {
   const globals = fixture('declare function uintRange(): void;', '.d.ts');
   expect(await verified([fixture(unused), globals])).toEqual(['f']);
 });
+
+const text = (claim: string, value: string) => `export class C {
+  /** @param {string} s
+   * @returns {string}
+   * @ensures ${claim} */
+  f(s) { return ${value}; }
+}
+/** @param {string} s */
+export function bind(s) { return s; }
+`;
+
+test.each([
+  ["result === 'bind( ' + s", "'bind( ' + s"],
+  ["result === 'it\\'s bind( ' + s", "'it\\'s bind( ' + s"],
+  ['result === `bind( ${s} bind(`', '`bind( ${s} bind(`'],
+  ["/bind(a)/.test(s) || result === 'b'", "/bind(a)/.test(s) ? 'a' : 'b'"],
+])('a literal in a contract calls nothing: %s', async (claim, value) => {
+  expect(await verified([fixture(text(claim, value))])).toEqual(['C.f']);
+  expect(await verified([fixture(text("result === 'c'", value))])).toEqual([]);
+});
+
+test.each([
+  "result === 'a' + bind(s)",
+  'result === `a${bind(s)}`',
+  "/'/.test(s) || bind(s) === 'b'",
+  "'(' + bind(s) + ')'",
+  "result === 'a' and bind(s)",
+])('a call next to a literal is still a call: %s', (claim) => rejects('bind', [fixture(text(claim, 's'))]));
