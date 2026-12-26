@@ -290,6 +290,25 @@ export function bad(x: bigint): bigint { const a = list(x); return a[1]; }`,
       }),
     ).toContain('it has no type declaration');
   });
+
+  test.each([
+    ["import type { A } from './o.js'", 'A', "export { X as A } from 'missing';", 'X'],
+    ["import type { A } from './o.js'", 'A', "import { X } from 'missing';\nexport { X as A };", 'X'],
+    ["import type A from './o.js'", 'A', "export { default } from 'missing';", 'default'],
+    ["import type * as O from './o.js'", 'O.N.A', "export * as N from 'missing';", '*'],
+  ])('%s: a declaration file with a type from a missing package', async (statement, type, declaration, name) => {
+    const source = `${statement};
+/** @ensures result === 1 */
+export function f<D extends ${type}>(d: D): number { return 1; }
+/** @ensures result === 1 */
+export function g(): number { return 1; }
+`;
+    const { verified, diagnostics } = await check({ 'main.ts': source, 'o.d.ts': declaration });
+    expect(verified).toEqual(['g']);
+    expect(diagnostics).toMatchObject([
+      { line: 3, message: `Cannot use ${name} from 'missing': it has no type declaration` },
+    ]);
+  });
 });
 
 describe('unreadable contracts are errors', () => {

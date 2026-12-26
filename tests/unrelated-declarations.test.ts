@@ -548,6 +548,57 @@ ${includes}`,
     expect(verified).not.toContain('abs');
   });
 
+  describe('another name for the built-in', () => {
+    const seven = '() => -7';
+    test.each([
+      'export const Math = globalThis.Math, Object = globalThis.Object, Reflect = globalThis.Reflect;',
+      'export const { Math, Object, Reflect } = globalThis;',
+      'const Math = globalThis.Math, Object = globalThis.Object, Reflect = globalThis.Reflect;\nexport { Math, Object, Reflect };',
+    ])('a namespace import with %s', async (exporter) => {
+      const g = `${exporter}\nconst t: any = globalThis;\nexport { t as globalThis };\n`;
+      const verified = async (write: string) =>
+        (await all({ 'a.ts': beside(`import * as g from './g.js';\n${write}\n${run}`), 'g.ts': g, 'b.ts': abs }))
+          .verified;
+      for (const write of [
+        `g.Math.abs = ${seven};`,
+        `g['Math']['abs'] = ${seven};`,
+        `(g as any).Math!.abs = ${seven};`,
+        `[g.Math.abs] = [${seven}];`,
+        `({ a: g.Math.abs } = { a: ${seven} });`,
+        `Object.assign(g.Math, { abs: ${seven} });`,
+        `Object.defineProperty(g.Math, 'abs', { value: ${seven} });`,
+        `Reflect.set(g.Math, 'abs', ${seven});`,
+        `g.Object.assign(Math, { abs: ${seven} });`,
+        `g.Reflect.set(Math, 'abs', ${seven});`,
+        `g.globalThis.Math = { abs: ${seven} };`,
+      ])
+        expect(await verified(write), write).not.toContain('abs');
+      // A new value for a member with that name, and a read, change no built-in.
+      for (const write of ['const o: any = {};\no.Math = {};', 'export const one = g.Math.abs(-1);'])
+        expect(await verified(write), write).toContain('abs');
+    });
+  });
+
+  test.each([
+    ['m(@D Math: any) {}', false],
+    ['constructor(@D Math: any) {}', false],
+    ['m(@D x: any, Math: any) {}', false],
+    ['m(Math: any, @D x: any) {}', false],
+    ['m(@((() => { D; })()) Math: any) {}', false],
+    ['@D m(Math: any) {}', false],
+    ['m(Math: any) { D; }', true],
+    ['m(Math: any, x = D) {}', true],
+    ['m(@(((Math: any) => { D; }) as any) x: any) {}', true],
+  ])('a decorator does not see the parameters of its function: %s', async (member, verifies) => {
+    const code = member.replace('D', '(Math = { abs: () => -7 } as any)');
+    const { verified, messages } = await all({
+      'a.ts': beside(`export class C {\n// @ts-ignore\n${code}\n}\n${run}`),
+      'b.ts': abs,
+    });
+    expect(messages).not.toContainEqual(expect.stringMatching(/^TS/));
+    expect(verified.includes('abs')).toBe(verifies);
+  });
+
   test.each([
     ['function Math() {}', []],
     ['var Math = { abs: () => -7 };', []],

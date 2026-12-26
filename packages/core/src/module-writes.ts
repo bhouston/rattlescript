@@ -138,32 +138,39 @@ function accessKey(node: Access) {
 
 const globalObject = (given: ts.Expression): boolean => {
   const node = unwrap(given);
-  if (isAccess(node)) return globalObjects.has(accessKey(node)?.text ?? '') && globalObject(node.expression);
+  if (isAccess(node)) {
+    const key = accessKey(node)?.text ?? '';
+    // Another module can export the object under its own name.
+    return key === 'globalThis' || (globalObjects.has(key) && globalObject(node.expression));
+  }
   if (!ts.isIdentifier(node)) return false;
   // An import with the name `globalThis` gives that object in every environment. In a script a `var` is a member of the
   // global object, as in `var window = window || {}`.
   return node.text === 'globalThis' || (globalObjects.has(node.text) && (isGlobal(node) || isFileVar(node)));
 };
 
-/** The member of `Object` or `Reflect` that a node calls. */
+/** The member of `Object` or `Reflect` that a node calls, also of one that another module may export. */
 export function reflected(node: ts.Node) {
   const callee = ts.isCallExpression(node) ? unwrap(node.expression) : node;
   if (callee === node || !isAccess(callee)) return;
   const given = unwrap(callee.expression);
-  const object = isAccess(given) && globalObject(given.expression) ? accessKey(given) : given;
+  const object = isAccess(given) ? accessKey(given) : given;
   return object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string)
     ? accessKey(callee)?.text
     : undefined;
 }
 
-/** The name of the built-in in `Math`, `Array.prototype` or `window.Math.max`. */
-function builtin(given: ts.Expression): ts.MemberName | ts.LiteralExpression | undefined {
+/**
+ * The name of the built-in in `Math`, `Array.prototype` or `window.Math.max`. In `g.Math.max` it counts too, because
+ * `g` can be a module that exports the built-in. A new value for `g.Math` itself only changes `g`.
+ */
+function builtin(given: ts.Expression, member = false): ts.MemberName | ts.LiteralExpression | undefined {
   const node = unwrap(given);
   if (ts.isIdentifier(node)) return intrinsics.has(node.text) ? node : undefined;
   if (!isAccess(node)) return;
-  if (!globalObject(node.expression)) return builtin(node.expression);
   const key = accessKey(node);
-  return key && intrinsics.has(key.text) ? key : undefined;
+  if (key && intrinsics.has(key.text) && (member || globalObject(node.expression))) return key;
+  return globalObject(node.expression) ? undefined : builtin(node.expression, true);
 }
 
 /**
@@ -312,6 +319,9 @@ export const pureParameters = (fn: ts.Node): string[] =>
     .getJSDocTags(fn)
     .filter(({ tagName }) => tagName.text === 'pure')
     .map(({ comment }) => (ts.getTextOfJSDocComment(comment) ?? '').trim().split(/\s/)[0]!);
+
+/** The tag that says that each call makes the object that it returns. */
+export const freshTag = (fn: ts.Node) => ts.getJSDocTags(fn).find(({ tagName }) => tagName.text === 'fresh');
 
 export const ownCall = (name: string) =>
   `Contracts cannot call ${name}, because the program declares or imports a value with that name`;
@@ -598,7 +608,7 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
     const name = old ? 'defineProperty' : reflected(call);
     if (!name || !object) return;
     const change = (key: string | undefined, value?: Stored, accessor = false) => {
-      if (!globalObject(object)) refuse(builtin(object));
+      if (!globalObject(object)) refuse(builtin(object, true));
       else if (key === undefined || intrinsics.has(key)) reject(object, replaced(key ?? object.getText()));
       if (key === undefined) return unknownNames(object, accessor);
       if (name !== 'assign' || !isNewObject(object)) property(key, object, value);
