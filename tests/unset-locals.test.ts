@@ -1,0 +1,85 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-unset-locals-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let index = 0;
+async function check(code: string, isolated = false) {
+  const path = join(dir, `case${++index}.js`);
+  writeFileSync(path, code);
+  const { verified, diagnostics } = await verify([path], { isolated });
+  return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
+}
+const f = (body: string, ensures: string) => `/** @param {number} n
+ * @returns {number}
+ * @requires n >= 0
+ * @ensures ${ensures} */
+export function f(n) {
+  ${body}
+}
+`;
+
+test.each([
+  ['a value from each branch', 'let y; if (n > 1) y = n; else y = 1; return y;', 'result >= 1'],
+  ['a test for a value', 'let y; if (n > 1) y = n; return y === undefined ? 1 : y;', 'result >= 1'],
+  ['the first value', 'let y; return y === undefined ? 1 : 2;', 'result === 1'],
+  ['a declared type', '/** @type {number} */\n  let y;\n  y = n; return y;', 'Object.is(result, n)'],
+  ['several in a var', 'var y, z = 1, w; y = 2; w = 3; return y + z + w;', 'result === 6'],
+  ['a string', "let y; if (n > 1) y = 'ab'; else y = 'c'; return y.length;", 'result === (n > 1 ? 2 : 1)'],
+  ['null', 'let y; if (n > 1) y = 5; else y = null; return y === null ? 1 : y;', 'result === (n > 1 ? 5 : 1)'],
+  ['an inner local with the same name', 'let y; { let y; y = 5; } return y === undefined ? 1 : 2;', 'result === 1'],
+  ['an exit without a value', "let y; if (n > 1) y = 2; else throw new Error('n'); return y;", 'result === 2'],
+])('checks %s', async (_, body, ensures) => {
+  const { f: run } = await import(`data:text/javascript,${encodeURIComponent(f(body, ensures))}`);
+  expect(new Function('n', 'result', `return ${ensures}`)(4, run(4))).toBe(true);
+  for (const isolated of [false, true]) {
+    expect(await check(f(body, ensures), isolated)).toEqual({ verified: ['f'], messages: '' });
+    expect((await check(f(body, `!(${ensures})`), isolated)).verified).toEqual([]);
+  }
+});
+
+test.each([
+  ['a missing value', 'let y; if (n > 1) y = n; return y;', "'undefined' is not assignable"],
+  ['a wrong claim', 'let y; if (n > 1) y = 1; return y === undefined ? 0 : y;', 'Postcondition failed'],
+  [
+    'a value that only a loop gives',
+    'let y; for (let i = 0; i < 3; i++) if (n === 0.5) y = 1; return y === undefined ? 0 : y;',
+    'Postcondition failed',
+  ],
+  ['values of two types', "let y; if (n > 1) y = 1; else y = 'a'; return 1;", 'Declare the type of a local'],
+  ['an array', 'let y; y = [1]; return 1;', 'found an array'],
+])('rejects %s', async (_, body, message) => {
+  const { verified, messages } = await check(f(body, 'result === 1'));
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+});
+
+test.each([
+  [
+    'keeps the value that a local has before a loop',
+    'let y; y = 0; for (let i = 0; i < 3; i++) y = i; return y;',
+    'true',
+  ],
+  [
+    'starts without a value in each round',
+    'for (let i = 0; i < 3; i++) { let y; if (y !== undefined) return -1; y = 1; } return 1;',
+    'result === 1',
+  ],
+])('%s', async (_, body, ensures) => {
+  expect(await check(f(body, ensures))).toEqual({ verified: ['f'], messages: '' });
+});
+
+test('does not trust a definite assignment', async () => {
+  const path = join(dir, 'definite.ts');
+  const code = (first: string) => `/** @ensures result === 1 */
+export function f(n: number): number { let y!: number; ${first} return y; }`;
+  writeFileSync(path, code('if (n > 0) y = 1;'));
+  const { verified, diagnostics } = await verify([path]);
+  expect(verified).toEqual([]);
+  expect(diagnostics[0]!.message).toContain('y can be undefined');
+  writeFileSync(path, code('y = 1;'));
+  expect(await verify([path])).toMatchObject({ verified: ['f'], diagnostics: [] });
+});
