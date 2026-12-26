@@ -207,7 +207,7 @@ export type UnsetField = (file: string, cls: string, key: string) => string | un
 /**
  * The classes whose objects can have a field without a value because of a read in the constructor, each with that read,
  * and the fields that the constructor does not certainly set. An object of a derived class can stand for one of its base
- * class.
+ * class, which matters if the value of the read goes further or the base class knows the field.
  */
 export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeChecker) {
   const found = new Map<ts.ClassLikeDeclaration, Diagnostic>();
@@ -223,15 +223,23 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     ts.forEachChild(node, visit);
     if (!ts.isClassLike(node)) return;
     const chain = lineage(node, checker);
-    const { early, unset: keys, members } = walk(node, chain, checker);
+    const { early, tests, unset: keys, members } = walk(node, chain, checker);
     if (members && ts.isSourceFile(node.parent)) indexed.set(idOf(node.parent.fileName, node.name?.text, ''), members);
     for (const [key, message] of keys)
       for (const at of chain)
         if (ts.isSourceFile(at.parent)) fields.set(idOf(at.parent.fileName, at.name?.text, key), message);
-    if (!early) return;
-    const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
-    for (const at of chain)
-      if (!found.has(at) && !at.getSourceFile().isDeclarationFile) found.set(at, { ...location(early.node), message });
+    const mark = ({ node: at, key }: EarlyRead, classes: ts.ClassLikeDeclaration[]) => {
+      const message = `\`${key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${key}\` first`;
+      for (const cls of classes)
+        if (!found.has(cls) && !cls.getSourceFile().isDeclarationFile) found.set(cls, { ...location(at), message });
+    };
+    if (early) mark(early, chain);
+    for (const read of tests ?? []) {
+      // The value goes no further, so it does not matter to a base class that never names the field.
+      const named = chain.findLastIndex((at) => at.getFullText().includes(read.key));
+      // The name can also come from an interface.
+      mark(read, named < 0 ? chain : chain.slice(0, named + 1));
+    }
   };
   for (const file of files) if (!file.isDeclarationFile) visit(file);
   return { early: found, unset };
@@ -245,7 +253,7 @@ function walk(
   cls: ts.ClassLikeDeclaration,
   chain: ts.ClassLikeDeclaration[],
   checker: ts.TypeChecker,
-): { early?: EarlyRead; unset: Map<string, string>; members?: Set<string> } {
+): { early?: EarlyRead; tests?: EarlyRead[]; unset: Map<string, string>; members?: Set<string> } {
   const fields = new Set<string>();
   const promised = new Set<string>();
   /** Fields without a type that get a value which can be undefined, such as an optional parameter. */
@@ -326,6 +334,8 @@ function walk(
   if (!fields.size) return { unset: new Map(), ...(members && { members }) };
 
   let found: EarlyRead | undefined;
+  /** Reads that only test the value, in members with a contract. */
+  const tests: EarlyRead[] = [];
   let set: Fields = new Set();
   const names = new Map<ts.Symbol, Known>();
   const contents = new Map<string, Known>();
@@ -353,7 +363,8 @@ function walk(
     const key = typeof place === 'string' ? place : held.get(place)!;
     // The contract of a method can say what the test gives.
     const code = tested(node) && ts.findAncestor(node, ts.isClassElement);
-    if (!code || hasContractTag(code)) found ??= { node, key };
+    if (!code) found ??= { node, key };
+    else if (hasContractTag(code) && !tests.some((test) => test.key === key)) tests.push({ node, key });
   };
   const readAll = (node: ts.Node) => fields.forEach((key) => read(node, key));
   /** The member with a name, and of an accessor pair the getter, unless that is skipped. */
@@ -1044,6 +1055,7 @@ function walk(
     undeclared.has(key) ? undeclaredField(nameOf(cls), key) : canBeUnset(key, cls, setInConstructor(key));
   return {
     ...(found && { early: found }),
+    tests,
     ...(members && { members }),
     unset: new Map([...[...left].map((key): [string, string] => [key, message(key)]), ...unclear]),
   };

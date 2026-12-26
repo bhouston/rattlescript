@@ -682,3 +682,121 @@ export function read(${parameter}): number { ${body} }`;
     expect(messages).toEqual(expect.arrayContaining([expect.stringMatching(early)]));
   });
 });
+
+describe('a derived class with an early read', () => {
+  const root = (members = '', set = 'this.n = 0;', head = 'export class Root') => `${head} {
+  constructor() { ${set} }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */
+  get() { return this.n; }
+  ${members}
+}
+`;
+  const derived = (members = '', base = 'Root', init = 'this.late.n = 1;') => `export class Early extends ${base} {
+  constructor() {
+    super();
+    this.init();
+    /** @type {?Root} */
+    this.late = null;
+  }
+  /** @returns {void}
+   * @ensures true */
+  init() { if (this.late) { ${init} } }
+  ${members}
+}
+`;
+  const middle = (members = '') => `export class Middle extends Root {
+  constructor() { super(); this.m = 0; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.m) */
+  own() { return this.m; }
+  ${members}
+}
+`;
+  const calls = (member: string) => `/** @returns {boolean} */
+  hook() { return true; }
+  /** @returns {boolean}
+   * @ensures result */
+  ${member} { return this.hook(); }`;
+  const reads = '/** @returns {boolean} */\n  hook() { return this.late === null; }';
+  async function run(files: Record<string, string>, isolated = true) {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+    return verify(
+      Object.keys(files).map((name) => join(folder, name)),
+      { isolated },
+    );
+  }
+
+  test.each<[name: string, verified: string[], source: string]>([
+    ['a base class that never names the field', ['Root.get'], root() + derived()],
+    ['two levels of base classes', ['Root.get', 'Middle.own'], root() + middle() + derived('', 'Middle')],
+    [
+      'a class between them that names the field',
+      ['Root.get'],
+      root() + middle('/** @param {Early} e */\n  other(e) { return e.late; }') + derived('', 'Middle'),
+    ],
+    [
+      'a read whose value goes to a field of the base class',
+      [],
+      root('', 'this.n = 0;') +
+        derived('', 'Root', '')
+          .replace('init() {', 'init() { this.n = this.k;')
+          .replace('this.late = null;', 'this.late = null; this.k = 1;'),
+    ],
+    ['a comment in the base class that names the field', [], root('// late') + derived()],
+    [
+      'a second early read, of a field of the base class',
+      [],
+      root('', 'this.init(); this.n = 0;') + derived('', 'Root', 'this.late.n = 1; this.k = this.n;'),
+    ],
+    ['a base class that calls an overridden method', ['Root.get'], root(calls('ask()')) + derived(reads)],
+    ['a base class with a getter that calls it', ['Root.get'], root(calls('get asked()')) + derived(reads)],
+    [
+      'a base class whose constructor calls it',
+      ['Root.get'],
+      root('/** @returns {void} */\n  hook() {}', 'this.n = 0; this.hook();') +
+        derived('/** @returns {void} */\n  hook() { if (this.late) this.n = 2; }'),
+    ],
+    [
+      'a base class that reads it with a calculated key',
+      ['Root.get'],
+      root(`/** @returns {boolean}
+   * @ensures result */
+  has() { const k = 'la' + 'te'; return this[k] !== undefined; }`) + derived(),
+    ],
+    [
+      'a base class that spreads itself',
+      ['Root.get'],
+      root(`/** @returns {boolean}
+   * @ensures result */
+  all() { const o = { ...this }; return Object.values(o).length > 0; }`) + derived(),
+    ],
+    [
+      'a base class that copies itself',
+      ['Root.get'],
+      root(`/** @returns {Object}
+   * @ensures true */
+  all() { return Object.assign({}, this); }`) + derived(),
+    ],
+  ])('%s', async (_, verified, source) => {
+    expect((await run({ 'm.js': source })).verified).toEqual(verified);
+  });
+
+  test('a field that the base class sets first is no early read', async () => {
+    const source = root('', 'this.n = 0;\n    /** @type {?Root} */\n    this.late = null;') + derived();
+    expect((await run({ 'm.js': source })).verified).toEqual(['Root.get', 'Early.init']);
+  });
+
+  test.each([true, false])('a base class in another file, with isolated %s', async (isolated) => {
+    const other = `import { Root } from './root.js';\n${derived()}${root('', 'this.n = 0;', 'export class Other')}`;
+    const free = await run({ 'root.js': root(), 'other.js': other }, isolated);
+    expect(free.verified).toEqual(expect.arrayContaining(['Root.get', 'Other.get']));
+    // The problem of `Root` is at the read in the other file.
+    const { verified, diagnostics } = await run({ 'root.js': root('// late'), 'other.js': other }, isolated);
+    expect(verified).toEqual(['Other.get']);
+    const places = diagnostics.filter((d) => early.test(d.message)).map((d) => `${d.file.split('/').at(-1)}:${d.line}`);
+    expect(new Set(places)).toEqual(new Set(['other.js:11']));
+  });
+});

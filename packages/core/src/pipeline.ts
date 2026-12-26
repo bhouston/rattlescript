@@ -271,8 +271,8 @@ function checkTypes(
         diagnostics.push({ file, line: line + 1, column: character + 1, message: dropped.message });
       }
     }
-    const { others = [], ...annotationError } = annotationErrors.get(file) ?? { message: '' };
-    if ('file' in annotationError) diagnostics.push(annotationError, ...others);
+    const rejection = annotationErrors.get(file);
+    if (rejection) diagnostics.push(rejection, ...(rejection.others ?? []));
     const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
       (error) =>
         !(error.code === 8013 && inClause(source, error.start!)) &&
@@ -642,10 +642,12 @@ async function checkProgram(
     }
   }
   const found = [...loaded.diagnostics, ...groups.flatMap((group) => group.diagnostics)];
-  // These have positions in the original source already.
+  // Both have positions in the original source already.
   const suppressed = [...loaded.suppressions.values()].flat();
+  const rejections = new Set<Diagnostic>(loaded.annotationErrors.values());
   const original = found.map((d): ProofDiagnostic => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
+    if (rejections.has(d)) return { file, line: d.line, column: d.column, message: d.message };
     return parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
   });
   original.push(...suppressed);
