@@ -160,3 +160,50 @@ export function average(total, count) {
   expect(unsupported).toEqual([]);
   expect(suggestions).toMatchObject([{ line: 5, column: 10, message: 'Division by zero', requires: 'count !== 0n' }]);
 });
+
+test('an operand keeps its parentheses in a precondition', async () => {
+  const file = save(`export function differs(a: boolean, b: boolean, c: boolean): number {
+  if ((a || b) === c) throw new RangeError('same');
+  return 1;
+}
+export function either(xs: number[], i: number, j: number): number {
+  return xs[(i || j)];
+}
+`);
+  const { suggestions } = await suggestContracts([file]);
+  // Without them, a || b !== c holds for a call with a and c true, and the guard throws for it.
+  expect(suggestions.map(({ name, requires }) => [name, requires])).toEqual([
+    ['differs', '(a || b) !== c'],
+    ['either', 'Number.isSafeInteger(i || j)'],
+    ['either', '0 <= (i || j) && (i || j) < xs.length'],
+  ]);
+});
+
+test('a guard that can return before it throws states no precondition', async () => {
+  const file = save(`export function lenient(n: number, quiet: boolean): number {
+  if (n < 0) {
+    if (quiet) return 0;
+    throw new RangeError('negative');
+  }
+  if (n > 10) throw new RangeError('after a guard that returns');
+  return n;
+}
+`);
+  expect(await suggestContracts([file])).toEqual({ suggestions: [], unsupported: [] });
+});
+
+test('a precondition that a recursive call breaks is no fix for a failure', async () => {
+  // With d !== 0n alone, sum(2n, 1n) calls sum(1n, 0n), which divides by zero.
+  const file = save(`/** @decreases n */
+export function sum(n: bigint, d: bigint): bigint {
+  if (n < 0n) throw new RangeError('negative');
+  return n === 0n ? 0n : n / d + sum(n - 1n, d - 1n);
+}
+`);
+  const { suggestions } = await suggestContracts([file]);
+  expect(suggestions.map(({ kind, message, requires }) => [kind, message, requires])).toEqual([
+    ['guard', 'A guard throws unless n >= 0n', 'n >= 0n'],
+    ['failure', 'Function measure may be negative', 'n >= 0n'],
+    ['failure', 'Division by zero', undefined],
+  ]);
+});

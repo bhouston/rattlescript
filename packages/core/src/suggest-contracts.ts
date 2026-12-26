@@ -118,6 +118,12 @@ const text = (e: ts.Expression) =>
     .createPrinter({ removeComments: true })
     .printNode(ts.EmitHint.Expression, bare(e), e.getSourceFile())
     .replace(/\s+/g, ' ');
+/** The text as an operand of a comparison: `(a || b) < c` must not become `a || b >= c`. */
+const operand = (e: ts.Expression) => {
+  const inner = bare(e);
+  const loose = ts.isBinaryExpression(inner) && !/^[-+*/%]$/.test(inner.operatorToken.getText());
+  return loose ? `(${text(inner)})` : text(inner);
+};
 
 /** Whether the expression is a bigint as far as the syntax shows: a literal, or a parameter declared as one. */
 function big(e: ts.Expression, fn: ts.FunctionLikeDeclaration): boolean {
@@ -139,7 +145,7 @@ function negated(input: ts.Expression, fn: ts.FunctionLikeDeclaration): { requir
     if (flipped) {
       // `!(a < b)` holds when either side is NaN, and `a >= b` does not.
       const inexact = !flipped.endsWith('==') && !big(e.left, fn) && !big(e.right, fn);
-      return [{ requires: `${text(e.left)} ${flipped} ${text(e.right)}`, inexact }];
+      return [{ requires: `${operand(e.left)} ${flipped} ${operand(e.right)}`, inexact }];
     }
     return [{ requires: `!(${text(e)})` }];
   }
@@ -148,6 +154,8 @@ function negated(input: ts.Expression, fn: ts.FunctionLikeDeclaration): { requir
   return [{ requires: ts.isPrefixUnaryExpression(e) || ts.isTypeOfExpression(e) ? `!(${text(e)})` : '!' + text(e) }];
 }
 
+const returns = (n: ts.Node): boolean => ts.isReturnStatement(n) || !!ts.forEachChild(n, returns);
+
 /** The `if` statements at the start of the body that only throw, with the preconditions that they state. */
 function guards({ node, params }: Candidate) {
   const found: { at: ts.IfStatement; requires: string; inexact?: boolean }[] = [];
@@ -155,6 +163,8 @@ function guards({ node, params }: Candidate) {
     if (!ts.isIfStatement(statement) || statement.elseStatement) break;
     const then = statement.thenStatement;
     if (!ts.isThrowStatement(ts.isBlock(then) ? (then.statements.at(-1) ?? then) : then)) break;
+    // A block that can return before its throw handles some of the input, so it states no precondition.
+    if (returns(then)) break;
     if (simple(statement.expression, params))
       for (const part of negated(statement.expression, node)) found.push({ at: statement, ...part });
   }
@@ -170,15 +180,15 @@ function remedies({ node, params }: Candidate, message: string, offset: number):
     ts.forEachChild(n, visit);
     if (n.getStart() !== offset) return;
     if (message === 'Division by zero' && ts.isBinaryExpression(n) && /^[/%]=?$/.test(n.operatorToken.getText())) {
-      if (ok(n.right)) found.push(`${text(n.right)} !== ${big(n.right, node) ? '0n' : '0'}`);
+      if (ok(n.right)) found.push(`${operand(n.right)} !== ${big(n.right, node) ? '0n' : '0'}`);
     } else if (message === 'Array index out of bounds' && ts.isElementAccessExpression(n)) {
       const index = bare(n.argumentExpression);
       if (!ok(n.expression, index)) return;
-      const array = text(n.expression);
+      const array = operand(n.expression);
       found.push(
         ts.isNumericLiteral(index)
           ? `${array}.length > ${index.text}`
-          : `0 <= ${text(index)} && ${text(index)} < ${array}.length`,
+          : `0 <= ${operand(index)} && ${operand(index)} < ${array}.length`,
       );
     } else if (message === 'Conversion to int requires a safe integer' && ts.isExpression(n) && ok(n)) {
       found.push(`Number.isSafeInteger(${text(n)})`);
@@ -275,7 +285,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
           next?.message.startsWith('Unsatisfiable preconditions');
         // A recursive call that cannot prove the suggested precondition says nothing about the original code.
         const recursive = next?.message === 'Precondition failed calling ' + fn.name;
-        return rejected ? undefined : { next: recursive ? undefined : next };
+        return rejected ? undefined : { next: recursive ? undefined : next, recursive };
       };
 
       let stated = guards(fn);
@@ -313,7 +323,8 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
           // The same check at the same place still fails, or can no longer be decided.
           const remains =
             next?.offset === offset && (next.message === failure.message || next.message.startsWith('Inconclusive'));
-          if (!result || remains) continue;
+          // A recursive call that breaks the precondition can reach the failure again, so the precondition is no fix.
+          if (!result || result.recursive || remains) continue;
           fix = { requires, next };
           break;
         }
