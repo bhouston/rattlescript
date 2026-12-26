@@ -138,7 +138,7 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     if (!declaration) return { reason: 'unsupported-declaration' };
     const flags = ts.getCombinedModifierFlags(declaration);
     if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
-    if (fn.records || fn.functions) return { reason: 'unsupported-input' };
+    if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {
       const value = literal(param.sort, d.counterexample[param.name]);
