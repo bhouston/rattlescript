@@ -22,6 +22,8 @@ export const resourceLimits = {
   restricted: 1_000_000,
   /** The feasibility check at unit inputs. */
   sample: 1_000_000,
+  /** The same for an impossible library contract or a function that always throws. The main query follows. */
+  mistake: 250_000,
   /** One attempt to find a violation with easier numbers, after one was found. */
   simpler: 300_000,
   /** All those attempts for one failure. */
