@@ -207,7 +207,7 @@ describe('a function that is left out', () => {
   test.each([
     ['a type error', 'function bad(x) { return missing; }', "4:33 TS2304 Cannot find name 'missing'."],
     ['a call of a function without a contract', 'function bad(x) { return other(x); }', '4:33 TS2304'],
-    ['an unsupported statement', 'function bad(x) { a: for (;;) { break a; } return x; }', '4:26 Labeled'],
+    ['an unsupported statement', 'function bad(x) { a: for (;;) { break a; } return x; }', '4:26 Labels are unsupported'],
     [
       'a reserved name',
       'function bad(x) { const a$ = x; return a$; }',

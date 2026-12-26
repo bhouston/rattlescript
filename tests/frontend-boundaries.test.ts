@@ -69,7 +69,7 @@ test.each([
   ["import type {assert} from '@rattlescript/core';", 'Type imports are unsupported'],
   ['function f(a:number,a:number):void{}', 'Duplicate parameter'],
   ['function f():void{} function f():void{}', 'Duplicate function'],
-  ['function f(this:number):void{}', 'Only simple required parameters'],
+  ['function f(this:number):void{}', 'this is unsupported outside a class'],
   ['function f():number{return;}', 'Return value does not match'],
   ['function f():void{return 0;}', 'Return value does not match'],
   ['function f():void{let x:number[];}', 'Expected bigint, number, boolean or string'],
