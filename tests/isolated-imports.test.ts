@@ -314,3 +314,57 @@ export class User {
   expect((await check(files(2))).verified).toEqual(['User.call']);
   expect((await check(files(3))).verified).toEqual([]);
 });
+
+const kind = (value: number) => `{ kind() { return ${value}; } }`;
+const top = `export class Top {\n  a() { return this.kind(); }\n  kind() { return 1; }\n}\n`;
+const middle = `import { Top } from './top.js';\nexport class Base extends Top {}\n`;
+test.each<[string, Record<string, string>, string, boolean]>([
+  ['beside its class', { 'base.js': `${middle}export class Sub extends Base ${kind(2)}` }, 'base.kind()', false],
+  [
+    'through another class',
+    { 'base.js': `${middle}class Mid extends Base {}\nclass Sub extends Mid ${kind(2)}` },
+    'base.kind()',
+    false,
+  ],
+  [
+    'in a class expression',
+    { 'base.js': `${middle}export const Sub = class extends Base ${kind(2)};` },
+    'base.kind()',
+    false,
+  ],
+  [
+    'of a method that a base class calls',
+    { 'base.js': `${middle}export class Sub extends Base ${kind(2)}` },
+    'base.a()',
+    false,
+  ],
+  [
+    'of another member',
+    { 'base.js': `${middle}export class Sub extends Base { other() { return 2; } }` },
+    'base.kind()',
+    true,
+  ],
+  [
+    'in a class with the same base class',
+    { 'base.js': `${middle}export class Other extends Top ${kind(2)}` },
+    'base.kind()',
+    true,
+  ],
+  [
+    'beside the base class, in a class with the same one',
+    { 'top.js': `${top}export class Other extends Top ${kind(2)}` },
+    'base.kind()',
+    true,
+  ],
+])('an inherited method and an override %s', async (_, others, call, valid) => {
+  const main = `import { Base } from './base.js';
+export class User {
+  /** @param {Base} base
+   * @returns {number}
+   * @ensures result === 1 */
+  m(base) { return ${call}; }
+}`;
+  const { verified, diagnostics } = await check({ 'top.js': top, 'base.js': middle, ...others, 'main.js': main });
+  expect(verified).toEqual(valid ? ['User.m'] : []);
+  if (!valid) expect(diagnostics[0]!.message).toMatch(/^Top\.kind is overridden in (?:Sub|a class expression)$/);
+});
