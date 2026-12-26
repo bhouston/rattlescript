@@ -2022,8 +2022,9 @@ class Execution {
               fp.promote(source.z, source.negativeZero));
         if (e.target === 'number') {
           if (source.sort === 'float64' && source.integer) return source.integer;
-          if (source.sort === 'float64' && source.whole) {
-            const { valid, z, minusZero: negativeZero } = source.whole;
+          const whole = source.sort === 'float64' && this.whole(source);
+          if (whole) {
+            const { valid, z, minusZero: negativeZero } = whole;
             this.queries.push({
               loc,
               message: e.message ?? 'Conversion to int requires a safe integer',
@@ -3291,7 +3292,9 @@ class Execution {
             method,
             spec.params.map((p) => (env.get(p.name) as fp.FloatTerm).z),
           )
-        : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
+        : spec.name === 'DateConstructor.now'
+          ? this.someTime()
+          : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
     this.fresh++;
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });

@@ -212,7 +212,7 @@ test('a constructor that cannot be checked is reported and the methods are still
   );
   // Nothing else in the file is checked.
   const alone = await verify([
-    save('/** @invariant this.n >= 0 */\nexport class Only {\n  constructor() {\n    this.n = Date.now();\n  }\n}\n'),
+    save('/** @invariant this.n >= 0 */\nexport class Only {\n  constructor() {\n    this.n = Date.parse(\'\');\n  }\n}\n'),
   ]);
   expect(alone).toMatchObject({ verified: [], diagnostics: [{ message: expect.stringContaining(unchecked) }] });
 }, 60_000);

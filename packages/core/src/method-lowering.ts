@@ -3,6 +3,7 @@
 // anything unsupported here is reported and not checked.
 import ts from 'typescript';
 import { returnType } from './accessors.js';
+import { builtIn } from './extensions.js';
 import { componentSwitch } from './component-switch.js';
 import {
   arraySort,
@@ -1200,7 +1201,7 @@ function lowerWith(
     /** Whether the callee is a function of the file or of a module that it imports. */
     function isHelper({ expression: callee }: ts.CallExpression): boolean {
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
-      return !!binding && (ts.isFunctionDeclaration(binding) || ts.isImportSpecifier(binding));
+      return !!binding && !builtIn(binding) && (ts.isFunctionDeclaration(binding) || ts.isImportSpecifier(binding));
     }
 
     /** The object of a module constant with `@scratch` or `@fixed`. */
