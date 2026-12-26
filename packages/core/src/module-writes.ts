@@ -141,15 +141,35 @@ const globalObject = (given: ts.Expression): boolean => {
   return ts.isIdentifier(node) && globalObjects.has(node.text) && (isGlobal(node) || isFileVar(node));
 };
 
-/** The member of `Object` or `Reflect` that a node calls. */
+/** The value that a constant such as `assign` in `const assign = Object.assign` names, or the node itself. */
+function named(given: ts.Expression): ts.Expression {
+  const node = unwrap(given);
+  const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+  const constant = name && ts.isVariableDeclaration(name.parent) && isConstant(name.parent) && name.parent.initializer;
+  return constant ? unwrap(constant) : node;
+}
+
+const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const);
+
+/** The member of `Object` or `Reflect` that a node calls, also by the name of a constant that holds it. */
 export function reflected(node: ts.Node) {
-  const callee = ts.isCallExpression(node) ? unwrap(node.expression) : node;
-  if (callee === node || !isAccess(callee)) return;
-  const given = unwrap(callee.expression);
+  if (!ts.isCallExpression(node)) return;
+  const callee = named(node.expression);
+  const name = ts.isIdentifier(callee) ? bindingOf(callee) : undefined;
+  if (name && ts.isBindingElement(name.parent) && isConstant(name.parent)) {
+    // `const { assign } = Object`
+    const { propertyName, dotDotDotToken, parent } = name.parent;
+    const from = !dotDotDotToken && ts.isVariableDeclaration(parent.parent) && parent.parent.initializer;
+    return from && reflects(from) ? memberKey(propertyName ?? name) : undefined;
+  }
+  return isAccess(callee) && reflects(callee.expression) ? accessKey(callee)?.text : undefined;
+}
+
+/** Whether an expression is `Object` or `Reflect`. */
+function reflects(expression: ts.Expression) {
+  const given = named(expression);
   const object = isAccess(given) && globalObject(given.expression) ? accessKey(given) : given;
-  return object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string)
-    ? accessKey(callee)?.text
-    : undefined;
+  return !!object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string);
 }
 
 /** The name of the built-in in `Math`, `Array.prototype` or `window.Math.max`. */

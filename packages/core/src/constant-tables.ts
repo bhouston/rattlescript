@@ -24,6 +24,8 @@ export function unwrap(given: ts.Expression): ts.Expression {
 }
 
 const globalName = (node: ts.Expression) => (ts.isIdentifier(node) && isGlobal(node) ? node.text : undefined);
+const ofObject = (callee: ts.Expression) =>
+  ts.isPropertyAccessExpression(callee) && globalName(callee.expression) === 'Object';
 
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
 export function tableOf({ initializer }: ts.VariableDeclaration): Table | string | undefined {
@@ -32,7 +34,7 @@ export function tableOf({ initializer }: ts.VariableDeclaration): Table | string
   if (node && reflected(node) === 'freeze') {
     const { expression, arguments: args } = node as ts.CallExpression;
     const [value] = args;
-    if (globalName((expression as ts.PropertyAccessExpression).expression) !== 'Object' || args.length !== 1) return;
+    if (!ofObject(expression) || args.length !== 1) return;
     frozen = true;
     node = unwrap(value!);
   }
@@ -134,7 +136,7 @@ function onlyReads(id: ts.Identifier): boolean {
   return (
     ts.isCallExpression(parent) &&
     ['keys', 'values', 'entries', 'hasOwn'].includes(reflected(parent) ?? '') &&
-    globalName((parent.expression as ts.PropertyAccessExpression).expression) === 'Object' &&
+    ofObject(parent.expression) &&
     parent.arguments[0] === node
   );
 }

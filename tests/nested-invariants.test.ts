@@ -560,6 +560,20 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
         'c.ts': "import { Holder, List } from './a.js';\nexport { Holder, List };\n" + code,
       },
     ];
+    const overloaded = `
+class Z { xs: Array<number> = []; }
+class G {
+  g(h: Holder, k: number): Z;
+  g(h: Holder, k: string): Holder;
+  g(h: Holder, _k: number | string): any { return h; }
+  z(h: Holder, k: number): Z;
+  z(h: Holder, k: string): Z;
+  z(_h: Holder, _k: number | string): any { return new Z(); }
+}
+export function g(h: Holder, k: number): Z;
+export function g(h: Holder, k: string): Holder;
+export function g(h: Holder, _k: number | string): any { return h; }
+`;
     const verdicts = async (members: string, code: string) => {
       const verified = [];
       for (const files of layouts(members, code))
@@ -587,6 +601,31 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
         '',
         'export class S extends Holder { constructor(public ys: Array<number>) { super(); } }',
       ],
+      [
+        'a copy through an overloaded method',
+        '',
+        overloaded + 'export function f(h: Holder, l: List) { new G().g(h, 1).xs = [...l.a]; }',
+      ],
+      [
+        'a store in the result of an overloaded method that never returns the class',
+        '',
+        overloaded + "export function f(h: Holder, l: List) { new G().z(h, 'a').xs = l.a; }",
+      ],
+      [
+        'a copy with Object.assign',
+        '',
+        'export function f(h: Holder, l: List) { Object.assign(h, { xs: [...l.a] }); }',
+      ],
+      [
+        'a copy with a second name of Object.assign',
+        '',
+        'const { assign } = Object;\nexport function f(h: Holder, l: List) { assign(h, { xs: [...l.a] }); }',
+      ],
+      [
+        'another function with the name assign',
+        '',
+        'const { assign } = { assign: (_h: unknown, _v: unknown) => 1 };\nexport function f(h: Holder, l: List) { assign(h, { xs: l.a }); }',
+      ],
     ])('holds with %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([true, true, true]);
     });
@@ -612,6 +651,23 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
       ],
       ['an element', '', 'export function f(hs: Holder[], l: List) { hs[0]!.xs = l.a; }'],
       ['a result', '', 'function g(): Holder { return new Holder(); }\nexport function f(l: List) { g().xs = l.a; }'],
+      [
+        'the result of an overloaded method',
+        '',
+        overloaded + "export function f(h: Holder, l: List) { new G().g(h, 'a').xs = l.a; }",
+      ],
+      [
+        'the result of an overloaded function',
+        '',
+        overloaded + "export function f(h: Holder, l: List) { g(h, 'a').xs = l.a; }",
+      ],
+      ...[
+        ['const { assign } = Object;', 'assign(h, { xs: l.a })'],
+        ['const { assign: put } = Object;', 'put(h, { xs: l.a })'],
+        ['const put = Object.assign;', 'put(h, { xs: l.a })'],
+        ['const { set } = Reflect;', "set(h, 'xs', l.a)"],
+        ['const R = Reflect;', "R.set(h, 'xs', l.a)"],
+      ].map(([name, call]) => [name!, '', `${name}\nexport function f(h: Holder, l: List) { ${call}; }`]),
     ])('can be broken by a store in %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([false, false, false]);
     });
