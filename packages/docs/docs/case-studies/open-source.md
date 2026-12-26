@@ -32,7 +32,7 @@ We wrote each contract once, before the first check, and changed only comments. 
 /** @ensures Number.isNaN(result) || (1 <= result && result <= 4) */
 ```
 
-Each check ran `rts check` with the project's own `tsconfig.json` and one contract in the project. The [study folder](https://github.com/bhouston/rattlescript/tree/main/studies/projects) has the exact selection rule, the commits, all contracts and the scripts.
+Each check ran `rts check --all`, which checks every function of the file, with the project's own `tsconfig.json` and one contract in the project. The [study folder](https://github.com/bhouston/rattlescript/tree/main/studies/projects) has the exact selection rule, the commits, all contracts and the scripts.
 
 ## Before adding contracts
 

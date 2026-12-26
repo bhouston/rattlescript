@@ -107,6 +107,11 @@ export interface Options {
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
   /**
+   * Check only the functions with a contract, and every function that these use. The report counts the others in
+   * `withoutContract`. Code in them that can make a proof wrong, such as a write to a built-in object, still stops it.
+   */
+  contractsOnly?: boolean;
+  /**
    * Stop checking a module group at the first unsupported function or declaration.
    * By default other functions are still checked; the report fails either way.
    */
@@ -263,6 +268,7 @@ export function createVerificationSession() {
         queryTimeoutMs: config.queryTimeoutMs,
         numericMode: config.numericMode,
         isolated: config.isolated,
+        contractsOnly: config.contractsOnly,
         inlineCalls: config.inlineCalls,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,

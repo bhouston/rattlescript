@@ -577,6 +577,16 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
         '',
         'export class Q { xs: Array<number>; b?: number; constructor(xs: Array<number>) { this.xs = xs; this.xs[0] = 1; } }',
       ],
+      [
+        'a copy in a subclass',
+        '',
+        'export class S extends Holder { constructor(ys: Array<number>) { super(); this.xs = [...ys]; } }',
+      ],
+      [
+        'a parameter property with another name',
+        '',
+        'export class S extends Holder { constructor(public ys: Array<number>) { super(); } }',
+      ],
     ])('holds with %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([true, true, true]);
     });
@@ -594,6 +604,11 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
         'a subclass that is not checked',
         '',
         'export class D extends Holder { b?: number; t(l: List) { this.xs = l.a; } }',
+      ],
+      [
+        'a parameter property',
+        '',
+        'export class S extends Holder { constructor(public override xs: Array<number>) { super(); } }',
       ],
       ['an element', '', 'export function f(hs: Holder[], l: List) { hs[0]!.xs = l.a; }'],
       ['a result', '', 'function g(): Holder { return new Holder(); }\nexport function f(l: List) { g().xs = l.a; }'],
