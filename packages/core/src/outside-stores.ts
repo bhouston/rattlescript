@@ -1,15 +1,21 @@
 import ts from 'typescript';
 import { changed, changers, fieldChanges, type FieldChange } from './field-types.js';
+import { classStandIns } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { bindingOf } from './scopes.js';
+import { typeErrors } from './undone-checks.js';
 import { topLevel } from './untrusted.js';
 
 /** A field that an invariant reads. The owner is undefined if TypeScript does not know the type of the object. */
 type Read = { owner?: ts.Type | undefined; key: string };
+
+/** An argument of a call. The value is undefined for an element of a list that the call spreads. */
+type Argument = { value?: ts.Expression; type: ts.Type };
+type Reflection = { node: ts.CallExpression; name: string; given: Argument[] };
 
 const mutators = new Set([
   ...changers,
@@ -42,6 +48,23 @@ export function changes({ key, node }: FieldChange, name: string, checker: ts.Ty
   return types.some((t) => t.isStringLiteral() && t.value === name);
 }
 
+// `object`, or a type that depends on a type parameter.
+const anyObject = ts.TypeFlags.NonPrimitive | ts.TypeFlags.InstantiableNonPrimitive;
+
+const dictionary = (type: ts.Type): boolean =>
+  type.isUnionOrIntersection() ? type.types.some(dictionary) : !!type.getStringIndexType();
+
+const storers = new Set(['assign', 'defineProperties', 'defineProperty', 'deleteProperty', 'set']);
+
+/** The name of a function that TypeScript declares for `Object` or `Reflect`. */
+function builtinName(type: ts.Type) {
+  const declaration = type.getCallSignatures()[0]?.declaration;
+  if (!declaration?.getSourceFile().isDeclarationFile || !('name' in declaration) || !declaration.name) return;
+  const owner = ts.findAncestor(declaration, (n) => ts.isInterfaceDeclaration(n) || ts.isModuleDeclaration(n));
+  const of = (owner as ts.InterfaceDeclaration | undefined)?.name.text;
+  return of === 'ObjectConstructor' || of === 'Reflect' ? declaration.name.getText() : undefined;
+}
+
 const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isSourceFile(n));
 
 /**
@@ -62,32 +85,159 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
   const classOf = (type: ts.Type) => type.getSymbol()?.declarations?.find(ts.isClassLike);
   const related = (a: ts.ClassLikeDeclaration, b: ts.ClassLikeDeclaration) =>
     a === b || mayDerive(a, b, checker) || mayDerive(b, a, checker);
-  const typeOf = (node: ts.Node) => {
-    const type = checker.getTypeAtLocation(node);
-    return checker.getBaseConstraintOfType(type) ?? type;
-  };
+  const constraint = (type: ts.Type) => checker.getBaseConstraintOfType(type) ?? type;
+  const typeOf = (node: ts.Node) => constraint(checker.getTypeAtLocation(node));
   const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
 
   /** Whether an object of one type may be the object of the other. TypeScript compares objects by shape. */
-  function maySame(type: ts.Type, owner: ts.Type | undefined): boolean {
-    if (!owner || !known(owner) || !known(type)) return true;
-    if (type.isUnionOrIntersection()) return type.types.some((t) => maySame(t, owner));
-    if (owner.isUnionOrIntersection()) return owner.types.some((t) => maySame(type, t));
-    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive)) return true;
+  function overlaps(type: ts.Type, owner: ts.Type): boolean {
+    if (!known(owner) || !known(type)) return true;
+    if (type.isUnionOrIntersection()) return type.types.some((t) => overlaps(t, owner));
+    if (owner.isUnionOrIntersection()) return owner.types.some((t) => overlaps(type, t));
+    if (type.flags & anyObject) return true;
     if (!(type.flags & ts.TypeFlags.Object)) return false;
     const [a, b] = [classOf(type), classOf(owner)];
-    return (a && b && related(a, b)) || !!a?.typeParameters || !!b?.typeParameters || fits(type, owner);
+    if (a && b) return related(a, b);
+    return !!a?.typeParameters || !!b?.typeParameters || fits(type, owner);
+  }
+
+  let given: Map<ts.Type, Set<ts.Type>> | undefined;
+  /** The types that the code gives to values of another type, with a cast, by their shape or with a type error. */
+  const conversions = () => {
+    if (given) return given;
+    const found = new Map<ts.Type, Set<ts.Type>>();
+    const add = (value: ts.Expression, to: ts.Type | undefined) => {
+      const from = typeOf(value);
+      if (!to || from === to || !known(from) || !known(to)) return;
+      const types = found.get(from);
+      if (types) types.add(to);
+      else found.set(from, new Set([to]));
+    };
+    for (const file of files) {
+      for (const { node, classes } of classStandIns(file, checker))
+        for (const cls of classes) add(node, checker.getTypeAtLocation(cls));
+      const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
+      const visit = (node: ts.Node): void => {
+        if (wrapper(node) && !wrapper(node.parent)) {
+          const to = typeOf(node);
+          for (let value: ts.Expression = node; wrapper(value);) add((value = value.expression), to);
+        }
+        const passed = (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) && ts.isExpression(node);
+        if (passed && node.parent.expression !== node && errors.has(node.getStart()))
+          add(node, checker.getContextualType(node));
+        ts.forEachChild(node, visit);
+      };
+      ts.forEachChild(file, visit);
+    }
+    return (given = found);
+  };
+
+  /** Whether a variable starts with an object that the code writes there, which is no object of a class. */
+  const literal = (object: ts.Expression): boolean => {
+    let node = object;
+    while (wrapper(node)) node = node.expression;
+    if (ts.isObjectLiteralExpression(node)) return true;
+    const declaration = ts.isIdentifier(node) && bindingOf(node)?.parent;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+    return !!(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) && literal(declaration.initializer);
+  };
+
+  /** Whether a type names the class or the interface of another. `object` and a shape name none. */
+  const names = (type: ts.Type, other: ts.Type): boolean => {
+    if (type.isUnionOrIntersection()) return type.types.some((t) => names(t, other));
+    if (other.isUnionOrIntersection()) return other.types.some((t) => names(type, t));
+    const [a, b] = [classOf(type), classOf(other)];
+    return a && b ? related(a, b) : type === other || (type.isClassOrInterface() && type.symbol === other.symbol);
+  };
+
+  const disguises = new Map<ts.Type, ts.Type[]>();
+  /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
+  function maySame(type: ts.Type, owner: ts.Type | undefined): boolean {
+    if (!owner || overlaps(type, owner)) return true;
+    let others = disguises.get(owner);
+    if (!others) {
+      const found = (others = [owner]);
+      const rest = new Set(conversions().keys());
+      // An object can get a type in more than one step.
+      for (const other of found)
+        for (const from of rest)
+          if (names(from, other)) {
+            rest.delete(from);
+            for (const to of conversions().get(from)!) if (!overlaps(to, owner)) found.push(to);
+          }
+      disguises.set(owner, others);
+    }
+    return others.some((other) => overlaps(type, other));
+  }
+
+  /** Whether a key can be the name. The type of a calculated one can list its names. */
+  const named = (key: ts.Type, name: string) => {
+    const type = constraint(key);
+    return (type.isUnion() ? type.types : [type]).some((t) =>
+      t.isStringLiteral() ? t.value === name : !(t.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)),
+    );
+  };
+  // A calculated key of a value of type `any` is assumed not to be the name of a field.
+  const writes = (change: FieldChange, key: string) =>
+    changes(change, key, checker) ||
+    (change.key === undefined &&
+      ts.isElementAccessExpression(change.node) &&
+      known(typeOf(change.object)) &&
+      named(checker.getTypeAtLocation(change.node.argumentExpression), key));
+
+  /** Whether a value may have a member. */
+  function mayHave({ value, type }: Argument, key: string): boolean {
+    if (value && ts.isObjectLiteralExpression(value))
+      return value.properties.some((p) =>
+        ts.isSpreadAssignment(p)
+          ? mayHave(argument(p.expression), key)
+          : (p.name && memberKey(p.name) ? memberKey(p.name) : key) === key,
+      );
+    const has = (given: ts.Type): boolean => {
+      const t = constraint(given);
+      if (t.isUnionOrIntersection()) return t.types.some(has);
+      if (!known(t) || t.flags & anyObject || checker.getPropertyOfType(t, key)) return true;
+      // Such as `{}`, `Object`, `Record<string, number>` and `Partial<T>`.
+      const open = !!t.getStringIndexType() || !t.getProperties().length || t.getSymbol()?.name === 'Object';
+      return !!(t.flags & ts.TypeFlags.Object) && open;
+    };
+    return has(type);
+  }
+
+  const argument = (value: ts.Expression): Argument => ({ value, type: checker.getTypeAtLocation(value) });
+  const spread = (list: ts.Expression): Argument[] => {
+    if (ts.isArrayLiteralExpression(list)) return argumentsOf(list.elements);
+    const type = typeOf(list);
+    const types = checker.isTupleType(type) ? checker.getTypeArguments(type as ts.TypeReference) : undefined;
+    // A list of unknown length can hold the object, the key and the value.
+    return (types ?? Array<ts.Type>(3).fill(type.getNumberIndexType() ?? type)).map((t) => ({ type: t }));
+  };
+  const argumentsOf = (list: readonly ts.Expression[]) =>
+    list.flatMap((node) => (ts.isSpreadElement(node) ? spread(node.expression) : [argument(node)]));
+  /** The function of `Object` or `Reflect` that a call uses, also under another name, and what it gets. */
+  function reflection(call: ts.CallExpression): Reflection | undefined {
+    const name = reflected(call) ?? builtinName(typeOf(call.expression));
+    if (name) return { node: call, name, given: argumentsOf(call.arguments) };
+    let callee: ts.Expression = call.expression;
+    while (wrapper(callee)) callee = callee.expression;
+    if (!isAccess(callee)) return;
+    const how = keyOf(callee);
+    if (how !== 'call' && how !== 'apply') return;
+    const target = builtinName(typeOf(callee.expression));
+    const [, ...rest] = call.arguments;
+    if (target) return { node: call, name: target, given: how === 'call' ? argumentsOf(rest) : rest.flatMap(spread) };
   }
 
   let stores: FieldChange[] | undefined;
-  let calls: ts.CallExpression[] | undefined;
+  let calls: Reflection[] | undefined;
   const allChanges = () => (stores ??= files.flatMap(fieldChanges).filter(({ node }) => !checkedMember(node)));
   /** The calls of `Object.assign`, `Reflect.set` and similar functions. */
   const reflections = () => {
     if (calls) return calls;
-    const found: ts.CallExpression[] = [];
+    const found: Reflection[] = [];
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && reflected(node) && !checkedMember(node)) found.push(node);
+      const call = ts.isCallExpression(node) && !checkedMember(node) && reflection(node);
+      if (call && storers.has(call.name)) found.push(call);
       ts.forEachChild(node, visit);
     };
     files.forEach(visit);
@@ -97,21 +247,22 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
   /** A place that can give the field of an object of the type another value. */
   function storeOf({ owner, key }: Read, ignored: (change: FieldChange) => boolean = () => false): ts.Node | undefined {
     const direct = allChanges().find(
-      (change) => changes(change, key, checker) && maySame(typeOf(change.object), owner) && !ignored(change),
+      (change) =>
+        writes(change, key) &&
+        !(owner && classOf(owner) && !ts.isClassLike(change.object) && literal(change.object)) &&
+        // The name of the field is a stronger sign than a key of a `Record`, which mostly holds other names.
+        (maySame(typeOf(change.object), owner) || (change.key === key && dictionary(typeOf(change.object)))) &&
+        !ignored(change),
     );
     if (direct) return direct.node;
-    return reflections().find((call) => {
-      const [object, ...rest] = call.arguments;
-      if (!object || !maySame(typeOf(rest[2] && reflected(call) === 'set' ? rest[2] : object), owner)) return false;
-      const name = reflected(call);
-      const has = (value: ts.Expression) => {
-        const type = typeOf(value);
-        return !known(type) || type.isUnion() || !!checker.getPropertyOfType(type, key);
-      };
-      if (name === 'assign' || name === 'defineProperties') return rest.some(has);
-      if (name !== 'set' && name !== 'defineProperty' && name !== 'deleteProperty') return false;
-      return !!rest[0] && (!ts.isStringLiteralLike(rest[0]) || rest[0].text === key);
-    });
+    return reflections().find(({ name, given: [object, ...rest] }) => {
+      const target = name === 'set' && rest[2] ? rest[2] : object;
+      if (!target || !maySame(constraint(target.type), owner)) return false;
+      // This changes an object that the code makes there.
+      if (target.value && ts.isObjectLiteralExpression(target.value)) return false;
+      if (name === 'assign' || name === 'defineProperties') return rest.some((value) => mayHave(value, key));
+      return !!rest[0] && named(rest[0].type, key);
+    })?.node;
   }
 
   /** Whether a variable holds an array that the function makes itself and gives to no other code before it returns. */
