@@ -1,6 +1,6 @@
 import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
-import { registerClasses, registerMissing } from './class-fields.js';
+import { registerClasses, registerMissing, registerWrong } from './class-fields.js';
 import ts from 'typescript';
 import type { MethodFields } from './field-access.js';
 import {
@@ -38,9 +38,9 @@ import { classStandIns, standInForClass, sourceProgram } from './class-types.js'
 import { earlyReads, type UnsetField } from './early-reads.js';
 import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic, Location } from './ir.js';
 import type { Settings } from './settings.js';
-import type { OtherMap, SeenAs, WrongStore } from './wrong-stores.js';
+import { wrongStores, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -55,6 +55,8 @@ export interface ClassInputs {
   wrongStore: WrongStore;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  /** The classes in other files that override a method of a class and have a contract there. */
+  overridden: (cls: ts.ClassDeclaration, key: string) => readonly { file: string; name: string }[];
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
   /** What the code of that run can store in place of a built-in collection. */
@@ -289,6 +291,7 @@ function rewriteProgram(
     classes?.running ?? inputs.files,
     classes?.otherMap,
     classes?.replaced,
+    classes?.overridden,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -616,6 +619,31 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   if (problems.length) return { rejected: [...diagnostics, ...problems], program, errorsBehind };
   const contracts = loadContracts(packSources, packs);
   diagnostics.push(...contracts.diagnostics);
+  /** The rewritten form of a file, which maps positions back to the original. */
+  const parsedSource = (file: string): Parsed | undefined => {
+    const written = sourceOfMethod(file);
+    if (written === undefined) return native.get(resolve(file)) ?? annotations.get(resolve(file));
+    const parsed = annotations.get(resolve(written));
+    const labeled = parsed?.labeled ?? ((d) => d);
+    return { text: '', bind() {}, ...parsed, original: (d) => labeled({ ...d, file: written }) };
+  };
+  if (!classes && !config.projected) {
+    let found: WrongStore | undefined;
+    registerWrong(checker, (cls, key) => {
+      const own = program.getSourceFiles().filter((file) => !file.isDeclarationFile && !platformFile(file));
+      const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+      found ??= wrongStores(
+        program,
+        own,
+        (path) => path,
+        original,
+        new Map(),
+        [],
+        (...field) => unsetField?.(...field),
+      );
+      return found(cls, key, true);
+    });
+  }
   if (!classes) diagnostics.push(...unlistedContracts(program, packs));
   return {
     ...rewritten,
@@ -643,14 +671,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     libs: contracts.libs,
     /** The sources of the packs that proofs may use. */
     contracts: contracts.declarations,
-    /** The rewritten form of a file, which maps positions back to the original. */
-    parsedSource: (file: string): Parsed | undefined => {
-      const written = sourceOfMethod(file);
-      if (written === undefined) return native.get(resolve(file)) ?? annotations.get(resolve(file));
-      const parsed = annotations.get(resolve(written));
-      const labeled = parsed?.labeled ?? ((d) => d);
-      return { text: '', bind() {}, ...parsed, original: (d) => labeled({ ...d, file: written }) };
-    },
+    parsedSource,
     diagnostics,
   };
 }

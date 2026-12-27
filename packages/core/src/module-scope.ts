@@ -1,7 +1,7 @@
 import { isEntryDeclaration } from './entry-value.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
-import { tableOf, tableProblem, type Table } from './constant-tables.js';
+import { tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
   builtIn,
   compilesTo,
@@ -14,6 +14,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
+import { wrapper } from './module-writes.js';
 import { isNative, proofOnly } from './syntax.js';
 import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
 import { contains, isModule, varProblem } from './var-scope.js';
@@ -67,10 +68,11 @@ const initialize =
   'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
 
 /** The regular expression literal that a top-level constant holds. */
-export function regexOf(node: ts.Node, checker: ts.TypeChecker, constants: Constants) {
+export function regexOf(given: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  const node = unwrap(given);
   if (ts.isRegularExpressionLiteral(node)) return node;
   const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
-  const value = d && ts.isVariableDeclaration(d) && constants.has(d) && d.initializer;
+  const value = d && ts.isVariableDeclaration(d) && constants.has(d) && d.initializer && unwrap(d.initializer);
   return value && ts.isRegularExpressionLiteral(value) ? value : undefined;
 }
 
@@ -78,9 +80,10 @@ const isRegex = (d: ts.Declaration): boolean =>
   ts.isVariableDeclaration(d) &&
   ts.isIdentifier(d.name) &&
   !!d.initializer &&
-  ts.isRegularExpressionLiteral(d.initializer);
+  ts.isRegularExpressionLiteral(unwrap(d.initializer));
 
-const readers = new Set(['replace', 'replaceAll', 'split']);
+// Each of them leaves lastIndex alone, or sets it to 0 for the g flag, which `test` does not take.
+const readers = new Set(['replace', 'replaceAll', 'split', 'search', 'match']);
 
 /** Why a regular expression can be another one, or match in another way, than its literal says. */
 function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
@@ -95,7 +98,9 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
     return ts.isExportSpecifier(node.parent) || !!symbol?.declarations?.includes(d);
   };
   // A call of any other function could change the object.
-  const reads = (use: ts.Node) => {
+  const reads = (node: ts.Node) => {
+    let use = node;
+    while (wrapper(use.parent)) use = use.parent;
     const { parent } = use;
     if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
       return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
@@ -111,7 +116,7 @@ function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
     // Another script can use the names of a script.
     !isModule(file, checker) ||
     contains(file, (node) => ts.isIdentifier(node) && (node.text === 'eval' || (means(node) && !reads(node))))
-    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.test(s), s.replace(${name.text}, t) and s.split(${name.text}), and cannot be exported`
+    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.test(s), s.replace(${name.text}, t), s.split(${name.text}), s.search(${name.text}) and s.match(${name.text}), and cannot be exported`
     : undefined;
 }
 
@@ -365,7 +370,8 @@ export function functionNames(
       const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
       if (name) add(name.text, node as ts.Declaration);
     }
-    for (const { declaration, functions } of methods(source)) add(functions[0]!.name, declaration);
+    for (const { declaration, functions } of methods(source))
+      if (!functions[0]!.overrides) add(functions[0]!.name, declaration);
   }
   const names = new Map<ts.Declaration, string>();
   for (const [name, files] of found) {

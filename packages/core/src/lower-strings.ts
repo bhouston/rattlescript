@@ -1,11 +1,21 @@
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { isArray, nullable, type ArraySort, type Expr, type Sort, type Stmt, type StringMethod } from './ir.js';
+import {
+  isArray,
+  nullable,
+  sortParts,
+  type ArraySort,
+  type Expr,
+  type Sort,
+  type Stmt,
+  type StringMethod,
+} from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { convert, executable, narrowTo, type Lowering, type Mode } from './lowering.js';
+import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
+import { optionalPath } from './lower-records.js';
 import { namedConstant, regexOf } from './module-scope.js';
-import { coversSet, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
+import { coversSet, exactMatch, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { namesOf } from './scopes.js';
 import { maxRepeat, overlaps } from './strings.js';
 import { toText, untested, type Typed } from './scalar.js';
@@ -59,6 +69,9 @@ const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallE
 /** A string literal, or a regular expression whose first match can be told exactly. */
 type Pattern = { text: string; regex?: string; match?: Match };
 
+/** The g flag changes which matches a method uses, not what matches. */
+const withoutGlobal = ({ text: literal }: ts.RegularExpressionLiteral) => literal.replace(/g(?=[a-z]*$)/, '');
+
 /** The pattern of a split or a replacement. One that matches a single text is that text. */
 function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: boolean): Pattern | undefined {
   const literal = node && regexOf(node, lowering.checker, lowering.constants);
@@ -66,8 +79,7 @@ function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: 
     const value = written(lowering, node);
     return value === undefined ? undefined : { text: value };
   }
-  // The g flag changes which matches a method uses, not what matches.
-  const regex = global ? literal.text.replace(/g(?=[a-z]*$)/, '') : literal.text;
+  const regex = global ? withoutGlobal(literal) : literal.text;
   try {
     const match = parseMatch(regex);
     const value = fixedText(match);
@@ -305,14 +317,57 @@ export function optionalRead(lowering: Lowering, node: ts.Expression, scope: Sco
   if (read || !ts.isCallExpression(node)) return read;
   const { expression: callee, arguments: args } = node;
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'at') return;
-  if (!stringType(lowering.checker.getTypeAtLocation(callee.expression))) return;
-  if (ts.isOptionalChain(node)) fail(node, 'Optional chaining on strings is unsupported');
+  if (!stringType(receiverType(lowering, callee)) || skips(lowering, callee)) return;
+  if (node.questionDotToken) fail(node, 'Optional chaining on a method is unsupported');
   if (args.length !== 1) fail(node, 'Invalid argument count for String method at');
   const operands = [
     lowering.expected(callee.expression, scope, mode, 'string'),
     lowering.expected(args[0]!, scope, mode, 'number'),
   ];
   return { sort: optional, expr: { kind: 'string', loc: location(node), method: 'at', args: operands } };
+}
+
+/** Whether `?.` can skip a read of a string. `stringChain` has decided that where the string has a value in `updates`. */
+const skips = (lowering: Lowering, access: ts.AccessExpression) =>
+  !!access.questionDotToken && !lowering.updates.has(access.expression);
+
+/** The type of what a property is read from. In a chain, null and undefined do not get there. */
+function receiverType({ checker }: Lowering, access: ts.AccessExpression) {
+  const type = checker.getTypeAtLocation(access.expression);
+  return ts.isOptionalChain(access) ? checker.getNonNullableType(type) : type;
+}
+
+/** `s?.length`, `s?.trim().length` and the like, for a string that can be null or undefined. */
+export function stringChain(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isOptionalChain(node)) return;
+  const isAccess = (n: ts.Node) => ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n);
+  // `a?.s.length` skips the read where there is no `a`. A key of an index signature can be missing for another reason.
+  const behind = ({ expression }: ts.AccessExpression) => {
+    if (!ts.isOptionalChain(expression) || lowering.updates.has(expression)) return false;
+    const path = isAccess(expression) ? optionalPath(lowering, expression, scope, mode) : undefined;
+    return !!path?.optional && path.sort === 'string' && !path.indexed;
+  };
+  let link: ts.Expression = node;
+  while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken && !behind(link)))
+    link = link.expression;
+  if (!isAccess(link) || !stringType(receiverType(lowering, link)) || lowering.updates.has(link.expression)) return;
+  const { expression: string } = link;
+  const loc = location(node);
+  return once(lowering, lowering.expression(string, scope, mode), (value) => {
+    const { base, ...nil } = sortParts(value.sort);
+    if (base !== 'string')
+      return fail(node, 'Optional chaining on strings needs a value of type string, null or undefined');
+    lowering.updates.set(string, narrowTo(value, base));
+    const rest = lowering.expression(node, scope, mode);
+    lowering.updates.delete(string);
+    if (!nil.null && !nil.undefined) return rest;
+    const parts = sortParts(rest.sort);
+    const sort = nullable(parts.base, { ...parts, undefined: true });
+    const literal = (given: null | undefined): Expr => ({ kind: 'literal', value: given, loc });
+    const test: Expr = { kind: 'binary', op: '!=', left: value.expr, right: literal(null), loc };
+    const none = convert({ sort: 'undefined', expr: literal(undefined) }, sort, node);
+    return { sort, expr: { kind: 'conditional', test, yes: convert(rest, sort, node), else: none, loc } };
+  });
 }
 
 function stringType(type: ts.Type): boolean {
@@ -336,6 +391,53 @@ export function integer(lowering: Lowering, expr: Expr): Typed {
   const { mixed, float64 } = lowering;
   if (!float64 || mixed) return { sort: 'number', expr };
   return { sort: 'float64', expr: { kind: 'convert', target: 'float64', operand: expr, loc: expr.loc } };
+}
+
+const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
+const matchForm =
+  'match is supported only with a regular expression literal, or a constant that holds one, where its result is compared with null or is a condition, as in s.match(/a/) !== null';
+
+/** A regular expression that test() can take, or the reason why not. */
+function parsed(regex: string, node: ts.Node): string {
+  try {
+    parseRegex(regex);
+    return regex;
+  } catch (error) {
+    return fail(node, (error as Error).message);
+  }
+}
+
+/** The regular expression that is the only argument of a call. */
+const regexArgument = ({ checker, constants }: Lowering, call: ts.CallExpression) =>
+  call.typeArguments || call.arguments.length !== 1 ? undefined : regexOf(call.arguments[0]!, checker, constants);
+
+/**
+ * `s.match(/a/)` as a condition or compared with null, which only asks whether there is a match. With the g flag the
+ * search starts at 0 too.
+ */
+export function matchTest(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  condition = false,
+): Typed | undefined {
+  const [, sign] = (ts.isBinaryExpression(node) && /^([!=])==?$/.exec(node.operatorToken.getText())) || [];
+  const isNull = (side: ts.Expression) => unwrap(side).kind === ts.SyntaxKind.NullKeyword;
+  const { left, right } = node as ts.BinaryExpression;
+  const compared = sign ? (isNull(right) ? left : isNull(left) ? right : undefined) : condition ? node : undefined;
+  const call = compared && unwrap(compared);
+  if (!call || !ts.isCallExpression(call) || ts.isOptionalChain(call)) return;
+  const { expression: callee } = call;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'match') return;
+  if (!stringType(lowering.checker.getTypeAtLocation(callee.expression))) return;
+  const literal = regexArgument(lowering, call);
+  if (!literal) return;
+  const loc = location(node);
+  const regex = parsed(withoutGlobal(literal), call.arguments[0]!);
+  const args = [lowering.expected(callee.expression, scope, mode, 'string')];
+  const found: Expr = { kind: 'string', loc, method: 'test', regex, args };
+  return { sort: 'boolean', expr: sign === '=' ? { kind: 'unary', op: '!', operand: found, loc } : found };
 }
 
 export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
@@ -389,12 +491,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       call.arguments.length !== 1
     )
       fail(node, 'Only regex.test(s) with a regular expression literal and a string argument is supported');
-    const regex = tested.text;
-    try {
-      parseRegex(regex);
-    } catch (error) {
-      fail(access.expression, (error as Error).message);
-    }
+    const regex = parsed(tested.text, access.expression);
     const args = [lowering.expected(call.arguments[0]!, scope, mode, 'string')];
     return { sort: 'boolean', expr: { kind: 'string', loc, method: 'test', regex, args } };
   }
@@ -408,7 +505,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     if (value.sort === 'unknown') fail(node, untested('toString()'));
     return { sort: 'string', expr: toText(value, receiver, fail) };
   }
-  if (!stringType(checker.getTypeAtLocation(access.expression))) {
+  if (!stringType(receiverType(lowering, access))) {
     // Report the unsupported method in `s.split(',')[0]`, not the outer access.
     const inner = access.expression;
     if (
@@ -419,7 +516,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       lowering.expression(inner, scope, mode);
     return;
   }
-  if (access.questionDotToken || call?.questionDotToken) fail(node, 'Optional chaining on strings is unsupported');
+  if (skips(lowering, access) || call?.questionDotToken) fail(node, 'Optional chaining on a method is unsupported');
   if (ts.isElementAccessExpression(access)) {
     const args = [
       lowering.expected(access.expression, scope, mode, 'string'),
@@ -438,6 +535,20 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     });
   }
   if (name === 'split') return fail(node, splitForm);
+  if (name === 'match') return fail(node, matchForm);
+  if (name === 'search') {
+    const literal = regexArgument(lowering, call) ?? fail(node, searchForm);
+    const regex = parsed(withoutGlobal(literal), call.arguments[0]!);
+    const match = exactMatch(regex);
+    const value = match && fixedText(match);
+    const args: Expr[] = [
+      lowering.expected(access.expression, scope, mode, 'string'),
+      { kind: 'literal', loc, value: value ?? regex },
+    ];
+    // The first match of a single text is its first occurrence.
+    const found = value === undefined ? ({ method: 'search', regex } as const) : ({ method: 'indexOf' } as const);
+    return integer(lowering, { kind: 'string', loc, args, ...found });
+  }
   const shape = Object.hasOwn(stringMethods, name) ? stringMethods[name as StringMethod] : undefined;
   if (!shape) return fail(node, `String method ${name} is unsupported`);
   if (call.typeArguments || call.arguments.length < shape.required || call.arguments.length > shape.args.length)

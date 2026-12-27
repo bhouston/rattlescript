@@ -1,4 +1,5 @@
 import type { MethodSources, Misfit } from './method-source.js';
+import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
   boundNames,
@@ -25,6 +26,7 @@ import {
   type Stored,
   wrapper,
 } from './module-writes.js';
+import { moduleSpecifier } from './module-scope.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { declaredType, stringFields } from './string-tokens.js';
 import {
@@ -323,25 +325,50 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
   return values;
 }
 
-/** Every relative path that a file writes, since `import`, `require` and functions made from it can load each of them. */
-function relativeNames(file: ts.SourceFile) {
+/** Every path to a file of the program that a file writes, since `import`, `require` and functions made from it can load each of them. */
+function relativeNames(file: ts.SourceFile, options?: ts.CompilerOptions) {
   const names = new Set<string>();
   // JSDoc can import a class too.
   visitAll(file, (node) => {
+    const [given, base] = ts.isNewExpression(node) && node.expression.getText() === 'URL' ? (node.arguments ?? []) : [];
+    // `new URL('c.js', import.meta.url)` is a path from this file, also without `./`.
+    if (given && base && ts.isStringLiteralLike(given)) add('./' + given.text);
+    const own = ownModule(node, options);
+    if (own) names.add(own);
     // In `./c.js?v=${v}`, the path is complete before the first value.
     const complete = ts.isStringLiteralLike(node) || (ts.isTemplateHead(node) && /[?#]/.test(node.text));
-    if (!complete || !relativePath(node.text)) return;
-    names.add(node.text);
+    if (complete && relativePath(node.text)) add(node.text);
+  });
+  function add(name: string) {
+    names.add(name);
     // Node and bundlers read a URL here, so `./c.js?x`, `./c.js#x` and `./c%2Ejs` load `./c.js`.
-    const path = node.text.replace(/[?#].*$/s, '');
+    const path = name.replace(/[?#].*$/s, '');
     names.add(path);
     try {
       names.add(decodeURIComponent(path));
     } catch {
       // This is no URL, so only a tool that reads the text as it is can load it.
     }
-  });
+  }
   return names;
+}
+
+/** The path of the file that an import such as `#c`, an alias or the name of the own package loads. Libraries are left out. */
+function ownModule(node: ts.Node, given?: ts.CompilerOptions) {
+  const { parent } = node;
+  const names =
+    ts.isStringLiteralLike(node) &&
+    (moduleSpecifier(parent) === node ||
+      (ts.isCallExpression(parent) &&
+        parent.arguments[0] === node &&
+        /^(import|require)$|\.resolve$/.test(parent.expression.getText())));
+  if (!names || relativePath(node.text) || !/^[\w@#]/.test(node.text)) return;
+  for (const moduleResolution of [ts.ModuleResolutionKind.NodeNext, ts.ModuleResolutionKind.Bundler]) {
+    const options = { ...given, moduleResolution, allowJs: true };
+    const { resolvedModule } = ts.resolveModuleName(node.text, resolve(node.getSourceFile().fileName), options, ts.sys);
+    if (resolvedModule && !resolvedModule.isExternalLibraryImport)
+      return resolvedModule.resolvedFileName.replace(/\.d\.([mc]?)ts$/, '.$1js');
+  }
 }
 
 function assigns(node: ts.Node): node is ts.BinaryExpression {
@@ -1000,7 +1027,7 @@ export class Methods {
       throw new Error('Expected a unique synchronous instance method ' + (above?.name?.text ?? type.name) + '.' + name);
     if (reserved(m))
       throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
-    this.checkMember(cls, m, above ?? own, !!above);
+    this.checkMember(cls, m, above ?? own, !!above || !inherited);
     return m;
   }
 
@@ -1163,10 +1190,13 @@ export class Methods {
 
   /** The classes with an invariant in the files of the run. */
   withInvariants() {
-    return this.program()
-      .filter((file) => javascriptFile.test(file.fileName))
-      .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
-      .filter((cls) => cls.name && classInvariants(cls).length);
+    return (
+      this.program()
+        // A TypeScript file has a JavaScript form only if the run checks it or needs its classes.
+        .filter((file) => !this.checked?.generated?.has(resolve(file.fileName) + '.js'))
+        .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
+        .filter((cls) => cls.name && classInvariants(cls).length)
+    );
   }
 
   /** Whether an object of one type may be one of the other. An interface or an unknown class may stand for any. */
@@ -1292,7 +1322,7 @@ export class Methods {
     // The loop also reaches the files that it adds.
     for (const file of files.values()) {
       if (this.checked?.generated?.has(resolve(file.fileName + '.js'))) add(resolve(file.fileName + '.js'));
-      for (const name of relativeNames(file))
+      for (const name of relativeNames(file, this.checked?.options))
         for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) add(path);
     }
     return (this.all = [...files.values()]);
@@ -1370,29 +1400,83 @@ export class Methods {
   }
 
   private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
-    const visit = (other: ts.Node): ts.ClassLikeDeclaration | undefined => {
-      if (
-        ts.isClassLike(other) &&
-        other !== cls &&
-        other.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) &&
-        match(other) &&
-        // The base of a nested class or a class expression can be a parameter
-        // or a local alias, so it is assumed to be this class.
-        (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
-      )
-        return other;
-      return ts.forEachChild(other, visit);
-    };
-    for (const file of this.filesOf(cls)) {
-      const found = visit(file);
-      if (found) return found;
+    for (const other of this.subclasses(cls, match)) return other;
+  }
+
+  private *subclasses(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
+    for (const file of this.filesOf(cls))
+      for (const other of derivedClasses(file))
+        if (
+          other !== cls &&
+          match(other) &&
+          // The base of a nested class or a class expression can be a parameter
+          // or a local alias, so it is assumed to be this class.
+          (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
+        )
+          yield other;
+    // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those
+    // whose methods are checked.
+    const known = new Set([...this.filesOf(cls)].map((file) => resolve(file.fileName)));
+    for (const path of this.checked?.generated ? [] : (this.checked?.inputs ?? []))
+      if (!known.has(resolve(path)) && ts.sys.fileExists(path))
+        for (const other of derivedClasses(this.read(resolve(path))))
+          if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
+  }
+
+  /**
+   * The methods that a call of `member` on an object declared as `cls` can run instead, which subclasses declare. Each
+   * is checked against the contract of `member`. Throws if one cannot be.
+   */
+  overriding(cls: ts.ClassDeclaration, member: ts.MethodDeclaration): ts.MethodDeclaration[] {
+    if (ts.isPrivateIdentifier(member.name)) return [];
+    const key = memberKey(member.name)!;
+    const label = `${(member.parent as ts.ClassDeclaration).name?.text ?? 'class'}.${key}`;
+    const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
+    const all = [...this.subclasses(cls, ({ members }) => members.some(declares))];
+    for (const { file, name } of this.checked?.overridden?.(member.parent as ts.ClassDeclaration, key) ?? []) {
+      const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
+      const other = this.read(form).statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === name);
+      if (!other || !includesClass(this.lineage(other as ts.ClassDeclaration), member.parent as ts.ClassDeclaration))
+        throw new Error(`${label} is overridden in ${name}`);
+      // It can derive from the class that has the method, but not from this one.
+      if (!includesClass(all, other as ts.ClassDeclaration) && this.mayDerive(other as ts.ClassDeclaration, cls))
+        all.push(other as ts.ClassDeclaration);
     }
+    return all.map((other) => {
+      const reject = (reason = ''): never => {
+        const name = other.name?.text.replace(/\$$/, '') ?? 'a class expression';
+        throw new Error(`${label} is overridden in ${name}${reason && ', ' + reason}`);
+      };
+      if (!hasContractTag(member) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent)) return reject();
+      const [found, ...more] = other.members.filter(declares);
+      if (more.length || !found || !ts.isMethodDeclaration(found) || memberKey(found.name) !== key) return reject();
+      if (!hasContractTag(found)) return reject(`where it has no contract. Give it one to check it against ${label}`);
+      const chain = [...this.chain(other)];
+      const at = chain.findIndex((c) => includesClass([cls], c));
+      if (at < 0) return reject();
+      // A caller knows only the invariants of `cls`.
+      if (chain.slice(0, at).some((c) => classInvariants(c).length)) return reject('which has a class invariant');
+      const replaced = this.replacement(chain, key, 'properties');
+      if (replaced) throw new Error(`${label} may be replaced: ${replaced}`);
+      return found;
+    });
+  }
+
+  /** The methods with a contract in the base classes that a method overrides, nearest first. */
+  overridden(cls: ts.ClassDeclaration, { name }: ts.MethodDeclaration) {
+    if (ts.isPrivateIdentifier(name)) return [];
+    const key = memberKey(name);
+    return [...this.chain(cls)]
+      .slice(1)
+      .flatMap(({ members }) => members.filter(ts.isMethodDeclaration))
+      .filter((m) => !isStaticMember(m) && memberKey(m.name) === key && hasContractTag(m));
   }
 
   // A method or accessor runs as declared only if nothing in the file, the
   // class or its base classes can replace it.
-  // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if it runs through
-  // `super`, which looks in `receiver` first. Then no derived class can override it.
+  // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if no derived class matters:
+  // it runs through `super`, which looks in `receiver` first, or it is the method that is checked. Without it, a method
+  // can be one that `overriding` lists.
   checkMember(
     cls: ts.ClassDeclaration,
     member: ts.MethodDeclaration | ts.AccessorDeclaration,
@@ -1419,9 +1503,13 @@ export class Methods {
       if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
-    const derived = above ? undefined : this.override(receiver, key, () => true);
-    if (derived)
-      throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
+    if (above) return;
+    if (ts.isMethodDeclaration(member)) this.overriding(receiver, member);
+    else {
+      const derived = this.override(receiver, key, () => true);
+      if (derived)
+        throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
+    }
   }
 
   // What reading or writing `key` on an instance of `type` does. Plain data
@@ -2404,7 +2492,9 @@ export class Methods {
     // A parameter or a local alias may denote this class. A global or a class of a package does not.
     let root = base;
     while (root && ts.isPropertyAccessExpression(root)) root = root.expression;
-    return !!root && !(ts.isIdentifier(root) && foreignName(last.getSourceFile(), root.text));
+    // The generated form of a TypeScript file does not say what the names of the omitted code mean.
+    const file = this.checked?.generated?.get(resolve(last.getSourceFile().fileName))?.source ?? last.getSourceFile();
+    return !!root && !(ts.isIdentifier(root) && foreignName(file, root.text));
   }
 
   // A class and those of its base classes that can be found, most derived first.

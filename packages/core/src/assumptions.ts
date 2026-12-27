@@ -108,7 +108,7 @@ export function collectAssumptions(
   // The methods that no pack declares, such as the `parse` of a schema.
   const others = new Map<string, TrustedDeclaration>();
   // A verified method runs the bodies of its expanded callees, so their inputs are its inputs too.
-  const expanded = [...signatures].filter(([, { fn }]) => fn.expanded).map(([name]) => name);
+  const expanded = [...signatures].filter(([, { fn }]) => fn.expanded || fn.overrides).map(([name]) => name);
   for (const name of [...verified, ...expanded]) {
     const { fn, objects } = signatures.get(name)!;
     const trusted = new Set<string>();
@@ -136,7 +136,7 @@ export function collectAssumptions(
       }
     });
     const own = [];
-    for (const callee of calls.keys())
+    for (const callee of [...calls.keys(), ...(fn.passes ?? []).map((given) => given.name)])
       if (signatures.get(callee)!.trusted) trusted.add(callee);
       else own.push(callee);
     direct.set(name, { trusted, calls: own });
@@ -147,7 +147,9 @@ export function collectAssumptions(
     const trusted = new Set<string>();
     const reachable = new Set([name]);
     for (const target of reachable) {
-      const use = direct.get(target)!;
+      const use = direct.get(target);
+      // A function that is only passed by name can have a contract that does not hold.
+      if (!use) continue;
       for (const key of use.trusted) trusted.add(key);
       for (const callee of use.calls) reachable.add(callee);
     }
@@ -182,7 +184,14 @@ export function collectAssumptions(
         })),
         ...(fn.callbackContext ? [{ name: fn.callbackContext, sort: 'T' }] : []),
       ],
-      callees: [...reachable].filter((callee) => !signatures.get(callee)!.fn.expanded).toSorted(),
+      callees: [
+        ...new Set(
+          [...reachable].flatMap((callee) => {
+            const { expanded: runs, overrides } = signatures.get(callee)!.fn;
+            return runs ? [] : (overrides ?? callee);
+          }),
+        ),
+      ].toSorted(),
       trusted: [...trusted].toSorted().map((key) => {
         const entry = index.get(key) ?? signatures.get(key)?.trusted ?? others.get(key);
         if (!entry) throw new Error('Missing trusted declaration ' + key);

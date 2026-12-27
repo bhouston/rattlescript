@@ -32,6 +32,8 @@ export interface FloatTerm {
   scaled?: { base: IntegerTerm; exponent: number };
   /** The exact sum or difference of safe integers, of which the value is the rounded one. */
   sum?: Sum;
+  /** The value is a finite whole number of at most 2^bits, possibly rounded and possibly -0. */
+  bits?: number | undefined;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
   /** A product of a floating factor and a safe-integer term. */
@@ -78,6 +80,23 @@ export function fromWhole(whole: Omit<Whole, 'minusZero'>): FloatTerm {
   const { ctx } = z;
   const value = ctx.If(valid, promote(z), ctx.Float.NaN(ctx.Float.sort64()));
   return { ...floating(value), nanCondition: valid.not(), finiteCondition: valid, whole };
+}
+
+/** The `bits` of a term, also of a safe integer. */
+export function bitsOf(x: FloatTerm): number | undefined {
+  if (x.bits || x.integer) return x.bits ?? 53;
+  return Number.isSafeInteger(constant(x.z)) ? 53 : undefined;
+}
+
+/**
+ * The `bits` of a sum, a difference or a product. Rounding a whole number gives a whole number, because every value from
+ * 2^53 on is one, and rounding is monotone. The limit is far from the largest value, 2^1024.
+ */
+export function resultBits(op: string, a: FloatTerm, b: FloatTerm): number | undefined {
+  const [x, y] = [bitsOf(a), bitsOf(b)];
+  if (!x || !y) return;
+  const bits = op === '+' || op === '-' ? Math.max(x, y) + 1 : op === '*' ? x + y : Infinity;
+  return bits <= 1000 ? bits : undefined;
 }
 
 /** A safe integer as a sum of one part. */
@@ -358,6 +377,7 @@ export function classify(method: string, term: FloatTerm): Bool {
     const bound = Math.floor(Number.MAX_SAFE_INTEGER / 2 ** exponent);
     return base.z.le(bound).and(base.z.ge(-bound));
   }
+  if (term.bits && method !== 'isSafeInteger') return x.ctx.Bool.val(method !== 'isNaN');
   switch (method) {
     case 'isNaN':
       return term.nanCondition ?? x.isNaN();

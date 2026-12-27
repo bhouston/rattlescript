@@ -79,6 +79,8 @@ export function misfitsOf(
   source: ts.SourceFile,
   checker: ts.TypeChecker,
   diagnostics: readonly ts.Diagnostic[],
+  /** Why `new` can leave a field without a value. */
+  unset: UnsetField,
   /** The line of an offset, as the user wrote it. */
   lineOf: (offset: number) => number,
 ): Misfit[] {
@@ -88,7 +90,7 @@ export function misfitsOf(
     const message = typeof messageText === 'string' ? messageText : messageText.messageText;
     return { start, end, message, ...mayFit(source, start, end, checker) };
   });
-  const hidden = hiddenMisfits(source, checker).map(({ store, by, message, nullable }): Misfit => {
+  const hidden = hiddenMisfits(source, { checker, unset }).map(({ store, by, message, nullable }): Misfit => {
     const change = by && `, and the code that line ${lineOf(by.getStart())} runs can change it after a check. `;
     return {
       start: store.getStart(),
@@ -122,7 +124,7 @@ export class MethodSources {
   private readonly shared = new Map<string, ts.SourceFile | undefined>();
 
   constructor(
-    private readonly options: ts.CompilerOptions,
+    readonly options: ts.CompilerOptions,
     /** Resolves `@rattlescript/core`. */
     private readonly host: ts.CompilerHost,
     /** Reads a file as it was written. */
@@ -146,6 +148,8 @@ export class MethodSources {
     readonly otherMap?: OtherMap,
     /** Why a file that no import connects can replace a method or an accessor of a class. */
     readonly replaced?: ClassInputs['replaced'],
+    /** The subclasses in other files that override a method, if an ordinary run has found that each can be checked. */
+    readonly overridden?: ClassInputs['overridden'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */
@@ -212,7 +216,8 @@ export class MethodSources {
       const linked = modules.some(({ text }) => text !== core) ? programOf(true) : program;
       const types = linked.getTypeChecker();
       const line = (offset: number) => this.line(file, origin(offset));
-      return misfitsOf(source, types, linked.getSemanticDiagnostics(source), line).map((misfit) => ({
+      const unset: UnsetField = (...field) => this.unsetField?.(...field);
+      return misfitsOf(source, types, linked.getSemanticDiagnostics(source), unset, line).map((misfit) => ({
         ...misfit,
         start: origin(misfit.start),
         end: origin(misfit.end),

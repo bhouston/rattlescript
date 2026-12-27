@@ -378,18 +378,19 @@ test('an array of objects still has its other fields', async () => {
   expect(verified).toContain('f');
 });
 
-test('an optional read gives a scalar, not an object', async () => {
-  const text = (body: string) => `interface Item { readonly id: number; readonly box: { readonly size: number } }
+test('an optional read of an object needs a name for it', async () => {
+  const text = (
+    body: string,
+    ensures: string,
+  ) => `interface Item { readonly id: number; readonly box: { readonly size: number } }
+/** @ensures ${ensures} */
 export function f(items: readonly Item[], id: number): boolean { ${body} }`;
-  for (const body of [
-    'const box = items.find((it) => it.id === id)?.box; return box === undefined;',
-    'const { size } = items.find((it) => it.id === id)?.box ?? { size: 1 }; return size === 1;',
-  ])
-    expect((await check(text(body))).verified).toEqual([]);
-  expect(await check(text('const box = items.find((it) => it.id === id)?.box; return box === undefined;'))).toEqual({
-    verified: [],
-    messages: ['Only a scalar field can be read with ?., as in item?.price. Test the object first'],
-  });
+  const box = 'const box = items.find((it) => it.id === id)?.box; return box === undefined;';
+  const found = 'items.some((it) => it.id === id)';
+  expect(await check(text(box, `result === !${found}`))).toEqual({ verified: ['f'], messages: [] });
+  expect(await check(text(box, `result === ${found}`))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  const pattern = 'const { size } = items.find((it) => it.id === id)?.box ?? { size: 1 }; return size === 1;';
+  expect((await check(text(pattern, 'true'))).verified).toEqual([]);
 });
 
 test('adds a string to a value whose other types a test has left out', async () => {

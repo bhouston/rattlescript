@@ -905,10 +905,41 @@ test.each<[string, string, boolean]>([
     'class S extends Set { has() { return true; } }\nconst o = new S();\no.has = () => false;',
     false,
   ],
-])('a method of %s in another file counts only if it can be one of a built-in', async (_, code, verified) => {
-  const report = await check({ 'a.js': has, 'b.js': code, 'tsconfig.json': config({ allowJs: true }) });
-  expect(report.verified).toEqual(verified ? ['has'] : []);
+  [
+    'the prototype of a Set under a calculated key',
+    "export function H() {}\nconst k = 'proto' + 'type';\nH[k] = Set.prototype;\nH.prototype.has = () => 1;",
+    false,
+  ],
+  [
+    'the prototype of a Set under a key that a function gets',
+    "export function H() {}\nfunction put(x, k) { x[k] = Set.prototype; }\nput(H, 'prototype');\nH.prototype.has = () => 1;",
+    false,
+  ],
+  [
+    'the prototype of a Set by Object.assign',
+    'export function H() {}\nconst m = { prototype: Set.prototype };\nObject.assign(H, m);\nH.prototype.has = () => 1;',
+    false,
+  ],
+  [
+    'the prototype that a method gives',
+    'export function H() {}\nclass K { put() { this.prototype = Set.prototype; } }\nH.put = new K().put;\nH.put();\nH.prototype.has = () => false;',
+    false,
+  ],
+  ['a decorated class', 'const d = () => Set;\n@d export class H {}\nH.prototype.has = () => false;', false],
+  [
+    'the prototype in an object literal',
+    'export function H() {}\nconst m = { prototype: Set.prototype };\nObject.assign(H || {}, m);\nH.prototype.has = () => false;',
+    false,
+  ],
+])('a method of %s counts only if it can be one of a built-in', async (_, code, verified) => {
+  const options = { 'tsconfig.json': config({ allowJs: true }) };
+  const report = await check({ 'a.js': has, 'b.js': code, ...options });
+  expect(report.verified.includes('has')).toBe(verified);
   if (!verified) expect(report.messages.join()).toContain('may be replaced');
+  // An imported file can also have a type error, which stops the check before.
+  const imported = "import * as b from './b.js';\nexport { b };\n" + has;
+  const connected = await check({ 'a.js': imported, 'b.js': code + '\nexport {};', ...options });
+  expect(connected.verified.includes('has')).toBe(verified);
 });
 
 test('a method that a file without a contract replaces counts for the methods that use it', async () => {
@@ -958,4 +989,23 @@ test('a project check leaves out the tests without a contract', async () => {
   expect(shown(skipped)).toEqual(['latest.ts']);
   expect(shown(tests)).toEqual(names.toSorted());
   expect((await check({ 'tsconfig.json': config(), 'b.ts': base, ...files })).verified).toEqual(methods);
+});
+
+test('more files of a package do not lead to more reads of its package.json', async () => {
+  const read = vi.spyOn(ts.sys, 'readFile');
+  const reads = async (count: number) => {
+    read.mockClear();
+    const parts = [...Array(count).keys()].map((n) => [`node_modules/p/${n}.d.ts`, `export type T${n} = number;`]);
+    const { verified } = await check({
+      'tsconfig.json': config(),
+      'node_modules/p/package.json': '{"name":"p","version":"1.0.0","types":"index.d.ts"}',
+      'node_modules/p/index.d.ts': parts.map((_, n) => `export * from './${n}';`).join('\n'),
+      ...Object.fromEntries(parts),
+      'a.ts': `import type { T0 } from 'p';\n/** @ensures Object.is(result, x) */\nexport function f(x: T0): T0 { return x; }`,
+    });
+    expect(verified).toEqual(['f']);
+    return read.mock.calls.filter(([path]) => /[\\/]p[\\/]package\.json$/.test(path)).length;
+  };
+  expect(await reads(9)).toBe(await reads(1));
+  read.mockRestore();
 });

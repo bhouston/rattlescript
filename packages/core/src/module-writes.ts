@@ -30,6 +30,10 @@ export type ModuleWrites = {
   properties: Set<string>;
   /** The part of `properties` that may reach an instance of a class from another file, with the objects that get it. */
   foreign: Map<string, ts.Expression[]>;
+  /** The rest of `properties`, which a class gives its own objects. */
+  own: Set<string>;
+  /** The objects that get a value under a key which only the run knows, and each text that can be the key `prototype`. */
+  computed: ts.Expression[];
   /** What the module stores under a name, on any object. */
   stores: Map<string, Stored[]>;
   /** The names that `Object.assign` gives a constant with an object literal, with that constant. */
@@ -633,6 +637,8 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     bindings: new Set(),
     properties: new Set(),
     foreign: new Map(),
+    own: new Set(),
+    computed: [],
     stores: new Map(),
     added: new Map(),
     accessors: new Map(),
@@ -658,7 +664,9 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   function property(key: string, object: ts.Expression, value?: Stored) {
     writes.properties.add(key);
     if (value) put(writes.stores, key, value);
-    if (!ownInstance(object)) put(writes.foreign, key, object);
+    // A function can run a method of a class with itself as `this`.
+    if (ownInstance(object) && key !== 'prototype') writes.own.add(key);
+    else put(writes.foreign, key, object);
     // `window.one = one` keeps the function.
     if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
     writes.globals.set(key, object);
@@ -694,6 +702,7 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
       const key = accessKey(node)?.text;
       if (key === '__proto__') unknownNames(node.expression, true);
       else if (key !== undefined) property(key, node.expression, value);
+      else writes.computed.push(node.expression);
     } else if (ts.isArrayLiteralExpression(node)) node.elements.forEach((item) => target(item, 'unseen'));
     else if (ts.isSpreadElement(node)) target(node.expression, 'unseen');
     else if (ts.isBinaryExpression(node)) target(node.left, 'unseen');
@@ -779,6 +788,16 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
       target(node.initializer, 'unseen');
     if (ts.isCallExpression(node)) reflective(node);
+    // A comparison such as `key === 'prototype'` gives nothing.
+    const compared =
+      !ts.isSourceFile(node) &&
+      ts.isBinaryExpression(node.parent) &&
+      /^[!=]==?$/.test(node.parent.operatorToken.getText());
+    const named =
+      ts.isIdentifier(node) &&
+      (ts.isObjectLiteralElementLike(node.parent) || ts.isClassElement(node.parent)) &&
+      node.parent.name === node;
+    if ((ts.isStringLiteralLike(node) || named) && node.text === 'prototype' && !compared) writes.computed.push(node);
     // Scripts allow a second declaration of a function, and a nested one can
     // be hoisted over it.
     if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {
