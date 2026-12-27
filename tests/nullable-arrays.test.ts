@@ -229,3 +229,98 @@ export async function f(${param}): Promise<${result}> { ${body} }`);
     expect(messages.join('\n')).toContain(message);
   });
 });
+
+describe('the range of the elements', () => {
+  const range = `import type { int, uint8 } from '@rattlescript/core';
+interface Q { v: uint8 }
+interface N { q: Q | null }
+`;
+  // The type of the parameter, what holds for each element, a type that says less if TypeScript allows such a call, and
+  // values within and outside.
+  const forms: [string, string, string, string, string][] = [
+    ['x: readonly uint8[] | null', 'v <= 255', 'readonly int[]', '[3]', '[300]'],
+    ['x: readonly uint8[] | undefined', 'v <= 255', 'readonly int[]', '[3]', '[300]'],
+    ['x?: readonly uint8[]', 'v <= 255', 'readonly int[]', '[3]', '[300]'],
+    ['x?: readonly uint8[] | null', 'v <= 255', 'readonly int[]', '[3]', '[300]'],
+    ['x: uint8[] | null', 'v <= 255', 'int[]', '[3]', '[300]'],
+    ['x: ReadonlyArray<uint8> | null', 'v <= 255', 'readonly int[]', '[3]', '[300]'],
+    ['x: (uint8 | null)[] | null', 'v === null || v <= 255', '(int | null)[]', '[null, 3]', '[null, 300]'],
+    ['x?: readonly (uint8 | null)[]', 'v === null || v <= 255', 'readonly (int | null)[]', '[null, 3]', '[300]'],
+    ['x: (1 | 2)[] | null', 'v === 1 || v === 2', '', '[1, 2]', '[3]'],
+    ['x?: readonly (1 | 2)[]', 'v === 1 || v === 2', '', '[1, 2]', '[3]'],
+    ["x: ('a' | 'b')[] | null", "v === 'a' || v === 'b'", '', '["a"]', '["c"]'],
+    ['x: readonly Q[] | null', 'v.v <= 255', 'readonly { v: int }[]', '[{ v: 3 }]', '[{ v: 300 }]'],
+    [
+      'x: readonly (Q | null)[] | null',
+      'v === null || v.v <= 255',
+      'readonly { v: int }[]',
+      '[null, { v: 3 }]',
+      '[null, { v: 300 }]',
+    ],
+    [
+      'x?: readonly (N | null)[]',
+      'v === null || v.q === null || v.q.v <= 255',
+      'readonly { q: { v: int } | null }[]',
+      '[null, { q: null }, { q: { v: 3 } }]',
+      '[{ q: { v: 300 } }]',
+    ],
+  ];
+  test.each(forms)('%s', async (param, holds, wide, within, outside) => {
+    const nil = param.endsWith('| null');
+    const type = param.replace(/^x\??: /, '');
+    const { verified, messages } = await check(`${range}/** @ensures true */
+export function g(${param}): boolean { return !x; }
+/** @ensures result */
+export function f(${param}): boolean { return !x || x.every((v) => ${holds}); }
+/** @ensures true */
+export function same(x: ${type}): boolean { return g(x); }
+${wide && `/** @ensures true */\nexport function wide(x: ${wide}): boolean { return g(x); }`}
+/** @ensures true */
+export function none(): boolean { return g(${nil ? 'null' : 'undefined'}); }`);
+    expect(messages).toEqual(wide ? ['Precondition failed calling g'] : []);
+    expect(verified).toEqual(['g', 'f', 'same', 'none']);
+
+    const { f } = await load(`${range}export function f(${param}): boolean { return !x; }`);
+    const run = (text: string) => f(JSON.parse(text.replace(/(\w+):/g, '"$1":')));
+    expect(run(within)).toBe(false);
+    expect(() => run(outside)).toThrow('precondition failed');
+    if (nil) expect(f(null)).toBe(true);
+    else expect(() => f(null)).toThrow('invalid argument x');
+    if (/^x\?|undefined/.test(param)) expect(f()).toBe(true);
+    else expect(() => f()).toThrow('invalid argument x');
+  });
+
+  test('of an object in an object that can be missing', async () => {
+    const { f } = await load(
+      `${range}export function f(x: N | null): boolean { return x === null || x.q === null || x.q.v < 3; }`,
+    );
+    expect([f(null), f({ q: null }), f({ q: { v: 3 } })]).toEqual([true, true, false]);
+    expect(() => f({ q: { v: 300 } })).toThrow('precondition failed');
+  });
+
+  test('of a result', async () => {
+    const result = (arg: string) =>
+      check(`${range}/** @ensures true */
+export function f(x: ${arg}): readonly uint8[] | null { return x; }`);
+    expect(await result('readonly uint8[] | null')).toEqual({ verified: ['f'], messages: [] });
+    expect((await result('readonly int[] | null')).messages).toEqual(['Return type invariant failed: uint8[]']);
+  });
+});
+
+test('isolated mode takes an array of numbers that can be missing', async () => {
+  const run = (post: string) =>
+    verify(
+      [
+        save(
+          `/** @param {readonly number[]|undefined} a
+ * @returns {number}
+ * @ensures ${post} */
+export function f(a) { return a === undefined ? -1 : a.length; }`,
+          '.js',
+        ),
+      ],
+      { isolated: true, numericMode: 'float64' },
+    );
+  expect(await run('a === undefined || result === a.length')).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await run('result >= 0')).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});

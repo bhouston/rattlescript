@@ -23,8 +23,8 @@ import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { canBe, checked, ifPresent, present } from './tagged-unions.js';
-import { bindings, whenThere } from './records.js';
+import { canBe, checked, present, wherePresent } from './tagged-unions.js';
+import { bindings, presentType, whenThere } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
@@ -486,10 +486,7 @@ export class Lowering {
         const requirement = isArray(sort)
           ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
-        // In an array of records, each element has its own tag.
-        if (requirement && when?.tag.includes('[]') && requirement.kind === 'quantifier')
-          add({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) }, type);
-        else if (requirement) add(when ? ifPresent(when, requirement) : requirement, type);
+        if (requirement) add(wherePresent(when, requirement, inputs), type);
       }
     }
   }
@@ -733,13 +730,14 @@ export class Lowering {
   // A scalar refinement is a named predicate. Translate it into ordinary
   // obligations so calls, local writes and returns all use the same solver.
   obligation(
-    type: ts.TypeNode | undefined,
+    written: ts.TypeNode | undefined,
     name: string,
     at: ts.Node,
     sort: Param['sort'] | undefined,
   ): { expr: Expr; refinement: string } | undefined {
     // The heap has the types of the elements of an array that the program can change.
     if (sort === 'object') return;
+    const type = isArray(sort) ? presentType(written, this.checker) : written;
     if (isNullable(sort)) {
       const inner = this.freshCallbackBinding();
       const { base } = sortParts(sort);
@@ -770,7 +768,13 @@ export class Lowering {
         isArray(sort) || !!array,
         isArray(sort) ? elementSort(sort) : (sort as Sort | undefined),
       );
-      if (expr) return { expr, refinement: isArray(sort) || array ? numericType + '[]' : numericType };
+      const nil = this.optionalArrays.get(name);
+      const there = nil && whenThere(presenceOf(name), nil);
+      if (expr)
+        return {
+          expr: wherePresent(there, expr),
+          refinement: isArray(sort) || array ? numericType + '[]' : numericType,
+        };
     }
     if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
     // A constant or function can share the name of the alias.

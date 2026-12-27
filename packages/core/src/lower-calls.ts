@@ -19,6 +19,7 @@ import {
   isGeneric,
   isNullable,
   nullable,
+  arrayName,
   presenceOf,
   sortParts,
 } from './ir.js';
@@ -640,7 +641,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     const shape = target.fn.records?.find((r) => r.name === input);
     const missing = target.fn.params.find((p) => p.name === presenceOf(input));
     if (missing) {
-      const own = target.fn.params.filter((p) => p !== missing && p.when?.tag === missing.name);
+      const own = target.fn.params.filter((p) => arrayName(p.name) === input);
       // An array that is missing has no elements that the called function reads.
       const none = () =>
         own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
