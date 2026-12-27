@@ -632,6 +632,7 @@ interface Checked {
   unchecked: number;
   withoutContract: number;
   uncheckedCalls: (Location & { name: string })[];
+  typeErrors: (Diagnostic & { contracts: number })[];
   unmodeled: Set<string>;
   assumptions: Assumptions[];
   evidence: Evidence[];
@@ -687,12 +688,14 @@ async function checkProgram(
     unchecked: 0,
     withoutContract: 0,
     uncheckedCalls: [],
+    typeErrors: [],
     unmodeled: new Set(),
     assumptions: [],
     evidence: [],
     cases: [],
     reasons: [],
   };
+  if (connection && !classes) result.typeErrors = stoppingErrors(loaded, connection.groups.flat());
   if (loaded.rejected) return { ...result, diagnostics: loaded.rejected };
   const { program, parsedSource } = loaded;
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
@@ -989,6 +992,30 @@ function emitOutputs(
   return { outputs, diagnostics };
 }
 
+// How many contracts a statement has. `checker` finds contracts in types and is absent for a file outside of the program.
+function contractsOf(node: ts.Statement, checker?: ts.TypeChecker) {
+  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isImportDeclaration(node)) return 0;
+  const cls = ts.isClassDeclaration(node) ? node : undefined;
+  const parts = (cls?.members ?? [node]).filter((n) => hasContractTag(n) || (checker && contracted(n, checker)));
+  return parts.length + (cls && classInvariants(cls).length ? 1 : 0);
+}
+
+// The accepted type errors that contracts depend on, most contracts first.
+function stoppingErrors(
+  { program, errorsBehind }: Pick<LoadedProgram, 'program' | 'errorsBehind'>,
+  files: string[],
+): Checked['typeErrors'] {
+  const checker = program.getTypeChecker();
+  const found = new Map<Diagnostic, number>();
+  for (const node of files.flatMap((file) => [...(program.getSourceFile(file)?.statements ?? [])])) {
+    const contracts = contractsOf(node, checker);
+    if (contracts) for (const error of errorsBehind(node)) found.set(error, (found.get(error) ?? 0) + contracts);
+  }
+  return [...found]
+    .map(([error, contracts]) => ({ ...error, contracts }))
+    .toSorted((a, b) => b.contracts - a.contracts);
+}
+
 // Contracts in the files that are only read for their types. Nothing that runs depends on them. TypeScript reads a
 // declaration file in place of the JavaScript next to it, which a checked method can still use.
 function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked']>, used: ReadonlySet<string>) {
@@ -1000,14 +1027,7 @@ function unreadContracts({ loaded, groups, types }: NonNullable<Checked['checked
     const known = program.getSourceFile(path);
     const source = known ?? ts.createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022, true);
     if (source.isDeclarationFile) return [];
-    const members = source.statements
-      .flatMap((node): ts.Node[] => (ts.isClassDeclaration(node) ? [...node.members] : [node]))
-      .filter(
-        (node) => !ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node) && !ts.isImportDeclaration(node),
-      )
-      .filter((node) => hasContractTag(node) || (known && contracted(node, checker)));
-    const invariants = source.statements.filter((node) => ts.isClassDeclaration(node) && classInvariants(node).length);
-    const contracts = members.length + invariants.length;
+    const contracts = source.statements.reduce((sum, node) => sum + contractsOf(node, known && checker), 0);
     return contracts ? [{ file: native.has(path) ? path.slice(0, -3) : path, contracts }] : [];
   });
 }
@@ -1062,6 +1082,7 @@ export async function analyze(
     unchecked,
     withoutContract,
     uncheckedCalls,
+    typeErrors,
     unmodeled,
     checked,
     ...found
@@ -1075,7 +1096,8 @@ export async function analyze(
   evidence?.push(...found.evidence);
   tests?.cases.push(...found.cases);
   tests?.reasons.push(...found.reasons);
-  if (!checked) return { verified, diagnostics, outputs: [] };
+  const stopped = typeErrors.length ? { typeErrors } : {};
+  if (!checked) return { verified, diagnostics, ...stopped, outputs: [] };
   const { loaded } = checked;
   for (const item of review ?? [])
     if (loaded.native.has(resolve(item.file))) item.file = resolve(item.file).slice(0, -3);
@@ -1124,6 +1146,7 @@ export async function analyze(
     ...(throws.length && { mayThrow: throws }),
     ...(total && { unchecked: total }),
     ...(withoutContract && { withoutContract }),
+    ...stopped,
     ...(uncheckedCalls.length && { uncheckedCalls }),
     ...(typesOnly.length && { typesOnly }),
     ...(warnings && { warnings }),
