@@ -339,9 +339,9 @@ The function has to be a top-level function declaration with a body, or a `const
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported.md#dates).
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
-- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function). A function that the caller makes is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function) and [a function literal](#pass-a-function-literal) that changes nothing. A `Date`, array or collection that the caller makes itself is an error. So is an object that the caller [changes](rts.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
-- A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
+- A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, or to the result of one, as in `read().id = 9`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
 
@@ -373,7 +373,41 @@ The function has to be a top-level function declaration, or a `const` with an ar
 
 Other operators are errors, because `a < b` and `a + b` run the `valueOf` or `toString` of an object. So is a read such as `a.length`, because it can run a getter.
 
-With `--approved-contracts`, the function counts only if its file is named:
+#### Pass a function literal
+
+A call can also pass an arrow function or a function expression to a trusted function:
+
+```ts
+/**
+ * @trusted
+ * @ensures typeof result === 'boolean'
+ */
+function someItem(items: unknown, test: (item: unknown) => unknown): boolean {
+  return Array.isArray(items) && items.some((item) => test(item));
+}
+
+/** @ensures typeof result === 'boolean' */
+export function contains(items: unknown, wanted: unknown): boolean {
+  return someItem(items, (item) => item === wanted);
+}
+```
+
+The trusted function can call it with any arguments, at any time, also after the call has returned. So its body follows [the rules for a named function](#pass-a-named-function). It can also read these names of the code around it:
+
+- A constant of the module, a `const`, or a parameter that no code assigns to, with a number, bigint, boolean or string.
+- A parameter of type `unknown` or `any` that no code assigns to.
+
+Everything else is an error:
+
+- A write, as in `result[++index] = item`, `count++` or `items.push(item)`, and a call of a function that could write. The message shows that code.
+- A `let` or a loop counter, because the function could see another value later.
+- An array, a collection, a `Date` or an object with a known type, because the trusted function could change it or keep it.
+- `this`, `async`, a generator, destructuring, a rest parameter and a function inside the literal.
+- An `@assert` in its body, because nothing would check it.
+
+Nothing is known of what the literal returns. The contract of the trusted function has to hold for every function that TypeScript accepts there.
+
+With `--approved-contracts`, a trusted function counts only if its file is named:
 
 ```text
 Cannot trust toDate: the contracts of dates.ts are not approved

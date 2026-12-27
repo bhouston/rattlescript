@@ -79,6 +79,14 @@ export function changed(node: ts.Expression): boolean {
   );
 }
 
+/** Whether the function of a parameter changes it. A `var` with the name of the parameter has another binding. */
+export function changedParameter(parameter: ts.ParameterDeclaration): boolean {
+  const visit = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node !== parameter.name && changed(node) && bindingOf(node) === parameter.name) ||
+    !!ts.forEachChild(node, visit);
+  return visit(parameter.parent);
+}
+
 // Whether code gives the variable itself another value, and not an element of the array in it.
 export function replaces(node: ts.Node): boolean {
   const { parent } = node;

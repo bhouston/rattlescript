@@ -55,6 +55,9 @@ export function changedArgument(
   };
   const root = (node: ts.Expression): ts.Expression => {
     const at = unwrap(node);
+    // A function that is passed can return an object of the caller.
+    const callee = ts.isCallExpression(at) ? unwrap(at.expression) : at;
+    if (ts.isIdentifier(callee)) return callee;
     return ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) ? root(at.expression) : at;
   };
   /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */
@@ -162,7 +165,7 @@ function bodyOf(fn: Inner): ts.Expression {
 }
 
 const scalars = ['bigint', 'number', 'float64', 'boolean', 'string'];
-const isScalar = (sort: Param['sort'] | undefined) =>
+export const isScalar = (sort: Param['sort'] | undefined) =>
   typeof sort === 'string' && !isArray(sort) && !isCollection(sort) && scalars.includes(sortParts(sort).base ?? '');
 
 const lowerings = new WeakMap<Lowering, Set<Inner>>();
