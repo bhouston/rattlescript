@@ -524,6 +524,8 @@ Write `fits(stride, offset, width);` as a standalone statement. The verifier che
 
 Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Library effects, calls to executable functions and using a lemma as a value are unsupported.
 
+A TypeScript or JavaScript file states a lemma as a [function with `@lemma`](jsdoc.md#state-and-use-a-lemma) and uses it in a comment before a statement.
+
 ### Share proofs between native modules
 
 Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.rts`.
