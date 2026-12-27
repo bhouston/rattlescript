@@ -217,7 +217,7 @@ export function optionalPath(
   }
   const pair = isPair(parent.sort);
   // The length is a number, which recordValue reads.
-  if (pair && ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') return;
+  if (pair && ts.isPropertyAccessExpression(node) && node.name.text === 'length') return;
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
   const index = literalIndex(node);
@@ -482,11 +482,22 @@ export function recordValue(
   mode: Mode,
 ): (Typed & Pick<RecordPath, 'indexed'> & { whole?: true }) | undefined {
   const loc = location(node);
-  if (ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') {
-    const object = recordPath(lowering, node.expression, scope, mode);
-    if (object?.array) return { sort: 'number', expr: { kind: 'length', name: firstField(object).name, loc } };
-    if (object && isPair(object.sort)) {
+  if (ts.isPropertyAccessExpression(node) && node.name.text === 'length') {
+    const skips = lowering.skips(node);
+    const object = (skips ? optionalPath : recordPath)(lowering, node.expression, scope, mode);
+    if (object?.array && !skips)
+      return { sort: 'number', expr: { kind: 'length', name: firstField(object).name, loc } };
+    if (object && !object.array && isPair(object.sort)) {
       const length: Expr = { kind: 'literal', value: object.sort.length, loc };
+      if (skips && object.nil) {
+        const sort = nullable('number', { null: false, undefined: true });
+        const none: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+        const [yes, other] = [{ sort: 'number' as const, expr: length }, none].map((v) => convert(v, sort, node));
+        return {
+          sort,
+          expr: { kind: 'conditional', test: there(lowering, object, loc), yes: yes!, else: other!, loc },
+        };
+      }
       return { sort: 'number', expr: reached(lowering, object, loc, false, length)[0] ?? length };
     }
   }

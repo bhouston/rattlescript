@@ -69,6 +69,12 @@ test.each([
   ['r: R | null', 'number', 'return r?.[0] ?? -1;', 'Object.is(result, r === null ? -1 : r[0])'],
   ['r?: R', 'number', 'if (!r) return 0; const [a] = r; return a;', 'r !== undefined || result === 0'],
   ['r?: R | null', 'number', 'return r ? r.length : 0;', 'result === (r == null ? 0 : 2)'],
+  ['r: R', 'number', 'return r?.length;', 'result === 2'],
+  ['r: R | null', 'number', 'return r?.length ?? -1;', 'result === (r === null ? -1 : 2)'],
+  ['r?: R | null', 'number | undefined', 'return r?.length;', 'result === (r == null ? undefined : 2)'],
+  ['r: R | undefined', 'boolean', 'return r?.length === 2;', 'r?.length === 2 ? result : !result'],
+  ['r: R | null', 'number', 'if (r?.length) return r[0]; return 0;', 'r !== null || result === 0'],
+  ['r: R | null', 'number', 'const a = r ? r[0] : 1; return a;', 'Object.is(result, r === null ? 1 : r[0])'],
   ['r: R | null', 'number', 'const s = flip(r); return s === null ? -1 : s[0];', 'r !== null || result === -1'],
   ['r: R | null', 'R', 'return r ?? [0, 0];', 'r !== null || result[0] === 0'],
   [
@@ -103,6 +109,10 @@ test.each([
   ['r?: R', 'number', 'return r![0];', 'r can be undefined'],
   ['r: R | null', 'number', 'return swap(r!)[0];', 'r'],
   ['d: D', 'number', 'return d[0]!;', 'd[0] can be null'],
+  ['r: R | null', 'number', 'return r?.length!;', 'can be'],
+  ['r: R | null', 'number', 'const [a] = r ?? [1, 2]; return a;', 'as in const a = p ? p[0] : 1'],
+  ['r: R | null', 'number', 'const [a] = (r || [1, 2]); return a;', 'as in const a = p ? p[0] : 1'],
+  ['r: R | null', 'number', 'const [a] = r ? r : [1, 2]; return a;', 'as in const a = p ? p[0] : 1'],
   // Contracts of other functions.
   ['', 'number', 'return ordered([2, 1]);', 'Precondition failed calling ordered'],
   ['r: R', 'number', 'return ordered(r);', 'Precondition failed calling ordered'],
@@ -252,6 +262,7 @@ test.each([
   ['r: M', 'await null; return r[0];', 'Object.is(result, old(r[0]))', false],
   ['r: R', 'await null; return r.length;', 'result === 2', true],
   ['r: R | null', 'if (!r) return 0; await null; return r[0];', 'r === null || Object.is(result, old(r![0]))', false],
+  ['r: R | null', 'await null; return r?.length ?? 0;', 'result === old(r === null ? 0 : 2)', true],
   ['r: R', 'await null; return swap(r).length;', 'result === 2', false],
   ['r: R | null', 'await null; return r === null ? 0 : 1;', 'result === old(r === null ? 0 : 1)', true],
 ])('async f(%s) { %s } with %s', async (param, body, post, ok) => {
@@ -276,4 +287,16 @@ test('checked exports refuse a pair', async () => {
   expect(diagnostics.map((d) => d.message)).toContain(
     'Checked exports cannot check an array with a fixed length. Pass and return its elements by name',
   );
+});
+
+test('--isolated reads a pair, but gives none', async () => {
+  const own = (result: string, value: string) => `/** @param {readonly [number, number] | null} r
+ * @returns {${result}}
+ * @ensures ${result === 'number' ? 'result === (r === null ? 0 : 2)' : 'true'} */
+export function f(r) { return ${value}; }`;
+  const run = (text: string) => verify([save(text, '.js')], { isolated: true });
+  expect(await run(own('number', 'r?.length ?? 0'))).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const { verified, diagnostics } = await run(own('[number, number]', '[1, 2]'));
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message).join()).toContain('Expected bigint, number, boolean or string');
 });

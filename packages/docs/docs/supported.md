@@ -569,10 +569,10 @@ export function flip(range: Range): Range {
 ```
 
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](#literal-types) or a [union of them](#unions-of-scalar-types), also with `null` and `undefined`.
-- Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
+- Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
 - `const pair: [number, number] = [a, b]` is an [array of numbers](rts.md#check-array-callbacks). It can be passed and returned as an array with a fixed length if the function does not change it.
-- Unsupported are other uses of such a parameter or result, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`. Read the elements by their index.
-- Unsupported are types with optional elements or a rest element, elements that are objects, arrays or dates, such an array in a field of an object or as an element of another array, a pattern as a parameter, class methods, functions with `@trusted` or of a package, and [runtime checks](jsdoc.md#check-calls-at-run-time).
+- Unsupported are other uses of such a parameter or result, such as `range[i]`, `[...range]`, `const [min, max] = range ?? [0, 1]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`. Read the elements by their index.
+- Unsupported are types with optional elements or a rest element, elements that are objects, arrays or dates, such an array in a field of an object or as an element of another array, a pattern as a parameter, class methods, results of functions checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](jsdoc.md#check-calls-at-run-time).
 
 ### Lookup tables
 
