@@ -127,10 +127,7 @@ test('forgets entry values of variables modified only inside a branch', async ()
   expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
-test.each(['invariant(i >= 0n);', 'decreases(n - i);', 'decreases(n - i); invariant(i >= 0n);'])(
-  'requires both loop annotations for noncanonical guards in order, rejects %s',
-  async (annotation) => {
-    const report = await check(`
+const inclusive = (annotation: string) => `
       function count(n: bigint): bigint {
         let i = 0n;
         while (i <= n) {
@@ -138,8 +135,15 @@ test.each(['invariant(i >= 0n);', 'decreases(n - i);', 'decreases(n - i); invari
           i = i + 1n;
         }
         return i;
-      }`);
-    expect(report.diagnostics[0]?.message).toMatch(/Unsupported loop/);
+      }`;
+test('requires loop annotations in order', async () => {
+  const report = await check(inclusive('decreases(n - i); invariant(i >= 0n);'));
+  expect(report.diagnostics[0]?.message).toMatch(/Unsupported loop/);
+});
+test.each(['invariant(i >= 0n);', 'decreases(n - i);'])(
+  'infers the other loop annotation beside %s',
+  async (annotation) => {
+    expect(await check(inclusive(annotation))).toMatchObject({ verified: ['count'], diagnostics: [] });
   },
 );
 

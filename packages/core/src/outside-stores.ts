@@ -793,9 +793,13 @@ export function outsideStores(
   type Broken = { node: ts.Node; key?: string } | undefined;
   const broken = new Map<ts.ClassDeclaration, Broken>();
   return {
-    /** Whether an expression can have an object of a class as its value, in a file apart. */
-    holds: (object: FieldChange['object'], cls: ts.ClassDeclaration) =>
-      !(!ts.isClassLike(object) && literal(object)) && holds(object, checker.getTypeAtLocation(cls), cls, true),
+    /**
+     * Whether an expression in a file apart can have an object of a class as its value. Without a class, it is any object
+     * that the code does not write there.
+     */
+    holds: (object: FieldChange['object'], cls?: ts.ClassDeclaration) =>
+      !(!ts.isClassLike(object) && literal(object)) &&
+      (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true)),
     rangeStore,
     /** A store in code that is not checked and that can break the numeric type of a field. */
     storeFrom(cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) {

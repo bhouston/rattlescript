@@ -491,12 +491,52 @@ export class Lowering {
 
   /** Whether an expression has an IR name: an identifier, or an array that got one. */
   isName(node: ts.Expression) {
-    return ts.isIdentifier(node) || this.parts.has(node);
+    return ts.isIdentifier(node) || this.parts.has(node) || !!this.spreadSet(node);
   }
 
-  irName(id: ts.Expression) {
+  /** Whether an expression is the name of a parameter that is a Set. */
+  isSet(node: ts.Expression) {
+    return ts.isIdentifier(node) && this.fn.params.some((p) => p.set && p.name === this.irName(node));
+  }
+
+  /** The entries of a parameter that is a Map. */
+  mapOf(node: ts.Expression) {
+    let name = node;
+    while (ts.isParenthesizedExpression(name) || ts.isNonNullExpression(name)) name = name.expression;
+    const path = ts.isIdentifier(name) && this.recordParams.get(this.checker.getSymbolAtLocation(name)!);
+    return path && path.array && this.isMap(path) ? path : undefined;
+  }
+
+  /** Whether a path leads to the entries of a Map, or into one of them. */
+  isMap({ name }: RecordPath) {
+    const root = name.split('[]')[0];
+    return !!this.fn.records?.some((r) => r.map && r.name === root);
+  }
+
+  /** The entries that `map` or `[...map]` gives. */
+  entriesOf(node: ts.Expression) {
+    return this.mapOf(this.spreadSet(node) ?? node);
+  }
+
+  /**
+   * The Set or Map parameter whose content `[...set]` has. Nothing changes it, so this copy is the array that stands for
+   * it.
+   */
+  private spreadSet(node: ts.Expression) {
+    const [part, ...more] = ts.isArrayLiteralExpression(node) ? node.elements : [];
+    return part &&
+      !more.length &&
+      ts.isSpreadElement(part) &&
+      (this.isSet(part.expression) || this.mapOf(part.expression))
+      ? part.expression
+      : undefined;
+  }
+
+  irName(id: ts.Expression): string {
     const part = this.parts.get(id);
     if (part) return part.name;
+    const set = this.spreadSet(id);
+    if (set) return this.irName(set);
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
       : this.checker.getSymbolAtLocation(id);
