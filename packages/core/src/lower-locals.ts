@@ -22,7 +22,7 @@ import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { heldRecord } from './generic-fields.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
-import { chained, createdLocal, moveLocal, unnamed } from './record-results.js';
+import { chained, createdLocal, missingLocal, moveLocal, objectLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
@@ -42,7 +42,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const record =
       !ghost &&
       d.initializer &&
-      (parsedLocal(lowering, d, scope) ?? createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
+      (parsedLocal(lowering, d, scope) ??
+        missingLocal(lowering, d, scope) ??
+        objectLocal(lowering, d, scope) ??
+        createdLocal(lowering, d, scope) ??
+        recordLocal(lowering, d, scope));
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;

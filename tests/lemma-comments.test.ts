@@ -101,6 +101,28 @@ test.each([
   120_000,
 );
 
+// The use of a lemma before a branch without braces holds in that branch, and one at the end of a case after it.
+const last = 'return xs[xs.length - 1]! - xs[0]!;';
+test.each([
+  [
+    'before a branch without braces',
+    `let d = 0n;\n  if (xs.length > 1)\n    USE\n    d = xs[xs.length - 1]! - xs[0]!;\n  return d;`,
+    20,
+  ],
+  ['at the end of a case', `let d = 0n;\n  switch (d) {\n    case 0n:\n      d = 1n;\n      USE\n  }\n  ${last}`, 22],
+])(
+  'a use %s is read',
+  async (_, body, line) => {
+    const run = (comment: string) => check(spread('').replace(last, body.replace('USE', comment)));
+    expect(await run(use)).toMatchObject({ verified: ['ordered', 'spread'], problems: [] });
+    expect((await run('')).verified).toEqual(['ordered']);
+    const outside = await run('/** @lemma ordered(xs, 0, xs.length) */');
+    expect(outside.verified).toEqual(['ordered']);
+    expect(outside.problems.join()).toMatch(new RegExp(`^${line}:\\d+ Precondition failed`));
+  },
+  120_000,
+);
+
 test('the use of a lemma has to prove its preconditions', async () => {
   // Nothing says that the array is in order, so the program is wrong.
   const wrong = await check(spread(use, ordered(), 'xs.length > 0'));

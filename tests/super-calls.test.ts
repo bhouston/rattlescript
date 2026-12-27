@@ -130,7 +130,7 @@ describe('a call through super', () => {
 
   test.each([
     ['a method that no base class has', 'return super.other();', 'Expected a unique instance method'],
-    ['a getter', 'return super.size;', 'Unsupported expression'],
+    ['a getter', 'return super.size;', 'Reading super.size is unsupported. Move the code to a method'],
     ['a call of a getter', 'return super.size();', 'Expected a unique instance method'],
     ['a store', 'super.n = 3; return 1;', 'Assignment only supported'],
     ['a name in brackets', "return super['kind']();", 'Unsupported expression'],

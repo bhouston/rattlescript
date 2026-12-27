@@ -236,7 +236,14 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
   const ofValue = (node: ts.Expression): Keys => {
     const { parent } = node;
     if (passedOn(node, checker)) return new Map();
-    if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return ofValue(parent);
+    // The left side of && is the value only where it is no object.
+    const and = chooses(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+    if (
+      wrapped(parent) ||
+      (chooses(parent) && !(and && parent.left === node)) ||
+      (ts.isConditionalExpression(parent) && parent.condition !== node)
+    )
+      return ofValue(parent);
     if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
       if (passedOn(parent, checker)) return new Map();
       const key = literalKey(parent);

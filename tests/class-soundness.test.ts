@@ -4191,7 +4191,8 @@ test.each([
   ],
 ])('rejects an object literal in another file for an instance: %s', async (_, code) => {
   const { verified, messages } = await withRate(code);
-  expect(verified).toEqual([]);
+  // A function that returns the literal keeps its own claims.
+  expect(verified.filter((name) => name !== 'make')).toEqual([]);
   expect(messages).toContainEqual(expect.stringMatching(/^(Rate|Fast) is a class, .* not an object literal$/));
 });
 // TypeScript compares types by shape, so it accepts all of these.

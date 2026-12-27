@@ -107,6 +107,7 @@ import {
   sortParts,
   sourceNames,
   statements,
+  resultField,
 } from './ir.js';
 import type {
   ArraySort,
@@ -1899,7 +1900,11 @@ class Execution {
     }
     const { length, at, facts } = same;
     this.queries.push({ assume: facts });
-    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
+    const read = (i: Arith) => array.read(at(i));
+    const sort = elementSort(e.sort!);
+    if (!isNullable(array.sort) || isNullable(sort)) return { length, sort: array.sort, read };
+    // The callback has the obligation to keep no null and no undefined.
+    return { length, sort, read: (i) => (read(i) as NullableTerm).value! };
   }
 
   /**
@@ -2258,15 +2263,14 @@ class Execution {
       }
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
+      // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
+      const none = x.kind === 'elements' || x.kind === 'iterate' ? this.arrayValue(x, env, path) : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
           : x.kind === 'var'
             ? this.array(x.name, env)
-            : // The arguments for a rest parameter.
-              x.kind === 'elements'
-              ? this.arrayValue(x, env, path)
-              : undefined;
+            : none;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -2309,7 +2313,7 @@ class Execution {
       const { result, output, arrays: made } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
-        fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
+        fn.fields.forEach((field, i) => env.set(resultField(e.bind!, field.name), output[i]));
       }
       if (fn.recordResult) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
@@ -3939,6 +3943,7 @@ class Execution {
           path,
           result: { sort: 'number', z: array.length },
           arrays: this.returned([array], path, stmt.loc),
+          fields: 'fields' in stmt ? stmt.fields?.map((x) => this.anyExpr(x, env, path)) : undefined,
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -3961,16 +3966,18 @@ class Execution {
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
-        const records = stmt.fields?.every((x) => this.isArrayExpr(x));
+        const [arrays, fields] = [true, false].map((array) =>
+          stmt.fields?.filter((x) => this.isArrayExpr(x) === array),
+        );
         exits.push({
           path,
           result: value,
           arrays: this.returned(
-            records ? stmt.fields!.map((x) => this.arrayValue(x, env, path)) : undefined,
+            arrays?.map((x) => this.arrayValue(x, env, path)),
             path,
             stmt.loc,
           ),
-          fields: records ? undefined : stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
+          fields: fields && this.inOrder(fields, (x) => this.anyExpr(x, env, path)),
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -4214,7 +4221,7 @@ class Execution {
     const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
       arrays.forEach((array, i) => this.arrays.set(name + parts[i]!.name, array));
-      fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
+      fn.fields?.forEach((field, i) => scope.set(resultField(name, field.name), output[i]));
       return scope;
     };
     // Even when a summary is available, each internal edge must descend
@@ -4311,7 +4318,7 @@ class Execution {
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);
       for (const field of fn.fields ?? []) {
-        if (isNullable(field.sort)) {
+        if (isMixed(field.sort)) {
           const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
           this.queries.push({ assume: holds.implies(domain) });
           output.push(term);
@@ -4488,7 +4495,7 @@ class Execution {
             (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
-          result: fn.fields || fn.recordResult || fn.void ? undefined : exit.result,
+          result: (fn.fields && !fn.object) || fn.recordResult || fn.void ? undefined : exit.result,
           fields: fn.fields && output,
         });
       }

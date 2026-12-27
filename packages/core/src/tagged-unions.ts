@@ -1,23 +1,25 @@
 import ts from 'typescript';
-import { aliased, arrayType, type Policy } from './declared-sorts.js';
-import { isGeneric, isNullable, sortParts, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
+import { arrayType, type Policy } from './declared-sorts.js';
+import {
+  isGeneric,
+  isNullable,
+  sortParts,
+  sourceNames,
+  type Expr,
+  type Location,
+  type Shape,
+  type Sort,
+  type Param,
+  type When,
+} from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
-import { elementFields, elementShape, members, recordShape, type Reading } from './records.js';
+import { elementFields, elementShape, members, membersOf, presentType, recordShape, type Reading } from './records.js';
 import { numeric } from './scalar.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
 
 // A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
 // The input of a field that the actual member lacks has any value, so each read first proves that the tag allows it.
-
-/** The members of a union type, also through aliases. A type that is no union is its own only member. */
-function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
-  if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
-  if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  const alias = aliased(type, checker);
-  const types = alias ? membersOf(alias, checker) : [];
-  return types.length > 1 ? types : [type];
-}
 
 /** The type of a field as in `scalarUnion`, or undefined if it says more than the kinds and values, as uint8 does. */
 function kinds({ sort, refinement }: Shape[number], policy: Policy): string | undefined {
@@ -103,28 +105,13 @@ export function elementsShape(
   return union ? elementFields(union, element!) : elementShape(type, checker, policy);
 }
 
-/** The type T in `T | null`, `T | undefined` or T alone. */
-export function onlyObject(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode | undefined {
-  let given = type;
-  while (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given))
-    given = given.type;
-  const { Null, Undefined } = ts.TypeFlags;
-  const [object, ...others] = membersOf(given, checker).filter(
-    (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
-  );
-  return others.length ? undefined : object;
-}
-
-/** The fields of `T | null`, `?T` or an optional parameter of type T, for one object type T. */
-export function nullableShape(
+/** The fields of an object that can be null or undefined. */
+export const nullableShape = (
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
-) {
-  const object = type && onlyObject(type, checker);
-  return object && recordShape(object, checker, policy, reading);
-}
+) => recordShape(presentType(type, checker), checker, policy, reading);
 
 // A top-level interface or type alias of an object type runs no code and is
 // accepted silently. Other type declarations are reported.
@@ -215,6 +202,19 @@ export function ifPresent(when: When, condition: Expr, element?: string): Expr {
   return { kind: 'binary', op: '||', left: absent, right: condition, loc };
 }
 
+/**
+ * A condition on an input that counts only where the input has a value: `when` says so, and the tag of `when` can be an
+ * input that has a value only sometimes too. In an array of records, each element has its own tag.
+ */
+export function wherePresent(when: When | undefined, condition: Expr, inputs: readonly Param[] = []): Expr {
+  if (!when) return condition;
+  const each = when.tag.includes('[]') && condition.kind === 'quantifier';
+  const expr = each
+    ? { ...condition, body: ifPresent(when, condition.body, condition.name) }
+    : ifPresent(when, condition);
+  return wherePresent(inputs.find(({ name }) => name === when.tag)?.when, expr, inputs);
+}
+
 /** The values of a tag, for a message. */
 export const tagValues = ({ values }: When) =>
   listed(values)!
@@ -230,6 +230,17 @@ export const shows = ({ sort, values }: When, tag: string) =>
           (typeof value === 'string' ? quote(value.split('').map((c) => c.charCodeAt(0))) : String(value)) === tag,
       ) ||
       (tag === '-0' && listed(values)!.includes(0));
+
+/** The text for the name of a field, without that of an array which has none in the source. */
+export const shown = (name: string) => sourceNames(name).replace(/^#[^.]*\./, '');
+
+/** The message for a read of a value that can be missing. */
+export const canBe = (name: string, sort: Sort) => {
+  const nil = sortParts(sort);
+  const text = shown(name);
+  // The checker gives a name to a value without one.
+  return `${text.startsWith('#') ? 'This value' : text} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
+};
 
 /** A value that can be used only where `test` holds. */
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {
