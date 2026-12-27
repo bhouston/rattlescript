@@ -9,6 +9,7 @@ import { classesOf, classStandIns } from './class-types.js';
 import { classPlace, misfitOf } from './methods.js';
 import type { MethodSources } from './method-source.js';
 import { changes, outsideStores } from './outside-stores.js';
+import { memberKey, reflected } from './module-writes.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
@@ -185,33 +186,77 @@ export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs 
   };
 }
 
+/** The members that a call such as `Object.assign(m, { set })` gives an object. The key is undefined if it is unknown. */
+function replacing(node: ts.Node): { object: ts.Expression; key: string | undefined }[] {
+  const call = reflected(node);
+  if (!ts.isCallExpression(node) || !call) return [];
+  if (!['assign', 'defineProperties', 'defineProperty', 'set', 'setPrototypeOf'].includes(call)) return [];
+  const [object, ...rest] = node.arguments;
+  const given = call === 'assign' ? rest : rest.slice(0, 1);
+  const keys = given.flatMap((arg) =>
+    ts.isObjectLiteralExpression(arg)
+      ? arg.properties.map((p) => p.name && memberKey(p.name))
+      : [ts.isStringLiteralLike(arg) ? arg.text : undefined],
+  );
+  // `Reflect.set(o, key, value, m)` changes `m`.
+  const objects = [object, call === 'set' ? rest[2] : undefined].filter((o) => o !== undefined);
+  return objects.flatMap((o) => keys.map((key) => ({ object: o, key })));
+}
+
 /** What can be in a field for a built-in `Map`, or another collection with this name, although it is not one. */
 export type OtherMap = (name: string) => string | undefined;
 
 /**
  * Finds the classes and values that TypeScript accepts as a collection of the platform although they have another type,
- * whose methods can do something else, and the classes whose base class is unknown.
+ * whose methods can do something else, the classes whose base class is unknown, and the code that replaces a method.
  */
 export function otherMaps(
+  program: ts.Program,
   files: ts.SourceFile[],
-  checker: ts.TypeChecker,
   original: (loc: Location) => Location,
 ): OtherMap {
+  const checker = program.getTypeChecker();
   const library = (type: ts.Type) => !!type.getSymbol()?.declarations?.some(builtIn);
   const namesOf = (type: ts.Type) => type.getProperties().map((p) => p.escapedName);
-  const accepted = (type: ts.Type, members: ts.__String[]): boolean => {
-    if (type.isUnion()) return type.types.some((t) => accepted(t, members));
-    if (library(type)) return false;
+  const hasAll = (type: ts.Type, members: ts.__String[]) => {
     const own = new Set(namesOf(type));
     return members.every((member) => own.has(member));
   };
+  const accepted = (given: ts.Type, members: ts.__String[]): boolean => {
+    const type = checker.getBaseConstraintOfType(given) ?? given;
+    if (type.isUnion()) return type.types.some((t) => accepted(t, members));
+    // `m instanceof Map` gives `T & Map`, which has the methods of a Map unless another part has one too.
+    if (type.isIntersection() && type.types.some((t) => library(t) && hasAll(t, members)))
+      return type.types.some((t) => !library(t) && namesOf(t).some((member) => members.includes(member)));
+    return !library(type) && hasAll(type, members);
+  };
   const find = (name: string) => {
+    // A file can have its own type of this name.
     const symbol = checker
-      .getSymbolsInScope(files[0]!, ts.SymbolFlags.Interface)
+      .getSymbolsInScope(program.getSourceFiles().find(builtIn)!, ts.SymbolFlags.Interface)
       .find((s) => s.name === name && s.declarations?.some(builtIn));
-    if (!symbol) return `The type ${name} of TypeScript is not found`;
-    const members = namesOf(checker.getDeclaredTypeOfSymbol(symbol));
+    const prototype = symbol && checker.getTypeOfSymbol(symbol).getProperty('prototype');
+    if (!prototype) return `The type ${name} of TypeScript is not found`;
+    const map = checker.getTypeOfSymbol(prototype);
+    const members = namesOf(map);
+    /** Whether an object that gets this member can be a map. A calculated key counts only for the type of the map. */
+    const replaces = (object: ts.Expression, key: string | undefined) => {
+      if (key !== undefined && !members.includes(ts.escapeLeadingUnderscores(key))) return false;
+      const holds = (given: ts.Type): boolean => {
+        const type = checker.getBaseConstraintOfType(given) ?? given;
+        if (type.isUnionOrIntersection()) return type.types.some(holds);
+        if (key === undefined) return library(type) && hasAll(type, members);
+        return !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) && checker.isTypeAssignableTo(map, type);
+      };
+      return holds(checker.getTypeAtLocation(object));
+    };
+    const place = (node: ts.Node) => {
+      const { file, line } = lineOf(node.getSourceFile(), node.getStart(), original);
+      return `line ${line} of ${basename(file)}`;
+    };
     const visit = (node: ts.Node): string | undefined => {
+      if (replacing(node).some(({ object, key }) => replaces(object, key)))
+        return `The code in ${place(node)} can replace a method of a ${name}`;
       const base =
         ts.isClassLike(node) &&
         node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
@@ -219,13 +264,17 @@ export function otherMaps(
       const unknown = base && !!(checker.getTypeAtLocation(base).flags & open);
       const value = ts.isClassLike(node) || ts.isExpression(node);
       if (unknown || (value && accepted(checker.getTypeAtLocation(node), members))) {
-        const { file, line } = lineOf(node.getSourceFile(), node.getStart(), original);
         const what = ts.isClassLike(node) ? 'class' : 'value';
-        return `The ${what} in line ${line} of ${basename(file)} can ${unknown ? 'extend' : 'stand for'} a ${name}`;
+        return `The ${what} in ${place(node)} can ${unknown ? 'extend' : 'stand for'} a ${name}`;
       }
       return ts.forEachChild(node, visit);
     };
     for (const file of files) {
+      const change = fieldChanges(file).find(
+        // A store in the size, which has no setter, changes no map.
+        ({ object, key }) => key !== 'size' && !ts.isClassLike(object) && replaces(object, key),
+      );
+      if (change) return `The code in ${place(change.node)} can replace a method of a ${name}`;
       const found = visit(file);
       if (found) return found;
     }

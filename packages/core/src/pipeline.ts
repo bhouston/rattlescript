@@ -844,7 +844,7 @@ function classInputs(
       distrusted,
       wrongStore,
       seenAs: seenAs(sources, checker),
-      otherMap: otherMaps(sources, checker, original),
+      otherMap: otherMaps(program, sources, original),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       running: [...running, ...generated.keys()],
     } satisfies ClassInputs,

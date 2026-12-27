@@ -360,6 +360,11 @@ export class Cache {
       'extends Map',
     ],
     [
+      'a class that extends a renamed Map',
+      one(map, { before: 'const { Map: Base } = globalThis; class Own extends Base {}' }),
+      'extends Map',
+    ],
+    [
       'a value of such a class',
       one(map, { value: 'new Own()', before: 'class Own extends Map {}' }),
       'holds new Own()',
@@ -515,6 +520,33 @@ export class C {
       'new Map<string, number>()',
       'The class in line 1 of other.ts can extend a Map',
     ],
+    ...[
+      'm.set = () => m;',
+      "m['set'] = () => m;",
+      '(m as { set: unknown }).set = () => m;',
+      'const key = String("set"); (m as any as Map<string, number>)[key as "set"] = () => m;',
+      'Object.assign(m, { set: () => m });',
+      "Object.defineProperty(m, 'set', { value: () => m });",
+      'Object.defineProperties(m, { set: { value: () => m } });',
+      "Reflect.set(m, 'set', () => m);",
+      'Object.setPrototypeOf(m, { set: () => m });',
+    ].map((code): [string, Record<string, string>, string, string] => [
+      code,
+      { other: `const m = new Map<string, number>(); export const own = m; ${code}` },
+      'other.own',
+      'The code in line 1 of other.ts can replace a method of a Map',
+    ]),
+    ...[
+      'export function size<T>(x: T) { return x instanceof Map ? x.size : 0; }',
+      'export function same<T extends Map<string, number>>(x: T): T { return x; }',
+      "const m: Map<string, number> & { label?: string } = new Map(); m.label = 'a'; Object.assign(m, { label: 'b' });",
+      'const o: Record<string, any> = {}; for (const key of ["a", "b"]) o[key] = 1; const s = { size: 1 }; s.size = 2;',
+      'interface Map<E> { e: E } export const own: Map<number> = { e: 1 };',
+    ].map((code): [string, Record<string, string>, string] => [
+      code,
+      { other: `${code} export {};` },
+      'new Map<string, number>()',
+    ]),
   ])('finds what another file can store: %s', async (_, files, value, message) => {
     const folder = mkdtempSync(join(directory, 'run-'));
     const all: Record<string, string> = {

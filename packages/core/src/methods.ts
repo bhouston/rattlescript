@@ -1725,13 +1725,15 @@ export class Methods {
       return;
     }
     const named = new RegExp(`\\b${name}\\b`);
-    // `const Base = Map; class Layers extends Base {}`
+    // `const Base = Map; class Layers extends Base {}`, also with `const { Map: Base } = globalThis`
     const extendsIt = (node: ts.Node): ts.Node | undefined => {
       if (ts.isClassLike(node))
         for (const { token, types } of node.heritageClauses ?? []) {
           const base = token === ts.SyntaxKind.ExtendsKeyword ? types[0]!.expression : undefined;
           const gives = (n: ts.Node) =>
-            ts.isVariableDeclaration(n) && n.name.getText() === base!.getText() && named.test(n.getText());
+            ts.isVariableDeclaration(n) &&
+            !!n.name.getText().match(/[\w$]+/g)?.includes(base!.getText()) &&
+            named.test(n.getText());
           if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) return node;
         }
       return ts.forEachChild(node, extendsIt);
