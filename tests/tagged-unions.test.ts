@@ -438,6 +438,7 @@ test.each([
   ['d: D', 'bigint', 'return d.v ?? 0n;', "result === (d.kind === 'c' ? d.v : 0n)"],
   ['e: E', 'boolean', "return typeof e.v === 'string';", "result === (e.kind === 'b')"],
   ['e: E', 'boolean', 'return e.v === undefined;', "e.kind !== 'c' || result"],
+  ['a: A | null', 'boolean', 'return !a || a.err === null;', 'result === (a === null || a.ok)'],
   // Callers.
   ['a: A', 'number', 'return size(a);', '!a.ok || result === 0'],
   ['b: B', 'number', 'return value(b);', '!b.ok || Object.is(result, b.value)'],
