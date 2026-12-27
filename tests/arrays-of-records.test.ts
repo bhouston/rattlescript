@@ -653,7 +653,6 @@ test.each([
 
 const element = 'Expected an element of an array of objects, or a new object';
 test.each([
-  ['S', 'return p;', element],
   ['S', 'return xs[0] as S;', 'without as'],
   ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
   ['Pos', 'return items[0].pos;', element],

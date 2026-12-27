@@ -107,6 +107,7 @@ describe('a parameter on one path and a new object on another', () => {
   const identity = 'Objects in an array are compared by identity';
   holds([
     ['p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'result.id === (b ? p.id : 1n)'],
+    ['xs: readonly P[], p: P', 'P', 'return p;', 'result.id === p.id'],
     ['xs: readonly P[], p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'result.id === (b ? p.id : 1n)'],
     [
       'xs: readonly P[]',
