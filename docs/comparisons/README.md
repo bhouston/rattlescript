@@ -28,7 +28,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Abstract methods, static methods                                                             | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811)   |
 | Async functions that change an object                                                        | Theorem accepts them, and treats `await x` as `x`                    | [#1017](https://github.com/bhouston/rattlescript/issues/1017) |
 | Loop invariants for steps that are not constant                                              | Theorem suggests them. RefScript infers refinements                  | [#997](https://github.com/bhouston/rattlescript/issues/997)   |
-| Dates, `parseAsync` and arrays that can be undefined in Zod schemas, Effect schemas          | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910)   |
+| Dates and arrays that can be undefined in Zod schemas, Effect schemas                        | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910)   |
 | Lemmas about specification functions outside `.rts` files, and lemmas in methods             | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993)   |
 | Proofs checked by a small kernel                                                             | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503)   |
 

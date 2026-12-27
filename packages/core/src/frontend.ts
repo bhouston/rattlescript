@@ -256,8 +256,9 @@ import {
   refuseSchemaPattern,
   schemaPart,
   schemaTypeName,
+  unnamedParse,
 } from './zod-schemas.js';
-import { parsed, unnamedParse } from './zod-parses.js';
+import { parsed } from './zod-parses.js';
 import {
   afterBlocks,
   afterStatement,
@@ -1123,6 +1124,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);
+  // The code after it knows nothing of the input, only that it was accepted.
+  const checkedInput = update && parsed(lowering, unwrap(update), '#parsed' + update.pos, scope);
+  if (checkedInput) return checkedInput.made;
   if (update && ts.isAwaitExpression(update)) return [awaitedStatement(lowering, update, scope, loc)];
   let assigned: Stmt[] | undefined;
   const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
@@ -1130,9 +1134,6 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
-    // The code after it knows nothing of the input, only that it was accepted.
-    const checkedInput = parsed(lowering, call, '#parsed' + call.pos, scope);
-    if (checkedInput) return checkedInput.made;
     // A `@lemma` comment is a call of the marker with the call of the lemma.
     const comment = !call.questionDotToken && generated(call) && marker(checker, call) === 'lemma';
     const use = comment ? call.arguments.at(0) : call;

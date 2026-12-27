@@ -91,11 +91,19 @@ function installed(symbol: ts.Symbol): { file: string; name?: unknown; version?:
   }
 }
 
-/** Whether Zod 4 gives the same array for `.default([])` at each parse. Versions of Zod 3.25 have it as `zod/v4`. */
-export function sharesDefaults({ file, version }: { file: string; version?: unknown }): boolean {
+/** Whether an entry of the package is Zod 4 before `4.minor.patch`. Versions of Zod 3.25 have Zod 4.0.0 as `zod/v4`. */
+function before({ file, version }: { file: string; version?: unknown }, least: readonly [number, number]): boolean {
   const [major, minor, patch] = String(version).split('.').map(Number) as [number, number, number];
-  return /(?:^|[\\/])v4[\\/]/.test(file) && (major < 4 || (major === 4 && (minor < 1 || (minor === 1 && patch < 7))));
+  if (!/(?:^|[\\/])v4[\\/]/.test(file)) return false;
+  return major < 4 || (major === 4 && (minor < least[0] || (minor === least[0] && patch < least[1])));
 }
+/** Whether Zod gives the same array for `.default([])` at each parse. */
+export const sharesDefaults = (entry: { file: string; version?: unknown }) => before(entry, [1, 7]);
+/**
+ * Whether Zod accepts a field with a wrong value if the input has lost this field by the time that the rules are checked,
+ * as other code can do while `parseAsync` waits.
+ */
+export const losesRules = (entry: { file: string; version?: unknown }) => before(entry, [0, 6]);
 
 /** The installed package, as in `zod@4.1.0`. Only the versions whose rules were compared are read. */
 function zodPackage(symbol: ts.Symbol, at: ts.Node): string {
@@ -844,7 +852,11 @@ export function schemaNames(node: ts.Node, checker: ts.TypeChecker, seen = new S
   return names;
 }
 
+export const unnamedParse =
+  'Store the result of a parse in a const before this expression, which may not reach the call or evaluates it again';
+
 const parses = ['parse', 'safeParse'];
+const waitingParses = ['parseAsync', 'safeParseAsync'];
 
 /** The call of a method of a schema, as in `Order.parse(input)`. */
 function schemaCall(node: ts.Node, checker: ts.TypeChecker) {
@@ -855,33 +867,56 @@ function schemaCall(node: ts.Node, checker: ts.TypeChecker) {
   return fromZod(symbol) ? { call: node, receiver, symbol: symbol!, method: name.text } : undefined;
 }
 
-/** Whether an expression is a call of `parse` or `safeParse` on a schema. */
-export const isParse = (node: ts.Node, checker: ts.TypeChecker) =>
-  parses.includes(schemaCall(node, checker)?.method ?? '');
+/** The call in `Schema.parse(x)`, `Schema.safeParse(x)`, `await Schema.parseAsync(x)` or `await Schema.safeParseAsync(x)`. */
+export function parseCall(node: ts.Node, checker: ts.TypeChecker) {
+  let called = ts.isAwaitExpression(node) ? node.expression : node;
+  while (ts.isAwaitExpression(node) && ts.isParenthesizedExpression(called)) called = called.expression;
+  const found = schemaCall(called, checker);
+  return found && (called === node ? parses : waitingParses).includes(found.method) ? found : undefined;
+}
+
+/** Whether an expression gives the value of a parse. The promise of `parseAsync` is none without its `await`. */
+export const isParse = (node: ts.Node, checker: ts.TypeChecker) => !!parseCall(node, checker);
 
 /** Whether a name is that of a type alias, which a schema of the same name does not make a use of the schema. */
 export const namesType = (id: ts.Identifier): boolean => ts.isTypeAliasDeclaration(id.parent) && id.parent.name === id;
 
 /**
- * The method if a name is the schema in `Schema.parse(x)` or `Schema.safeParse(x)`. Such a use reads the rules of the
- * constant, not its value.
+ * The method if a name is the schema in a call such as `Schema.parse(x)`. Such a use reads the rules of the constant, not
+ * its value.
  */
 export function parsesWith(id: ts.Identifier, checker: ts.TypeChecker): string | undefined {
   if (!ts.isPropertyAccessExpression(id.parent) || id.parent.expression !== id) return;
   const found = schemaCall(id.parent.parent, checker);
   if (!found || id.parent.parent !== found.call) return;
-  if (!parses.includes(found.method))
-    fail(id.parent, `${id.text}.${found.method} is unsupported. Only parse and safeParse of a schema are read`);
+  if (waitingParses.includes(found.method)) {
+    let outer: ts.Node = found.call.parent;
+    while (ts.isParenthesizedExpression(outer)) outer = outer.parent;
+    if (!ts.isAwaitExpression(outer))
+      fail(found.call, `${id.text}.${found.method} gives a promise. Read its value with await ${short(found.call)}`);
+  } else if (!parses.includes(found.method))
+    fail(
+      id.parent,
+      `${id.text}.${found.method} is unsupported. Only parse, safeParse, parseAsync and safeParseAsync of a schema are read`,
+    );
   return found.method;
 }
 
-/** The schema of a call for which {@link isParse} holds, what the report says of it, and the facts of its value. */
-export function readParse(node: ts.CallExpression, checker: ts.TypeChecker, policy: Policy) {
-  const { call, receiver, symbol, method } = schemaCall(node, checker)!;
+/** The schema of a parse, see {@link parseCall}, what the report says of it, and the facts of its value. */
+export function readParse(node: ts.Node, checker: ts.TypeChecker, policy: Policy) {
+  const { call, receiver, symbol, method } = parseCall(node, checker)!;
   const own = checker.getPropertyOfType(checker.getTypeAtLocation(receiver), 'parse');
   const [signature] = own ? checker.getTypeOfSymbolAtLocation(own, call).getCallSignatures() : [];
   if (!signature) return fail(call, `${short(receiver)} has no method parse`);
   const { name, schema, declaration } = found(receiver, checker.getReturnTypeOfSignature(signature), call, checker);
+  // A promise that gets an object with a function `then` calls it, and gives another value.
+  if (method === 'parseAsync' && schema.fields?.has('then'))
+    fail(call, `${short(receiver)} has a field then, which a promise calls if it is a function. Use safeParseAsync`);
+  if (waitingParses.includes(method) && losesRules(installed(symbol)))
+    fail(
+      call,
+      `${method} is unsupported for Zod 4 before 4.0.6, which accepts a wrong value of an optional field if other code removes the field from the input during the await. Zod 3.25 has such a version as zod/v4`,
+    );
   const part = partOf(schema, policy);
   const trusted: TrustedDeclaration = {
     ...location(declaration),
