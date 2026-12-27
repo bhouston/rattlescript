@@ -14,6 +14,7 @@ import {
 import { nullable, sortParts } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
+import { isAsync } from './lower-await.js';
 import { narrowTo, type Lowering, type Signature, type Use } from './lowering.js';
 import { functionBinding, resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { numeric, type Typed } from './scalar.js';
@@ -176,11 +177,13 @@ export function overloadResult(
     if (!accepts(checker.getTypeAtLocation(parameter), checker.getTypeAtLocation(arg), checker))
       fail(arg, `The implementation of ${name} does not take a value of this type, although ${other} does`);
   }
-  const type = checker.getTypeAtLocation(node);
+  // The value of a call of an async function is that of its promise.
+  const settled = (given: ts.Type) => (isAsync(target.declaration) && checker.getAwaitedType(given)) || given;
+  const type = settled(checker.getTypeAtLocation(node));
   if (type.flags & ts.TypeFlags.Never)
     fail(node, `The overload says that ${name} never returns, which the checker does not prove. Throw an error here`);
   if (use.statement) return value;
-  const own = returnType(target.declaration, checker);
+  const own = settled(returnType(target.declaration, checker));
   if (type === own) return value;
   const known = knownSort(type);
   const { base } = sortParts(value.sort);

@@ -33,6 +33,7 @@ import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
+import { schemaNames } from './zod-schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
@@ -116,14 +117,17 @@ function connectedFiles(
         return [];
       return urlScripts(name, file, program.getCompilerOptions()).filter((path) => program.getSourceFile(path));
     });
+  const loads = (file: string, values = false) => [
+    ...[...imports(file)].flatMap(({ dependency, typesOnly, erased }) =>
+      (values ? typesOnly : erased) ? [] : dependency,
+    ),
+    ...urlImports(file),
+  ];
   /** These files with all that they load. */
   function running(files: string[], later = false) {
     const all = new Set(files);
-    for (const file of all) {
-      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
-      for (const dependency of urlImports(file)) all.add(dependency);
-      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
-    }
+    for (const file of all)
+      for (const dependency of [...loads(file), ...(later ? dynamicImports(file) : [])]) all.add(dependency);
     return all;
   }
   function visit(givenFile: string) {
@@ -145,23 +149,27 @@ function connectedFiles(
   for (const file of files) visit(file);
   for (const [file, links] of edges)
     for (const other of proofs(file)) if (edges.get(other)?.add(file)) links.add(other);
-  // Such a script also connects the files that load it with each other and with those that it loads.
+  // A file that runs and needs no check also connects others. An import that names only types passes no value, so it does
+  // not connect two files, but what it runs does.
   const checked = new Set(edges.keys());
-  for (const file of checked)
-    for (const other of running(urlImports(file))) {
+  for (const file of running([...checked]))
+    for (const other of loads(file, true)) {
+      edges.set(file, (edges.get(file) ?? new Set()).add(other));
       edges.set(other, (edges.get(other) ?? new Set()).add(file));
-      edges.get(file)!.add(other);
     }
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
   const components: string[][] = [];
+  const componentOf = new Map<string, Set<string>>();
   for (const root of edges.keys()) {
     const component = new Set([root]);
     for (const file of component) {
       for (const link of edges.get(file)!) component.add(link);
       edges.delete(file);
     }
-    components.push([...component].filter((file) => checked.has(file)));
+    const group = [...component].filter((file) => checked.has(file));
+    for (const file of group) componentOf.set(file, component);
+    if (group.length) components.push(group);
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
@@ -173,7 +181,13 @@ function connectedFiles(
       },
     );
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
-  const loaded = (group: string[], later = false) => [...running(group, later)].filter((file) => !group.includes(file));
+  const loaded = (group: string[], later = false) => {
+    const own = new Set(group);
+    const connected = new Set(group.map((file) => componentOf.get(file) ?? []));
+    return [...running([...own, ...[...connected].flatMap((files) => [...files])], later)].filter(
+      (file) => !own.has(file),
+    );
+  };
   return { groups: components, types: [...types], loaded };
 }
 
@@ -894,6 +908,7 @@ function classInputs(
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
+  const schemas = new Map<string, { member: ts.Node; names: string[] }[]>();
   const roots: string[] = [];
   const distrusted = new Map<string, Set<string>>();
   // The TypeScript files of the classes that the rewritten ones import.
@@ -925,6 +940,18 @@ function classInputs(
       const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
       if ('text' in rewritten) {
         generated.set(file + '.js', { ...rewritten, source });
+        const { statements } = program.getSourceFile(file)!;
+        const members = source.statements.flatMap((cls, i) =>
+          ts.isClassDeclaration(cls)
+            ? cls.members.map((member, j) => {
+                return { member, names: schemaNames((statements[i] as ts.ClassDeclaration).members[j]!, checker) };
+              })
+            : [],
+        );
+        schemas.set(
+          resolve(source.fileName),
+          members.filter(({ names }) => names.length),
+        );
         return true;
       }
       diagnostics.push({ ...location(rewritten.unsupported), file, message: rewritten.message });
@@ -978,6 +1005,7 @@ function classInputs(
     classes: {
       roots,
       generated,
+      schemas,
       globals,
       distrusted,
       wrongStore,
@@ -992,6 +1020,9 @@ function classInputs(
     } satisfies ClassInputs,
   };
 }
+
+const schemaInClass =
+  'A schema and its type are unsupported in a class. Use them in a top-level function, and give the method the values';
 
 // Check classes with the isolated method checker and report positions in the
 // TypeScript source, not the generated JavaScript.
@@ -1012,9 +1043,23 @@ async function checkClasses(
     const position = entry.source.getLineAndCharacterOfPosition(entry.origin(offset));
     return { ...loc, file: resolve(entry.source.fileName), line: position.line + 1, column: position.character + 1 };
   };
+  // The JavaScript form of a class has no schemas, so an error there does not name them.
+  const explain = (d: ProofDiagnostic): ProofDiagnostic => {
+    const at = locate(d);
+    const source = classes.generated.get(resolve(d.file))?.source;
+    const members = source && !d.counterexample && classes.schemas.get(resolve(source.fileName));
+    if (!members) return at;
+    const offset = source.getPositionOfLineAndCharacter(at.line - 1, at.column - 1);
+    const named = members.some(
+      ({ member, names }) =>
+        (member.pos <= offset && offset < member.end) ||
+        names.some((name) => d.message.startsWith(`Cannot resolve ${name},`)),
+    );
+    return named ? { ...at, message: at.message + '. ' + schemaInClass } : at;
+  };
   return {
     ...result,
-    diagnostics: result.diagnostics.map(locate),
+    diagnostics: result.diagnostics.map(explain),
     assumptions: result.assumptions.map(locate),
     evidence: result.evidence.map((item) => ({ ...locate(item), goals: item.goals.map(locate) })),
   };

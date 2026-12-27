@@ -170,11 +170,6 @@ test.each([
     'for (const [a, b] of set.entries()) if (a === b) return 1; return 0;',
     'supports only size',
   ],
-  [
-    'set: ReadonlySet<string>',
-    'for (const a of set.values()) if (a) return 1; return 0;',
-    'Strings, other Maps and Sets and other iterables are unsupported',
-  ],
   ['set: ReadonlySet<string>', 'return Array.isArray(set) ? 1 : 0;', 'supports only size, has, for...of'],
   ['set: ReadonlySet<{ a: number }>', 'return 0;', 'Object keys are unsupported'],
   ['set: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],

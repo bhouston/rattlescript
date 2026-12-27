@@ -16,7 +16,7 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
-import { elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
+import { collectionParts, elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
 import type { Expr, Location, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
@@ -252,6 +252,8 @@ export interface RecordPath {
   index?: Expr;
   /** The array itself. */
   array?: true;
+  /** The entries of a local Map, or one of them. */
+  map?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
   /** The object can be null or undefined. See `Param.object`. */
@@ -263,6 +265,42 @@ export interface RecordPath {
   /** For a field behind `?.`, the object that can be missing. */
   optional?: RecordPath;
 }
+
+export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
+
+/** The receiver and the method of `x.keys()`, `x.values()` and `x.entries()`, or the expression itself. */
+export function visitedPart(node: ts.Expression): { of: ts.Expression; part?: 'keys' | 'values' | 'entries' } {
+  if (ts.isParenthesizedExpression(node)) return visitedPart(node.expression);
+  if (!ts.isCallExpression(node) || node.arguments.length || ts.isOptionalChain(node)) return { of: node };
+  const { expression: callee } = node;
+  if (!ts.isPropertyAccessExpression(callee) || !['keys', 'values', 'entries'].includes(callee.name.text))
+    return { of: node };
+  return { of: callee.expression, part: callee.name.text as 'keys' };
+}
+
+/** The keys and the values of a local Map or Set that `x`, `x.keys()`, `x.values()` or `x.entries()` visits. */
+export function localLists(lowering: Lowering, node: ts.Expression, scope: Scope) {
+  const { of, part } = visitedPart(node);
+  const name = ts.isIdentifier(of) ? lowering.irName(of) : '';
+  const sort = scope.get(name);
+  if (!isCollection(sort) || !lowering.collections.has(name)) return;
+  const { key, value } = collectionParts(sort);
+  if (!value && part === 'entries') fail(node, pairsOfSet);
+  const list = (field: 'key' | 'value', own: Sort) => {
+    const expr: Expr = { kind: 'array', name, of: field, loc: location(node) };
+    return { name: field, sort: own, expr };
+  };
+  const lists = [list('key', key), ...(value ? [list('value', value)] : [])];
+  return {
+    name,
+    map: !!value,
+    lists: !value || part === 'keys' ? lists.slice(0, 1) : part === 'values' ? lists.slice(1) : lists,
+  };
+}
+
+/** The checks of a tag are on scalar fields, so an array behind one is read through a name that has the check. */
+export const unprovedArray = (node: ts.Expression) =>
+  `Read an array of a parse result through a name for its data, as in const data = result.data, where success is known to be true. ${node.getText()} is unsupported`;
 
 /** The declarations that every function of a module group is lowered with. */
 export interface Environment {
@@ -525,9 +563,35 @@ export class Lowering {
     return name;
   }
 
-  /** Whether an expression has an IR name: an identifier, or an array that got one. */
+  /** The array that a field of an object holds, as in `order.items`. */
+  fieldArray(node: ts.Expression): RecordPath | undefined {
+    if (!ts.isPropertyAccessExpression(node)) return;
+    const pathOf = (at: ts.Expression): RecordPath | undefined => {
+      if (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at)) return pathOf(at.expression);
+      const part = this.parts.get(at);
+      if (part) return part.records;
+      if (ts.isIdentifier(at)) return this.recordParams.get(this.checker.getSymbolAtLocation(at)!);
+      if (!ts.isPropertyAccessExpression(at) || at.questionDotToken) return;
+      const object = pathOf(at.expression);
+      if (!object || typeof object.sort === 'string' || object.array) return;
+      const field = object.sort.find(({ name }) => name === at.name.text);
+      return (
+        field && {
+          name: object.name + '.' + field.name,
+          sort: field.sort,
+          ...(field.array && { array: field.array }),
+          ...((field.when ?? object.when) && { when: field.when ?? object.when }),
+        }
+      );
+    };
+    const path = pathOf(node);
+    if (path?.array && path.when) fail(node, unprovedArray(node));
+    return path?.array && path;
+  }
+
+  /** Whether an expression has an IR name: an identifier, an array in a field, or an array that got a name. */
   isName(node: ts.Expression) {
-    return ts.isIdentifier(node) || this.parts.has(node) || !!this.spreadSet(node);
+    return ts.isIdentifier(node) || this.parts.has(node) || !!this.spreadSet(node) || !!this.fieldArray(node);
   }
 
   /** Whether an expression is the name of a parameter that is a Set. */
@@ -544,14 +608,24 @@ export class Lowering {
   }
 
   /** Whether a path leads to the entries of a Map, or into one of them. */
-  isMap({ name }: RecordPath) {
+  isMap({ name, map }: RecordPath) {
     const root = name.split('[]')[0];
-    return !!this.fn.records?.some((r) => r.map && r.name === root);
+    return !!map || !!this.fn.records?.some((r) => r.map && r.name === root);
   }
 
-  /** The entries that `map` or `[...map]` gives. */
+  /** The entries that `map`, `map.entries()` or `[...map]` gives. */
   entriesOf(node: ts.Expression) {
-    return this.mapOf(this.spreadSet(node) ?? node);
+    const { of, part } = visitedPart(this.spreadSet(node) ?? node);
+    return part === 'entries' || !part ? this.mapOf(of) : undefined;
+  }
+
+  /** The array of a Set or Map parameter that `set.values()`, `map.keys()` or `map.values()` visits. */
+  listName(node: ts.Expression): string | undefined {
+    const { of, part } = visitedPart(node);
+    if (!part) return;
+    if (this.isSet(of)) return part === 'entries' ? fail(node, pairsOfSet) : this.irName(of);
+    const map = this.mapOf(of);
+    return map && part !== 'entries' ? `${map.name}[].${part === 'keys' ? 'key' : 'value'}` : undefined;
   }
 
   /**
@@ -563,16 +637,16 @@ export class Lowering {
     return part &&
       !more.length &&
       ts.isSpreadElement(part) &&
-      (this.isSet(part.expression) || this.mapOf(part.expression))
+      (this.isSet(part.expression) || this.mapOf(visitedPart(part.expression).of) || this.listName(part.expression))
       ? part.expression
       : undefined;
   }
 
   irName(id: ts.Expression): string {
-    const part = this.parts.get(id);
+    const part = this.parts.get(id) ?? this.fieldArray(id);
     if (part) return part.name;
     const set = this.spreadSet(id);
-    if (set) return this.irName(set);
+    if (set) return this.listName(set) ?? this.irName(set);
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
       : this.checker.getSymbolAtLocation(id);

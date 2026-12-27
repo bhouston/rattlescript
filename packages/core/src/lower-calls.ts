@@ -281,7 +281,7 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
 
 /** The array that a function gets for an argument. It gets the values of a local Set, as of a Set parameter. */
 function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
-  const sort = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
+  const sort = ts.isIdentifier(arg) || lowering.fieldArray(arg) ? scope.get(lowering.irName(arg)) : undefined;
   if (!isCollection(sort)) return sort;
   const { key, value } = collectionParts(sort);
   return value ? undefined : arrayOf(key as Scalar);
@@ -742,7 +742,7 @@ export function functionCall(
       // An array of records for a type parameter. See `givenRecords`.
       const records = lowered.get(arg);
       if (records && `${records.sort}[]` === sort) return [records.expr];
-      if (!ts.isIdentifier(arg) || arrayArgument(lowering, arg, scope) !== sort)
+      if (!lowering.isName(arg) || arrayArgument(lowering, arg, scope) !== sort)
         fail(
           arg,
           target.fn.params.some((p) => p.name === input && p.set)
