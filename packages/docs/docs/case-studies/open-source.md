@@ -27,7 +27,7 @@ The numbers are from RattleScript [0.0.15](https://github.com/bhouston/rattlescr
 
 **A verified function keeps its contract for every input that the contract allows.** It does not mean that the function is right in every respect, because many contracts state only a part of the result. Each section says which ones.
 
-We also replaced each of the 506 contracts with a wrong one. RattleScript rejected 473 of them with a counterexample. It did not decide the other 33, and verified none. In the tables below, "not decided" means that the solver reached a limit. This also fails the check, but it does not show that the contract is wrong.
+We also replaced each of the 530 contracts with a wrong one. RattleScript rejected 496 of them with a counterexample. It did not decide the other 34, and verified none. The tests of the 24 changed functions of Recharts are from 0.0.15 and the others from 0.0.14. With 0.0.15 we repeated the wrong contracts of all functions in Hono and of 20 random functions each in date-fns, es-toolkit and PixiJS, and again none verified. In the tables below, "not decided" means that the solver reached a limit. This also fails the check, but it does not show that the contract is wrong.
 
 **The same kinds of code stop functions in several projects:** arrays of objects, objects that can be missing, `unknown` and `any`, functions that are used as values, and rest parameters. Often one place stops many functions. In date-fns this is a helper that prepares the dates, and in PixiJS a few methods that subclasses override. The tables count each function under the first cause only. Most functions have more than one, so removing a cause does not make all its functions verify.
 
@@ -216,10 +216,12 @@ Each function is counted once, under the first message that really stops it; mes
 
 We tested each contract in two ways, and nothing wrong was verified:
 
-| Test                                          | Rejected | Not decided |
-| --------------------------------------------- | -------: | ----------: |
-| A wrong contract for each function            |      108 |           2 |
-| 170 changes to the code that break a contract |      168 |           2 |
+| Test                                                                    | Rejected | Not decided |
+| ----------------------------------------------------------------------- | -------: | ----------: |
+| A wrong contract for each of the 110 functions with their original code |      108 |           2 |
+| 170 changes to their code that break a contract                         |      168 |           2 |
+| A wrong contract for each of the 24 changed functions                   |       23 |           1 |
+| 45 changes to their code that break a contract                          |       43 |           2 |
 
 The checker also found two contracts that looked right but were too strong: one missed that an index can be `undefined`, the other that an angle can be `NaN`.
 
