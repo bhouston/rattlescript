@@ -1169,3 +1169,24 @@ test('a counterexample of an async function gives no regression test, and no exp
     'Checked exports do not support async functions. Check it without --checked-exports',
   ]);
 });
+
+test('an object that can be missing is forgotten at an await', async () => {
+  const { verified, messages } = await check(
+    `interface P { x: bigint; q?: { y: bigint } | null }
+    interface R { p: P | null; m?: P }
+    async function load(x: bigint): Promise<bigint> { return x; }
+    /** @ensures result */
+    export async function same(r: R): Promise<boolean> { const was = r.p === null; await load(1n); return was === (r.p === null); }
+    /** @requires r.p !== null\n * @ensures result */
+    export async function still(r: R): Promise<boolean> { await load(1n); return r.p !== null; }
+    /** @ensures result */
+    export async function deep(r: R): Promise<boolean> { const v = r.p?.q?.y; await load(1n); return v === r.p?.q?.y; }
+    /** @ensures result */
+    export async function after(r: R): Promise<boolean> { await load(1n); const v = r.p?.q?.y; return v === r.p?.q?.y; }
+    /** @ensures result === old(r.p === null) */
+    export async function before(r: R): Promise<boolean> { const was = r.p === null; await load(1n); return was; }`,
+  );
+  expect(verified).toEqual(expect.arrayContaining(['after', 'before']));
+  for (const name of ['same', 'still', 'deep']) expect(verified).not.toContain(name);
+  expect(messages).toHaveLength(3);
+});

@@ -12,10 +12,10 @@ import { fail, location } from './unsupported.js';
 /** The declared type of a map. The sorts of the keys and the values name their hidden fields. */
 export interface MapType {
   name: string;
-  key: Part;
+  key?: Part;
   value?: Part;
   readonly?: true;
-  /** Why the type is unsupported. */
+  /** Why the keys or the values are left out. The size and `clear` need neither of them. */
   problem?: string;
 }
 type Part = ObjectType & { sort: Sort; nullable?: boolean; refinement?: string };
@@ -32,7 +32,8 @@ export function mapType(
   if (!ts.isTypeReferenceNode(node) || !collections.test(node.typeName.getText())) return;
   const text = node.typeName.getText();
   const name = text.replace('Readonly', '');
-  const refuse = (problem: string): MapType => ({ name, key: { sort: 'string' }, problem });
+  const map: MapType = { name, ...(text !== name && { readonly: true }) };
+  const refuse = (problem: string): MapType => ({ ...map, problem });
   const [key, value] = node.typeArguments ?? [];
   if (!key || !!value !== name.endsWith('Map'))
     return refuse(`Declare the types in ${name}<${name.endsWith('Map') ? 'K, V' : 'K'}>`);
@@ -42,22 +43,16 @@ export function mapType(
     return part;
   });
   const only = (what: string, type: ts.TypeNode) =>
-    refuse(
-      `The ${what} of this ${name} have the type ${type.getText()}. Only number, bigint, string and a class that is found are supported here`,
-    );
+    `The ${what} of this ${name} have the type ${type.getText()}. Only number, bigint, string and a class that is found are supported here`;
   // Code that is not checked can store any key and any value. So no claim may depend on the list of all values of a
   // type, as of a boolean. The range of a key does not matter, because nothing says that a stored key has it.
-  if (!keys || keys.sort === 'boolean') return only('keys', key);
+  if (!keys || keys.sort === 'boolean') return refuse(only('keys', key));
   if (name.startsWith('Weak') && keys.sort !== 'object') return refuse(`The keys of a ${name} must be objects`);
+  // Equal numbers of any two numeric types are one key.
+  map.key = ['object', 'string', 'bigint'].includes(keys.sort) ? keys : { sort: number };
   if (value && (!values || values.sort === 'boolean' || values.refinement || values.sort === 'float32'))
-    return only('values', value);
-  return {
-    name,
-    // Equal numbers of any two numeric types are one key.
-    key: ['object', 'string', 'bigint'].includes(keys.sort) ? keys : { sort: number },
-    ...(values && { value: values }),
-    ...(text !== name && { readonly: true }),
-  };
+    return refuse(only('values', value));
+  return { ...map, ...(values && { value: values }) };
 }
 
 const literal = (value: number | boolean, loc: Expr['loc']): Expr => ({ kind: 'literal', value, loc });
@@ -70,11 +65,18 @@ const sizeField = '#map size';
 const hasField = (key: Sort) => '#has ' + key;
 const valueField = (key: Sort, value: Sort) => `#value ${key} ${value}`;
 
-/** The hidden fields of a map of this type. */
-function hidden({ key: { sort: key }, value }: MapType, slot: MapSlot) {
-  const names = { size: sizeField, has: hasField(key), value: value ? valueField(key, value.sort) : '' };
+/** The size of any map. */
+function sizeOf(slot: MapSlot) {
   // No engine has a map with 2^32 entries.
-  slot(names.size, { sort: 'number', refinement: 'uint32' });
+  slot(sizeField, { sort: 'number', refinement: 'uint32' });
+  return sizeField;
+}
+
+/** The hidden fields of a map for a use of its keys. */
+function hidden({ key: keys, value, problem }: MapType, slot: MapSlot, node: ts.Node) {
+  if (!keys) return fail(node, problem!);
+  const key = keys.sort;
+  const names = { key: keys, has: hasField(key), value: value ? valueField(key, value.sort) : '' };
   slot(names.has, { sort: 'boolean', keys: key });
   // Nothing says what code that is not checked stores, so an object can be null here.
   if (value) slot(names.value, { sort: value.sort, keys: key, ...(value.sort === 'object' && { nullable: true }) });
@@ -115,11 +117,10 @@ export function mapRead(
   mode: Mode,
 ): Typed {
   const map = object!.map!;
-  const names = hidden(map, use.slot);
   if (ts.isPropertyAccessExpression(node)) {
     if (node.name.text !== 'size' || map.name.startsWith('Weak'))
       fail(node, `Unsupported use of ${node.name.text} of a ${map.name}`);
-    return { sort: 'number', expr: read(expr, names.size, undefined, mode.entry) };
+    return { sort: 'number', expr: read(expr, sizeOf(use.slot), undefined, mode.entry) };
   }
   const method = (node.expression as ts.PropertyAccessExpression).name.text;
   if (method === 'get')
@@ -134,8 +135,8 @@ export function mapRead(
         ? `Call ${method} of a ${map.name} only as a statement`
         : `The method ${method} of a ${map.name} in a field is unsupported`,
     );
-  const [key] = argumentsOf(node, 1);
-  return { sort: 'boolean', expr: read(expr, names.has, operand(use, key!, map.key, mode), mode.entry) };
+  const { key, has } = hidden(map, use.slot, node);
+  return { sort: 'boolean', expr: read(expr, has, operand(use, argumentsOf(node, 1)[0]!, key, mode), mode.entry) };
 }
 
 /** `m.get(k)` in a comparison with a value: the key is there, and its value is equal. */
@@ -146,9 +147,9 @@ export function mapEntry(
   mode: Mode,
 ): { present: Expr; value: Typed } {
   const map = object!.map!;
-  if (!map.value) return fail(node, `A ${map.name} has no get`);
-  const names = hidden(map, use.slot);
-  const key = operand(use, argumentsOf(node, 1)[0]!, map.key, mode);
+  if (!map.value) return fail(node, map.problem ?? `A ${map.name} has no get`);
+  const names = hidden(map, use.slot, node);
+  const key = operand(use, argumentsOf(node, 1)[0]!, names.key, mode);
   return {
     present: read(expr, names.has, key, mode.entry),
     value: { sort: map.value.sort, object: map.value, expr: read(expr, names.value, key, mode.entry) },
@@ -158,11 +159,10 @@ export function mapEntry(
 /** `m.set(k, v)`, `m.add(k)`, `m.delete(k)` or `m.clear()` as a statement. */
 export function mapUpdate(use: MapUse, node: ts.CallExpression, { expr, object }: Typed, id: number): Stmt[] {
   const map = object!.map!;
-  const names = hidden(map, use.slot);
   const loc = location(node);
   const method = (node.expression as ts.PropertyAccessExpression).name.text;
   const weak = map.name.startsWith('Weak');
-  const stores = method === (map.value ? 'set' : 'add');
+  const stores = method === (map.name.endsWith('Map') ? 'set' : 'add');
   if (map.readonly || !(stores || method === 'delete' || (method === 'clear' && !weak)))
     return fail(node, `Unsupported call of ${method} of a ${map.readonly ? 'Readonly' : ''}${map.name} in a field`);
   const [owner, key, value] = ['#map', '#key', '#given'].map((name) => variable(name + id, loc)) as [Expr, Expr, Expr];
@@ -173,15 +173,16 @@ export function mapUpdate(use: MapUse, node: ts.CallExpression, { expr, object }
     loc,
   });
   const write = writer(owner);
-  const size = read(owner, names.size);
+  const size = read(owner, sizeOf(use.slot));
   if (method === 'clear') {
     argumentsOf(node, 0);
     return [hold(owner, expr), ...emptied(write)];
   }
+  const names = hidden(map, use.slot, node);
   const [k, v] = argumentsOf(node, method === 'set' ? 2 : 1);
   // JavaScript evaluates the map, the key and the value before the store.
-  const statements = [hold(owner, expr), hold(key, operand(use, k!, map.key))];
-  if (v) statements.push(hold(value, operand(use, v, map.value!)));
+  const statements = [hold(owner, expr), hold(key, operand(use, k!, names.key))];
+  if (v) statements.push(hold(value, operand(use, v, map.value ?? fail(node, map.problem!))));
   // A weak collection throws for a key that is no object.
   if (weak && stores) statements.push({ kind: 'assert', expr: operation('!==', key, { kind: 'null', loc }), loc });
   const has = read(owner, names.has, key);
@@ -189,12 +190,12 @@ export function mapUpdate(use: MapUse, node: ts.CallExpression, { expr, object }
     ? [size, operation('+', size, literal(1, loc))]
     : [operation('-', size, literal(1, loc)), size];
   statements.push(
-    write(names.size, { kind: 'conditional', test: has, yes, else: no, loc }),
+    write(sizeField, { kind: 'conditional', test: has, yes, else: no, loc }),
     write(names.has, literal(stores, loc), key),
   );
   if (!v) return statements;
   // A field with another type of value can hold the same map. Nothing is known of what it reads for this key then.
-  const others = sorts.map((sort) => valueField(map.key.sort, sort)).filter((name) => name !== names.value);
+  const others = sorts.map((sort) => valueField(names.key.sort, sort)).filter((name) => name !== names.value);
   return [...statements, write(names.value, value, key), ...others.map((name) => write(name, undefined, key))];
 }
 
@@ -233,7 +234,7 @@ export function newMap(
     (node as ts.NewExpression).arguments?.length
   )
     fail(right, `Expected new ${map.name}() without arguments as the new value of this field`);
-  hidden(map, slot);
+  sizeOf(slot);
   const write = writer(variable(name, loc));
   return [
     { kind: 'const', name, expr: { kind: 'new', loc }, loc },

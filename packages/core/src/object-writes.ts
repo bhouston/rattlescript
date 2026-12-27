@@ -309,7 +309,7 @@ export class ObjectWrites {
       refuseKey(node, shape, key);
       return fail(node, `${key} is not a data field with a type that a checked function can read`);
     }
-    if (found.optional || found.indexed || found.tag || found.when || found.cases)
+    if (found.nil || found.optional || found.indexed || found.tag || found.when || found.cases)
       fail(
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,

@@ -304,6 +304,15 @@ export function parseMatch(literal: string): Match {
   return { ...whole, ...(lead && { lead }), pivot, tail };
 }
 
+/** The same, or undefined if the match cannot be told exactly. */
+export function exactMatch(literal: string): Match | undefined {
+  try {
+    return parseMatch(literal);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The text of a pattern that matches only one string. */
 export function fixedText({ start, end, runs }: Match): string | undefined {
   const codes = runs.map(({ units: set, min, max }) => {

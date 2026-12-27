@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { invariantFirst } from './contract-expression.js';
 import { callbackArgument } from './inner-functions.js';
 import {
   arraySort,
@@ -163,7 +164,14 @@ function callbackBody(
       return bind(0, locals);
     }
     if (ts.isExpressionStatement(first))
-      return fail(first, 'Unsupported statement or write in array callback: ' + first.expression.getText());
+      return fail(
+        first,
+        'Unsupported statement or write in array callback: ' +
+          first.expression.getText() +
+          (ts.isCallExpression(first.expression) && marker(checker, first.expression) === 'invariant'
+            ? '. ' + invariantFirst
+            : ''),
+      );
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());

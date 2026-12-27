@@ -68,6 +68,7 @@ export type StringMethod =
   | 'toLowerCase'
   | 'toUpperCase'
   | 'test'
+  | 'search'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
@@ -132,7 +133,7 @@ export interface Diagnostic extends Location {
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'other';
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'too-long' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -155,6 +156,8 @@ export interface Param {
   when?: When;
   /** The refinements of a field that has another type in some members of a tagged union. */
   cases?: { refinement: string; when: When }[];
+  /** The value only says whether there is an object: any boolean if there is one, or null or undefined. */
+  object?: true;
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
@@ -229,8 +232,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
-  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace` and `split` it stands
-  // for args[1], which has its text.
+  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace`, `split` and `search` it
+  // stands for args[1], which has its text.
   | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
   | {
       kind: 'call';
@@ -560,6 +563,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
+  nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
   indexed?: true;
   tag?: true;
@@ -601,12 +606,11 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
-  // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
-  // an input of the sort `nil` under its own name, which is a boolean if there is an object. A Map is the array of its
-  // entries, which have the fields `key` and `value`.
-  records?: (Shape[number] & { array?: true; map?: true; nil?: Nullable })[];
+  // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
+  // which have the fields `key` and `value`.
+  records?: (Shape[number] & { array?: true; map?: true })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
-  copied?: { name: string; optional?: boolean }[][];
+  copied?: { name: string; optional?: boolean; nil?: Nullable }[][];
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];
@@ -636,8 +640,10 @@ export interface Fn {
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
   preserves?: { object: Expr; field: string; path: string }[];
-  // A method that is only a callee. Each call runs its body, and it has no proof of its own.
+  // A method that is only a callee, or a function inside this one. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
+  locals?: Fn[];
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */
