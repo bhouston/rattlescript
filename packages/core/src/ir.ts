@@ -198,8 +198,9 @@ export type Expr = { loc: Location } & (
   // `hint` names a type that makes the conversion unnecessary.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
   // `Number(x)` or `String(x)` of an unknown value that is none of the kinds whose result is known. For an object, it
-  // runs code of that object, and a symbol has no number.
-  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr }
+  // runs code of that object, and a symbol has no number. `text` marks an operand that is a string: no code runs and
+  // nothing throws.
+  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr; text?: true }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }

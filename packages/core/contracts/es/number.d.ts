@@ -15,4 +15,14 @@ interface NumberConstructor {
   isSafeInteger(value: number): boolean;
   /** @intrinsic */
   isNaN(value: number): boolean;
+  /**
+   * The result can be any number, also NaN.
+   * @ensures true
+   */
+  parseFloat(string: string): float64;
+  /**
+   * The result can be any number, also NaN.
+   * @ensures true
+   */
+  parseInt(string: string, radix?: float64): float64;
 }
