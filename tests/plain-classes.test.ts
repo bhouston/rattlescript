@@ -336,12 +336,7 @@ test.each([
   ['Object.is(result, this.count)', 'this.count', []],
   ['Object.is(result, this.count)', 'this.count + 1', ['Postcondition failed']],
   ['Object.is(result, this.scores.size)', 'this.scores.size', []],
-  // The type of `scores` is not declared, and both fields can hold the same map.
-  [
-    'Object.is(result, this.scores.size)',
-    'this.names.size',
-    ['this.scores.size can be the size of a map in a field. Declare the type of the object as a class or a map'],
-  ],
+  ['Object.is(result, this.scores.size)', 'this.names.size', ['Postcondition failed']],
 ])(
   'fields with type arguments: %s for %s',
   async (contract, body, messages) => {
