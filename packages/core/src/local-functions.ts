@@ -162,7 +162,7 @@ function bodyOf(fn: Inner): ts.Expression {
 }
 
 const scalars = ['bigint', 'number', 'float64', 'boolean', 'string'];
-const isScalar = (sort: Param['sort'] | undefined) =>
+export const isScalar = (sort: Param['sort'] | undefined) =>
   typeof sort === 'string' && !isArray(sort) && !isCollection(sort) && scalars.includes(sortParts(sort).base ?? '');
 
 const lowerings = new WeakMap<Lowering, Set<Inner>>();

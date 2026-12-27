@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { readParts, trustedBody } from './contract-expression.js';
 import { hasDate, nilOf } from './declared-sorts.js';
+import { isFunctionValue } from './inner-functions.js';
 import { platformFile } from './library.js';
 import { implementation, resolveSymbol, valueSymbol } from './module-scope.js';
 import { pureParameters } from './module-writes.js';
@@ -76,16 +77,20 @@ export function handedOver(node: ts.Expression): ts.Expression[] | undefined {
 }
 
 /**
- * The locals in an argument that only picks among existing values, as `options?.in || date` does, or puts them in a new
- * object. Undefined for any other code. The parameters of the caller are left out, because they can have no input.
+ * The locals and function literals in an argument that only picks among existing values, as `options?.in || date` does,
+ * or puts them in a new object. Undefined for any other code. The parameters of the caller are left out, because they
+ * can have no input.
  */
-export function pickedLocals(node: ts.Expression, checker: ts.TypeChecker): ts.Identifier[] | undefined {
+export function pickedLocals(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+): (ts.Identifier | ts.ArrowFunction | ts.FunctionExpression)[] | undefined {
   const keyword = [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword];
   const others = handedOver(node)?.filter(
     (part) => !ts.isLiteralExpression(part) && !keyword.includes(part.kind) && !parameterOf(part, checker),
   );
-  const plain = (part: ts.Expression): part is ts.Identifier =>
-    ts.isIdentifier(part) && !ts.isShorthandPropertyAssignment(part.parent);
+  const plain = (part: ts.Expression): part is ts.Identifier | ts.ArrowFunction | ts.FunctionExpression =>
+    isFunctionValue(part) || (ts.isIdentifier(part) && !ts.isShorthandPropertyAssignment(part.parent));
   return others?.every(plain) ? others : undefined;
 }
 
