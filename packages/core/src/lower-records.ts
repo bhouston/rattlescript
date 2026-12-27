@@ -691,6 +691,35 @@ export function isObjectKeys(
 }
 
 /**
+ * Whether an object is a parameter, a part of one or a new object. Any other object is the result of a call, which has
+ * the type that the call gives it: `id<Record<string, number>>(p)` has that type for a `p` of type `{ a: number }`.
+ */
+function isGiven(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boolean {
+  let at = node;
+  while (
+    ts.isParenthesizedExpression(at) ||
+    ts.isNonNullExpression(at) ||
+    ts.isAssertionExpression(at) ||
+    ts.isSatisfiesExpression(at) ||
+    ts.isPropertyAccessExpression(at) ||
+    ts.isElementAccessExpression(at)
+  )
+    at = at.expression;
+  if (ts.isObjectLiteralExpression(at)) return true;
+  if (!ts.isIdentifier(at) || depth > 50) return false;
+  const symbol = ts.isShorthandPropertyAssignment(at.parent)
+    ? checker.getShorthandAssignmentValueSymbol(at.parent)
+    : checker.getSymbolAtLocation(at);
+  let declared: ts.Node | undefined = symbol?.valueDeclaration;
+  while (declared && (ts.isBindingElement(declared) || ts.isBindingName(declared))) declared = declared.parent;
+  if (!declared || ts.isParameter(declared)) return !!declared;
+  if (!ts.isVariableDeclaration(declared)) return false;
+  const loop = declared.parent.parent;
+  const from = declared.initializer ?? (ts.isForOfStatement(loop) ? loop.expression : undefined);
+  return !!from && isGiven(from, checker, depth + 1);
+}
+
+/**
  * The sort of the array of the values of an object whose type is only an index signature with values of one scalar
  * type. An object of any other type can have more fields than its type lists, with values of any type.
  */
@@ -700,9 +729,10 @@ export function valuesSort(
   given = checker.getTypeAtLocation(object),
 ): ArraySort | undefined {
   const type = checker.getNonNullableType(given);
-  if (type.isUnionOrIntersection() || type.getProperties().length) return;
+  if (type.isUnionOrIntersection() || type.getProperties().length || !isGiven(object, checker)) return;
   const value = type.getStringIndexType();
-  const sort = value && knownSort(value);
+  // `Record<string, null>` has values of no scalar type.
+  const sort = value && !onlyNil(value) ? knownSort(value) : undefined;
   return sort && arrayOf(sort);
 }
 
@@ -716,20 +746,20 @@ export function checkValues(checker: ts.TypeChecker, arg: ts.Expression, keys: K
       arg,
       'The called function reads the values of all the keys of this object, and an object of this type can have more fields than its type lists, with values of any type. Pass an object whose type is only an index signature, such as Record<string, number>, or a new object',
     );
-  const compare = (type: ts.Type, read: Keys, depth = 0): void => {
-    if (read.has(allValues) && !valuesSort(arg, checker, type)) refuse();
+  const compare = (node: ts.Expression, type: ts.Type, read: Keys, depth = 0): void => {
+    if (read.has(allValues) && !valuesSort(node, checker, type)) refuse();
     for (const [key, inner] of read) {
       if (!inner.size) continue;
       if (depth > 50) refuse();
       for (const part of type.isUnion() ? type.types : [type]) {
         const field = checker.getPropertyOfType(checker.getApparentType(part), key);
-        if (field) compare(checker.getTypeOfSymbol(field), inner, depth + 1);
+        if (field) compare(node, checker.getTypeOfSymbol(field), inner, depth + 1);
       }
     }
   };
   const visit = (node: ts.Expression, read: Keys): void => {
     if (ts.isParenthesizedExpression(node)) return visit(node.expression, read);
-    if (!ts.isObjectLiteralExpression(node)) return compare(checker.getTypeAtLocation(node), read);
+    if (!ts.isObjectLiteralExpression(node)) return compare(node, checker.getTypeAtLocation(node), read);
     for (const p of node.properties) {
       // TypeScript gives the fields of a spread the type that the other object declares.
       if (read.has(allValues) && !ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) refuse();

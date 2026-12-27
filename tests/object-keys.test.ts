@@ -272,6 +272,8 @@ test.each([
   ['(o: { [k: string]: number; total: number })', 'return Object.values(o).length;', scalars],
   ['(o: Record<string, { x: number }>)', 'return Object.values(o).length;', scalars],
   ['(o: Record<string, any>)', 'return Object.values(o).length;', scalars],
+  ['(o: Record<string, null>)', 'return Object.values(o).length;', scalars],
+  ['(o: Record<string, undefined>)', 'return Object.values(o).length;', scalars],
   ['<T extends object>(o: T)', 'return Object.values(o).length;', scalars],
   ['(o: readonly number[])', 'return Object.values(o).length;', scalars],
   [dictionary, 'return Object.entries(o).length;', 'Object.entries is supported only in for (const [key, value] of'],
@@ -356,6 +358,53 @@ test.each([
   expect(verified).toEqual(local);
   expect(messages).toEqual([expect.stringContaining('The called function reads the values of all the keys')]);
 });
+
+// A call gives its result the type that it names, and an element of an array has the type that the array gives it.
+// Neither is the type of the object that the caller holds.
+const eachValue =
+  'for (const d of o) for (const v of Object.values(d)) return v === v + 0 || v !== v ? 1 : 0; return 1;';
+const generics = `
+  /** @ensures true */
+  function same<T>(x: T): T { return x; }
+  /** @ensures result === 1 */
+  function each<T extends Record<string, number>>(o: readonly T[]): number { ${eachValue} }
+  /** @ensures result === 1 */
+  function counted<T extends Record<string, number>>(o: readonly T[]): number {
+    for (let i = 0; i < o.length; i++) { const d = o[i]; for (const v of Object.values(d)) return v === v + 0 || v !== v ? 1 : 0; }
+    return 1;
+  }
+`;
+const wrong = 'return v === v + 0 || v !== v ? 1 : 0;';
+const widened = 'const o = same<Record<string, number>>(p);';
+test.each([
+  ['p: { a: number }', 'const o: Record<string, number> = same(p); return byValue(o);', 'The called function reads'],
+  ['p: { a: number }', `${widened} ${values(wrong, 'return 1;')}`, `Object.values ${scalars}`],
+  ['p: { a: number }', `${widened} ${entries(wrong, 'return 1;')}`, `Object.entries ${scalars}`],
+  ['p: { a: number }', `${widened} ${reads('return o[k] > 0 ? 1 : 1;', 'return 1;')}`, 'Read record fields by name'],
+  ['p: readonly { a: number }[]', 'return each(p);', 'The called function reads the values of all the keys'],
+  ['p: readonly { a: number }[]', 'return counted(p);', 'The called function reads the values of all the keys'],
+])('%s cannot reach a read of all the values through %s', async (param, body, message) => {
+  expect(run(eachValue, 'result === 1', [{ b: 'x', a: 1 }])).toBe(false);
+  const { verified, messages } = await check(
+    `${readers}${generics}/** @ensures result === 1 */\nexport function first(${param}): number { ${body} }`,
+  );
+  expect(verified).toEqual([...local, 'same', 'each', 'counted']);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+// The names of the call decide that a function reads the values, not its text, which can hold a comment.
+test.each(['for (const v of Object./* all */ values(o))', 'for (const [k, v] of Object /* all */ .entries(o))'])(
+  'a call cannot pass { a: number } to a function with %s',
+  async (head) => {
+    const { verified, messages } = await check(`
+      /** @ensures result === 1 */
+      function reader(o: Record<string, number>): number { ${head} return v === v + 0 || v !== v ? 1 : 0; return 1; }
+      /** @ensures result === 1 */
+      export function first(p: { a: number }): number { return reader(p); }`);
+    expect(verified).toEqual(['reader']);
+    expect(messages).toEqual([expect.stringContaining('The called function reads the values of all the keys')]);
+  },
+);
 
 test.each([
   ['p: Record<string, number>', 'byValue(p) + byEntry(p) + byKey(p) + passes(p) - 3', undefined],

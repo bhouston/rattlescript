@@ -349,6 +349,7 @@ export function firstPositive(sizes: Record<string, number>): number {
 - `Object.values(o)` works like `Object.keys(o)`: visit it, read its length or an element, return it or give it a name. `Object.entries(o)` works only as `for (const [key, value] of Object.entries(o))`.
 - `o[key]` works only in the body of `for (const key of Object.keys(o))`, outside a callback, where `o` is the same name in both. A key from anywhere else can be missing, or name a member that every object has, such as `toString`. Such a read is rejected.
 - A call can pass a function that reads the values an object whose type is such an index signature, or a new object. An object of a type such as `{ a: number }` is rejected there, although TypeScript accepts it, because it can have other fields.
+- `o` is a parameter, a part of one or an element of an array parameter. An object that a call returned is rejected, because the call gives it its type: `same<Record<string, number>>(p)` has that type for a `p` of type `{ a: number }`. A call cannot pass an array of objects of a type such as `{ a: number }` to a function that reads the values of its elements either.
 - `--checked-exports` rejects a function that reads the values this way, also through a function that it calls, because a guard checks only the keys that a function reads by name.
 
 ### Pass a tagged union

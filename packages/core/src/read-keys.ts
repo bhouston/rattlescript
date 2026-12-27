@@ -223,6 +223,9 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
     }
     return added;
   };
+  /** Whether the keys hold the values of all the keys of an object, or of an object in it. */
+  const readsAll = (keys: Keys, depth = 0): boolean =>
+    keys.has(allValues) || (depth < 50 && [...keys.values()].some((inner) => readsAll(inner, depth + 1)));
   const ofName = (name: ts.BindingName): Keys => {
     if (ts.isIdentifier(name)) {
       const symbol = checker.getSymbolAtLocation(name)!;
@@ -240,6 +243,8 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
         const key = propertyName ?? inner;
         if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) add(keys, new Map([[key.text, ofName(inner)]]));
       }
+    else if (name.elements.some((element) => ts.isBindingElement(element) && readsAll(ofName(element.name))))
+      keys.set(allValues, new Map());
     return keys;
   };
   /** What the code around an expression reads from its value. */
@@ -250,15 +255,28 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
     const and = chooses(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
     if (wrapped(parent) || (chooses(parent) && !(and && parent.left === node))) return ofValue(parent);
     if (ts.isConditionalExpression(parent) && parent.condition !== node) return ofValue(parent);
+    // An element of an array is no key of it. A read of all the values of an element counts for the array, so that
+    // no call passes an array of objects of another type.
+    const ofElement = (keys: Keys): Keys | undefined =>
+      readsAll(keys) ? new Map([[allValues, new Map()]]) : undefined;
+    if (ts.isForOfStatement(parent) && parent.expression === node && ts.isVariableDeclarationList(parent.initializer)) {
+      const element = parent.initializer.declarations[0];
+      return (element && ofElement(ofName(element.name))) ?? new Map();
+    }
     if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
       if (passedOn(parent, checker)) return new Map();
+      const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+      // An array has no index signature for strings.
+      const dictionary = type.getStringIndexType();
+      const all = !dictionary && ts.isElementAccessExpression(parent) && ofElement(ofValue(parent));
+      if (all) return all;
       const key = literalKey(parent);
       if (key !== undefined) return new Map([[key, ofValue(parent)]]);
-      // An array has no index signature for strings.
-      const dictionary = checker.getNonNullableType(checker.getTypeAtLocation(node)).getStringIndexType();
       return new Map(dictionary ? [[allValues, new Map()]] : []);
     }
-    if (ts.isCallExpression(parent) && /^Object\s*\.\s*(?:values|entries)$/.test(parent.expression.getText()))
+    // The names decide, not the text: `Object./* all */ values(o)` has a comment in its text.
+    const method = ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression;
+    if (method && method.expression.getText() === 'Object' && ['values', 'entries'].includes(method.name.text))
       return new Map([[allValues, new Map()]]);
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) return ofName(parent.name);
     if ((ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent))
