@@ -60,17 +60,23 @@ export function bindingsOf(use: ts.Identifier): ts.Identifier[] {
   return cached;
 }
 
-function findBindings(use: ts.Identifier): ts.Identifier[] {
-  const declared = namesOf(use.getSourceFile()).get(use.text)!.filter(bindingName);
-  let child: ts.Node = use;
+const findBindings = (use: ts.Identifier) => bindingsFrom(use.text, use, use);
+
+/**
+ * The declarations that a name refers to in code that stands in `from`, in or before its child `inside`. A clause of a
+ * comment is such code: it is no node of the file, and it is read where its call goes.
+ */
+export function bindingsFrom(text: string, from: ts.Node, inside: ts.Node): ts.Identifier[] {
+  const declared = (namesOf(from.getSourceFile()).get(text) ?? []).filter(bindingName);
+  let child = inside;
   // The function that has the decorator which contains the use. The decorator runs outside it.
   let decorated: ts.Node | undefined;
-  for (let node: ts.Node = use; node; node = node.parent) {
+  for (let node: ts.Node = from; node; node = node.parent) {
     if (ts.isDecorator(node)) decorated = ts.isParameter(node.parent) ? node.parent.parent : node.parent;
     // The parameters of a function do not see the variables of its body, and a computed name sees neither.
     const seen = (name: ts.Identifier) =>
       !ts.isFunctionLike(node) ||
-      name === use ||
+      name === from ||
       child === (node as ts.FunctionLikeDeclaration).body ||
       (!ts.isComputedPropertyName(child) && node !== decorated && name.end <= node.parameters.end);
     const here = declared.filter((name) => scopeOf(name) === node && seen(name));

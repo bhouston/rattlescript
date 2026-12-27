@@ -228,6 +228,38 @@ test('reads a string as a number only in code, from a string, with the global fu
   );
   expect(alias.verified).toEqual(['f']);
 
+  // A constant for the global function is that function: any number, and a new one for each call.
+  for (const name of ['parseFloat', 'parseInt', 'Number.parseFloat']) {
+    const good = await check(
+      `const p = ${name};\n` + body('@ensures result >= 0', 'const n = p(s);\n  return n >= 0 ? n : 0;'),
+    );
+    expect(good.messages, name).toEqual([]);
+    expect(good.verified, name).toEqual(['f']);
+    // '-1' breaks the first claim and 'x' the second. Two calls give unrelated values in a proof.
+    for (const [claim, code] of [
+      ['result >= 0', 'return p(s);'],
+      ['result === result', 'return p(s);'],
+      ['result === 0', 'return p(s) - p(s);'],
+    ] as const) {
+      const bad = await check(`const p = ${name};\n` + body('@ensures ' + claim, code));
+      expect(bad.verified, name + claim).toEqual([]);
+      expect(bad.messages, name + claim).toEqual(['Postcondition failed']);
+    }
+    const patched = await check(
+      `globalThis.${name.replace('Number.', '')} = () => 1;\nconst p = ${name};\n` +
+        body('@ensures true', 'return p(s);'),
+    );
+    expect(patched.verified, name).toEqual([]);
+    expect(patched.messages.join(' '), name).toMatch(/may be replaced/);
+  }
+  // A local function of that name is not the global one.
+  const shadow = await check(
+    'const parseFloat = (x: string): number => (x === "" ? 1 : 1);\nconst p = parseFloat;\n' +
+      body('@ensures true', 'return p(s);'),
+  );
+  expect(shadow.verified).toEqual(['parseFloat']);
+  expect(shadow.messages).not.toEqual([]);
+
   // Code that replaces the global function leaves no meaning for the call.
   for (const patch of ['globalThis.parseFloat = () => 1;', 'Number.parseFloat = () => 1;']) {
     const report = await check(patch + '\n' + body('@ensures true', 'return parseFloat(s);'));
