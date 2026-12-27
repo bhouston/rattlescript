@@ -179,10 +179,16 @@ export function reflected(node: ts.Node) {
     // `const { assign } = Object`
     const { propertyName, dotDotDotToken, parent } = name.parent;
     const from = !dotDotDotToken && ts.isVariableDeclaration(parent.parent) && parent.parent.initializer;
-    return from && reflects(from) ? memberKey(propertyName ?? name) : undefined;
+    const key = propertyName ?? name;
+    if (!from || !reflects(from)) return;
+    return ts.isComputedPropertyName(key) ? constantKey(key.expression) : key.text;
   }
-  return isAccess(callee) && reflects(callee.expression) ? accessKey(callee)?.text : undefined;
+  if (!isAccess(callee) || !reflects(callee.expression)) return;
+  return ts.isPropertyAccessExpression(callee) ? callee.name.text : constantKey(callee.argumentExpression);
 }
+
+/** The text of a key, also of one in a constant, as in `Object[key]` with `const key = 'assign'`. */
+const constantKey = (key: ts.Expression) => literalKey(constantValue(key));
 
 /** Whether an expression is `Object` or `Reflect`, or one that another module may export. */
 function reflects(expression: ts.Expression) {

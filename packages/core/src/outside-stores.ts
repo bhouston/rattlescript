@@ -2,12 +2,15 @@ import ts from 'typescript';
 import { changed, changers, fieldChanges, type FieldChange } from './field-types.js';
 import { classStandIns } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
-import { classInvariants, contractClass, isStaticMember } from './methods.js';
+import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { derivedClasses, mayDerive } from './patches.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
+import { resolve } from 'node:path';
+import { javascriptFile } from './extensions.js';
+import { MethodSources } from './method-source.js';
 import { topLevel } from './untrusted.js';
 
 /** A field that an invariant reads. The owner is undefined if TypeScript does not know the type of the object. */
@@ -117,40 +120,78 @@ function replacedBy(node: ts.Node): boolean {
   );
 }
 
+const texts = new WeakMap<ts.SourceFile, Set<string>>();
+/** The words in the text of a file. */
+function wordsOf(file: ts.SourceFile) {
+  let words = texts.get(file);
+  if (!words) texts.set(file, (words = new Set(file.text.match(/[\w$]+/g))));
+  return words;
+}
+
 const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isSourceFile(n));
 
-type Conversions = Map<ts.Type, Set<ts.Type>>;
-/** What the files that run do with the types of a program, which is the same for each of its groups. */
-interface Conversion {
-  given?: { named: Conversions; shapes: Conversions };
-  disguises: Map<ts.Type, ts.Type[]>;
-}
-const programs = new WeakMap<ts.TypeChecker, Conversion>();
-
 /**
- * The stores in code outside the classes with contracts. Nothing else reports such code with `contractsOnly`, and never
- * that of the files that are not checked, so a store that can break what a checked method assumes about an object has to
- * stop that method.
+ * The stores in code outside the classes with contracts. No other check covers all such code: a project check leaves
+ * out the functions without a contract, and no check reads the initializer of a constant, a class expression or a
+ * static member. So a store that can break what a checked method assumes about an object has to stop that method.
+ *
+ * With `apart` it looks only in those files, which no import connects with the others and no check reads. There it takes
+ * the object of a store by the type that it has at that place, and follows no conversion.
  */
 export function outsideStores(
   files: ts.SourceFile[],
   checker: ts.TypeChecker,
-  unchecked: ReadonlySet<ts.SourceFile> = new Set(),
-  contractsOnly = true,
+  generated: NonNullable<MethodSources['generated']>,
+  apart?: ts.SourceFile[],
 ) {
-  const shared: Conversion = programs.get(checker) ?? { disguises: new Map() };
-  programs.set(checker, shared);
-  /** Whether code is in a method that is checked: one with a contract, or any of a class with an invariant. */
+  const searched = apart ?? files;
+  // Only the texts matter: the base classes are found by name, and no type, library or other finding is read.
+  const sources = new MethodSources(
+    {},
+    ts.createCompilerHost({}),
+    () => undefined,
+    () => {
+      throw new Error('No library is read in the search for a base class');
+    },
+    generated,
+  );
+  const keeping = new Map<ts.ClassDeclaration, boolean>();
+  /**
+   * Whether a class or one of its base classes has an invariant, which each of its members is checked to keep. The
+   * method checker finds the base classes, so a base class that it cannot find leaves the members in the search.
+   */
+  const keepsInvariant = (cls: ts.ClassDeclaration) => {
+    let keeps = keeping.get(cls);
+    if (keeps === undefined) {
+      const file = cls.getSourceFile();
+      // The method checker reads the JavaScript form of a TypeScript file, so the question is about that form.
+      const path = resolve(file.fileName) + '.js';
+      const text = generated.get(path)?.text;
+      const form = javascriptFile.test(file.fileName)
+        ? file
+        : text === undefined
+          ? undefined
+          : ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+      try {
+        keeps =
+          classInvariants(cls).length > 0 ||
+          (!!cls.name && !!form && new Methods([], sources).invariants({ file: form, name: cls.name.text }).length > 0);
+      } catch {
+        keeps = false;
+      }
+      keeping.set(cls, keeps);
+    }
+    return keeps;
+  };
+  /** Whether code is in a method that is checked: one with a contract, or any of a class that keeps an invariant. */
   const checkedMember = (node: ts.Node) => {
     const cls = topLevel(node);
-    const member = contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
+    const member = !apart && contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
     if (!member || !ts.isClassElement(member) || isStaticMember(member)) return false;
-    const all = classInvariants(cls).length > 0;
+    const all = keepsInvariant(cls);
     // The check of the constructor covers the first value of a field, but no function in it.
     return ts.isPropertyDeclaration(member) ? all && node === member : all || hasContractTag(member);
   };
-  /** Whether something else reports a store, or proves that it breaks nothing. */
-  const covered = (node: ts.Node) => !unchecked.has(node.getSourceFile()) && (!contractsOnly || checkedMember(node));
   const known = (type: ts.Type) => !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
   const classOf = (type: ts.Type) => type.getSymbol()?.declarations?.find(ts.isClassLike);
   const related = (a: ts.ClassLikeDeclaration, b: ts.ClassLikeDeclaration) =>
@@ -179,7 +220,7 @@ export function outsideStores(
     const own = anyArguments(cls);
     let family = families.get(cls);
     if (!family) {
-      derived ??= files.flatMap(derivedClasses);
+      derived ??= [...files, ...(apart ?? [])].flatMap(derivedClasses);
       const subclasses = derived.filter((sub) => sub !== cls && mayDerive(sub, cls, checker));
       family = [own, ...subclasses.map(anyArguments)];
       families.set(cls, family);
@@ -228,12 +269,14 @@ export function outsideStores(
       .every((t, i) => fits(t, elements[i]!) || overlaps(t, elements[i]!, depth + 1));
   }
 
+  type Conversions = Map<ts.Type, Set<ts.Type>>;
+  let given: { named: Conversions; shapes: Conversions } | undefined;
   /**
    * The types that the code gives to values of another type, with a cast, by their shape or with a type error. TypeScript
    * accepts a shape such as `{ count: number }` as a dictionary, but not the class that fits the shape.
    */
   const conversions = () => {
-    if (shared.given) return shared.given;
+    if (given) return given;
     const named: Conversions = new Map();
     const shapes: Conversions = new Map();
     const convert = (from: ts.Type, to: ts.Type | undefined, found: Conversions) => {
@@ -284,7 +327,7 @@ export function outsideStores(
       };
       ts.forEachChild(file, visit);
     }
-    return (shared.given = { named, shapes });
+    return (given = { named, shapes });
   };
 
   /** Whether a variable starts with an object that the code writes there, which is no object of a class. */
@@ -320,10 +363,11 @@ export function outsideStores(
     return !!limit && (!own || checker.isTypeAssignableTo(own, constraint(limit)) || constraint(limit) === limit);
   };
 
+  const disguises = new Map<ts.Type, ts.Type[]>();
   /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
   function maySame(type: ts.Type, owner: ts.Type | undefined): boolean {
     if (!owner || overlaps(type, owner)) return true;
-    let others = shared.disguises.get(owner);
+    let others = disguises.get(owner);
     if (!others) {
       const found = (others = [owner]);
       const { named, shapes } = conversions();
@@ -338,9 +382,42 @@ export function outsideStores(
             add(named.get(from)!);
         for (const from of open) if (!any && overlaps(from, other) && open.delete(from)) add(shapes.get(from)!);
       }
-      shared.disguises.set(owner, others);
+      disguises.set(owner, others);
     }
     return others.some((other) => sees(type, other));
+  }
+
+  const isContainer = (type: ts.Type) => checker.isArrayLikeType(type) || isCollection(type);
+  /**
+   * Whether an object of a type may be the value of an expression in a file apart. A type that says nothing, such as
+   * `any` or a dictionary, counts if the file names both the class and the field.
+   */
+  function holds(
+    object: ts.Node,
+    owner: ts.Type | undefined,
+    cls: ts.ClassDeclaration,
+    namesField: boolean,
+    given = typeOf(object),
+  ): boolean {
+    const unclear = () =>
+      namesField &&
+      [cls.name, owner?.symbol].some(
+        (name) => !!name && wordsOf(object.getSourceFile()).has('text' in name ? name.text : name.name),
+      );
+    const may = (type: ts.Type, of: ts.Type | undefined): boolean => {
+      if (type.isUnionOrIntersection()) return type.types.some((t) => may(t, of));
+      if (of?.isUnionOrIntersection()) return of.types.some((t) => may(type, t));
+      if (!of || !known(of) || !known(type) || type.flags & anyObject || openMapped(type)) return unclear();
+      if (!(type.flags & ts.TypeFlags.Object)) return false;
+      const [a, b] = [classOf(type), classOf(of)];
+      if (a && b) return related(a, b);
+      if (isContainer(type) || isContainer(of)) return fits(type, of) && unclear();
+      if (dictionary(type) || !(type.getProperties().length || type.getCallSignatures().length)) return unclear();
+      const named = b ?? a;
+      return fits(type, of) || (!!named && fitsClass(named, b ? type : of));
+    };
+    if (may(given, owner)) return true;
+    return ts.isExpression(object) && wrapper(object) && holds(object.expression, owner, cls, namesField);
   }
 
   /** Whether a key can be the name. The type of a calculated one can list its names. */
@@ -403,34 +480,46 @@ export function outsideStores(
 
   let stores: FieldChange[] | undefined;
   let calls: Reflection[] | undefined;
-  const allChanges = () => (stores ??= files.flatMap(fieldChanges).filter(({ node }) => !covered(node)));
+  const allChanges = () => (stores ??= searched.flatMap(fieldChanges).filter(({ node }) => !checkedMember(node)));
   /** The calls of `Object.assign`, `Reflect.set` and similar functions. */
   const reflections = () => {
     if (calls) return calls;
     const found: Reflection[] = [];
     const visit = (node: ts.Node): void => {
-      const call = ts.isCallExpression(node) && !covered(node) && reflection(node);
+      const call = ts.isCallExpression(node) && !checkedMember(node) && reflection(node);
       if (call && storers.has(call.name)) found.push(call);
       ts.forEachChild(node, visit);
     };
-    files.forEach(visit);
+    searched.forEach(visit);
     return (calls = found);
   };
 
   /** A place that can give the field of an object of the type another value. */
-  function storeOf({ owner, key }: Read, ignored: (change: FieldChange) => boolean = () => false): ts.Node | undefined {
+  function storeOf(
+    { owner, key }: Read,
+    cls: ts.ClassDeclaration,
+    ignored: (change: FieldChange) => boolean = () => false,
+  ): ts.Node | undefined {
     const direct = allChanges().find(
       (change) =>
         writes(change, key) &&
         !(owner && classOf(owner) && !ts.isClassLike(change.object) && literal(change.object)) &&
         // The name of the field is a stronger sign than a key of a `Record`, which mostly holds other names.
-        (maySame(typeOf(change.object), owner) || (change.key === key && dictionary(typeOf(change.object)))) &&
+        (apart
+          ? holds(change.object, owner, cls, change.key === key)
+          : maySame(typeOf(change.object), owner) || (change.key === key && dictionary(typeOf(change.object)))) &&
         !ignored(change),
     );
     if (direct) return direct.node;
-    return reflections().find(({ name, given: [object, ...rest] }) => {
+    return reflections().find(({ node, name, given: [object, ...rest] }) => {
       const target = name === 'set' && rest[2] ? rest[2] : object;
-      if (!target || !maySame(constraint(target.type), owner)) return false;
+      if (!target) return false;
+      const type = constraint(target.type);
+      const namesField = () =>
+        name === 'assign' || name === 'defineProperties'
+          ? rest.some((value) => !!checker.getPropertyOfType(constraint(value.type), key))
+          : !!rest[0]?.type.isStringLiteral();
+      if (!(apart ? holds(target.value ?? node, owner, cls, namesField(), type) : maySame(type, owner))) return false;
       // This changes an object that the code makes there.
       if (target.value && ts.isObjectLiteralExpression(target.value)) return false;
       if (name === 'assign' || name === 'defineProperties') return rest.some((value) => mayHave(value, key));
@@ -462,7 +551,7 @@ export function outsideStores(
 
   let elements: { object: ts.Expression; node: ts.Node }[] | undefined;
   /** A place that changes an array, a `Map` or a `Set` of the type. Any code can hold the one in a field. */
-  function changeIn(container: ts.Type) {
+  function changeIn(container: ts.Type, reads: Read[], cls: ts.ClassDeclaration) {
     if (!elements) {
       const found: { object: ts.Expression; node: ts.Node }[] = [];
       const visit = (node: ts.Node): void => {
@@ -472,7 +561,7 @@ export function outsideStores(
         const [self] = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments : [];
         if (self && !ts.isArrayLiteralExpression(self) && ['call', 'apply', 'bind'].includes(keyOf(node) ?? '')) {
           const name = declaredName(typeOf(node.expression), () => true);
-          if (name && mutators.has(name) && !covered(node) && !fresh(self)) found.push({ object: self, node });
+          if (name && mutators.has(name) && !checkedMember(node) && !fresh(self)) found.push({ object: self, node });
         }
         let use: ts.Node = node;
         while (wrapper(use.parent)) use = use.parent;
@@ -483,13 +572,21 @@ export function outsideStores(
         const index = ts.isElementAccessExpression(node) && checker.getTypeAtLocation(node.argumentExpression);
         // The key of an object, not the index of an array.
         if (index && index.flags & ts.TypeFlags.StringLike) return;
-        if (changesIt && (call || changed(node)) && !covered(node) && !fresh(node.expression))
+        if (changesIt && (call || changed(node)) && !checkedMember(node) && !fresh(node.expression))
           found.push({ object: node.expression, node });
       };
-      files.forEach(visit);
+      searched.forEach(visit);
       elements = found;
     }
-    return elements.find(({ object }) => maySame(typeOf(object), container))?.node;
+    return elements.find(({ object }) => {
+      if (!apart) return maySame(typeOf(object), container);
+      // The array of the field, or one of its type if the file names the class.
+      if (holds(object, container, cls, true)) return true;
+      let field = object;
+      while (wrapper(field)) field = field.expression;
+      const from = isAccess(field) ? field : undefined;
+      return !!from && reads.some(({ owner, key }) => key === keyOf(from) && holds(from.expression, owner, cls, true));
+    })?.node;
   }
 
   /** The fields and containers that the invariants of a class read, also through getters and functions. */
@@ -592,17 +689,15 @@ export function outsideStores(
   type Broken = { node: ts.Node; key?: string } | undefined;
   const broken = new Map<ts.ClassDeclaration, Broken>();
   return {
-    /** Whether an expression can have an object of a class as its value. */
-    mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => maySame(typeOf(object), checker.getTypeAtLocation(cls)),
-    /** Whether a store in an object may change one of a class. */
-    mayChange: (object: FieldChange['object'], cls: ts.ClassDeclaration) =>
-      ts.isClassLike(object) || (!literal(object) && maySame(typeOf(object), checker.getTypeAtLocation(cls))),
+    /** Whether an expression can have an object of a class as its value, in a file apart. */
+    holds: (object: FieldChange['object'], cls: ts.ClassDeclaration) =>
+      !(!ts.isClassLike(object) && literal(object)) && holds(object, checker.getTypeAtLocation(cls), cls, true),
     /** A store in a field of a class from outside the classes with contracts. */
     storeFrom: (cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) =>
       storeOf(
         { owner: checker.getTypeAtLocation(cls), key },
-        (change) =>
-          (!unchecked.has(change.node.getSourceFile()) && !!contractClass(topLevel(change.node))) || ignored(change),
+        cls,
+        (change) => (!apart && contractClass(topLevel(change.node))) || ignored(change),
       ),
     /** A place that can break an invariant of the class, and the field that it changes. */
     breaks(cls: ts.ClassDeclaration): Broken {
@@ -612,11 +707,11 @@ export function outsideStores(
     find(cls: ts.ClassDeclaration): Broken {
       const { reads, containers } = readsOf(cls);
       for (const read of reads) {
-        const node = storeOf(read, (change) => initial(change, cls));
+        const node = storeOf(read, cls, (change) => initial(change, cls));
         if (node) return { node, key: read.key };
       }
       for (const container of containers) {
-        const node = changeIn(container);
+        const node = changeIn(container, reads, cls);
         if (node) return { node };
       }
     },

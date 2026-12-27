@@ -7,6 +7,7 @@ import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
 import { classPlace, misfitOf } from './methods.js';
+import type { MethodSources } from './method-source.js';
 import { changes, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
@@ -48,9 +49,8 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
- * Finds the stores of a value of another type in a field, in any code of the files. It also finds each store that
- * can break an invariant or the range of a numeric type, in the files that are not checked and, with `contractsOnly`,
- * outside the classes with contracts.
+ * Finds the stores of a value of another type in a field, in any code of the files, and each store outside the classes
+ * with contracts that can break an invariant or the range of a numeric type.
  */
 export function wrongStores(
   program: ts.Program,
@@ -59,25 +59,23 @@ export function wrongStores(
   written: (path: string) => string,
   /** The place in the file that the user wrote. */
   original: (loc: Location) => Location,
-  unchecked: ReadonlySet<ts.SourceFile>,
-  contractsOnly: boolean,
+  generated: NonNullable<MethodSources['generated']>,
+  /** The files that run and that no import connects with these. No check reads them. */
+  apart: ts.SourceFile[],
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => {
     const { line, character } = source.getLineAndCharacterOfPosition(offset);
     return original({ file: source.fileName, line: line + 1, column: character + 1 });
   };
-  const find = () =>
-    files.flatMap((source) => {
-      const line = (offset: number) => placeOf(source, offset).line;
-      const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
-      const errors = typeErrors(source, checker).map((error) =>
-        codes.has(error.code) ? { ...error, code: 2322 } : error,
-      );
-      const misfits = misfitsOf(source, checker, errors, line);
-      const stores = fieldChanges(source);
-      return misfits.length || stores.some(hiding) ? [{ source, misfits, stores }] : [];
-    });
+  const find = (source: ts.SourceFile) => {
+    const line = (offset: number) => placeOf(source, offset).line;
+    const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
+    const errors = typeErrors(source, checker).map((error) =>
+      codes.has(error.code) ? { ...error, code: 2322 } : error,
+    );
+    return misfitsOf(source, checker, errors, line);
+  };
   /** Whether a store such as `this.x = undefined!` hides a type error. The walk through a constructor finds its own. */
   const hiding = (store: FieldChange) => {
     if (ts.isClassLike(store.object)) return false;
@@ -86,8 +84,10 @@ export function wrongStores(
     const value = placeValue(store);
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
   };
-  let wrong: ReturnType<typeof find> | undefined;
-  const outside = contractsOnly || unchecked.size ? outsideStores(files, checker, unchecked, contractsOnly) : undefined;
+  let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
+  const outside = outsideStores(files, checker, generated);
+  const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
+  const isApart = new Set(apart);
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
@@ -109,23 +109,25 @@ export function wrongStores(
       ?.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === given.name?.text);
     if (!cls) return;
     if (key === undefined) {
-      const broken = outside?.breaks(cls);
+      const broken = outside.breaks(cls) ?? elsewhere?.breaks(cls);
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
       return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. ${move}`;
     }
-    for (const { source, misfits, stores } of (wrong ??= find()))
-      for (const store of stores) {
+    all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
+    for (const found of all)
+      for (const store of found.stores) {
+        const { source } = found;
         if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
-        if (unchecked.has(source) && !outside!.mayChange(store.object, cls)) continue;
+        if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
         const misfit =
-          misfitOf(store.node, misfits) ??
+          misfitOf(store.node, (found.misfits ??= find(source))) ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
         if (!misfit) continue;
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
-    const store = outside && numeric(cls, key) && outside.storeFrom(cls, key, small);
+    const store = numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
     if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
   };
 }

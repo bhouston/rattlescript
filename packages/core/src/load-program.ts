@@ -71,7 +71,7 @@ interface LoadRequest {
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
   /** Runs before the search for code that no proof may rely on. */
-  acceptErrors?: (program: ts.Program, files: string[], others: string[]) => void;
+  acceptErrors?: (program: ts.Program, files: string[]) => void;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -172,7 +172,6 @@ function rewriteProgram(
   { classes, proposal, trackFields, keepOriginals }: LoadRequest,
 ) {
   const { native } = inputs;
-  const running = [...inputs.files, ...inputs.others];
   const { bundled, projectPacks, definitions } = packs;
   const { projected, classesOnly, float64 } = config;
   // Types described by a pack or by TypeScript's own library, which a projection
@@ -228,7 +227,7 @@ function rewriteProgram(
   // An ordinary run has looked for these two before it checks its classes.
   let walked: ReturnType<typeof earlyReads> | undefined;
   const readsEarly = (path: string) => {
-    written ??= sourceProgram(running, options, sourceHost);
+    written ??= sourceProgram(inputs.files, options, sourceHost);
     const checker = written.getTypeChecker();
     const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
     const { early } = (walked ??= earlyReads(files, checker));
@@ -241,7 +240,7 @@ function rewriteProgram(
   // The class of a sibling file that only a comment names is not in the program of the inputs.
   const siblings = new Map<string, UnsetField>();
   const unsetField: UnsetField = (file, ...field) => {
-    written ??= sourceProgram(running, options, sourceHost);
+    written ??= sourceProgram(inputs.files, options, sourceHost);
     if (written.getSourceFile(file))
       return (walked ??= earlyReads(written.getSourceFiles(), written.getTypeChecker())).unset(file, ...field);
     if (!siblings.has(file)) {
@@ -252,7 +251,7 @@ function rewriteProgram(
   };
   const literalInstance = (path: string, { statements }: ts.SourceFile): Diagnostic | undefined => {
     if (classes || !statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
-    written ??= sourceProgram(running, options, sourceHost);
+    written ??= sourceProgram(inputs.files, options, sourceHost);
     const source = written.getSourceFile(path)!;
     const checker = written.getTypeChecker();
     const standIns = classStandIns(source, checker);
@@ -283,7 +282,7 @@ function rewriteProgram(
     classes?.wrongStore,
     classes?.seenAs,
     classes?.unsetField ?? unsetField,
-    classes?.running ?? running,
+    classes?.running ?? inputs.files,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -591,7 +590,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     taken,
     config.projected,
     indexed,
-    () => request.acceptErrors?.(program, files, others),
+    () => request.acceptErrors?.(program, files),
   );
   if (problems.length) return { rejected: [...diagnostics, ...problems] };
   const contracts = loadContracts(packSources, packs);
