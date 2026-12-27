@@ -25,6 +25,7 @@ import {
   type Stored,
   wrapper,
 } from './module-writes.js';
+import { moduleSpecifier } from './module-scope.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { declaredType, stringFields } from './string-tokens.js';
 import {
@@ -323,25 +324,50 @@ function storedValues(cls: ts.ClassDeclaration, key: string) {
   return values;
 }
 
-/** Every relative path that a file writes, since `import`, `require` and functions made from it can load each of them. */
-function relativeNames(file: ts.SourceFile) {
+/** Every path to a file of the program that a file writes, since `import`, `require` and functions made from it can load each of them. */
+function relativeNames(file: ts.SourceFile, options?: ts.CompilerOptions) {
   const names = new Set<string>();
   // JSDoc can import a class too.
   visitAll(file, (node) => {
+    const [given, base] = ts.isNewExpression(node) && node.expression.getText() === 'URL' ? (node.arguments ?? []) : [];
+    // `new URL('c.js', import.meta.url)` is a path from this file, also without `./`.
+    if (given && base && ts.isStringLiteralLike(given)) add('./' + given.text);
+    const own = ownModule(node, options);
+    if (own) names.add(own);
     // In `./c.js?v=${v}`, the path is complete before the first value.
     const complete = ts.isStringLiteralLike(node) || (ts.isTemplateHead(node) && /[?#]/.test(node.text));
-    if (!complete || !relativePath(node.text)) return;
-    names.add(node.text);
+    if (complete && relativePath(node.text)) add(node.text);
+  });
+  function add(name: string) {
+    names.add(name);
     // Node and bundlers read a URL here, so `./c.js?x`, `./c.js#x` and `./c%2Ejs` load `./c.js`.
-    const path = node.text.replace(/[?#].*$/s, '');
+    const path = name.replace(/[?#].*$/s, '');
     names.add(path);
     try {
       names.add(decodeURIComponent(path));
     } catch {
       // This is no URL, so only a tool that reads the text as it is can load it.
     }
-  });
+  }
   return names;
+}
+
+/** The path of the file that an import such as `#c`, an alias or the name of the own package loads. Libraries are left out. */
+function ownModule(node: ts.Node, given?: ts.CompilerOptions) {
+  const { parent } = node;
+  const names =
+    ts.isStringLiteralLike(node) &&
+    (moduleSpecifier(parent) === node ||
+      (ts.isCallExpression(parent) &&
+        parent.arguments[0] === node &&
+        /^(import|require)$|\.resolve$/.test(parent.expression.getText())));
+  if (!names || relativePath(node.text) || !/^[\w@#]/.test(node.text)) return;
+  for (const moduleResolution of [ts.ModuleResolutionKind.NodeNext, ts.ModuleResolutionKind.Bundler]) {
+    const options = { ...given, moduleResolution, allowJs: true };
+    const { resolvedModule } = ts.resolveModuleName(node.text, resolve(node.getSourceFile().fileName), options, ts.sys);
+    if (resolvedModule && !resolvedModule.isExternalLibraryImport)
+      return resolvedModule.resolvedFileName.replace(/\.d\.([mc]?)ts$/, '.$1js');
+  }
 }
 
 function assigns(node: ts.Node): node is ts.BinaryExpression {
@@ -1163,10 +1189,13 @@ export class Methods {
 
   /** The classes with an invariant in the files of the run. */
   withInvariants() {
-    return this.program()
-      .filter((file) => javascriptFile.test(file.fileName))
-      .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
-      .filter((cls) => cls.name && classInvariants(cls).length);
+    return (
+      this.program()
+        // A TypeScript file has a JavaScript form only if the run checks it or needs its classes.
+        .filter((file) => !this.checked?.generated?.has(resolve(file.fileName) + '.js'))
+        .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
+        .filter((cls) => cls.name && classInvariants(cls).length)
+    );
   }
 
   /** Whether an object of one type may be one of the other. An interface or an unknown class may stand for any. */
@@ -1292,7 +1321,7 @@ export class Methods {
     // The loop also reaches the files that it adds.
     for (const file of files.values()) {
       if (this.checked?.generated?.has(resolve(file.fileName + '.js'))) add(resolve(file.fileName + '.js'));
-      for (const name of relativeNames(file))
+      for (const name of relativeNames(file, this.checked?.options))
         for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) add(path);
     }
     return (this.all = [...files.values()]);

@@ -96,7 +96,7 @@ rts check discount.js lookup.js
 
 Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body. In `.rts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, is `undefined` if a caller omits it, or takes its constant default, such as `b = 1`. A scalar type can include [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined), as in `{int | null}`. A parameter that takes [any value](supported.md#values-of-any-type) is `{unknown}`, `{any}` or `{*}`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing and the built-in `Math` and `Number` members listed there.
 
-Contract tags can contain string, template and regular expression literals on one line, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. Tags can also use `forall`, `exists`, [`uintRange`](classes.md#check-bounded-integer-layout-calculations) and the [array functions](classes.md#prove-dense-array-reductions) such as `noNaN` without an import, in the default mode and with `--isolated`, as in `@ensures forall(0, result, (i) => a[i] !== 0n)`, unless the file has its own function with that name. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
+Contract tags can contain string, template and regular expression literals on one line, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. Tags can also use `forall`, `exists`, [`uintRange`](classes.md#check-bounded-integer-layout-calculations), the [array functions](classes.md#prove-dense-array-reductions) such as `noNaN` and the [error predicates](numbers.md#error-guarantees-on-methods) such as `withinAbsolute` without an import, in the default mode and with `--isolated`, as in `@ensures forall(0, result, (i) => a[i] !== 0n)`, unless the file has its own function with that name. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
 
 ## Loop over an array
 
@@ -185,10 +185,34 @@ export function reaches(values, limit) {
 - **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. In a loop such as `while (++i < n)`, that means [each time after the update](rts.md#update-the-counter-in-the-condition). The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](rts.md#infer-bounds-and-progress-for-an-integer-scan).
 - **`@invariant` before the callback of `reduce`** means the same as a call of the imported `invariant(...)` at the start of its body. Write the comment directly before the arrow function, as in `xs.reduce(/** @invariant sum >= 0 */ (sum, x) => sum + x, 0)`. The callback can have a block or a single expression as its body. The invariant can use the accumulator, the index and names from outside the callback, but not the element. See [fold an array with reduce](rts.md#fold-an-array-with-reduce) for what it must say.
 - **`@assert` before a statement** must hold each time execution gets there. Later code can use the fact. A false one fails with a counterexample. It does not narrow a TypeScript type.
+- **`@assert` before the closing brace of a block** must hold each time execution gets to the end of that block: the end of a loop body, of a branch or of a function. It means the same as a call of the imported `assert(...)` as the last statement there, so the last thing in a block needs no statement after it.
 
-The comment starts with `/**`. Before a loop or a statement it stands on its own line, inside braces for `@assert`. Before a callback it can share the line with the call. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
+This loop ends with an assertion about the counter after the step. Save it as `count.js`.
 
-A comment that the checker cannot use is an error, for example before another statement, inside a callback, before the callback of another method than `reduce`, or in a function that is not checked. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
+```js
+/**
+ * @param {int} n
+ * @returns {int}
+ * @requires 0 <= n && n <= 1000
+ * @ensures result === n
+ */
+export function countTo(n) {
+  let i = 0;
+  /**
+   * @invariant 0 <= i && i <= n
+   * @decreases n - i
+   */
+  while (i < n) {
+    i++;
+    /** @assert i <= n */
+  }
+  return i;
+}
+```
+
+The comment starts with `/**`. Before a loop, a statement or a closing brace it stands on its own line. For `@assert` the statement is one of a block or one after a `case` of a `switch`, so a branch or a loop body without braces needs them. Before a callback it can share the line with the call. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
+
+A comment that the checker cannot use is an error, for example before another statement, inside a callback, before the callback of another method than `reduce`, or in a function that is not checked. Before a closing brace, only the last `/**` comment is read, nothing but white space can follow it, and the brace must end a block of statements. A comment at the end of an object, a class, a `switch` or the body of a callback is an error, and so is one after a `return`, `throw`, `break` or `continue`, because nothing gets to it. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
 
 ## State and use a lemma
 
@@ -224,11 +248,11 @@ export function spread(xs) {
 ```
 
 - **`@lemma` alone on a line of the comment of a function** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. RattleScript checks it like any other function, even if nothing uses it. The body can call the lemma itself, which is a proof by induction and needs a `@decreases` measure, and other lemmas. The rules are those of a [`lemma function`](rts.md#reuse-a-proof-in-a-native-module) in a `.rts` module: the parameters are scalars or read-only arrays, the result is `void`, there is at least one `@ensures`, and the body cannot throw, change anything or call a function that is no lemma.
-- **`@lemma name(a, b)` before a statement** uses the lemma there. The checker proves the preconditions of the lemma for these arguments, and a use that does not meet them fails with a counterexample. Later code on that path can use its guarantees. The arguments are expressions without effects, as in `@assert`. The comment stands on its own line inside braces, can share a comment with `@assert` tags and can appear several times.
+- **`@lemma name(a, b)` before a statement or the closing brace of a block** uses the lemma there. The checker proves the preconditions of the lemma for these arguments, and a use that does not meet them fails with a counterexample. Later code on that path can use its guarantees. The arguments are expressions without effects, as in `@assert`. The comment stands on its own line inside braces, can share a comment with `@assert` tags and can appear several times.
 
 Nothing calls the lemma when the program runs. A call such as `ordered(xs, 0, 0);` outside a lemma is an error, because it would run. The function itself stays in the file. A file can import a lemma from another checked `.ts` or `.js` file by name and use it in a comment. TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma or an import that only comments use. Exporting the lemma avoids that in its own file.
 
-A lemma that fails its own proof proves nothing: each function that uses it is reported with `Unverified callee`. A name that is no lemma, a wrong number or type of arguments and a comment that is not directly before a statement are errors.
+A lemma that fails its own proof proves nothing: each function that uses it is reported with `Unverified callee`. A name that is no lemma, a wrong number or type of arguments and a comment that is not directly before a statement or a closing brace are errors.
 
 A lemma must be a top-level function declaration with a body. `@lemma` is unsupported in a class, with `--isolated`, with `@trusted` and on a function that a declaration file of a package declares. A `.ts` or `.js` file cannot import a lemma from a `.rts` module.
 

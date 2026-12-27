@@ -142,7 +142,7 @@ export const ranges = (name: string, shape: Shape, loc: Location) =>
   });
 
 /** Prove that the objects in an array have the types that a declaration gives their fields. */
-const checkRanges = (name: string, declared: Declared | undefined, loc: Location): Stmt[] =>
+export const checkRanges = (name: string, declared: Declared | undefined, loc: Location): Stmt[] =>
   declared?.type ? ranges(name, declared.sort, loc).map((check) => ({ kind: 'assert', loc, ...check })) : [];
 
 /** A new array of the objects that the expressions give, as in `[...xs, x, { id: 1 }]`. The statements go in `made`. */

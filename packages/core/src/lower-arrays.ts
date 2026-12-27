@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { invariantFirst } from './contract-expression.js';
 import { callbackArgument } from './inner-functions.js';
 import {
   arraySort,
@@ -167,7 +168,14 @@ function callbackBody(
       return bind(0, locals);
     }
     if (ts.isExpressionStatement(first))
-      return fail(first, 'Unsupported statement or write in array callback: ' + first.expression.getText());
+      return fail(
+        first,
+        'Unsupported statement or write in array callback: ' +
+          first.expression.getText() +
+          (ts.isCallExpression(first.expression) && marker(checker, first.expression) === 'invariant'
+            ? '. ' + invariantFirst
+            : ''),
+      );
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
@@ -679,7 +687,8 @@ export function arrayValue(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   const loc = location(node);
   let result: { sort: ArraySort; expr: Expr } | undefined;
-  const callee = ts.isCallExpression(node) ? lowering.signatureOf(node.expression) : undefined;
+  const call = ts.isAwaitExpression(node) ? node.expression : node;
+  const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
   if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;

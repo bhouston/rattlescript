@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 import { runCases } from './record-cases.js';
@@ -1064,6 +1065,249 @@ test(
   200_000,
 );
 
+test(
+  'a name keeps an object of an element that can be null, and a let has the fields of its type',
+  () =>
+    runCases(`${head}type At = { readonly x: bigint };\ntype O = { readonly id: int; readonly at: At | null };\n`, [
+      {
+        name: 'rightKeptField',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `let a: O = ps[0]; const p = a.at; a = { id: 9, at: null }; if (p === null) return ps[0].at === null; return ps[0].at !== null && p.x === ps[0].at.x;`,
+      },
+      {
+        name: 'wrongKeptField',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `let a: O = ps[0]; const p = a.at; a = { id: 9, at: null }; return p === null;`,
+        breaks: `[[{ id: 1, at: { x: 1n } }, { id: 2, at: null }]]`,
+      },
+      {
+        name: 'rightKeptOptional',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `let a: O | undefined = ps.at(0); const p = a?.at; a = { id: 9, at: null }; return (p === null) === (ps[0].at === null);`,
+      },
+      {
+        name: 'wrongKeptOptional',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `let a: O | undefined = ps.at(1); const p = a?.at; a = ps[0]; a = { id: 9, at: null }; a = ps[0]; return (p === null) === (a.at === null);`,
+        breaks: `[[{ id: 1, at: { x: 1n } }, { id: 2, at: null }]]`,
+      },
+      {
+        name: 'rightPushedField',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `const k: O[] = [ps[0]]; const p = k.at(-1)?.at; k.push(ps[1]); return (p === null) === (ps[0].at === null);`,
+      },
+      {
+        name: 'wrongPushedField',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `const k: O[] = [ps[0]]; const p = k.at(-1)?.at; k.push(ps[1]); return (p === null) === (ps[1].at === null);`,
+        breaks: `[[{ id: 1, at: { x: 1n } }, { id: 2, at: null }]]`,
+      },
+      {
+        name: 'rightHeldField',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `const m: readonly { at: At | null }[] = ps.map((p) => ({ at: p.at })); return (m[1].at === null) === (ps[1].at === null);`,
+      },
+      {
+        name: 'wrongHeldField',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `const m: readonly { at: At | null }[] = ps.map((p) => ({ at: p.at })); return m[1].at !== null;`,
+        breaks: `[[{ id: 1, at: { x: 1n } }, { id: 2, at: null }]]`,
+      },
+      {
+        name: 'wrongListedField',
+        params: 'ps: readonly O[]',
+        result: 'boolean',
+        requires: 'ps.length > 1',
+        ensures: 'r',
+        body: `const k = [ps[1].at!]; return k[0].x === k[0].x;`,
+        breaks: `[[{ id: 1, at: { x: 1n } }, { id: 2, at: null }]]`,
+      },
+      {
+        name: 'rightDeclared',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `let a: { readonly id: int } = xs[0]; a = { id: 7 }; return a.id === 7;`,
+      },
+      {
+        name: 'wrongDeclared',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `let a: B = xs[0]; a = { id: 7, price: 1 }; return a.id === 8;`,
+        breaks: `[[${one}, ${two}]]`,
+      },
+    ]),
+  200_000,
+);
+
+test(
+  'a function inside a function reads local arrays and lets as they are at the call, and can have its own',
+  () =>
+    runCases(head, [
+      {
+        name: 'rightReads',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `const k: Item[] = [xs[0]]; const count = (): int => k.length; const n = count(); k.push(xs[1]); return n === 1 && count() === 2;`,
+      },
+      {
+        name: 'wrongReads',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `const k: Item[] = [xs[0]]; const count = (): int => k.length; const n = count(); k.push(xs[1]); return count() === n;`,
+        breaks: `[[${one}, ${two}]]`,
+      },
+      {
+        name: 'rightReadsLet',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `let a: Item = xs[0]; const b = a; const get = (): int => b.id; a = xs.slice(1)[0]; return get() === xs[0].id;`,
+      },
+      {
+        name: 'wrongReadsLet',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `let a: Item = xs[0]; const get = (): int => a.id; const n = get(); a = xs.slice(1)[0]; return get() === n;`,
+        breaks: `[[${one}, ${two}]]`,
+      },
+      {
+        name: 'rightInside',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `const f = (n: int): int => { const k: { v: int }[] = []; k.push({ v: n }); let a = k[0]; const b = a; a = { v: 0 }; return b.v; }; return f(3) === 3 && f(4) === 4;`,
+      },
+      {
+        name: 'wrongInside',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `const f = (n: int): int => { const k: { v: int }[] = []; k.push({ v: n }); let a = k[0]; const b = a; a = { v: 0 }; return a.v; }; return f(3) === 3;`,
+        breaks: `[[${one}, ${two}]]`,
+      },
+      {
+        name: 'wrongInsideSame',
+        params: xs,
+        result: 'boolean',
+        requires: 'xs.length > 1',
+        ensures: 'r',
+        body: `const f = (n: int): boolean => { const k = [{ v: n }]; const m = [{ v: n }]; return k[0] === m[0]; }; return f(3);`,
+        breaks: `[[${one}, ${two}]]`,
+      },
+    ]),
+  200_000,
+);
+
+// Each body says that what it read of an object from outside is still there after an await.
+const held = [
+  `let a = xs[0]; const t = a.v; await 0; return a.v === t;`,
+  `let a: V = { v: '' }; a = xs[0]; const t = a.v; await 0; return a.v === t;`,
+  `let a = xs[0]; const b = a; a = { v: '' }; const t = b.v; await 0; return b.v === t;`,
+  `const k: V[] = []; k.push(xs[0]); const t = k[0].v; await 0; return k[0].v === t;`,
+  `const k: V[] = []; k.push(xs[0]); const t = k[0].v; for (let i = 0; i < 1; i++) await 0; return k[0].v === t;`,
+  `const k = [...xs]; const t = k[0].v; await 0; return k[0].v === t;`,
+  `const k = [xs[0], { v: '' }]; const t = k[0].v; await 0; return k[0].v === t;`,
+  `const k = xs.map((x) => x); const t = k[0].v; await 0; return k[0].v === t;`,
+  `const k = xs.map((x) => ({ item: x })); const t = k[0].item.v; await 0; return k[0].item.v === t;`,
+  `const o = { item: xs[0] }; const t = o.item.v; await 0; return o.item.v === t;`,
+  `const k = ns.toSorted((a, b) => a.n - b.n); const t = k[0].v; await 0; return k[0].v === t;`,
+  `const a = xs.at(0); const t = a?.v; await 0; return a?.v === t;`,
+  `const a = ns[0]?.at; if (!a) return true; const t = a.v; await 0; return a.v === t;`,
+  `let ok = true; const k = xs.slice(); for (const a of k) { const t = a.v; await 0; if (a.v !== t) ok = false; } return ok;`,
+  `let ok = true; for (let i = 0; i < 1; i++) { let a = xs[0]; a = { v: '' }; a = xs[0]; const t = a.v; await 0; ok = a.v === t; } return ok;`,
+  `const t = xs[0].v; try { const k = [xs[0]]; await 0; return k[0].v === t; } finally { }`,
+  `let a = xs[0]; a = { v: '' }; a = xs[0]; const f = (): string => a.v; const t = f(); await 0; return f() === t;`,
+];
+const again = [
+  `let t = ''; { let a: V = { v: '' }; a = xs[0]; t = a.v; } await 0; if (xs.length === 0) return true; let b: V = { v: '' }; b = xs[0]; return b.v === t;`,
+  `let t = ''; { const k: V[] = []; k.push(xs[0]); t = k[0].v; } await 0; if (xs.length === 0) return true; const k: V[] = []; k.push(xs[0]); return k[0].v === t;`,
+  `const t = xs.map((x) => x)[0].v; await 0; if (xs.length === 0) return true; return xs.map((x) => x)[0].v === t;`,
+  `const t = xs.at(-1)?.v; await 0; return xs.at(-1)?.v === t;`,
+  `const t = xs[0].v; let ok = true; for (let i = 0; i < 2; i++) { if (xs.length > 0) { const k: V[] = []; k.push(xs[0]); ok = ok && k[0].v === t; } await 0; } return ok;`,
+];
+const fresh = [
+  `await 0; if (xs.length === 0) return true; let a: V = { v: '' }; const k: V[] = []; k.push(xs[0]); a = xs[0]; return a.v === k[0].v;`,
+];
+
+/** What an async function with the body promises while other code changes the objects, and what the check says. */
+async function whileWaiting(body: string) {
+  const code = `type V = { v: string };
+type N = { v: string; n: number; at: V | null };
+export async function f(xs: readonly V[], ns: readonly N[]): Promise<boolean> { requires(xs.length > 0 && ns.length > 0); ensures((r: boolean) => r); ${body} }`;
+  const path = join(dir, 'waiting.ts');
+  writeFileSync(
+    path,
+    `/// <reference lib="es2023" />\nimport { ensures, requires } from '@rattlescript/core';\n${code}`,
+  );
+  const { outputText } = ts.transpileModule('const requires = (..._: unknown[]) => {}, ensures = requires;\n' + code, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
+  });
+  const { f } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputText));
+  const [a, at] = [{ v: 'a' }, { v: 'a' }];
+  const n = { v: 'a', n: 1, at };
+  const result = f([a], [n]);
+  for (const object of [a, n, at]) object.v = 'b';
+  return { report: await verify([path]), result: await result };
+}
+
+test.each(held)('an async function cannot hold it while it waits: %s', async (body) => {
+  const { report, result } = await whileWaiting(body);
+  expect(result).toBe(false);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Other code can run while');
+});
+
+test.each(again)('an await forgets the fields: %s', async (body) => {
+  const { report, result } = await whileWaiting(body);
+  expect(result).toBe(false);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]).toHaveProperty('counterexample');
+});
+
+test.each(fresh)('after the last await they are values again: %s', async (body) => {
+  const { report, result } = await whileWaiting(body);
+  expect(result).toBe(true);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+});
+
 test('the emitted JavaScript gives what the contract says', async () => {
   const path = join(dir, 'emitted.ts');
   writeFileSync(
@@ -1114,6 +1358,10 @@ test.each([
   // Optional fields that a type hides.
   ['const zs: readonly N[] = [...xs]; return zs.length;', 'does not declare note as a plain field'],
   ['const zs: readonly N[] = xs.map((x) => x); return zs.length;', 'needs a field note'],
+  [
+    'const zs: readonly N[] = xs.filter((x) => x.id > 0); return zs[0].note === undefined ? 1 : 2;',
+    'does not declare this field',
+  ],
   // Each read of an entry of a Map gives a new array.
   ['let e = [...m][0]; const g = [...m][0]; return e === g ? 1 : 2;', 'Name the key and the value of an entry'],
   // Comparisons without an exact meaning here.

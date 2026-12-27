@@ -32,6 +32,7 @@ import {
 import { convert, executable, isUndefined, type Lowering, type Mode, type RecordPath } from './lowering.js';
 import {
   arraysOf,
+  checkRanges,
   declaredObjects,
   growing,
   holdsObjects,
@@ -407,7 +408,8 @@ function movingLocal(
 ): Stmt[] {
   const loc = location(d);
   const name = `#${d.pos}${d.name.text}`;
-  const sort = first.sort as Shape;
+  const declared = declaredObjects(lowering, d) ?? { sort: first.sort as Shape };
+  const { sort } = declared;
   const path: RecordPath = { name, sort, array: true };
   const made = fieldArrays(name, sort).map((field): Stmt => {
     scope.set(field.name, field.sort);
@@ -415,9 +417,9 @@ function movingLocal(
   });
   // A const for the object keeps it when the let gets another one. See `recordLocal`.
   lowering.mutable.add(name);
-  moving.set(symbol, { path, declared: declaredObjects(lowering, d) ?? { sort } });
+  moving.set(symbol, { path, declared });
   bindPath(lowering, d.name, { name: name + '[]', sort, index: { kind: 'literal', value: 0, loc } }, scope);
-  return [...before, ...made, ...moveTo(lowering, path, first, d, scope)];
+  return [...before, ...made, ...moveTo(lowering, path, first, d, scope), ...checkRanges(name, declared, loc)];
 }
 
 /** `best = ys[i]` for a let that `movingLocal` declares. Undefined for any other assignment. */
@@ -448,7 +450,7 @@ export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: 
     };
     return [...before, ...moveTo(lowering, to.path, from, node, inner)];
   };
-  return move(right, scope);
+  return [...move(right, scope), ...checkRanges(to.path.name, to.declared, location(node))];
 }
 
 /** Whether each object that a let gets is, in the source, one of the same array, whose elements do not change. */

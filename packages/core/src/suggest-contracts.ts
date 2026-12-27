@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { hasContractTag } from './contract-expression.js';
+import { contractTag } from './contract-expression.js';
 import { declarationFile } from './extensions.js';
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { analyze } from './pipeline.js';
@@ -60,7 +60,12 @@ function candidates(source: ts.SourceFile): Candidate[] {
     )
       return [];
     // A call of requires or ensures in the body is a contract too. A @trusted function is not checked at all.
-    if (!node.body || hasContractTag(anchor) || /@trusted\b|\b(?:requires|ensures)\s*\(/.test(anchor.getFullText()))
+    // A comment in the body, such as an invariant of a loop, is no contract of the function.
+    if (
+      !node.body ||
+      contractTag.test(anchor.getFullText().slice(0, node.body.pos - anchor.pos)) ||
+      /@trusted\b|\b(?:requires|ensures)\s*\(/.test(anchor.getFullText())
+    )
       return [];
     const params = new Set(node.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])));
     return [{ name: name.text, node, anchor, params }];
