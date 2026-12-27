@@ -591,14 +591,14 @@ export function f(xs: readonly Item[], ys: readonly Item[], us: readonly U[], ms
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
-test.each([
-  ['xs: readonly ({ readonly a: int } | { readonly b: int })[]', 'A union of object types needs a tag'],
-  ['xs: readonly (U | null)[]', 'null or undefined need the type of one plain object'],
-])('the elements %s are rejected', async (params, message) => {
-  const report = await verify([save(`${imports}${types}export function f(${params}): int { return xs.length; }`)]);
-  expect(report.verified).not.toContain('f');
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
-});
+test.each([['xs: readonly ({ readonly a: int } | { readonly b: int })[]', 'A union of object types needs a tag']])(
+  'the elements %s are rejected',
+  async (params, message) => {
+    const report = await verify([save(`${imports}${types}export function f(${params}): int { return xs.length; }`)]);
+    expect(report.verified).not.toContain('f');
+    expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+  },
+);
 
 test('a field with an array does not stop a function that reads other fields', async () => {
   const report = await verify([

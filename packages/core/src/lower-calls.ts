@@ -338,6 +338,7 @@ function instantiation(
     if (!arg) continue;
     const map = fn.records?.find((r) => r.name === input && r.map)?.sort as Shape | undefined;
     if (map) {
+      if (!map.some((part) => isGeneric(sortParts(part.sort as Sort).base))) continue;
       const given = mapSorts(lowering, arg, scope);
       map.forEach((part, at) => learn(part.sort as Sort, arg, given[at]!));
       continue;
@@ -738,10 +739,11 @@ export function functionCall(
       // An array that is missing has no elements that the called function reads.
       const none = () =>
         own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
+      const given = arg ?? defaults[i];
       const nil: Typed | undefined =
-        !arg || isUndefined(lowering, arg, scope)
+        !given || isUndefined(lowering, given, scope)
           ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }
-          : arg.kind === ts.SyntaxKind.NullKeyword
+          : given.kind === ts.SyntaxKind.NullKeyword
             ? { sort: 'null', expr: { kind: 'literal', value: null, loc } }
             : undefined;
       if (nil) return [convert(nil, missing.sort as Sort, arg ?? node), ...none()];
@@ -749,10 +751,14 @@ export function functionCall(
       const there: Typed = from
         ? lowering.presence(from, loc)
         : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
-      const given = () =>
-        shape ? records(arg!, shape.sort as Shape, i) : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
+      const values = () =>
+        shape?.map
+          ? mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope)
+          : shape
+            ? records(arg!, shape.sort as Shape, i)
+            : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
       const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`);
-      return [expr, ...(from ? lowering.where(from, given) : given())];
+      return [expr, ...(from ? lowering.where(from, values) : values())];
     }
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);

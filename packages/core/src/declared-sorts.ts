@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { arrayOf, collectionParts, isNullable, nullable, sortParts } from './ir.js';
+import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
@@ -147,7 +147,7 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
   if (type.isUnion() && type.types.every(object))
     fail(
       node,
-      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, or of the elements of an array, as in xs: readonly Shape[], without null and undefined. An alias with type arguments, such as Readonly<Shape>, is unsupported',
+      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, or of the elements of an array, as in xs: readonly Shape[]. An alias with type arguments, such as Readonly<Shape>, is unsupported',
     );
 }
 
@@ -947,29 +947,36 @@ export function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.T
     : undefined;
 }
 
-/** The type arguments of a parameter that is a Map or a Set, as in `Set<T>` or `ReadonlyMap<string, number>`. */
-function collectionTypes(param: ts.ParameterDeclaration, checker: ts.TypeChecker, name: 'Map' | 'Set') {
-  const type = parameterType(param, checker);
+/** The type arguments of a type that is a Map or a Set, as in `Set<T>` or `ReadonlyMap<string, number>`. */
+function collectionTypes(type: ts.TypeNode | undefined, checker: ts.TypeChecker, name: 'Map' | 'Set') {
   if (!type || !ts.isTypeReferenceNode(type)) return;
   const text = type.typeName.getText();
   if (text !== name && text !== 'Readonly' + name) return;
   return builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ? type.typeArguments : undefined;
 }
 
-/** The element type of a parameter that is a Set. */
-export const setElement = (param: ts.ParameterDeclaration, checker: ts.TypeChecker) =>
-  collectionTypes(param, checker, 'Set')?.[0];
+/** The array that stands for a parameter that is a Set. Without arrays it stays a collection. */
+export function setSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): ArraySort | undefined {
+  const element =
+    policy.method || (policy.floating && !policy.mixed) ? undefined : collectionTypes(type, checker, 'Set')?.[0];
+  if (!element) return;
+  const generic = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
+  if (generic && isNullable(generic)) fail(element, nullableElements);
+  return arrayOf((generic ?? collectionPart(element, 0, checker, policy)) as Exclude<Sort, 'object' | 'unknown'>);
+}
 
 /** The `Map` or `Set` that the type of a parameter lets a function whose body is not read change. */
-export const changedCollection = (param: ts.ParameterDeclaration, checker: ts.TypeChecker) =>
-  (['Map', 'Set'] as const).find(
-    (name) => collectionTypes(param, checker, name) && !parameterType(param, checker)!.getText().startsWith('Readonly'),
+export function changedCollection(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const type = parameterType(param, checker);
+  return (['Map', 'Set'] as const).find(
+    (name) => collectionTypes(type, checker, name) && !type!.getText().startsWith('Readonly'),
   );
+}
 
 /** The entries of a parameter that is a Map. Without arrays it stays a collection. */
-export function mapShape(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+export function mapShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
   if (policy.method || (policy.floating && !policy.mixed)) return;
-  const types = collectionTypes(param, checker, 'Map');
+  const types = collectionTypes(type, checker, 'Map');
   if (types?.length !== 2) return;
   return types.map((type, i) => {
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
@@ -986,13 +993,9 @@ export function parameterSort(
   nil = false,
 ): Param['sort'] {
   const annotation = parameterType(param, checker);
-  // Without arrays a Set stays a collection.
-  const element = policy.method || (policy.floating && !policy.mixed) ? undefined : setElement(param, checker);
-  const generic = element && parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
-  if (generic && isNullable(generic)) fail(element, nullableElements);
-  if (generic) return arrayOf(generic as Exclude<Sort, 'object' | 'unknown'>);
+  const set = setSort(annotation, checker, policy);
+  if (set) return set;
   const collection = annotatedCollection(annotation, checker, policy);
-  if (element && collection) return arrayOf(collectionParts(collection.sort).key as Scalar);
   if (collection) {
     if (!collection.readonly)
       fail(

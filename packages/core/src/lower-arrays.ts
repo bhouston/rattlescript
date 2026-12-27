@@ -38,6 +38,7 @@ import {
   narrowTo,
   once,
   parameterName,
+  plainName,
   type Lowering,
   type Mode,
   localLists,
@@ -765,13 +766,21 @@ export function receiver(
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
 
+/** The link of `xs?.map(f)`, which gives a new array wherever there is an `xs`. */
+export function skippedArray(lowering: Lowering, given: ts.Expression) {
+  const node = plainName(given);
+  const callee = ts.isCallExpression(node) && node.expression;
+  if (!callee || !ts.isPropertyAccessExpression(callee)) return;
+  return ['map', 'filter', 'slice', 'toSorted'].includes(callee.name.text) ? lowering.skipping(node) : undefined;
+}
+
 export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: ts.Identifier });
 /** Whether an expression chooses between arrays by a test or, as `xs ?? ys`, by whether a parameter is there. */
 export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choice =>
   ts.isConditionalExpression(node) ||
   (ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
-    !!lowering.missing(node.left));
+    !!(lowering.missing(node.left) ?? skippedArray(lowering, node.left)));
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
@@ -828,9 +837,8 @@ export function arrayValue(
     result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
   } else if (
     ts.isCallExpression(node) &&
-    !node.questionDotToken &&
+    !lowering.chains(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    !node.expression.questionDotToken &&
     ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;

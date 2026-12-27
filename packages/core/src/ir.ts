@@ -170,6 +170,8 @@ export interface Param {
   set?: true;
   /** The class of an object, if the class has invariants. */
   class?: string;
+  /** The null object stands for this value of a parameter of a method. */
+  nullable?: 'null' | 'undefined';
 }
 export interface ExternalCall {
   kind: 'external';

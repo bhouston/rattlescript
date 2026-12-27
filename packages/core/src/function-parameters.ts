@@ -75,7 +75,7 @@ export function functionType(
     if ((p as { name?: ts.Node }).name) parameterName(p);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
     plain(p.type, p);
-    const map = mapShape(p, checker, policy);
+    const map = mapShape(p.type ?? ts.getJSDocType(p), checker, policy);
     if (map) return mapSort(map);
     const sort = parameterSort(p, checker, policy, true);
     if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')
