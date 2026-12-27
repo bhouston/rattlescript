@@ -116,7 +116,7 @@ describe('reads of a literal key', () => {
     ['r: Text | null', "return r ? '' : 'x';", "TypeScript accepts values such as '' and 0"],
     ['r: { [key: number]: string }', "return (r as any).a ?? '';", 'Unsupported'],
     ['r: Record<string, { b: string }>', 'return r.a!.b;', 'r.a can be undefined'],
-    ['r: Record<string, string[]>', 'return r.a![0]!;', 'An array in a field that can be undefined'],
+    ['r: Record<string, string[]>', 'return r.a![0]!;', 'r.a can be undefined'],
     ['l: { get a(): string; [key: string]: unknown }', 'return l.a;', 'Expected a data field'],
     ['l: { a(): string; [key: string]: unknown }', 'return l.a();', 'is a function of an object parameter'],
     ['r: Text[]', "return r[0]!.a ?? '';", 'Index signatures are unsupported here'],
