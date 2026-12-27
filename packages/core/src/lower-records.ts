@@ -27,19 +27,11 @@ import {
   type RecordPath,
   once,
 } from './lowering.js';
-import {
-  asDeclared,
-  fieldArrays,
-  leaves,
-  missingField,
-  mixedElement,
-  padding,
-  propertyKey,
-  refuseKey,
-} from './records.js';
+import { fieldArrays, leaves, missingField, mixedElement, padding, propertyKey, refuseKey } from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
+import { asDeclared } from './property-origin.js';
 import { literalKey, valueSymbol } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';

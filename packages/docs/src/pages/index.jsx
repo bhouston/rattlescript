@@ -67,7 +67,7 @@ const comparison = [
     [
       ['Source files', null, 'JS, TS', 'TS', 'TS', 'TS', 'JS', 'TS'],
       ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Every annotation can be a comment', 519, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
+      ['Every annotation can be a comment', 932, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
       ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
       ['Runtime checks on exports', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
       ['Errors in the editor', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
@@ -104,7 +104,7 @@ const comparison = [
       ['Generic functions', 392, 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
       ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
       ['Writes to object parameters', null, 'Yes', 'No', 'Yes', 'No', 'No', 'Yes'],
-      ['Classes', 505, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
+      ['Classes', 811, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
       ['await', 894, 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
     ],
   ],

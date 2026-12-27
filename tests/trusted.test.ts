@@ -351,6 +351,98 @@ export function pass(f) { return 5; }
     ).toEqual(['pass', 'use']);
 });
 
+test('a getter that a type declares is not read in an argument that nothing reads', async () => {
+  // Reading `in` can change `o`.
+  const types = `type F = () => void;
+interface Counter { readonly n: number; get in(): F | undefined; get size(): number }
+interface Plain { readonly n: number; readonly in: F | undefined; readonly size: number }
+type Own<T> = { [K in keyof T]: T[K] };
+type Listed<T> = { [K in 'n' | 'in' | 'size']: T extends Record<K, infer V> ? V : never };
+type Renamed = { [K in keyof Counter as K]: Counter[K] };
+type Other = { [K in keyof Plain]: Counter[K] };
+type Same = { [K in keyof Counter]: F | undefined } & { readonly n: number; readonly size: number };
+export function pass(f?: F): number { return 5; }
+/** @trusted
+ * @ensures typeof result === 'number' */
+export function any(x: unknown): number { return 1; }
+/** @ensures result === 1 */
+`;
+  const use = (
+    type: string,
+    argument: string,
+  ) => `${types}export function use(o: { readonly n: number }, k: { readonly c: ${type} }): number {
+  const before = o.n;
+  const read = ${argument};
+  return Object.is(o.n, before) ? 1 : 2;
+}
+`;
+  const of = (name: string) => [
+    name,
+    `Readonly<${name}>`,
+    `Pick<${name}, 'n' | 'in' | 'size'>`,
+    `Omit<${name}, 'z'>`,
+    `Required<${name}>`,
+    `Partial<${name}>`,
+    `Own<${name}>`,
+    `Readonly<Own<${name}>>`,
+    `${name} & { readonly z: number }`,
+    `${name} & Plain`,
+    `Readonly<${name}> & Plain`,
+  ];
+  for (const argument of ['pass(k.c.in)', 'any(k.c.size)', 'any({ in: k.c.in })']) {
+    for (const type of [...of('Counter'), 'Listed<Counter>', 'Renamed', 'Other', 'Same']) {
+      expect((await check(use(type, argument))).verified, `${type} ${argument}`).toEqual(['pass']);
+    }
+    for (const type of of('Plain'))
+      expect((await check(use(type, argument))).verified, `${type} ${argument}`).toEqual(['pass', 'use']);
+  }
+});
+
+test('a key of an index signature is read with ?. in an argument that nothing reads', async () => {
+  const code = (param: string, argument: string) => `type F = () => void;
+interface O { readonly in?: F }
+export function pass(f?: F): number { return 5; }
+/** @ensures result === 5 */
+export function use(v: ${param}): number { return pass(${argument}); }
+`;
+  const js = (param: string, argument: string) => `/** @param {(() => void)=} f
+ * @returns {number}
+ * @ensures result === 5 */
+export function pass(f) { return 5; }
+/** @param {${param}} v
+ * @returns {number}
+ * @ensures result === 5 */
+export function use(v) { return pass(${argument}); }
+`;
+  const some = 'Record<string, { in?: () => void }>';
+  for (const [param, argument] of [
+    ['Record<string, O>', 'v.a.in'],
+    ['{ readonly [key: string]: O }', 'v.a.in'],
+    ['Readonly<Record<string, O>>', 'v.a.in'],
+    ['Record<string, Record<string, F>>', 'v.a.in'],
+    ['{ readonly m: Record<string, O> }', 'v.m.a.in'],
+    ['Record<string, O> | undefined', 'v?.a.in'],
+    ['Record<string, O> | { readonly a: O }', 'v.a.in'],
+  ]) {
+    expect((await check(code(param!, argument!))).verified, `${param} ${argument}`).toEqual(['pass']);
+  }
+  for (const [param, argument] of [
+    ['Record<string, O>', 'v.a?.in'],
+    ['Record<string, F>', 'v.a'],
+    ['Record<string, O> | undefined', 'v?.a?.in'],
+    ["Record<'a' | 'b', O>", 'v.a.in'],
+    ["Readonly<Record<'a' | 'b', O>>", 'v.a.in'],
+    ['{ readonly [key: string]: O; readonly a: O }', 'v.a.in'],
+  ])
+    expect((await check(code(param!, argument!))).verified, `${param} ${argument}`).toEqual(['pass', 'use']);
+  for (const isolated of [false, true])
+    for (const [argument, verified] of [
+      ['v.a.in', ['pass']],
+      ['v.a?.in', ['pass', 'use']],
+    ] as const)
+      expect((await check({ 'a.js': js(some, argument) }, { isolated })).verified, argument).toEqual(verified);
+});
+
 test('the order of two functions does not change whether a parameter is read', async () => {
   const head = (ensures: string) => `/** @decreases n
  * @requires n >= 0n
