@@ -635,7 +635,13 @@ export class Answering {
                     root,
                     values.map((): Fields => new Map()),
                   );
-                if (path) records.get(root)!.forEach((fields, k) => setField(fields, path.split('.'), values[k]!));
+                // An element has no value for a field that its tag excludes.
+                const when = path ? fn.params.find((p) => p.name === name)?.when : undefined;
+                const tagged = when && [...problem.inputs].find(([, other]) => other === when.tag)?.[0];
+                const has = (k: number) =>
+                  !tagged || shows(when!, display(this.ctx, model, tagged.read(this.ctx.Int.val(k))));
+                if (path)
+                  records.get(root)!.forEach((fields, k) => has(k) && setField(fields, path.split('.'), values[k]!));
                 counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : values).join(', ') + ']';
                 continue;
               }

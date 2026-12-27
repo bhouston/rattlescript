@@ -266,6 +266,17 @@ export function guess(
   };
   // The type of a variable restricts each value that the body assigns, as in `let side: 'left' | 'right'`.
   const items = [...statements(body)];
+  // A let that holds an element of an array of records, as in `best = xs[i]`, keeps a position that the loop has
+  // visited, or the first one. See `elementAssign`.
+  if (sort === 'number')
+    for (const item of items) {
+      if (item.kind !== 'assign') continue;
+      const { name, expr } = item;
+      if (!name.endsWith('#index') || name === index || !scope.has(name)) continue;
+      if (expr.kind !== 'var' || expr.name !== index) continue;
+      const visited = bin('&&', bin('<=', num(0), ref(name)), bin('<', ref(name), i));
+      add(bin('||', bin('===', ref(name), num(0)), visited));
+    }
   items.forEach((item, at) => {
     const before = items[at - 1];
     if (item.kind === 'assert' && item.refinement && before?.kind === 'assign' && scope.has(before.name))

@@ -1,8 +1,8 @@
 import ts from 'typescript';
-import { aliased, type Policy } from './declared-sorts.js';
+import { aliased, arrayType, type Policy } from './declared-sorts.js';
 import { isGeneric, isNullable, sortParts, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
-import { members, recordShape, type Reading } from './records.js';
+import { elementFields, elementShape, members, recordShape, type Reading } from './records.js';
 import { numeric } from './scalar.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
@@ -86,6 +86,21 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
       ];
     }),
   ];
+}
+
+/**
+ * The fields of the elements of an array, as `elementShape` gives them, where the elements can also have a tagged
+ * union as their type. Each element then has its own tag.
+ */
+export function elementsShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  let element = arrayType(type, checker)?.element;
+  while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
+  const union = element && taggedShape(element, checker, policy);
+  return union ? elementFields(union, element!) : elementShape(type, checker, policy);
 }
 
 /** The fields of `T | null`, `?T` or an optional parameter of type T, for one object type T. */
@@ -184,10 +199,13 @@ export const present = (when: When, tag: Expr): Expr =>
     ? { kind: 'binary', op: '!=', left: tag, right: { kind: 'literal', value: null, loc: tag.loc }, loc: tag.loc }
     : predicate(when.values, tag, when.sort)!;
 
-/** A condition on a field that counts only if the field is present. */
-export function ifPresent(when: When, condition: Expr): Expr {
+/** A condition on a field that counts only if the field is present. `element` names the index in an array of records. */
+export function ifPresent(when: When, condition: Expr, element?: string): Expr {
   const { loc } = condition;
-  const absent: Expr = { kind: 'unary', op: '!', operand: present(when, { kind: 'var', name: when.tag, loc }), loc };
+  const tag: Expr = element
+    ? { kind: 'index', name: when.tag, index: { kind: 'var', name: element, loc }, loc }
+    : { kind: 'var', name: when.tag, loc };
+  const absent: Expr = { kind: 'unary', op: '!', operand: present(when, tag), loc };
   return { kind: 'binary', op: '||', left: absent, right: condition, loc };
 }
 
