@@ -700,6 +700,38 @@ test.each<Case>([
     next,
   ],
   [
+    'the type of a field with two types',
+    "(o: { v: number | string }): Promise<boolean> { const was = typeof o.v === 'number'; await null; return was === (typeof o.v === 'number'); }",
+    "(o: { v: number | string }): Promise<boolean> { const was = typeof o.v === 'number'; await null; return was === was && (typeof o.v === 'number' || typeof o.v === 'string'); }",
+    failed,
+    () => [{ v: 1 }],
+    (o: { v: unknown }) => void (o.v = 'a'),
+  ],
+  [
+    'the value of a field with two types',
+    "(o: { v: number | string }): Promise<boolean> { const was = o.v === 'a'; await null; return was === (o.v === 'a'); }",
+    "(o: { v: number | string }): Promise<boolean> { const was = o.v; const is = o.v === 'a'; await null; return is === (was === 'a'); }",
+    failed,
+    () => [{ v: 1 }],
+    (o: { v: unknown }) => void (o.v = 'a'),
+  ],
+  [
+    'a field with two types that can be null',
+    '(o: { v: number | string | null } | null): Promise<boolean> { if (o === null) return true; const was = o.v === null; await null; return was === (o.v === null); }',
+    '(o: { v: number | string | null } | null): Promise<boolean> { if (o === null) return true; await null; const was = o.v === null; return was === (o.v === null) && o !== null; }',
+    failed,
+    () => [{ v: 1 }],
+    (o: { v: unknown }) => void (o.v = null),
+  ],
+  [
+    'a field with another type in each member of a union',
+    "(o: { kind: 'a'; v: number } | { kind: 'b'; v: string }): Promise<boolean> { const was = o.v === 1; await null; return was === (o.v === 1); }",
+    "(o: { kind: 'a'; v: number } | { kind: 'b'; v: string }): Promise<boolean> { await null; const was = o.v === 1; return was === (o.v === 1); }",
+    failed,
+    () => [{ kind: 'a', v: 1 }],
+    (o: { v: unknown }) => void (o.v = 2),
+  ],
+  [
     'an array that can be null',
     '(xs: readonly bigint[] | null): Promise<boolean> { if (xs === null) return true; const n = xs.length; await load(1n); return xs.length === n; }',
     '(xs: readonly bigint[] | null): Promise<boolean> { const none = xs === null; if (xs === null) return true; await load(1n); return xs.length >= 0 && none === (xs === null); }',
@@ -1275,7 +1307,8 @@ test.each([
     wrap('await { then(r: (v: number) => void) { r(1); } }; return 1;', 'x: number'),
     'Unsupported await of { then(r: (v: number) => void) { r(1); } }',
   ],
-  ['a value of any type', wrap('await p; return 1;', 'p: unknown'), 'so p is unsupported here'],
+  ['a value of the type any', wrap('await 1; return 1;', 'p: any'), 'so p is unsupported here'],
+  ['a value of any type', wrap('await p; return 1;', 'p: unknown'), 'Unsupported await of p'],
   [
     'a type parameter',
     wrap('await p; return 1;', 'p: number').replace('f(', 'f<T>('),
@@ -1744,4 +1777,55 @@ export async function f(xs: readonly bigint[]): Promise<number> {
   expect(await check(source('result <= 1'))).toMatchObject({ verified: ['sign', 'f'], messages: [] });
   expect(await check(source('result <= 0'))).toMatchObject({ verified: ['sign'], messages: ['Postcondition failed'] });
   expect(await run(source('true'), 'f').f([2n])).toBe(1);
+});
+
+const unknown = (body: string) =>
+  `/** @ensures result */\nexport async function f(x: unknown): Promise<boolean> { ${body} }`;
+
+test.each([
+  ['typeof', "if (typeof x !== 'string') return true; await null; return typeof x === 'string';"],
+  [
+    'a number',
+    "if (typeof x !== 'number' || !(x > 3)) return true; await null; return typeof x === 'number' && x > 3;",
+  ],
+  ['a loop', 'if (x !== null) return true; for (let i = 0; i < 2; i++) { await null; } return x === null;'],
+])('an unknown value keeps what no other code can change after an await: %s', async (_, body) => {
+  expect(await check(unknown(body))).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+test.each([
+  [
+    'the length',
+    'if (x === null || x === undefined) return true; const whole = Number.isSafeInteger((x as { length: unknown }).length); WAIT return Number.isSafeInteger((x as { length: unknown }).length) === whole;',
+    () => ({ length: 1 }),
+    (x: { length: number }) => void (x.length = 0.5),
+  ],
+  [
+    'the time of a Date',
+    'if (!(x instanceof Date)) return true; const t = x.getTime(); WAIT return x instanceof Date && Object.is(x.getTime(), t);',
+    () => new Date(0),
+    (x: Date) => void x.setTime(1),
+  ],
+] as const)('an await forgets %s in an unknown value', async (_, body, make, change) => {
+  expect(await check(unknown(body.replace('WAIT', '')))).toMatchObject({ verified: ['f'], messages: [] });
+  const source = unknown(body.replace('WAIT', 'await null;'));
+  const { verified, messages } = await check(source);
+  expect(verified).toEqual([]);
+  expect(messages).toContain('Postcondition failed');
+  const x = make();
+  const result = run(source, 'f').f(x);
+  (change as (x: unknown) => void)(x);
+  expect(await result).toBe(false);
+});
+
+test('an unknown value gets no more after an await than was known before it', async () => {
+  const text = (least: number) =>
+    unknown(
+      `if (typeof x !== 'number' || !(x > 3)) return true; await null; return typeof x === 'number' && x > ${least};`,
+    );
+  expect(await check(text(3))).toMatchObject({ verified: ['f'], messages: [] });
+  const { verified, messages } = await check(text(4));
+  expect(verified).toEqual([]);
+  expect(messages).toContain('Postcondition failed');
+  expect(await run(text(4), 'f').f(3.5)).toBe(false);
 });

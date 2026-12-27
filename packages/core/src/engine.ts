@@ -3780,9 +3780,16 @@ class Execution {
    * with what is known about the values.
    */
   private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    const changed = new Set(names);
+    // The facts about what an object has go by its identity. Only a value that is an object has one.
+    for (const name of [...statements(body)].flatMap((s) => (s.kind === 'wait' ? s.kept : []))) {
+      const old = env.get(name);
+      if (changed.has(name) || old?.sort !== 'unknown' || !old.identity) continue;
+      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.fresh++ + 'identity') });
+    }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
-    for (const name of names) {
+    for (const name of changed) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {

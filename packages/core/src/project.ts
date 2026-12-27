@@ -11,6 +11,7 @@ import {
   javascriptFile,
   pathCandidates,
   typescriptFile,
+  ownPackage,
 } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { annotate } from './jsdoc.js';
@@ -394,9 +395,7 @@ export function aliasProblem(
   const name = specifier.text;
   const direct = isBuiltin(name) ? 'a Node.js module' : withoutAliases(specifier, source, options, host);
   if (direct)
-    return direct === target
-      ? `Cannot import '${name}': this is the package being checked. Import it by its relative path, so that it is checked`
-      : `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`;
+    return direct === target ? ownPackage(name) : `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`;
   const stem = target.replace(/\.\w+$/, '');
   const exact = typescriptFile.test(name) && extensionOf(name) === extensionOf(target);
   const rival = ['.js', '.ts', '.mjs', '.cjs', '.jsx', '.tsx', '.mts', '.cts']

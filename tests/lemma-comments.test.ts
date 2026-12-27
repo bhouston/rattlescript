@@ -267,14 +267,155 @@ export class Counter {
   }
 }
 `;
-test('a use in a class and in isolated mode is refused', async () => {
+test('a use in a class is refused, and so is a method that calls a function with a use', async () => {
   const method = await check(int + inClass);
   expect(method.verified).toEqual(['positive']);
-  expect(method.problems.join()).toMatch(/@lemma is unsupported in a class and with --isolated/);
-  const text = javascript.replace('USE', '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */');
-  const isolated = await check(text, 'js', { isolated: true });
-  expect(isolated.verified).toEqual([]);
-  expect(isolated.problems.join()).toMatch(/@lemma is unsupported in a class and with --isolated/);
+  expect(method.problems.join()).toMatch(/@lemma is unsupported in a class/);
+  const caller = `${javascript.replace('USE', '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */')}
+export class Box {
+  /**
+   * @param {readonly bigint[]} xs
+   * @returns {bigint}
+   * @requires xs.length > 0 && forall(0, xs.length - 1, (k) => xs[k] <= xs[k + 1])
+   * @ensures result >= 0n
+   */
+  width(xs) {
+    return spread(xs);
+  }
+}
+`;
+  const called = await check(caller, 'js');
+  expect(called.verified).toEqual(['ordered', 'spread']);
+  expect(called.problems.join()).toMatch(/^23:\d+ A method cannot call a function that uses a lemma/);
+  // Without the use the method is checked, so the use is what stops it.
+  const plain = await check(caller.replace(/\/\*\* @lemma .* \*\//, ''), 'js');
+  expect(plain.problems.join()).not.toMatch(/A method cannot call/);
+}, 120_000);
+
+// With --isolated, a top-level function uses a lemma of its file, which is checked with it.
+const isolated = (text: string) => check(text, 'js', { isolated: true });
+test('an isolated function uses a lemma', async () => {
+  const good = '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */';
+  expect(await isolated(javascript.replace('USE', good))).toMatchObject({
+    verified: ['ordered', 'spread'],
+    problems: [],
+  });
+  expect((await isolated(javascript.replace('USE', ''))).verified).toEqual(['ordered']);
+  // An index outside the array.
+  const outside = await isolated(javascript.replace('USE', '/** @lemma ordered(xs, 0n, BigInt(xs.length)) */'));
+  expect(outside.verified).toEqual(['ordered']);
+  expect(outside.problems.join()).toMatch(/^23:\d+ Precondition failed calling ordered/);
+  // Nothing says that the array is in order, and `spread([2n, 1n])` is -1n.
+  const unordered = javascript.replace('USE', good).replace(/(@requires xs.length > 0) && forall.*/, '$1');
+  const wrong = await isolated(unordered);
+  expect(wrong.verified).toEqual(['ordered']);
+  expect(wrong.problems.join()).toMatch(/^23:\d+ Precondition failed calling ordered/);
+  // A false lemma proves nothing.
+  const lemma = javascript.replace('USE', good).replace('a[Number(i)] <= a[Number(j)]', 'a[Number(i)] < a[Number(j)]');
+  const unproved = await isolated(lemma);
+  expect(unproved.verified).toEqual([]);
+  expect(unproved.problems.join('\n')).toMatch(/Postcondition failed\n.*Unverified callee ordered/);
+}, 120_000);
+
+test.each([
+  ['a guarantee of false', 'function absurd(n) {}', ''],
+  ['a recursion without a measure', 'function absurd(n) {\n  absurd(n);\n}', ''],
+  ['a measure that stays', 'function absurd(n) {\n  if (n > 0n) absurd(n);\n}', '@decreases n'],
+  ['a use of itself in a comment', 'function absurd(n) {\n  /** @lemma absurd(n) */\n  return;\n}', ''],
+  ['@trusted', 'function absurd(n) {}', '@trusted'],
+  ['a body that throws', "function absurd(n) {\n  throw new Error('no');\n}", ''],
+])(
+  'an isolated lemma with %s cannot be used',
+  async (_, body, tag) => {
+    // `zero()` is 0n, so its guarantee is false.
+    const result = await isolated(`/**
+ * @lemma
+ * @param {bigint} n
+ * @returns {void}
+ * @requires n >= 0n
+ * @ensures false
+ * ${tag}
+ */
+${body}
+
+/**
+ * @returns {bigint}
+ * @ensures result === 1n
+ */
+export function zero() {
+  /** @lemma absurd(0n) */
+  return 0n;
+}
+`);
+    expect(result.verified).toEqual([]);
+    expect(result.problems.length).toBeGreaterThan(0);
+  },
+  120_000,
+);
+
+test('an isolated function cannot use a lemma of a class or of another file', async () => {
+  const good = '/** @lemma ordered(xs, 0n, BigInt(xs.length) - 1n) */';
+  const [lemma, user] = javascript.replace('USE', good).split(/\n(?=\/\*\*\n \* @param \{readonly bigint\[\]\} xs)/);
+  const imported = await check(
+    `import { ordered } from './lemmas.js';\n${user}`,
+    'js',
+    { isolated: true },
+    {
+      'lemmas.js': lemma!.replace('function ordered', 'export function ordered'),
+    },
+  );
+  expect(imported.verified).toEqual([]);
+  expect(imported.problems.join()).toMatch(/ordered is imported, and isolated functions cannot use imports/);
+  const method = `export class Box {
+  /**
+   * @returns {bigint}
+   * @ensures result === 1n
+   */
+  one() {
+    /** @lemma ordered([1n], 0n, 0n) */
+    return 1n;
+  }
+}
+`;
+  const inMethod = await isolated(javascript.replace('USE', good) + method);
+  expect(inMethod.verified).not.toContain('Box.one');
+  expect(inMethod.problems.join()).toMatch(/@lemma is unsupported in a class/);
+}, 120_000);
+
+// A use before a `case` is at the end of the case above it. It holds where that case falls through.
+const cases = (above: string, comment: string) => `/**
+ * @lemma
+ * @requires n >= 0n
+ * @ensures n * n >= n
+ */
+function grows(n: bigint): void {}
+
+/** @ensures result >= 0n */
+export function f(n: bigint): bigint {
+  let r = 0n;
+  switch (n) {
+    case 5n:${above}
+    ${comment}
+    case -2n:
+      /** @assert n * n >= n */
+      r = n * n - n;
+  }
+  return r;
+}
+`;
+test('a use before a case holds only where the case above falls through', async () => {
+  // The solver knows `n` in each case and needs no lemma here. The wrong uses below are what this test is about.
+  expect(await check(cases('', '/** @lemma grows(n) */'))).toMatchObject({ verified: ['grows', 'f'], problems: [] });
+  // The jump to the second case does not pass the use, so its precondition is asked only for 5n.
+  const other = await check(cases('', '/** @lemma grows(n - 6n) */'));
+  expect(other.verified).toEqual(['grows']);
+  expect(other.problems.join()).toMatch(/^13:\d+ Precondition failed calling grows/);
+  const left = await check(cases('\n      break;', '/** @lemma grows(n) */'));
+  expect(left.verified).toEqual([]);
+  expect(left.problems.join()).toMatch(/Nothing gets to this @lemma, because the statement before it leaves the block/);
+  const first = await check(cases('', '').replace('    case 5n:', '    /** @lemma grows(n) */\n    case 5n:'));
+  expect(first.verified).toEqual([]);
+  expect(first.problems.join()).toMatch(/Expected @lemma alone on its line/);
 }, 120_000);
 
 test('a function beside a class uses a lemma', async () => {
