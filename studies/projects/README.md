@@ -96,3 +96,24 @@ Use the `-every.json` files for all candidates. That run takes from half an hour
 ```sh
 node studies/projects/select.mjs ../study/hono/tsconfig.build.json ../study/hono/src
 ```
+
+## All of es-toolkit
+
+[coverage/es-toolkit.json](coverage/es-toolkit.json) covers 641 functions: every exported top-level function with a body in `src`, except the `fp` folder and the empty `function/noop` and `function/asyncNoop`. The contracts are in the [`rattlescript-contracts` branch](https://github.com/bhouston/es-toolkit/tree/rattlescript-contracts) of a fork of v1.54.0. The file names the commit and the RattleScript release.
+
+- `verified` lists the functions with a contract that verifies. `rewritten` marks those whose code was changed to code that RattleScript reads. The others have the code of v1.54.0. `wrong` is a postcondition that is false. `rejected` says how the check rejects it when it replaces the postconditions of the function: with a counterexample, or as inconclusive.
+- `blocked` lists the other functions with the first message that the check gives when their only postcondition is `@ensures true`. `pure` names the callbacks that also need `@pure`. If the message is about a function that they call, `helper` has that function and its message. A `null` message means that the check does not verify the function and gives no message for it.
+
+A function often has more causes behind the first one. `@ts-ignore` and `@ts-expect-error` in `isBuffer`, `compat/predicate/isPlainObject` and `cloneDeepWith` stop the check for many functions that reach them, so the messages in `blocked` were taken with casts in place of those comments. `compat/string/template` and `isNative` were checked in a run of their own, because their contracts allow built-ins to be replaced, which affects every other function.
+
+To repeat the check of all contracts:
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/es-toolkit ../study/es-toolkit-contracts
+cd ../study/es-toolkit-contracts
+git checkout 661aa61b0cd548f8aad1f3715142a7359ad3cc61
+YARN_NODE_LINKER=node-modules YARN_ENABLE_SCRIPTS=false yarn workspaces focus
+npx --package @rattlescript/cli@0.0.14 rts check --json --project tsconfig.json
+```
+
+`verified` in the output has the 154 functions and `diagnostics` is empty. To repeat a rejection, replace the `@ensures` lines of the function by `wrong` and run the same command.
