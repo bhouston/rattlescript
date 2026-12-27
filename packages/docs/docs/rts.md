@@ -780,7 +780,7 @@ The exact value of a sum of array elements needs a recursive specification, whic
 
 A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body, also where a `continue` ends it and after any `finally` block. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as [`@invariant` and `@decreases`](jsdoc.md#loop-invariants-and-assertions) in a comment before the loop in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
 
-`for (const x of xs)` visits each element of a readonly array parameter, a [`Set` or `Map` parameter](#read-a-set-parameter) or a `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
+`for (const x of xs)` visits each element of a readonly array parameter, a [local `Map` or `Set`](#visit-a-local-map-or-set), a [`Set` or `Map` parameter](#read-a-set-parameter) or a `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
 
 ```text
 for (const [i, x] of xs.entries())
@@ -790,7 +790,7 @@ for (const [i, x] of xs.entries())
 }
 ```
 
-Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. The array can also be [`Object.keys(o)`](#visit-the-keys-of-an-object). `for...of` over strings, a local `Map` or `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. The array can also be [`Object.keys(o)`](#visit-the-keys-of-an-object). `for...of` over strings, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
 
 ### Build an array with push
 
@@ -865,9 +865,36 @@ The checker models a collection as the set of keys present, a value for each key
 
 - `get` returns `undefined` for a missing key. [Compare it](supported.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it. Class methods need `??` or `!`.
 - Values can be `null` or `undefined`, but keys cannot.
-- Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`. Only a [`Set` parameter](#read-a-set-parameter) and a [`Map` parameter](#read-a-map-parameter) can be iterated.
+- `for...of` and spreads read the entries of a [local](#visit-a-local-map-or-set), of a [`Set` parameter](#read-a-set-parameter) and of a [`Map` parameter](#read-a-map-parameter). `forEach` is rejected.
 - A parameter of a method must be a `ReadonlyMap` or a `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
+
+#### Visit a local Map or Set
+
+`for (const x of set)` visits each value of a local `Set` once, and `for (const [key, value] of map)` each entry of a local `Map`. Loops can also use `map.keys()`, `map.values()`, `map.entries()`, `set.values()` and `set.keys()`:
+
+```ts
+/** @ensures result >= 0n */
+export function total(a: string, b: string): bigint {
+  const counts = new Map<string, bigint>();
+  counts.set(a, 1n);
+  counts.set(b, 2n);
+  let sum = 0n;
+  /** @invariant sum >= 0n */
+  for (const [key, value] of counts) {
+    if (value > 0n && counts.has(key)) sum = sum + value;
+  }
+  return sum;
+}
+```
+
+Write `sum - value` in the loop and the checker reports that the invariant is not preserved.
+
+- The checker does not know the order of the entries. A claim that depends on insertion order, such as `[...set][0] === 'a'` for a set with two values, is not proved. Two visits without a change between them have the same order.
+- The loop cannot change what it visits, because JavaScript would then also visit new entries and skip deleted ones. Visit a copy, as in `const copy = [...set]` or `const keys = [...map.keys()]`. The copy keeps its values when the collection changes later.
+- To name the visited values in an invariant, make a copy and loop over `for (const [i, x] of copy.entries())`. Then `copy[k]` for `k < i` are the visited values, and `copy.length === set.size` holds.
+- `[...set]`, `[...map.keys()]` and `[...map.values()]` are arrays. `[...map]` of a local is rejected, because an entry has no name.
+- `forEach`, `set.entries()`, iterators in a variable and iterator methods such as `map.keys().next()` are rejected.
 
 #### Read a Set parameter
 
@@ -890,7 +917,7 @@ Write `return true` in the loop and the checker reports a set with a value that 
 
 - `T` can be a type parameter. The values differ from each other by SameValueZero, and none of them is `-0`, because a `Set` stores `0` instead.
 - To name the visited values in an invariant, loop over `for (const [i, value] of [...set].entries())` and read `[...set][k]` for `k < i`.
-- The function cannot change the set, also where its type is `Set<T>`. A function of a package or with `@trusted` needs a `ReadonlySet<T>`, because its body is not read. `set.add(x)`, `forEach`, `keys`, `values`, `entries` and `const other = set` are rejected.
+- The function cannot change the set, also where its type is `Set<T>`. A function of a package or with `@trusted` needs a `ReadonlySet<T>`, because its body is not read. `set.add(x)`, `forEach`, `entries` and `const other = set` are rejected. `set.values()` and `set.keys()` work in a loop and in a spread.
 - A function can pass its own local `Set`, and change it after the call. The order of its values is then unknown.
 - A parameter of a class method, and every parameter in `--isolated` mode, supports only `size` and `has`.
 
@@ -918,7 +945,8 @@ Leave out the test in the loop and the checker reports a map with an entry that 
 - `map.get(k)` is the value of the entry with that key, or `undefined` without one. A callback can use it too, as in `[...a].every(([k, v]) => b.get(k) === v)`.
 - Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.
 - To name the visited entries in an invariant, loop over `for (const [i, [key, value]] of [...map].entries())`.
-- `map.set(k, v)`, `forEach`, `keys`, `values`, `entries` and `const other = map` are rejected. The other rules are those of a `Set` parameter. A parameter of a class method, and every parameter in `--isolated` mode, supports only `size`, `has` and `get`.
+- `map.keys()`, `map.values()` and `map.entries()` work in a loop and in a spread, as in `[...map.values()]`.
+- `map.set(k, v)`, `forEach` and `const other = map` are rejected. The other rules are those of a `Set` parameter. A parameter of a class method, and every parameter in `--isolated` mode, supports only `size`, `has` and `get`.
 
 ### Leave or skip an iteration with break and continue
 

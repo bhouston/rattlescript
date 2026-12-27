@@ -79,7 +79,7 @@ const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeCh
 
 /** What a Map parameter allows. */
 export const mapUses =
-  'A Map parameter supports only size, has, get, for (const [key, value] of map), [...map] and calls that take it by its name. It cannot be changed or aliased';
+  'A Map parameter supports only size, has, get, for (const [key, value] of map), [...map], keys() and values() in a loop or a spread, and calls that take it by its name. It cannot be changed or aliased';
 
 const mapEntries =
   'Name the key and the value of an entry, as in for (const [key, value] of map) or [...map].every(([key, value]) => …)';

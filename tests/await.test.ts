@@ -53,6 +53,132 @@ export async function balance(p) {
   expect(await run(wrong, 'balance').balance(Promise.resolve(-1n))).toBe(-1n);
 });
 
+test.each([
+  ['an expression', '=> next(x)', 2n],
+  ['an expression with await', '=> (await next(x)) + 1n', 3n],
+  ['a block', '=> { const y = await next(x); return y + 1n; }', 3n],
+] as const)('an async arrow function with %s is checked', async (_, body, value) => {
+  const source = (answer: string) => `
+/** @requires x > 0n
+ * @ensures result === x + 1n */
+const next = async (x: bigint): Promise<bigint> => { await null; return x + 1n; };
+/** @requires x > 0n
+ * @ensures result === x + ${answer} */
+export const f = async (x: bigint): Promise<bigint> ${body};`;
+  expect(await check(source(`${value - 1n}n`))).toMatchObject({ verified: ['next', 'f'], messages: [] });
+  expect(await check(source(`${value}n`))).toMatchObject({ verified: ['next'], messages: ['Postcondition failed'] });
+  expect(await run(source('0n'), 'f').f(1n)).toBe(value);
+});
+
+test('an async arrow function without a contract returns a promise from an expression', async () => {
+  const source = `
+/** @requires x > 0n */
+const next = async (x: bigint): Promise<bigint> => x + 1n;
+export const p = async (q: Promise<bigint>): Promise<bigint> => q;
+export const one = async (): Promise<bigint> => next(1n);
+export const all = async (): Promise<bigint[]> => Promise.all([1n, 2n].map((x) => next(x)));
+export const none = async (): Promise<bigint> => next(0n);`;
+  const { verified, messages } = await check(source);
+  expect(verified).toEqual(['next', 'p', 'one', 'all']);
+  expect(messages).toEqual(['Precondition failed calling next']);
+});
+
+test('an async function that returns nothing can return the promise of a call that gives nothing', async () => {
+  const step = `
+/** @requires x > 0n */
+export async function step(x: bigint): Promise<void> { await null; }
+/** @requires x > 0n */
+export const later = async (x: bigint): Promise<void> => step(x);
+export const waits = async (): Promise<void> => await later(1n);
+export async function returns(x: bigint): Promise<void> {
+  if (x > 0n) return step(x);
+  try { return await later(2n); } catch { return; }
+}
+/** @requires o.x > 0n
+ * @ensures old(o.x) > 0n */
+export async function held(o: { x: bigint }): Promise<void> { return step(o.x); }`;
+  const good = await check(step);
+  expect(good.messages).toEqual([]);
+  expect(good.verified).toEqual(['step', 'later', 'waits', 'returns', 'held']);
+  const wrong = await check(`${step}
+export const zero = async (): Promise<void> => step(0n);
+export async function none(x: bigint): Promise<void> { return await later(x); }
+/** @requires o.x > 0n */
+export async function changed(o: { x: bigint }): Promise<void> { await null; return step(o.x); }`);
+  expect(wrong.verified).toEqual(good.verified);
+  expect(wrong.messages).toEqual(['step', 'later', 'step'].map((name) => `Precondition failed calling ${name}`));
+});
+
+test.each([
+  [
+    'export async function f(): Promise<void> { try { return g(); } catch { return; } }',
+    'return g() in a try statement does not wait for the promise, so a catch does not see its rejection. Write return await g()',
+  ],
+  ['export const f = async (): Promise<void> => log();', 'Return value does not match the function return type'],
+  ['export const f = async (): Promise<void> => void g();', 'Return value does not match the function return type'],
+])('a returned value that is no awaited promise is refused where nothing is returned: %s', async (code, message) => {
+  const source = `export async function g(): Promise<void> { await null; }\nexport function log(): void {}\n${code}`;
+  expect(await check(source)).toMatchObject({ verified: ['g', 'log'], messages: [message] });
+});
+
+test('an async arrow function forgets the objects of its caller at an await', async () => {
+  const source = (value: string) => `
+/** @ensures result === old(o.x) */
+export const f = async (o: { x: bigint }): Promise<bigint> => { const x = o.x; await null; return ${value}; };`;
+  expect(await check(source('x'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(source('o.x'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const o = { x: 1n };
+  const result = run(source('o.x'), 'f').f(o);
+  o.x = 2n;
+  expect(await result).toBe(2n);
+  const mixed = 'export const f = async (o: { x: bigint }): Promise<bigint> => (await 1n) + o.x;';
+  expect((await check(mixed)).messages).toEqual([expect.stringContaining('Other code can change o during this await')]);
+});
+
+test('a JavaScript file can have an async arrow function', async () => {
+  const source = (result: string) => `
+/**
+ * @param {bigint} x
+ * @returns {Promise<bigint>}
+ * @ensures result === x
+ */
+export const f = async (x) => ${result};`;
+  for (const isolated of [false, true]) {
+    const right = await verify([fixture(source('x'), 'js')], { isolated });
+    expect(right).toMatchObject({ verified: ['f'], diagnostics: [] });
+    const wrong = await verify([fixture(source('x + 1n'), 'js')], { isolated });
+    expect(wrong).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+  }
+});
+
+test('an async arrow function can take its types from the constant', async () => {
+  const source = (type: string, ensures: string) => `
+type F = ${type};
+/** @ensures ${ensures} */
+export const f: F = async (x) => x + 1n;
+/** @ensures result === 2n */
+export async function g(): Promise<bigint> { return await f(1n); }`;
+  const type = '(x: bigint) => Promise<bigint>';
+  expect(await check(source(type, 'result === x + 1n'))).toMatchObject({ verified: ['f', 'g'], messages: [] });
+  const wrong = await check(source(type, 'result === x + 2n'));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toContain('Postcondition failed');
+  expect(await run(source(type, 'true'), 'f').f(1n)).toBe(2n);
+  const js = (ensures: string) => `/** @type {${type}}\n * @ensures ${ensures} */\nexport const f = async (x) => x;`;
+  expect(await check(js('result === x'), 'js')).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(js('result > x'), 'js')).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('the numeric type of a promise in the type of a constant is checked', async () => {
+  const f = (fn: string) =>
+    `import type { uint8 } from '@rattlescript/core';\nexport const f: (x: number) => Promise<uint8> = ${fn};`;
+  expect(await check(f('async (x) => 255'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(f('async (x) => 256'))).messages).toEqual(['Return type invariant failed: uint8']);
+  expect((await check(f('async (x: number): Promise<number> => 256'))).messages).toEqual([
+    'The function does not state this type, so uint8 has no effect here. Write it on the function',
+  ]);
+});
+
 const positive = `
 /** @requires x > 0n
  * @ensures result > 0n */
@@ -1109,9 +1235,9 @@ test.each([
   ['then in a return', wrap('return p.then(() => 1);'), 'Unsupported library method Promise.then'],
   ['for await', wrap('for await (const x of [p]) return 1; return 1;'), 'for await is unsupported'],
   [
-    'an async arrow function',
-    'export const f = async (x: number): Promise<number> => x;',
-    'Unsupported top-level statement: an async arrow function. Declare it as async function with a name',
+    'an async arrow function in a constant whose type gives another result',
+    'export const f: (x: number) => PromiseLike<number> = async (x) => x;',
+    'Write the result type of an async function as Promise<T>',
   ],
   [
     'an async function inside a function',
@@ -1180,6 +1306,11 @@ test.each([
   [
     'overloads of an async function',
     'export async function f(x: number): Promise<number>;\nexport async function f(x: string): Promise<string>;\n/** @ensures true */\nexport async function f(x: number | string): Promise<number | string> { return x; }',
+    'Overloads are unsupported on an async function. Write one signature',
+  ],
+  [
+    'an @overload tag of an async arrow function',
+    '/**\n * @overload\n * @param {number} x\n * @returns {Promise<number>}\n */\n/** @param {number} x\n * @returns {Promise<number>}\n * @ensures true */\nexport const f = async (x) => x; // class C',
     'Overloads are unsupported on an async function. Write one signature',
   ],
   [

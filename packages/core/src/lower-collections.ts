@@ -150,7 +150,9 @@ export function collectionRead(
     fail(
       node,
       ['forEach', 'keys', 'values', 'entries'].includes(method)
-        ? 'Iterating a Map or Set is unsupported because insertion order is not modeled'
+        ? value
+          ? 'Visit a local Map with for (const [key, value] of map), map.keys() or map.values(), or copy its keys with [...map.keys()]'
+          : 'Visit a local Set with for (const x of set), or copy its values with [...set]'
         : ['set', 'add', 'delete', 'clear'].includes(method)
           ? `Call ${method} only as a statement`
           : 'Unsupported Map or Set method ' + method,

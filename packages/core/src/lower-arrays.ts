@@ -40,6 +40,7 @@ import {
   parameterName,
   type Lowering,
   type Mode,
+  localLists,
   type RecordPath,
 } from './lowering.js';
 import {
@@ -647,7 +648,14 @@ function joined(
     if (ts.isOmittedExpression(e)) return fail(e, holesUnsupported);
     if (!ts.isSpreadElement(e)) return { node: e, value: lowering.expression(e, scope, mode) };
     // A spread copies the elements that a local array has now, so it creates no alias.
-    const array = arrayValue(lowering, e.expression, scope, mode, sort, true);
+    const local = localLists(lowering, e.expression, scope)?.lists;
+    if (local?.[1]) fail(e, 'An entry of a Map has no name. Copy its keys, as in [...map.keys()], or its values');
+    const visited = lowering.listName(e.expression);
+    const array = local
+      ? { sort: arrayOf(local[0]!.sort as Scalar), expr: local[0]!.expr }
+      : visited
+        ? { sort: scope.get(visited) as ArraySort, expr: { kind: 'array', name: visited, loc: location(e) } as const }
+        : arrayValue(lowering, e.expression, scope, mode, sort, true);
     if (!array)
       return fail(e, 'Expected to spread an array binding, literal, map, filter, slice or array-returning call');
     ({ sort } = array);
