@@ -82,6 +82,16 @@ export function invariant(condition: boolean): void {
 }
 
 /**
+ * Use a lemma at this point of a function. A `@lemma name(a, b)` comment before a statement stands for this call,
+ * and only that form is read: the verifier proves the preconditions of the lemma there and then relies on its
+ * guarantees.
+ *
+ * @param _proof - The call of the lemma.
+ * The runtime helper performs no check.
+ */
+export function lemma(_proof: unknown): void {}
+
+/**
  * Provide a termination measure for a loop or recursive function.
  *
  * @param _measure - Integer expression the verifier checks for progress.

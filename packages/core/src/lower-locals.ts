@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { innerDeclaration } from './local-functions.js';
 import { arraySort, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
@@ -25,6 +26,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   // A var here behaves like let. See `checkVars`.
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
+    if (!ghost && innerDeclaration(lowering, d, scope)) return [];
     const record =
       !ghost &&
       d.initializer &&
