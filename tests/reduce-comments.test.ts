@@ -258,13 +258,13 @@ test.each([
   [
     'a reduce in a function inside the function',
     '(sum, c) => sum + c, 0n);\n  const g = () => cents.reduce(/** @invariant sum >= 0n */ (sum, c) => sum + c, 0n',
-    '8:36 ' + place,
+    '8:36 Nothing calls the function that this comment is in, so nothing checks it',
     '',
   ],
   [
     'a reduce in a callback',
     '(sum, c) => sum + [c].reduce(/** @invariant a >= 0n */ (a, b) => a + b, 0n)',
-    '7:56 ' + place,
+    'Unsupported expression: CallExpression',
   ],
   [
     'an expression that does not parse',

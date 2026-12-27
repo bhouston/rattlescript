@@ -32,6 +32,7 @@ import { resolveSymbol } from './module-scope.js';
 import {
   convert,
   executable,
+  generated,
   marker,
   once,
   parameterName,
@@ -163,7 +164,9 @@ function callbackBody(
       }
       return bind(0, locals);
     }
-    if (ts.isExpressionStatement(first))
+    if (ts.isExpressionStatement(first)) {
+      const call = ts.isCallExpression(first.expression) && generated(first.expression) && first.expression;
+      if (call) fail(first, `@${marker(checker, call)} in a comment is unsupported in the callback of an array method`);
       return fail(
         first,
         'Unsupported statement or write in array callback: ' +
@@ -172,6 +175,7 @@ function callbackBody(
             ? '. ' + invariantFirst
             : ''),
       );
+    }
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
