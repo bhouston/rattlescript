@@ -281,10 +281,11 @@ function elementsOf(lowering: Lowering, given: ts.Expression, scope: Scope): Ele
   if (made?.recordResult?.array) return { shape: made.recordResult.sort };
   if (made?.arrayResult && !isGeneric(sortParts(elementSort(made.arrayResult)).base))
     return { scalar: made.arrayResult };
-  if (!ts.isIdentifier(node)) return;
+  const field = lowering.fieldArray(node);
+  if (!field && !ts.isIdentifier(node)) return;
   const symbol = lowering.checker.getSymbolAtLocation(node);
-  const path = symbol && lowering.recordParams.get(symbol);
-  if (path?.array) return { shape: path.sort as Shape };
+  const path = field ?? (symbol && lowering.recordParams.get(symbol));
+  if (path?.array && typeof path.sort !== 'string') return { shape: path.sort };
   const sort = scope.get(lowering.nameOf(node));
   return isArray(sort) ? { scalar: sort } : undefined;
 }
@@ -469,6 +470,8 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const { checker, policy } = lowering;
   if (!lowering.nullable || !ts.isIdentifier(d.name)) return;
   const note = d.type ?? ts.getJSDocType(d);
+  // `recordLocal` proves that a parse result has data.
+  if (lowering.fieldPath(d.initializer!)?.when) return;
   const type = note ? checker.getTypeFromTypeNode(note) : checker.getTypeAtLocation(d.initializer!);
   const nil = nilOf(type);
   if (!(nil.null || nil.undefined) || !checker.isArrayType(checker.getNonNullableType(type))) return;

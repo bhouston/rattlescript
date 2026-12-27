@@ -1375,8 +1375,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     for (const parameter of declaration.parameters)
       if (!isDestructured(parameter)) {
         const type = parameterType(parameter, checker);
-        const nil = fn.records?.find(({ name }) => name === parameter.name.getText())?.nil;
-        const rules = schemaFacts(type, parameterName(parameter, true).text, checker, lowering.policy, undefined, nil);
+        const { text } = parameterName(parameter, true);
+        const nil =
+          fn.records?.find(({ name }) => name === text)?.nil ??
+          (fn.params.find(({ name }) => name === presenceOf(text))?.sort as Nullable | undefined);
+        const rules = schemaFacts(type, text, checker, lowering.policy, undefined, nil);
         signature.preconditions += rules.length;
         fn.requires.push(...rules);
       }
@@ -2307,6 +2310,7 @@ export function lower(
           nil.undefined = omitted;
           const missing = (nil.null || nil.undefined) && !library && !dated && !trusted;
           const array = missing ? presentType(type, checker) : type;
+          const list = missing ? schemaPart(array, checker, numericPolicy) : part;
           const map = library || shape ? undefined : mapShape(array, checker, numericPolicy);
           const elements =
             library || shape
@@ -2314,22 +2318,24 @@ export function lower(
               : (map ??
                 (trusted
                   ? packageElements(param, type, checker, numericPolicy)
-                  : part?.array
-                    ? ofSchema
+                  : list?.array
+                    ? typeof list.sort === 'string'
+                      ? undefined
+                      : list.sort
                     : elementsShape(array, checker, numericPolicy)));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, reading(keys)) ??
               taggedShape(type, checker, numericPolicy, true))
             : undefined;
-          if (missing && !maybe && schemaPart(array, checker, numericPolicy)?.array)
-            fail(param, 'An array with the type of a schema cannot be null or undefined here');
           if (omitted && trusted && shape)
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || (elements && trusted) || library)) fail(param, onlyScalars);
           const optionalSort =
             missing && !shape && !elements && !maybe
-              ? (setSort(array, checker, general) ?? arraySort(array, checker, general, 'parameter'))
+              ? list?.array
+                ? arraysOf(id, list.sort)[0]!.sort
+                : (setSort(array, checker, general) ?? arraySort(array, checker, general, 'parameter'))
               : undefined;
           const sort = nullable('boolean', nil) as Nullable;
           const behind = missing && (elements || optionalSort) ? { when: whenThere(presenceOf(id), sort) } : {};
@@ -2354,9 +2360,8 @@ export function lower(
               ...(missing && { nil: sort }),
             });
             for (const field of arrayInputs(id, { sort: elements })) params.push({ ...behind, ...field });
-          } else if (part?.array) {
-            if (omitted) fail(param, onlyScalars);
-            params.push(...arraysOf(id, part.sort));
+          } else if (list?.array) {
+            for (const field of arraysOf(id, list.sort)) params.push({ ...behind, ...field });
           } else if (library) {
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));

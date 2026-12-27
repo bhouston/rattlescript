@@ -218,6 +218,7 @@ export function optionalPath(
   if (field?.array && !(stored && (field.when ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
     if (field.when ?? whenOf(parent)) return fail(node, unprovedArray(node));
+    if (!stored) lowering.reads(name + '.' + key);
   }
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
   refuseKey(node, parent.sort, key);
@@ -258,7 +259,7 @@ function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
     ...(optional && { optional }),
     ...(when && { when }),
     ...(field.array && { array: field.array }),
-    ...(field.nil && { nil: field.nil }),
+    ...(field.nil && !field.array && { nil: field.nil }),
     ...(field.indexed && { indexed: field.indexed }),
   };
 }
@@ -1096,7 +1097,11 @@ export function recordArgument(
             arg,
             `The type of the argument needs an array ${name} of a supported type, which is always there`,
           );
-        return arraysArgument(lowering, fieldOf(source, field), sort, arg);
+        const path = fieldOf(source, field);
+        const values = () => arraysArgument(lowering, path, sort, arg);
+        if (nil) return arrayInput(lowering, arg, nil, values, path.name);
+        lowering.reads(path.name);
+        return values();
       }
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
       const object = fieldOf(source, field);
@@ -1130,6 +1135,19 @@ export function recordArgument(
   if (made && (made.object || made.recordResult)) fail(arg, made.object ? unboundObject : unbound);
   if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
   const values = new Map<string, Expr[]>();
+  // An array that can be null or undefined, or that the literal leaves out.
+  const array = ({ sort, nil }: Shape[number], value: ts.Expression | undefined, given: () => Expr[]) =>
+    nil
+      ? optionalArgument(
+          lowering,
+          value,
+          nil,
+          arraysOf('', sort).map((one) => one.sort),
+          scope,
+          given,
+          value ?? arg,
+        )
+      : given();
   for (const [name, given] of dataFields(arg)) {
     const value = armOf(lowering, given);
     const field = shape.find((f) => f.name === name);
@@ -1142,7 +1160,7 @@ export function recordArgument(
     values.set(
       name,
       field.array
-        ? arrayArgument(lowering, value, field.sort, scope, mode)
+        ? array(field, value, () => arrayArgument(lowering, value, field.sort, scope, mode))
         : typeof field.sort === 'string'
           ? [convert(lowering.expression(value, scope, mode), field.sort, value)]
           : field.nil
@@ -1150,9 +1168,11 @@ export function recordArgument(
             : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name, unread),
     );
   }
-  return shape.flatMap(({ name, sort, nil, optional, when }) => {
+  return shape.flatMap((field) => {
+    const { name, sort, nil, optional, when } = field;
     const given = values.get(name);
     if (given) return given;
+    if (optional && field.array) return array(field, undefined, () => []);
     if (optional && nil)
       return nullableArgument(lowering, undefined, { name, sort: sort as Shape, nil }, scope, mode, unread, loc);
     if (optional) return [convert(absent, sort as Sort, arg)];
@@ -1349,6 +1369,45 @@ export function elementsArgument(lowering: Lowering, arg: ts.Expression, shape: 
   if (!source?.array)
     return fail(arg, 'Expected the name of an array of objects. Give a new one a name, as in const kept = [...xs, x]');
   return arraysArgument(lowering, source, shape, arg);
+}
+
+/** The inputs for an array that can be null or undefined, where `name` is that of the array which an argument names. */
+function arrayInput(
+  lowering: Lowering,
+  arg: ts.Expression,
+  nil: Nullable,
+  values: () => Expr[],
+  name = lowering.missing(arg),
+): Expr[] {
+  const loc = location(arg);
+  const from = name !== undefined && lowering.optional(name) ? name : undefined;
+  const there: Typed = from
+    ? lowering.presence(from, loc)
+    : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+  const { expr } = narrowTo(there, nil, `${arg.getText()} can be null or undefined`);
+  return [expr, ...(from ? lowering.where(from, values) : values())];
+}
+
+/** The inputs for an array that can be null or undefined: whether there is one, and the arrays that it consists of. */
+export function optionalArgument(
+  lowering: Lowering,
+  given: ts.Expression | undefined,
+  nil: Nullable,
+  sorts: ArraySort[],
+  scope: Scope,
+  values: () => Expr[],
+  at: ts.Node,
+): Expr[] {
+  const loc = location(at);
+  const none: Typed | undefined =
+    !given || isUndefined(lowering, given, scope)
+      ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }
+      : given.kind === ts.SyntaxKind.NullKeyword
+        ? { sort: 'null', expr: { kind: 'literal', value: null, loc } }
+        : undefined;
+  if (!none) return arrayInput(lowering, given!, nil, values);
+  // An array that is missing has no elements that the called function reads.
+  return [convert(none, nil, at), ...sorts.map((sort): Expr => ({ kind: 'elements', values: [], sort, loc }))];
 }
 
 /** The arrays that a field of a record argument passes. */

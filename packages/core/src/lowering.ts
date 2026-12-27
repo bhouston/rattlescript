@@ -40,7 +40,7 @@ import { convert as convertScalar, truth, type ObjectType, type Typed } from './
 import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
-import { resultAnnotation } from './lower-await.js';
+import { canWait, isAsync, resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
 
 /**
@@ -402,7 +402,7 @@ export class Lowering {
   readonly collections = new Set<string>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
-  /** The array parameters that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
+  /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
   private readonly optionalArrays = new Map<string, Nullable>();
   /** Those that are there wherever the code being lowered runs. */
   private there: ReadonlySet<string> = new Set();
@@ -488,10 +488,9 @@ export class Lowering {
             ...(nil && !array && { nil }),
           });
     }
-    for (const { name, when } of this.fn.params) {
-      const array = when && /^[^.[]*/.exec(name)![0];
-      if (array && when.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Nullable);
-    }
+    for (const { when } of this.fn.params)
+      if (when?.tag.endsWith(presenceOf('')))
+        this.optionalArrays.set(when.tag.slice(0, -presenceOf('').length), when.sort as Nullable);
   }
 
   /** Collect the identifiers and the mutated locals of the function. */
@@ -582,12 +581,22 @@ export class Lowering {
     this.newArrays.delete(name);
     this.collections.delete(name);
     this.dates.delete(name);
+    for (const array of this.optionalArrays.keys())
+      if ((array === name || array.startsWith(name + '.')) && !scope.has(presenceOf(array)))
+        this.optionalArrays.delete(array);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
     return name;
   }
 
   /** The array that a field of an object holds, as in `order.items`. */
-  fieldArray(given: ts.Expression): RecordPath | undefined {
+  fieldArray(node: ts.Expression): RecordPath | undefined {
+    const path = this.fieldPath(node);
+    if (path?.when) fail(node, unprovedArray(node));
+    return path;
+  }
+
+  /** The same for a look at what the field is. */
+  fieldPath(given: ts.Expression): RecordPath | undefined {
     const node = plainName(given);
     if (!ts.isPropertyAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
@@ -606,13 +615,12 @@ export class Lowering {
           name: object.name + '.' + field.name,
           sort: field.sort,
           ...(field.array && { array: field.array }),
-          ...(field.nil && { nil: field.nil }),
+          ...(field.nil && !field.array && { nil: field.nil }),
           ...(when && { when }),
         }
       );
     };
     const path = pathOf(node);
-    if (path?.array && path.when) fail(node, unprovedArray(node));
     return path?.array && path;
   }
 
@@ -696,12 +704,14 @@ export class Lowering {
     return (binding && this.names.get(binding)) ?? '#unbound:' + id.getText();
   }
 
-  /** The name of an array parameter that can be null or undefined, if an expression names one. This does not read it. */
+  /** The name of an array that can be null or undefined, if an expression names one. This does not read it. */
   missing(node: ts.Expression): string | undefined {
     if (!this.optionalArrays.size) return;
     const id = plainName(node);
-    const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
-    const name = symbol && this.names.get(symbol);
+    const symbol = ts.isIdentifier(id) ? this.checker.getSymbolAtLocation(id) : undefined;
+    // A name for the objects in a field stands for the field.
+    const path = symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
+    const name = path?.array ? path.name : symbol && this.names.get(symbol);
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 
@@ -709,6 +719,11 @@ export class Lowering {
   admit(name: string, nil: Nullable, scope: Scope) {
     this.optionalArrays.set(name, nil);
     scope.set(presenceOf(name), nil);
+  }
+
+  /** Whether the array with this name can be null or undefined. */
+  optional(name: string): boolean {
+    return this.optionalArrays.has(name);
   }
 
   /** The value that says whether there is such an array. */
@@ -811,7 +826,10 @@ export class Lowering {
   private narrowed(node: ts.Node, name: string): boolean {
     let found = false;
     const visit = (at: ts.Node): boolean => {
-      if (ts.isIdentifier(at) && ts.isExpression(at) && this.missing(at) === name) {
+      if (
+        (ts.isPropertyAccessExpression(at) || (ts.isIdentifier(at) && ts.isExpression(at))) &&
+        this.missing(at) === name
+      ) {
         found = true;
         const nil = nilOf(this.checker.getTypeAtLocation(at));
         if (nil.null || nil.undefined || ts.isNonNullExpression(at.parent)) return false;
@@ -980,7 +998,12 @@ export class Lowering {
     const there = new Set(arrays.filter((name) => scope.has(known(name))));
     this.there = there;
     // One proof before the statement keeps its reads plain, so that the invariant of a loop can be found.
-    const first = arrays.filter((name) => !there.has(name) && this.narrowed(node, name));
+    // Other code can change the field of an object while an async function waits, so each statement proves it again.
+    const waiting = isAsync(this.declaration);
+    const changes = (name: string) => waiting && name.includes('.');
+    const first = arrays.filter(
+      (name) => !there.has(name) && !(changes(name) && canWait(node)) && this.narrowed(node, name),
+    );
     for (const name of first) {
       there.add(name);
       // The clauses of a switch share a scope, but one can run without the others.
@@ -990,6 +1013,7 @@ export class Lowering {
       return [...this.proofs(first, node), ...this.proved(node, lower)];
     } finally {
       this.there = before;
+      for (const name of first.filter(changes)) scope.delete(known(name));
     }
   }
 

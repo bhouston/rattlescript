@@ -158,6 +158,9 @@ const startsOrWaits = (node: ts.Node) =>
   ts.isAwaitExpression(node) ||
   (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
+/** Whether other code can run while a node is evaluated. */
+export const canWait = (node: ts.Node) => !!waits(node, 0, startsOrWaits);
+
 /** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
 export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
