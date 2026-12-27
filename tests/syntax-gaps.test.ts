@@ -120,7 +120,7 @@ test.each([
     'function g(): number { return 1; }\nexport function f(a: number, b = g()): number { return b; }',
     'Parameter defaults must be closed constant',
   ],
-  ['export function f(...xs: number[]): number { return 0; }', 'Only simple required parameters'],
+  ['export function f<T>(...xs: T[]): number { return 0; }', 'A rest parameter must be an array of scalars'],
 ])('rejects %s', async (body, message) => {
   const { messages } = await check(body);
   expect(

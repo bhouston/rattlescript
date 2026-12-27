@@ -548,7 +548,7 @@ export function escapeChar(char: string): string {
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result and none on `f` itself. Also [inside a function](#functions-inside-functions).                                     |
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                            |
 | Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                              |
-| Rest parameters                     | Unsupported | Use an array parameter.                                                                                                                                                                                           |
+| Rest parameters                     | Partial     | [Arrays of scalars](#rest-parameters) in top-level functions, as in `...xs: number[]`.                                                                                                                            |
 | Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions. A call can [pass one](#pass-a-function).                                                          |
 | Closures and nested functions       | Partial     | [With an expression or statements as the body](#functions-inside-functions), which can read the variables around it. No write to one of them, and not as a result or a stored value.                              |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                                                                                            |
@@ -900,6 +900,30 @@ export function half(n: int): int {
 ```
 
 In a comment, write `@ensures n > 0`. A guarantee of a function without a result cannot mention `result`.
+
+### Rest parameters
+
+A top-level function can take a rest parameter whose elements are scalars. In the body it is an array that the function reads, of any length. A call passes each element, and the caller has to prove what the contract requires of the array:
+
+```ts
+/**
+ * @requires xs.length >= 1
+ * @ensures result === xs[0]
+ */
+export function first(...xs: bigint[]): bigint {
+  return xs[0]!;
+}
+
+/** @ensures result === a */
+export function pick(a: bigint, b: bigint): bigint {
+  return first(a, b);
+}
+```
+
+- **Elements** are `number`, `int`, `bigint`, `boolean`, `string` or a numeric type such as `uint8`, and can be `null` or `undefined` if the type says so. A call proves the type of each argument, as for any other parameter.
+- **A call** evaluates the arguments from left to right, and can pass none. Parameters before the rest parameter can have defaults.
+- **In a `.js` file**, declare the type as an array: `@param {number[]} xs`.
+- **Unsupported:** a spread argument in the call, as in `first(...ys)`, elements that are objects, arrays or values of a type parameter, a change of the array, as in `xs.push(1)`, and one in a method, in a function inside a function, in a function of a package, in a function that [changes an object](rts.md#change-a-record) or in the type of a [function parameter](#function-parameters). A function with a rest parameter cannot be [passed](#pass-a-function) to another one.
 
 ### Function parameters
 

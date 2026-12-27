@@ -1245,8 +1245,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
-    for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)])
+    for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)]) {
+      if (methods && parameter.dotDotDotToken) fail(parameter, 'Rest parameters are unsupported in a method');
       lowering.introduce(id, params);
+    }
   signature.captured?.(lowering, params);
   lowering.refine(fn.params);
   // The rules of a schema are requirements like those of a numeric type.
@@ -1988,6 +1990,12 @@ export function lower(
             continue;
           }
           const id = parameterName(param, true).text;
+          if (param.dotDotDotToken) {
+            firstOrder(param, 'Rest parameters');
+            const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
+            if (!isArray(sort) || isGeneric(sortParts(elementSort(sort)).base))
+              fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
+          }
           if (param.initializer) {
             firstOrder(param, 'Defaults');
             if (!closed(param.initializer, checker, constants, true))
