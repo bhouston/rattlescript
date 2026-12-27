@@ -1,6 +1,5 @@
 import type { Arith, Bool, Context, Expr as Z3Expr, FP, Model } from 'z3-solver';
 import * as fp from './float64.js';
-import { mirrored } from './linear-invariants.js';
 
 /**
  * A float64 that a loop compares with an integer. The solver is slow to turn an integer into a float64, and `floor` and
@@ -193,7 +192,8 @@ export async function valuesOf(limits: Limit[], inputs: FP[], model: Model, larg
   for (const { x, floor, fraction, nan: unordered } of known) {
     const nan = ctx.isTrue(model.eval(unordered, true));
     const half = ctx.isTrue(model.eval(fraction, true)) ? 0.5 : 0;
-    chosen.push([x, float(nan ? NaN : Number(String(model.eval(floor, true))) + half)]);
+    const whole = model.eval(floor, true);
+    chosen.push([x, float(nan || !ctx.isIntVal(whole) ? NaN : Number(whole.value()) + half)]);
   }
   for (const x of inputs)
     if (!known.some((limit) => limit.x.eqIdentity(x)))

@@ -463,7 +463,7 @@ export class Answering {
         // The limits of loops are the same kind of term, but a model gives values that can be tried.
         const relax = async (limits: Limit[]): Promise<Answer> => {
           const all = this.ctx.And(...solver.assertions(), q.formula, ...limits.map(({ facts }) => facts));
-          const tests = limits.flatMap((limit) => limit.tests);
+          const tests = limits.flatMap(({ tests: each }) => each);
           const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...tests);
           const unit = new this.ctx.Solver();
           try {
