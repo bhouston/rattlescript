@@ -11,13 +11,24 @@ import {
 } from 'z3-solver';
 import type { ArrayValue } from './arrays.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
-import type { Coll } from './collections.js';
+import { smtSort, type Coll } from './collections.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
-import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
-import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt, When } from './ir.js';
+import { arrayName, elementName, elementSort, identities, isCollection, sortParts, sourceNames } from './ir.js';
+import type {
+  ArraySort,
+  Diagnostic,
+  Expr,
+  FailureKind,
+  Fn,
+  Location,
+  ProofDiagnostic,
+  Sort,
+  Stmt,
+  When,
+} from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
@@ -172,6 +183,12 @@ const showFields = (fields: Fields): string =>
 // Print at most this many array cells in a counterexample.
 const CELLS = 8;
 
+/** The arrays with their only value, and the rules of all elements with what they say of it. */
+interface Alike {
+  elements: [Z3Expr, Z3Expr][];
+  rules: [Z3Expr, Z3Expr][];
+}
+
 export type Simpler = Omit<Diagnostic, 'message' | keyof Location>;
 
 /** The queries built for one function, in order, and what answering them needs to know about their terms. */
@@ -200,6 +217,12 @@ export interface Problem {
   sets?: Bool;
   /** Some query uses a square root or a trigonometric function. */
   hasExpensiveMath: boolean;
+  /** Each rule of all elements, as `body` for the element at `index`, and `none` if there is no element. */
+  universals: { whole: Bool; index: Arith; body: Bool; none: Bool }[];
+  /** The arrays that can have any elements, by the name that `freshCells` got. */
+  free: [name: string, sort: ArraySort][];
+  /** The values that a schema gives, which can be null or undefined. */
+  parsed: AnyTerm[];
   /** The array parameters that something reads. */
   touched: Set<string>;
   /** Some binary64 value was tested to be a safe integer. */
@@ -238,6 +261,40 @@ export class Answering {
     private houdini = false,
   ) {
     if (problem.heap) this.problem = withHeap(problem, problem.heap);
+  }
+
+  /**
+   * What to replace for a search in which all elements of an array are one value. A rule of all elements is
+   * then a rule of that value, which needs no quantifier. The solver rarely finds an array for a rule about floats or
+   * strings otherwise. A model of this search is one of the original formulas.
+   */
+  private async alike({ free, universals }: Problem): Promise<Alike | undefined> {
+    if (!universals.length) return;
+    const { ctx } = this;
+    const position = smtSort(ctx, 'number');
+    const elements = free.flatMap(([array, sort]): [Z3Expr, Z3Expr][] => {
+      const constant = (name: string, element: ReturnType<typeof smtSort>): [Z3Expr, Z3Expr] => [
+        ctx.Array.const(name + array, position, element),
+        ctx.Array.K(position, ctx.Const('#each' + name + array, element) as Arith),
+      ];
+      const { base, null: isNull, undefined: isUndefined } = sortParts(elementSort(sort));
+      // oxlint-disable-next-line unicorn/no-array-sort
+      const flag = ctx.Bool.sort();
+      return [
+        constant('cells', smtSort(ctx, base!)),
+        constant('signs', flag),
+        ...(isNull ? [constant('null', flag)] : []),
+        ...(isUndefined ? [constant('undefined', flag)] : []),
+      ];
+    });
+    const rules: [Z3Expr, Z3Expr][] = [];
+    for (const { whole, index, body, none } of universals) {
+      const holds = (await ctx.simplify(ctx.substitute(body, ...elements))) as Bool;
+      // Where the value of the element is all that the rule reads, the rule of each element is this one.
+      const next = await ctx.simplify(ctx.substitute(holds, [index, index.add(1)]));
+      if (next.eqIdentity(holds)) rules.push([whole, holds.or(none)]);
+    }
+    return rules.length ? { elements, rules } : undefined;
   }
 
   // A violation that mentions a fold without an invariant can hold only
@@ -414,15 +471,15 @@ export class Answering {
         // The same goes for a check that only finds a mistake in a contract.
         // Never carry the extra constraints into the guarantee checks.
         const mistake = q.library ?? q.optional;
-        if (
-          !tape &&
-          q.expectSat &&
-          (q.short ||
-            mistake ||
-            problem.hasGuardedIntegers ||
-            fn.params.some((p) => p.sort === 'float32') ||
-            args.filter((a) => a.sort === 'float64').length >= 4)
-        ) {
+        // The search is long for a rule of all elements, unless they are one value.
+        const alike = q.expectSat && !tape ? await this.alike(problem) : undefined;
+        const units =
+          q.short ||
+          mistake ||
+          problem.hasGuardedIntegers ||
+          fn.params.some((p) => p.sort === 'float32') ||
+          args.filter((a) => a.sort === 'float64').length >= 4;
+        if (!tape && q.expectSat && (units || alike)) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const premises = this.ctx.And(...solver.assertions());
           const values: [Z3Expr, Z3Expr][] = [];
@@ -444,7 +501,9 @@ export class Answering {
           const others = mistake ? unknownFloats(premises).filter((z) => !values.some(([x]) => x.eqIdentity(z))) : [];
           let found = false;
           // An empty string says at once what its parts are, but a precondition can exclude it.
-          const attempts: [[Z3Expr, Z3Expr][], Bool[]][] = [[values, texts.map(({ z }) => z.length().le(1))]];
+          const attempts: [[Z3Expr, Z3Expr][], Bool[]][] = units
+            ? [[values, texts.map(({ z }) => z.length().le(1))]]
+            : [];
           if (texts.length) {
             const empty = texts.map(({ z }) => z.eq(this.ctx.String.val('')));
             attempts.unshift([values, empty]);
@@ -456,12 +515,14 @@ export class Answering {
             if (mixed.length) attempts.unshift([[...values, ...ones], empty]);
           }
           if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
-          for (const [chosen, extra] of attempts) {
+          if (alike) attempts.push([[], []]);
+          for (const [given, extra] of attempts) {
+            const chosen = [...given, ...(alike?.elements ?? [])];
             const sample = new this.ctx.Solver();
             try {
               limitSolver(sample, steps, timeoutMs);
               sample.add(
-                this.ctx.substitute(premises, ...chosen) as Bool,
+                this.ctx.substitute(premises, ...(alike?.rules ?? []), ...chosen) as Bool,
                 ...extra,
                 ...(problem.sets ? [problem.sets] : []),
               );
@@ -561,6 +622,23 @@ export class Answering {
         if (status === 'unknown' && !q.expectSat && !brief) {
           const all = [...solver.assertions()];
           const restrictions: Bool[][] = [];
+          const alike = tape ? undefined : await this.alike(problem);
+          if (alike) {
+            const facts = all.map((fact) => this.ctx.substitute(fact, ...alike.rules, ...alike.elements) as Bool);
+            const same = alike.elements.map(([cells, value]) => cells.eq(value) as Bool);
+            if ((await search([...facts, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
+          }
+          // Without a value, no rule for it is left, such as one for the length of a string.
+          const absent = [...args, ...problem.parsed].flatMap((term): [Bool, Bool][] =>
+            term.sort === 'nullable'
+              ? [[this.ctx.isFalse(term.null) ? term.undefined : term.null, this.ctx.Bool.val(true)]]
+              : [],
+          );
+          if (status === 'unknown' && absent.length) {
+            const facts = all.map((fact) => this.ctx.substitute(fact, ...absent) as Bool);
+            const fresh = Math.min(budget, resourceLimits.fresh);
+            if ((await search([...facts, ...absent.map(([flag]) => flag)], fresh)) === 'sat') status = 'sat';
+          }
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
@@ -573,7 +651,7 @@ export class Answering {
           }
           if (few.length) restrictions.push(few);
           if (texts.length) restrictions.push(texts);
-          for (const facts of restrictions) {
+          for (const facts of status === 'sat' ? [] : restrictions) {
             if ((await search([...all, ...facts], resourceLimits.restricted)) !== 'sat') continue;
             status = 'sat';
             break;

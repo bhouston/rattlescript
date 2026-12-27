@@ -17,7 +17,7 @@ export type Coll = {
   nils?: Nils;
 };
 
-function smtSort(ctx: Context, sort: Sort) {
+export function smtSort(ctx: Context, sort: Sort) {
   // oxlint-disable-next-line unicorn/no-array-sort
   if (sort === 'boolean') return ctx.Bool.sort();
   // oxlint-disable-next-line unicorn/no-array-sort

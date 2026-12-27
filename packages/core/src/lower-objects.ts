@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import type { Expr, ExternalCall, Location, Param } from './ir.js';
+import type { Expr, ExternalCall, Location, Param, Sort } from './ir.js';
 import type { Library } from './library.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
@@ -186,7 +186,7 @@ export function methodCall(
   const call = external(lowering, node, scope, mode);
   if (call) {
     if (call.spec.sort === 'void') return fail(node, 'Void method requires a standalone statement');
-    return { sort: call.spec.sort, expr: call };
+    return { sort: call.spec.sort as Sort, expr: call };
   }
   const spec = objects.get(bound)?.methods.get(method);
   if (!spec) {
