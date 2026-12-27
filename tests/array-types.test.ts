@@ -118,7 +118,6 @@ test.each([
   ['Readonly<Pair>', expected],
   ['Grid', `${expected}, found Grid, which is an array. Array parameters need elements that are scalars`],
   ['Tree', `${expected}, found Tree, which is an array. Array parameters need elements that are scalars`],
-  ['Row | null', `${expected} beside null, found Row, which is an array`],
 ])('%s is rejected', async (type, message) => {
   const { verified, messages } = await check(`${types}export function f(xs: ${type}): number { return 0; }`);
   expect(verified).toEqual([]);

@@ -11,7 +11,7 @@ import {
   isNullable,
   nullable,
   sortParts,
-  sourceNames,
+  type ArraySort,
   type Expr,
   type Fn,
   type Location,
@@ -21,6 +21,7 @@ import {
   type Stmt,
   type When,
 } from './ir.js';
+import { isObject } from './generic-fields.js';
 import type { Scope } from './loop-inference.js';
 import {
   contract,
@@ -42,16 +43,18 @@ import {
   missingField,
   mixedElement,
   objectLeaves,
+  maybeOf,
   padding,
   propertyKey,
   refuseKey,
   whenThere,
 } from './records.js';
-import { checked, present, tagValues } from './tagged-unions.js';
+import { canBe, checked, present, shown, tagValues } from './tagged-unions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
-import { literalKey, valueSymbol } from './read-keys.js';
+import { valueSymbol } from './module-scope.js';
+import { literalKey } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -92,6 +95,8 @@ export const unsupportedCall = (method: string) =>
   `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, findLast, findLastIndex, map, reduce or a loop, which can read the fields, at with an index, or includes or indexOf with an element. The result of filter, slice or toSorted needs a name, as in const ys = xs.filter(...), if you read more than its length`;
 
 export const unbound = 'Bind a call that returns objects of an array directly to a const, or return it';
+
+const unboundObject = 'Bind a call that returns an object directly to a const, or return it';
 
 const optionalScalar =
   'The object behind ?. has no name here. Test the object before it first, or read a scalar field, as in item?.price';
@@ -145,7 +150,9 @@ export function optionalPath(
     return (ts.isOptionalChain(node) ? optionalPath : recordPath)(lowering, node.expression, scope, mode);
   if (ts.isIdentifier(node)) {
     const binding = valueSymbol(node, checker);
-    return binding && recordParams.get(binding);
+    const path = binding && recordParams.get(binding);
+    if (path?.array) lowering.reads(path.name);
+    return path;
   }
   const map = lowering.entriesOf(node);
   if (map) return map;
@@ -167,7 +174,7 @@ export function optionalPath(
       name.text === 'at'
         ? relative(lowering, node, records, scope, mode)
         : lowering.expression(node, scope, mode, { position: true });
-    return { name: records.name + '[]', sort: records.sort, index: expr };
+    return elementPath(records, expr);
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   if (counted(node)) return;
@@ -176,17 +183,18 @@ export function optionalPath(
   const parent = optionalPath(lowering, node.expression, scope, mode);
   if (!parent) {
     const object = ts.isNonNullExpression(node.expression) ? node.expression.expression : node.expression;
-    if (ts.isCallExpression(object) && lowering.signatureOf(object.expression)?.fn.recordResult) fail(object, unbound);
+    const made = ts.isCallExpression(object) ? lowering.signatureOf(object.expression)?.fn : undefined;
+    if (made?.recordResult || made?.object) fail(object, made.object ? unboundObject : unbound);
     return;
   }
   const { name, array } = parent;
   if (array) {
     // The length is a number, which recordValue reads.
-    if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') return;
-    if (node.questionDotToken || !ts.isElementAccessExpression(node))
+    if (ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') return;
+    if (lowering.skips(node) || !ts.isElementAccessExpression(node))
       return fail(node, `Read an array of objects by index, as in ${name}[i]. This form is unsupported`);
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
-    return { name: name + '[]', sort: parent.sort, index: at };
+    return elementPath(parent, at);
   }
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
@@ -195,17 +203,33 @@ export function optionalPath(
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
   // An array of scalars has a name like any other. See `Lowering.irName`.
-  if (field?.array && !(stored && (field.when ?? parent.when))) {
+  if (field?.array && !(stored && (field.when ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
-    if (field.when ?? parent.when) return fail(node, unprovedArray(node));
+    if (field.when ?? whenOf(parent)) return fail(node, unprovedArray(node));
   }
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
   refuseKey(node, parent.sort, key);
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
   const type = symbol && checker.getTypeOfSymbol(symbol);
   if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
-  const other = 'In a union, give this field the same scalar type in each member that has it, or another name in each';
+  const other =
+    type && isObject(checker.getNonNullableType(type))
+      ? 'An object in a field of a tagged union is unsupported. Give the function the object as a parameter of its own'
+      : 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
+}
+
+/** The way to the element of an array of records at an index. */
+export function elementPath({ name, sort, map }: RecordPath, index: Expr): RecordPath {
+  return { name: name + '[]', sort, ...maybeOf(sort as Shape), ...(map && { map }), index };
+}
+
+/** The same for the element that a loop or a callback visits, whose fields a pattern reads. */
+export function visitedPath(records: RecordPath, index: Expr, name: ts.BindingName): RecordPath {
+  const path = elementPath(records, index);
+  if (path.nil && !ts.isIdentifier(name))
+    fail(name, `${canBe('An element', path.nil)}. Give it a name and test it first`);
+  return path;
 }
 
 /** When a path to an object leads to one, and so to its fields. */
@@ -230,24 +254,16 @@ function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
 export const read = (name: string, index: Expr | undefined, loc: Location): Expr =>
   index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
 
-/** The text for the name of a field, without that of an array which has none in the source. */
-const shown = (name: string) => sourceNames(name).replace(/^#[^.]*\./, '');
-
 const onlyIf = (name: string, when: When) =>
   isNullable(when.sort)
     ? canBe(when.tag, when.sort)
     : `${shown(name)} can be read only if ${shown(when.tag)} is ${tagValues(when)}`;
 
-const canBe = (name: string, sort: Sort) => {
-  const nil = sortParts(sort);
-  return `${shown(name)} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
-};
-
 /**
  * An expression that proves that the object which a path leads to is there. Without one, a read of a field would throw.
  * With `outer`, it proves only that the path can be read.
  */
-function reached(lowering: Lowering, path: RecordPath, loc: Location, outer = false): Expr[] {
+export function reached(lowering: Lowering, path: RecordPath, loc: Location, outer = false): Expr[] {
   const when = outer ? path.when : whenOf(path);
   if (!when || !isNullable(when.sort)) return [];
   const test = present(when, tagOf(when, path.index, loc));
@@ -301,9 +317,14 @@ const stateOf = (lowering: Lowering, { name, state, index, when }: RecordPath, l
     : readField(lowering, { name, sort: 'boolean', ...(index && { index }), ...(when && { when }) }, loc);
 
 /** Whether an object that can be missing is there, and each one before it in a chain such as `a?.b?.c`. */
-function there(lowering: Lowering, path: RecordPath, loc: Location): Expr {
+export function there(lowering: Lowering, path: RecordPath, loc: Location): Expr {
   const { nil, optional, index } = path;
-  const own = nil ? present(whenOf(path)!, stateOf(lowering, path, loc)) : inside(path, loc);
+  const state = nil && present(whenOf(path)!, stateOf(lowering, path, loc));
+  const own: Expr = !state
+    ? inside(path, loc)
+    : index && isElement(path)
+      ? { kind: 'binary', op: '&&', left: inside(path, loc), right: state, loc }
+      : state;
   if (!optional) return own;
   const before = there(lowering, { ...optional, ...(index && { index }) }, loc);
   return { kind: 'binary', op: '&&', left: before, right: own, loc };
@@ -314,13 +335,21 @@ function whether(lowering: Lowering, path: RecordPath, node: ts.Node): { sort: N
   const { nil, optional, index } = path;
   const loc = location(node);
   const parts = nil ? sortParts(nil) : { null: false, undefined: false };
-  const sort = nullable('boolean', { null: parts.null, undefined: parts.undefined || !!optional }) as Nullable;
+  // An index without an element gives undefined.
+  const outside = !!nil && !!index && isElement(path);
+  const sort = nullable('boolean', {
+    null: parts.null,
+    undefined: parts.undefined || !!optional || outside,
+  }) as Nullable;
   const own: Typed = nil
     ? { sort: nil, expr: stateOf(lowering, path, loc) }
     : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
-  const yes = convert(own, sort, node);
-  if (!optional) return { sort, expr: yes };
   const undef: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+  const held = convert(own, sort, node);
+  const yes: Expr = outside
+    ? { kind: 'conditional', test: inside(path, loc), yes: held, else: convert(undef, sort, node), loc }
+    : held;
+  if (!optional) return { sort, expr: yes };
   const test = there(lowering, { ...optional, ...(index && { index }) }, loc);
   return { sort, expr: { kind: 'conditional', test, yes, else: convert(undef, sort, node), loc } };
 }
@@ -424,7 +453,7 @@ export function recordValue(
   mode: Mode,
 ): (Typed & Pick<RecordPath, 'indexed'> & { whole?: true }) | undefined {
   const loc = location(node);
-  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') {
+  if (ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') {
     const object = recordPath(lowering, node.expression, scope, mode);
     if (object?.array) return { sort: 'number', expr: { kind: 'length', name: firstField(object).name, loc } };
   }
@@ -474,7 +503,8 @@ export const withIndex = (lowering: Lowering, { index }: RecordPath, body: (inde
 
 /** Whether an array has an element at the index of a path. */
 export function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
-  const array = firstField({ name: name.slice(0, -2), sort }).name;
+  // The first array of elements that can be missing says which ones are there.
+  const array = leaves(name, sort as Shape)[0]?.name ?? name;
   const zero: Expr = { kind: 'literal', value: 0, loc };
   return {
     kind: 'binary',
@@ -491,7 +521,7 @@ export function inside({ name, sort, index }: RecordPath, loc: Location): Expr {
  */
 export function hasElement(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, condition = false) {
   const path = optionalPath(lowering, node, scope, mode);
-  if (!path?.index || !isElement(path)) return;
+  if (!path?.index || !isElement(path) || path.nil) return;
   const { checker } = lowering;
   if (condition && canBeFalse(checker.getTypeAtLocation(node), checker))
     fail(node, "TypeScript accepts '' or 0 for the type of this object. Compare it with undefined instead");
@@ -506,6 +536,18 @@ export function hasObject(lowering: Lowering, node: ts.Expression, scope: Scope,
   if (!path) return fail(node, 'Expected the name of an object or an element of an array to the left of ??');
   const loc = location(node);
   return path.nil ? there(lowering, path, loc) : { kind: 'literal', value: true, loc };
+}
+
+/** Whether there is an object, for an element or a path that can be null or undefined. Undefined for the others. */
+export function hasAny(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Expr | undefined {
+  const element = hasElement(lowering, node, scope, mode);
+  if (element) return element.expr;
+  const path = optionalPath(lowering, node, scope, mode);
+  if (!path?.nil || path.array) return;
+  const loc = location(node);
+  if (!path.index) return there(lowering, path, loc);
+  return withIndex(lowering, path, (index) => ({ sort: 'boolean', expr: there(lowering, { ...path, index }, loc) }))
+    .expr;
 }
 
 /** A read that obliges the element around an object to exist. */
@@ -704,6 +746,7 @@ export function elementAssign(lowering: Lowering, node: ts.BinaryExpression, sco
     given.optional ||
     !isElement(given) ||
     given.name !== path.name ||
+    given.nil ||
     JSON.stringify(given.sort) !== JSON.stringify(path.sort)
   )
     return fail(
@@ -862,6 +905,9 @@ export function checkFields(
       compare(checker.getTypeAtLocation(node), want, path);
       return visit(node.expression, want, path);
     }
+    // The type of a choice can leave out what only one of the values has.
+    const either = choiceOf(node);
+    if (either) return [either.yes, either.no].forEach((value) => visit(value, want, path));
     const given = checker.getTypeAtLocation(node);
     if (!ts.isObjectLiteralExpression(node)) {
       compare(given, want, path);
@@ -882,7 +928,7 @@ export function checkFields(
   if (!elements) return visit(arg, wanted, '');
   // An array of records can only be passed by name.
   const element = (type: ts.Type) =>
-    checker.getIndexTypeOfType(type, ts.IndexKind.Number) ??
+    checker.getIndexTypeOfType(checker.getNonNullableType(type), ts.IndexKind.Number) ??
     fail(
       arg,
       'The type of the elements of this array is not known here, as for toSorted in a class method. Use a function for it',
@@ -1034,7 +1080,7 @@ export function recordArgument(
             arg,
             `The type of the argument needs an array ${name} of a supported type, which is always there`,
           );
-        return arraysArgument(fieldOf(source, field), sort, arg);
+        return arraysArgument(lowering, fieldOf(source, field), sort, arg);
       }
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
       const object = fieldOf(source, field);
@@ -1049,6 +1095,12 @@ export function recordArgument(
     if (source.index && !shape.length) unread.push(existing(source, loc));
     return project(source, shape);
   }
+  const arms = eitherObject(lowering, arg, scope, mode, unread, (value, own) =>
+    recordArgument(lowering, value, all, scope, mode, pattern, own),
+  );
+  if (arms) return arms;
+  const made = ts.isCallExpression(arg) && lowering.signatureOf(arg.expression)?.fn;
+  if (made && (made.object || made.recordResult)) fail(arg, made.object ? unboundObject : unbound);
   if (!ts.isObjectLiteralExpression(arg)) return fail(arg, 'Expected a record parameter or a fresh record literal');
   const values = new Map<string, Expr[]>();
   for (const [name, given] of dataFields(arg)) {
@@ -1088,6 +1140,51 @@ export function recordArgument(
   });
 }
 
+/** `test ? a : b`, or the choice that `a ?? b` or `a && b` makes by whether there is an `a`, its test. */
+export function choiceOf(
+  given: ts.Expression,
+): { test: ts.Expression; yes: ts.Expression; no: ts.Expression; op?: '??' | '&&' } | undefined {
+  let node = given;
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  if (ts.isConditionalExpression(node)) return { test: node.condition, yes: node.whenTrue, no: node.whenFalse };
+  if (!ts.isBinaryExpression(node)) return;
+  const { left, right } = node;
+  const { kind } = node.operatorToken;
+  if (kind === ts.SyntaxKind.QuestionQuestionToken) return { test: left, yes: left, no: right, op: '??' };
+  if (kind === ts.SyntaxKind.AmpersandAmpersandToken) return { test: left, yes: right, no: left, op: '&&' };
+  return;
+}
+
+/** The inputs for a choice between two objects, where only the values of one arm are evaluated. */
+function eitherObject(
+  lowering: Lowering,
+  given: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  unread: Expr[],
+  lower: (value: ts.Expression, unread: Expr[]) => Expr[],
+): Expr[] | undefined {
+  const choice = choiceOf(given);
+  if (!choice) return;
+  const loc = location(given);
+  const test =
+    choice.op === '??' ? hasAny(lowering, choice.test, scope, mode) : lowering.condition(choice.test, scope, mode);
+  if (!test) return;
+  const either = (yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test, yes, else: no, loc });
+  const nothing: Expr = { kind: 'literal', value: true, loc };
+  const [a, b]: [Expr[], Expr[]] = [[], []];
+  const [yes, no] = [lower(choice.yes, a), lower(choice.no, b)];
+  const asked = (value: Expr): Expr => ({
+    kind: 'binding',
+    name: lowering.freshCallbackBinding(),
+    value,
+    body: nothing,
+    loc,
+  });
+  unread.push(...a.map((value) => either(asked(value), nothing)), ...b.map((value) => either(nothing, asked(value))));
+  return yes.map((value, i) => either(value, no[i]!));
+}
+
 /**
  * The inputs of a parameter that can be null or undefined: whether there is an object, and its fields. The called
  * function reads no field without one, so any value stands for it.
@@ -1100,6 +1197,7 @@ export function nullableArgument(
   mode: Mode,
   unread: Expr[],
   at: Location,
+  from?: RecordPath,
 ): Expr[] {
   const inputs = leaves(name, sort);
   let value = arg;
@@ -1113,8 +1211,12 @@ export function nullableArgument(
     };
     return [convert(given, nil!, value ?? lowering.declaration), ...inputs.map((input) => padding(input.sort, loc))];
   }
-  const source = recordPath(lowering, value, scope, mode);
+  const source = from ?? recordPath(lowering, value, scope, mode);
   if (source) return pathInputs(lowering, value, source, { sort, nil: nil! }, scope, mode, unread);
+  const arms = eitherObject(lowering, value, scope, mode, unread, (chosen, own) =>
+    nullableArgument(lowering, chosen, { name, sort, nil }, scope, mode, own, at),
+  );
+  if (arms) return arms;
   const object: Typed = { sort: 'boolean', expr: { kind: 'literal', value: true, loc: location(value) } };
   return [convert(object, nil!, value), ...recordArgument(lowering, value, sort, scope, mode, undefined, unread)];
 }
@@ -1142,8 +1244,9 @@ function pathInputs(
   const fields = recordArgument(lowering, value, sort, scope, mode, undefined, [], source);
   const inputs = leaves('', sort);
   const test = there(lowering, source, loc);
-  const given: Expr = source.nil
-    ? narrowTo({ sort: source.nil, expr: stateOf(lowering, source, loc) }, nil, canBe(source.name, source.nil)).expr
+  const state = source.nil && whether(lowering, source, value);
+  const given: Expr = state
+    ? narrowTo(state, nil, canBe(source.name, state.sort)).expr
     : { kind: 'conditional', test, yes: convert(object, nil, value), else: convert(absent, nil, value), loc };
   return [
     given,
@@ -1181,12 +1284,44 @@ export function mapArgument(
   }));
 }
 
+/**
+ * The arrays of an array of records, in the order of the shape that a place wants. Elements that are always there also
+ * fit where they can be null or undefined. `missing` reports a field that no element has with that type.
+ */
+export function arraysFor(
+  lowering: Lowering,
+  node: ts.Expression,
+  { name, sort }: RecordPath,
+  wanted: Shape,
+  missing: (field: string, sort: ArraySort) => never,
+): Expr[] {
+  const loc = location(node);
+  const given = fieldArrays(name, sort as Shape);
+  const [own, other] = [maybeOf(sort as Shape)?.nil, maybeOf(wanted)?.nil];
+  if (own && !other)
+    fail(node, `${canBe('An element of this array', own)}, but not one of the array that this place needs`);
+  return fieldArrays('', wanted).map((want, i) => {
+    if (!i && other && own !== other) {
+      const element = lowering.freshCallbackBinding();
+      const value: Typed = own
+        ? { sort: own, expr: { kind: 'var', name: element, loc } }
+        : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+      const body = convert(value, other, node);
+      return { kind: 'iterate', method: 'map', name: given[0]!.name, element, body, sort: want.sort, loc };
+    }
+    const field = given.find((f) => f.name === name + want.name);
+    return field?.sort === want.sort
+      ? { kind: 'array', name: field.name, loc }
+      : missing(want.name.slice(3), want.sort);
+  });
+}
+
 /** The arrays of fields that a call passes for an array of records. */
 export function elementsArgument(lowering: Lowering, arg: ts.Expression, shape: Shape, scope: Scope, mode: Mode) {
   const source = recordPath(lowering, arg, scope, mode);
   if (!source?.array)
     return fail(arg, 'Expected the name of an array of objects. Give a new one a name, as in const kept = [...xs, x]');
-  return arraysArgument(source, shape, arg);
+  return arraysArgument(lowering, source, shape, arg);
 }
 
 /** The arrays that a field of a record argument passes. */
@@ -1201,17 +1336,21 @@ function arrayArgument(lowering: Lowering, arg: ts.Expression, sort: Sort | Shap
   return [{ kind: 'var', name, loc: location(arg) }];
 }
 
-function arraysArgument(source: RecordPath, wanted: Sort | Shape, arg: ts.Expression): Expr[] {
-  const given = arraysOf(source.name, source.sort);
-  return arraysOf('', wanted).map(({ name, sort }): Expr => {
-    const field = given.find((f) => f.name === source.name + name);
-    if (field?.sort !== sort)
-      return fail(
-        arg,
-        `The elements of the argument need ${name ? `a field ${name.slice(3)}` : 'values'} of type ${elementSort(sort)}. Declare it with the same type in both functions`,
-      );
-    return { kind: 'var', name: field.name, loc: location(arg) };
-  });
+function arraysArgument(lowering: Lowering, source: RecordPath, wanted: Sort | Shape, arg: ts.Expression): Expr[] {
+  const refuse = (name: string, sort: ArraySort) =>
+    fail(
+      arg,
+      `The elements of the argument need ${name ? `a field ${name}` : 'values'} of type ${elementSort(sort)}. Declare it with the same type in both functions`,
+    );
+  if (typeof wanted === 'string') {
+    if (source.sort !== wanted) refuse('', arraysOf('', wanted)[0]!.sort);
+    return [{ kind: 'var', name: source.name, loc: location(arg) }];
+  }
+  if (typeof source.sort === 'string') refuse('', arraysOf('', source.sort)[0]!.sort);
+  // The callee reads the current state of a local array.
+  return arraysFor(lowering, arg, source, wanted, refuse).map((array): Expr =>
+    array.kind === 'array' ? { ...array, kind: 'var' } : array,
+  );
 }
 
 /** Check each default of a destructured parameter against the type of its field, whoever leaves the field out. */

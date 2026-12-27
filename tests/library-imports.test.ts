@@ -466,7 +466,11 @@ describe('unsupported declarations', () => {
       'must be the first parameter of a private',
     ],
     ['a type predicate', '/** @ensures true */ export declare function half(x: bigint): asserts x;', 'type predicates'],
-    ['a promise', '/** @ensures true */ export declare function half(x: bigint): Promise<bigint>;', 'found Promise'],
+    [
+      'a promise of a Date',
+      '/** @ensures true */ export declare function half(x: bigint): Promise<Date>;',
+      'A promise of a trusted function can only give a number',
+    ],
     [
       'an optional parameter',
       '/** @ensures true */ export declare function half(x: bigint, y?: readonly bigint[]): bigint;',
@@ -1324,4 +1328,54 @@ export function literal(p: { a: bigint; q: { c: bigint; get b(): bigint } }): bi
   expect(verified).toEqual(['data']);
   expect(messages).toHaveLength(2);
   expect(messages.every((m) => m.includes('needs a field b of a supported type'))).toBe(true);
+});
+
+test('a package function can give a promise', async () => {
+  const files = (code: string) => ({
+    'acme/index.d.ts': `/** @requires id > 0n
+ * @ensures result >= 0n */
+export declare function price(id: bigint): Promise<bigint>;
+/** @ensures result === o.x */
+export declare function read(o: { readonly x: bigint }): Promise<bigint>;
+/** @returns {Promise<int>}
+ * @requires true */
+export declare function count(): Promise<number>;
+/** @ensures result.status >= 0 */
+export declare function get(url: string): Promise<{ readonly status: number }>;`,
+    'main.ts': `import { count, get, price, read } from 'acme';\n${code}`,
+  });
+  const right = await check(
+    files(`/** @requires id > 0n
+ * @ensures result >= 5n */
+export async function total(id: bigint): Promise<bigint> { const cents = await price(id); return cents + 5n; }
+/** @ensures result === old(o.x) */
+export async function first(o: { x: bigint }): Promise<bigint> { return read(o); }
+/** @ensures Number.isSafeInteger(result) */
+export async function all(): Promise<number> { const [n] = await Promise.all([count(), price(1n)]); return n; }
+/** @ensures result >= 0 */
+export async function pattern(): Promise<number> { const { status } = await get('/'); return status; }
+/** @ensures result >= 0 */
+export async function named(): Promise<number> { const answer = await get('/'); return answer.status; }`),
+  );
+  expect(right.verified).toEqual(['total', 'first', 'all', 'named']);
+  expect(right.messages).toEqual([expect.stringContaining('Bind a record call directly to a const')]);
+  const wrong = await check(
+    files(`/** @requires id > 0n
+ * @ensures result >= 6n */
+export async function total(id: bigint): Promise<bigint> { const cents = await price(id); return cents + 5n; }
+/** @ensures result */
+export async function same(o: { x: bigint }): Promise<boolean> { const x = await read(o); return x === o.x; }
+/** @ensures result > 0 */
+export async function named(): Promise<number> { const answer = await get('/'); return answer.status; }
+export async function unmet(id: bigint): Promise<bigint> { return await price(id); }
+export function dropped(): void { price(1n); }`),
+  );
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages.toSorted()).toEqual([
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Precondition failed calling acme.price',
+    'price gives a promise. Read its value with await price(1n)',
+  ]);
 });

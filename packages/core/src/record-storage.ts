@@ -7,9 +7,11 @@ import {
   identities,
   isArray,
   isGeneric,
+  nullable,
   sortParts,
   type Expr,
   type Location,
+  type Nullable,
   type Shape,
   type Stmt,
 } from './ir.js';
@@ -17,19 +19,32 @@ import { callbackArgument, strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, checkRecordType, iterate, receiver, type Naming } from './lower-arrays.js';
 import {
+  arraysFor,
   bindPath,
   checkFields,
   dataFields,
+  elementPath,
   inside,
   isElement,
+  nullableArgument,
   read,
   recordArgument,
   recordPath,
+  there,
 } from './lower-records.js';
-import { executable, parameterName, type Lowering, type Mode, type RecordPath } from './lowering.js';
+import { executable, isUndefined, parameterName, type Lowering, type Mode, type RecordPath } from './lowering.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { elementFields, fieldArrays, isObject, leaves, recordShape } from './records.js';
-import { elementsShape, ifPresent, taggedShape } from './tagged-unions.js';
+import {
+  elementFields,
+  fieldArrays,
+  isObject,
+  leaves,
+  maybeElement,
+  maybeOf,
+  presentType,
+  recordShape,
+} from './records.js';
+import { elementsShape, taggedShape, wherePresent } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
 // An array of objects is one array for each field, and one with a number for each object. See `fieldArrays`. A new array
@@ -54,9 +69,13 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
     const sort = elementsShape(annotation, checker, policy);
     return sort && { sort, type: element };
   }
-  if (!isObject(type, checker)) return;
-  const shape = taggedShape(annotation, checker, policy) ?? recordShape(annotation, checker, policy);
-  return shape && { sort: elementFields(shape, annotation), type };
+  if (!isObject(checker.getNonNullableType(type), checker)) return;
+  const nil = nilOf(type);
+  const own = nil.null ? presentType(annotation, checker) : annotation;
+  const shape = taggedShape(own, checker, policy) ?? recordShape(own, checker, policy);
+  if (!shape) return;
+  const sort = elementFields(shape, annotation);
+  return { sort: nil.null ? maybeElement(sort, nullable('boolean', nil) as Nullable) : sort, type };
 }
 
 /** Whether an expression gives an array in which each element is an object. */
@@ -65,8 +84,6 @@ export function holdsObjects({ checker, methods }: Lowering, node: ts.Expression
   const type = checker.getTypeAtLocation(node);
   const element = checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
   if (!element || !isObject(checker.getNonNullableType(element), checker)) return false;
-  const nil = nilOf(element);
-  if (nil.null || nil.undefined) fail(node, 'Elements that are objects cannot be null or undefined');
   return true;
 }
 
@@ -89,6 +106,22 @@ function inferred(lowering: Lowering, given: ts.Expression, scope: Scope, mode: 
   });
 }
 
+/** The shape of an array for the object that a path leads to. */
+export const elementsLike = ({ sort, nil }: RecordPath): Shape =>
+  nil ? maybeElement(sort as Shape, nil) : (sort as Shape);
+
+/** The same shape for elements that can be null or undefined, if the type of an array says so. */
+function orMissing({ checker }: Lowering, sort: Shape, array: ts.Node): Shape {
+  const element = checker.getIndexTypeOfType(checker.getTypeAtLocation(array), ts.IndexKind.Number);
+  const nil = element && nilOf(element);
+  return !nil || !(nil.null || nil.undefined) || maybeOf(sort)
+    ? sort
+    : maybeElement(sort, nullable('boolean', nil) as Nullable);
+}
+
+const isMissing = (lowering: Lowering, node: ts.Expression, scope: Scope) =>
+  node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope);
+
 const objectFields = (lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) =>
   elementFields(inferred(lowering, node, scope, mode), node);
 
@@ -102,48 +135,44 @@ function stored(
   unread: Expr[],
   place: Expr[] = [],
 ): Expr[] {
+  const kind = type && lowering.checker.getNonNullableType(type);
   if (
-    type?.isClass() &&
+    kind?.isClass() &&
     ts.isObjectLiteralExpression(node) &&
-    !interfaceForm(type.symbol.valueDeclaration, lowering.checker)
+    !interfaceForm(kind.symbol.valueDeclaration, lowering.checker)
   )
     fail(
       node,
-      `${type.symbol.name} is a class, and an object literal is no instance of it. Give the value an object type`,
+      `${kind.symbol.name} is a class, and an object literal is no instance of it. Give the value an object type`,
     );
   const path = recordPath(lowering, node, scope, mode);
-  const values = recordArgument(lowering, node, sort, scope, mode, undefined, unread);
-  if (type) checkFields(lowering.checker, node, type);
   const loc = location(node);
-  const id: Expr =
-    path && isElement(path)
-      ? read(identities(path.name.slice(0, -2)), path.index, loc)
-      : { kind: 'apply', name: '#object', sort: 'bigint', args: place, fresh: true, loc };
-  return [...values, id];
+  const maybe = maybeOf(sort);
+  const values = maybe
+    ? nullableArgument(lowering, node, { name: '', ...maybe }, scope, mode, unread, loc)
+    : recordArgument(lowering, node, sort, scope, mode, undefined, unread);
+  if (type) checkFields(lowering.checker, node, type);
+  const fresh: Expr = { kind: 'apply', name: '#object', sort: 'bigint', args: place, fresh: true, loc };
+  if (!path || !isElement(path)) return [...values, fresh];
+  const id = read(identities(path.name.slice(0, -2)), path.index, loc);
+  // An element that is missing has no identity.
+  return [...values, maybe ? { kind: 'conditional', test: there(lowering, path, loc), yes: id, else: fresh, loc } : id];
 }
 
 /** The arrays of a path in the order of `fieldArrays` for another shape. */
-export function arraysOf(node: ts.Node, { name, sort }: RecordPath, wanted: Shape, what: string): string[] {
-  const own = fieldArrays(name, sort as Shape);
-  return fieldArrays('', wanted).map((field) => {
-    const found = own.find((f) => f.name === name + field.name);
-    if (found?.sort !== field.sort)
-      return fail(
-        node,
-        `${what} need a field ${field.name.slice(3)} of type ${elementSort(field.sort)}. Declare it with the same type in both places`,
-      );
-    return found.name;
-  });
-}
+export const arraysOf = (lowering: Lowering, node: ts.Expression, path: RecordPath, wanted: Shape, what: string) =>
+  arraysFor(lowering, node, path, wanted, (field, sort) =>
+    fail(
+      node,
+      `${what} need a field ${field} of type ${elementSort(sort)}. Declare it with the same type in both places`,
+    ),
+  );
 
 /** What the declared types of the fields say about each object in an array. */
 export const ranges = (name: string, shape: Shape, loc: Location) =>
-  leaves(name + '[]', shape).flatMap(({ name: field, sort, refinement, when }) => {
+  leaves(name + '[]', shape).flatMap(({ name: field, sort, refinement, when }, _, fields) => {
     const all = refinement && numericRefinement(refinement, field, loc, true, sort);
-    if (!all) return [];
-    // Only an element whose tag gives it the field has a value there.
-    const expr = when && all.kind === 'quantifier' ? { ...all, body: ifPresent(when, all.body, all.name) } : all;
-    return [{ expr, refinement }];
+    return all ? [{ expr: wherePresent(when, all, fields), refinement }] : [];
   });
 
 /** Prove that the objects in an array have the types that a declaration gives their fields. */
@@ -176,10 +205,9 @@ export function listed(
       const path = receiver(lowering, node, scope, executable, naming)?.records;
       if (!path)
         return fail(value, 'Expected to spread an array of objects by name, or a literal, map, filter, slice or call');
-      sort ??= path.sort as Shape;
+      sort ??= orMissing(lowering, path.sort as Shape, at);
       if (declared?.type) checkFields(lowering.checker, node, declared.type, 'each');
-      const names = arraysOf(value, path, sort, 'These objects');
-      parts.push(names.map((array) => ({ kind: 'array', name: array, loc: location(value) })));
+      parts.push(arraysOf(lowering, value, path, sort, 'These objects'));
       continue;
     }
     const node = strip(value);
@@ -187,7 +215,7 @@ export function listed(
     // Each field reads the index, which JavaScript evaluates once.
     const bound = path?.index && !lowering.parts.has(node);
     if (bound) lowering.parts.set(node, { name: path.name, records: { ...path, index: keep(path.index!) } });
-    sort ??= objectFields(lowering, node, scope, executable);
+    sort ??= orMissing(lowering, objectFields(lowering, node, scope, executable), at);
     const unread: Expr[] = [];
     const fields = stored(lowering, node, { ...declared, sort }, scope, executable, unread);
     if (bound) lowering.parts.delete(node);
@@ -246,9 +274,11 @@ export function mapped(
   // The first object that the callback returns shows the fields.
   if (!sort)
     each((node, inner, mode) => {
-      sort ??= objectFields(lowering, node, inner, mode);
+      if (!isMissing(lowering, node, inner))
+        sort ??= orMissing(lowering, objectFields(lowering, node, inner, mode), call);
       return { sort: 'boolean', expr: { kind: 'literal', value: true, loc: location(node) } };
     });
+  if (!sort) fail(call, 'Declare the type of the new array, which says what its objects are');
   const loc = location(call);
   fieldArrays(name, sort!).forEach((field, i) => {
     const { expr } = each((node, inner, mode, place) => {
@@ -335,7 +365,7 @@ export function moveTo(
   lowering: Lowering,
   path: RecordPath,
   from: RecordPath | undefined,
-  node: ts.Node,
+  node: ts.Expression,
   scope: Scope,
 ): Stmt[] {
   const loc = location(node);
@@ -350,9 +380,16 @@ export function moveTo(
   if (!from) return assign(() => []);
   const at: Expr = { kind: 'var', name: '#at' + lowering.freshCallbackBinding(), loc };
   scope.set(at.name, 'number');
-  const names = arraysOf(node, { ...from, name: from.name.slice(0, -2) }, sort, 'The objects');
+  const source: RecordPath = { name: from.name.slice(0, -2), sort: elementsLike(from), array: true };
+  const made: Stmt[] = [{ kind: 'const', name: at.name, expr: from.index!, loc }];
+  const names = arraysOf(lowering, node, source, sort, 'The objects').map((expr) => {
+    if (expr.kind === 'array') return expr.name;
+    const name = '#kept' + lowering.freshCallbackBinding();
+    made.push({ kind: 'const', name, expr, loc });
+    return name;
+  });
   return [
-    { kind: 'const', name: at.name, expr: from.index!, loc },
+    ...made,
     {
       kind: 'if',
       loc,
@@ -382,7 +419,7 @@ export function sortedPositions(
   arrow.parameters.forEach((param, i) => {
     checkRecordType(lowering, param, call.expression.expression);
     const index: Expr = { kind: 'literal', value: 0, loc };
-    bindPath(lowering, parameterName(param), { name: `${i}[]`, sort, index }, inner);
+    bindPath(lowering, parameterName(param), elementPath({ name: String(i), sort }, index), inner);
   });
   const [left, right] = [body.left, body.right].map((side) => recordPath(lowering, side, inner, executable));
   const field = left?.name.slice(1);

@@ -248,7 +248,7 @@ test('a second field or a parameter can be the same array', async () => {
 }
 `);
   expect(verified).toEqual([]);
-  expect(messages.filter((m) => m.includes('The changed array can be the same one'))).toHaveLength(2);
+  expect(messages.filter((m) => m.includes('A write to an array is unsupported'))).toHaveLength(2);
 }, 200_000);
 
 test('a method that needs only the length can change it, and an entry length is that of the field', async () => {
@@ -318,6 +318,22 @@ export class D extends C { get ${name}${body} set ${name}(v) {} }
   },
   200_000,
 );
+
+test('elements that can be missing are refused', async () => {
+  const { verified, messages } = await check(`export interface Item { id: number }
+export class Cart {
+  items: (Item | null)[] = [];
+  /** @requires this.items.length > 0
+   * @ensures result === (this.items[0] === null) */
+  own(): boolean { return this.items[0] === null; }
+  /** @requires items.length > 0
+   * @ensures result === (items[0] === null) */
+  given(items: readonly (Item | null)[]): boolean { return items[0] === null; }
+}
+`);
+  expect(verified).toEqual([]);
+  for (const message of messages) expect(message).toContain('Elements that can be null or undefined are unsupported');
+}, 200_000);
 
 test('toSorted says what is missing', async () => {
   const { messages } = await check(`/// <reference lib="es2023" />

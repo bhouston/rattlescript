@@ -72,7 +72,7 @@ import { setsField, structural } from './class-fields.js';
 import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
-import { fieldArrays, leaves, members } from './records.js';
+import { fieldArrays, leaves, maybeOf, members } from './records.js';
 import { elementsShape } from './tagged-unions.js';
 import { isGlobal } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
@@ -613,6 +613,8 @@ function lowerWith(
     const named = namedType(element);
     if (!element || (named && realClass(named, file))) return;
     const shape = elementsShape(type, checker, policy);
+    if (shape && maybeOf(shape))
+      fail(element, 'Elements that can be null or undefined are unsupported in a class method');
     if (shape) plainFields(element, shape, checker, file);
     return shape;
   }
@@ -1030,7 +1032,7 @@ function lowerWith(
       records.push(array);
       for (const node of nodes) storedArrays.set(node, array);
     }
-    // Another array can be the same one, so nothing can change a length.
+    // An object of a class that extends Array can be the array too.
     if (records.length) stableKeys.add('length');
     if (records.length && (expanded || part))
       fail(
@@ -2640,7 +2642,8 @@ function lowerWith(
       : [copy];
     for (const node of read) standardCalls(node, written, own);
   }
-  const others = unknownObjects(accessed.get(checked)!, root);
+  const used = accessed.get(checked)!;
+  const others = unknownObjects(used, root);
   if (others.length) checked.others = others;
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
@@ -2661,9 +2664,18 @@ function lowerWith(
     delete checked.globals;
     delete checked.preserves;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
-  } else if ((storesCell || resizes) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
+  } else if (
+    (storesCell ||
+      resizes ||
+      // An object that is not one of a class can be an array.
+      used.some(
+        ({ key, kind, type }) =>
+          kind === 'write' && key === 'length' && typeof (type && methods.kindOfName(type)) !== 'object',
+      )) &&
+    bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort)))
+  )
     // A readonly array can be the array of a field.
-    fail((storesCell ?? resizes)!, 'A write to an array is unsupported in a method with a readonly array');
+    fail(storesCell ?? resizes ?? root, 'A write to an array is unsupported in a method with a readonly array');
   if (sized && changesMap)
     fail(
       sized,
@@ -2677,7 +2689,6 @@ function lowerWith(
     );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
-  const used = accessed.get(checked)!;
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh);
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
@@ -2685,15 +2696,11 @@ function lowerWith(
     ({ root: path, key, kind, element }) =>
       kind === 'write' && !made.includes(path ?? '') && stableKeys.has(element ? 'size' : key),
   );
-  if (shared) {
-    const changed = `${labelOf(root)} changes ${shared.root ?? 'an object'}.${shared.key} and reads an array of objects`;
+  if (shared)
     fail(
       root,
-      shared.key === 'length'
-        ? `${changed}. The changed array can be the same one, so this is unsupported`
-        : `${changed} with a field ${shared.element ? 'size' : shared.key}. The changed object can be in the array, so this is unsupported`,
+      `${labelOf(root)} changes ${shared.root ?? 'an object'}.${shared.key} and reads an array of objects with ${shared.element ? 'size' : shared.key}. The changed object can be in the array, or be the array, so this is unsupported`,
     );
-  }
   if (notified && stableKeys.size)
     fail(notified, 'A notification that the application can replace is unsupported with an array of objects');
   const getter = ts.isGetAccessorDeclaration(root);
