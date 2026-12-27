@@ -116,14 +116,15 @@ function connectedFiles(
         return [];
       return urlScripts(name, file, program.getCompilerOptions()).filter((path) => program.getSourceFile(path));
     });
+  const loads = (file: string) => [
+    ...[...imports(file)].flatMap(({ dependency, erased }) => (erased ? [] : dependency)),
+    ...urlImports(file),
+  ];
   /** These files with all that they load. */
   function running(files: string[], later = false) {
     const all = new Set(files);
-    for (const file of all) {
-      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
-      for (const dependency of urlImports(file)) all.add(dependency);
-      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
-    }
+    for (const file of all)
+      for (const dependency of [...loads(file), ...(later ? dynamicImports(file) : [])]) all.add(dependency);
     return all;
   }
   function visit(givenFile: string) {
@@ -145,12 +146,12 @@ function connectedFiles(
   for (const file of files) visit(file);
   for (const [file, links] of edges)
     for (const other of proofs(file)) if (edges.get(other)?.add(file)) links.add(other);
-  // Such a script also connects the files that load it with each other and with those that it loads.
+  // A file that runs and needs no check also connects the files that load it with each other and with those that it loads.
   const checked = new Set(edges.keys());
-  for (const file of checked)
-    for (const other of running(urlImports(file))) {
+  for (const file of running([...checked]))
+    for (const other of loads(file)) {
+      edges.set(file, (edges.get(file) ?? new Set()).add(other));
       edges.set(other, (edges.get(other) ?? new Set()).add(file));
-      edges.get(file)!.add(other);
     }
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);

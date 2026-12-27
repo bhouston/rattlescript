@@ -319,3 +319,34 @@ export function f(x: number): number { return Math.abs(x > 0 ? x : 0); }
     expect((await verify([join(folder, 'b.ts'), join(folder, 'm.d.ts')])).verified).toEqual(verified);
   }
 });
+
+test('a file that runs because of an import of a type connects the files that it loads', async () => {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+  write(
+    'q.ts',
+    `export class Q {
+  n = 0;
+  /** @ensures result >= 0 */
+  get(): number { return 1; }
+}
+`,
+  );
+  write('p.ts', 'export function change(K: any): void { K.prototype.get = () => -1; }\n');
+  write('t.ts', "import { change } from './p.ts';\nimport { Q } from './q.ts';\nexport type T = number;\nchange(Q);\n");
+  const uses = async (start: string) => {
+    write(
+      'b.ts',
+      `${start}
+/** @ensures result === 1 */
+export function one(a: T): number { return 1; }
+`,
+    );
+    const compilerOptions = { allowImportingTsExtensions: true, noEmit: true };
+    return (await verify([join(folder, 'b.ts'), join(folder, 'q.ts')], { compilerOptions })).verified;
+  };
+  expect(await uses("import { type T } from './t.ts';")).toEqual(['one']);
+  // Nothing loads the file.
+  expect(await uses("import type { T } from './t.ts';")).toEqual(['one', 'Q.get']);
+});
