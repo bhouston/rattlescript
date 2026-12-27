@@ -535,6 +535,52 @@ describe('an object of a subclass stands where the type names another subclass',
     expect((await check(files(right))).verified).toContain('H.f');
   });
 
+  // `D` lacks the field `z` of `M`, so TypeScript rejects a `D` as an `M`. It accepts each of these objects.
+  test.each([
+    ['a subclass that inherits the override', 'class E extends D { z = 1; }', 'new E()', 'v() { return -5; }'],
+    ['a field that Object.assign adds', '', 'Object.assign(new D(), { z: 1 })', 'v() { return -5; }'],
+    ['fields that a spread merges', '', '{ ...new M(), ...new D() }', 'v = () => -5;'],
+  ])('%s', async (_, more, object, override) => {
+    const source = (code: string) => `class B {
+  x = 0;
+  /** @ensures result >= 0
+   * @returns {number} */
+  v() { return 0; }
+}
+export class M extends B {
+  z = 1;
+}
+class D extends B { ${override} }
+export class H {
+  /** @ensures result >= 0
+   * @param {M} b
+   * @returns {number} */
+  f(b) { return b.v(); }
+}
+${code}`;
+    const wrong = source(`${more}\nexport const f = () => new H().f(${object});\n`);
+    expect(run(wrong, 'f')['f']()).toBe(-5);
+    for (const isolated of [false, true])
+      expect((await check({ 'a.js': wrong }, isolated)).verified, String(isolated)).not.toContain('H.f');
+    // An ordinary check refuses the call also if nothing can have the field.
+    expect((await check({ 'a.js': source('') }, true)).verified).toContain('H.f');
+    expect((await check({ 'a.js': source('') })).verified).not.toContain('H.f');
+  });
+
+  test('with an optional field of another type, through a variable', async () => {
+    const wrong = `${b}${m.replace('{\n', '{\n  y?: number;\n  z: number = 1;\n')}class D extends B {
+  y: string = 'text';
+  z: number = 1;
+  constructor() { super(); }
+  v(): number { return -5; }
+}
+${h}const s: { x: number; z: number; v(): number } = new D();
+export const o = new H(s);
+`;
+    expect(run(wrong, 'o')['o'].f()).toBe(-5);
+    expect((await check({ 'a.ts': wrong })).verified).not.toContain('H.f');
+  });
+
   test('with a getter, and with isolated', async () => {
     const js = (kind: string, ensures: string, value: string, use: string) => `export class B {
   constructor() {

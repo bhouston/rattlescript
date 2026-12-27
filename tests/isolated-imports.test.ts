@@ -344,18 +344,46 @@ test.each<[string, Record<string, string>, string, boolean]>([
     'base.kind()',
     true,
   ],
+  // TypeScript accepts an object of `Other` as a `Base`, because the shape is the same, so `m` can return 2.
   [
     'in a class with the same base class',
     { 'base.js': `${middle}export class Other extends Top ${kind(2)}` },
     'base.kind()',
-    true,
+    false,
   ],
   [
     'beside the base class, in a class with the same one',
     { 'top.js': `${top}export class Other extends Top ${kind(2)}` },
     'base.kind()',
-    true,
+    false,
   ],
+  // Without `isBase`, it accepts none.
+  ...(
+    [
+      ['that lacks a field of it', '', true],
+      ['that lacks a field of it, which other code reads', 'export const is = (x) => x.isBase === true;', true],
+      ['with a subclass that has the field', 'export class Low extends Other { isBase = true; }', false],
+      [
+        'with a subclass that sets the field',
+        'export class Low extends Other { set() { this.isBase = true; } }',
+        false,
+      ],
+      ['to which the field is added', 'export const o = Object.assign(new Other(), { isBase: true });', false],
+      ['into which a `Base` is merged', 'export const o = Object.assign(new Other(), new Base());', false],
+    ] as const
+  ).flatMap(([name, more, valid]) =>
+    ['isBase = true;', 'constructor() { super(); this.isBase = true; }'].map(
+      (field): [string, Record<string, string>, string, boolean] => [
+        `in a class with the same base class ${name}: ${field}`,
+        {
+          'base.js': `${middle.replace('{}', `{ ${field} }`)}export class Other extends Top ${kind(2)}
+${more}`,
+        },
+        'base.kind()',
+        valid,
+      ],
+    ),
+  ),
 ])('an inherited method and an override %s', async (_, others, call, valid) => {
   const main = `import { Base } from './base.js';
 export class User {
@@ -366,5 +394,5 @@ export class User {
 }`;
   const { verified, diagnostics } = await check({ 'top.js': top, 'base.js': middle, ...others, 'main.js': main });
   expect(verified).toEqual(valid ? ['User.m'] : []);
-  if (!valid) expect(diagnostics[0]!.message).toMatch(/^Top\.kind is overridden in (?:Sub|a class expression)$/);
+  if (!valid) expect(diagnostics[0]!.message).toMatch(/^Top\.kind is overridden in (?:Sub|Other|a class expression)$/);
 });

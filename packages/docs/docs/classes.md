@@ -152,7 +152,7 @@ In a check of named files, a subclass needs a contract tag of its own, on the cl
 
 ### Override a method
 
-An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. If the declared class only inherits the method, the overrides in the other subclasses of its base class count too, because TypeScript accepts their objects there. Each override in the checked files then has to keep that contract:
+An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. If the declared class only inherits the method, the overrides in the other subclasses of its base class count too, because TypeScript accepts their objects there. With `--isolated`, they do not count if the declared class adds a member, such as `this.isShape = true` in the constructor, whose name occurs only once in the files that RattleScript reads, apart from code that reads the member. RattleScript does not see a subclass or a call that adds the member in another file. The rule needs files without `Object.assign` and object spread. Each override in the checked files then has to keep that contract:
 
 ```js
 export class Shape {
