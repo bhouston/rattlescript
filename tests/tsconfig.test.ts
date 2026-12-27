@@ -1006,3 +1006,22 @@ test('an augmentation in another file can depend on code with a hidden error the
   });
   expect(await check(files("B['x']"))).toEqual({ verified: ['id'], messages: [] });
 });
+
+test('more files of a package do not lead to more reads of its package.json', async () => {
+  const read = vi.spyOn(ts.sys, 'readFile');
+  const reads = async (count: number) => {
+    read.mockClear();
+    const parts = [...Array(count).keys()].map((n) => [`node_modules/p/${n}.d.ts`, `export type T${n} = number;`]);
+    const { verified } = await check({
+      'tsconfig.json': config(),
+      'node_modules/p/package.json': '{"name":"p","version":"1.0.0","types":"index.d.ts"}',
+      'node_modules/p/index.d.ts': parts.map((_, n) => `export * from './${n}';`).join('\n'),
+      ...Object.fromEntries(parts),
+      'a.ts': `import type { T0 } from 'p';\n/** @ensures Object.is(result, x) */\nexport function f(x: T0): T0 { return x; }`,
+    });
+    expect(verified).toEqual(['f']);
+    return read.mock.calls.filter(([path]) => /[\\/]p[\\/]package\.json$/.test(path)).length;
+  };
+  expect(await reads(9)).toBe(await reads(1));
+  read.mockRestore();
+});
