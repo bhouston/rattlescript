@@ -87,3 +87,33 @@ test.each(['this.x = 1; this.y = [this.x];', 'this.x = 1; this.y = { a: this.x }
     expect((await check(pattern(store), true)).verified).toEqual(['Lamp.read']);
   },
 );
+
+const box = (size = 'size: number = 1;') => `export class In { ${size} }
+export class Box<T> { value: T; inner: In = new In(); ${size} constructor(value: T) { this.value = value; } }
+export class User {
+  box: Box<number> = new Box<number>(1);
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return this.box.size; }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  deep(): number { return this.box.inner.size; }
+}
+`;
+const store = (code: string) => `export function set(b: Box<number>): void {\n  // @ts-ignore\n  ${code}\n}\n`;
+test.each([
+  [
+    'a correct store',
+    box() + 'export const set = (b: Box<number>) => { b.size = 2; };\n',
+    ['User.deep', 'User.read'],
+    '',
+  ],
+  ['a wrong store', box() + store("b.size = 'a';"), ['User.deep'], 'Field size is given a value of another type'],
+  ['a wrong store in an inner object', box() + store("b.inner.size = 'a';"), ['User.read'], 'Field size is given'],
+  ['a getter', box('get size(): number { return Math.random(); }'), [], 'Accessor Box.size cannot be read'],
+  ['no value', box('size!: number;'), [], 'size can be undefined in a new Box'],
+])('checks the fields of an object of a generic class with %s', async (_, code, verified, message) => {
+  const result = await check({ 'box.ts': code });
+  expect(result.verified.filter((name) => name.startsWith('User.'))).toEqual([...verified, 'User.one'].sort());
+  expect(result.messages).toContain(message);
+});

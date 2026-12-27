@@ -117,7 +117,11 @@ describe('an invariant that reads a field of another object', () => {
     for (const isolated of [true, false]) {
       const { verified, diagnostics } = await check(text, isolated);
       expect(verified).not.toContain(name);
-      expect(diagnostics.map(({ message }) => message)).toContainEqual(broken);
+      // The method `low` has no contract, so in a check of the file its store stops the use of the invariant.
+      const outside = !isolated && text.includes('low(v)');
+      expect(diagnostics.map(({ message }) => message)).toContainEqual(
+        outside ? expect.stringContaining('Cannot use the invariant of Outer, because field n is changed') : broken,
+      );
     }
   });
 
@@ -575,6 +579,13 @@ export function g(h: Holder, k: number): Z;
 export function g(h: Holder, k: string): Holder;
 export function g(h: Holder, _k: number | string): any { return h; }
 `;
+    // The generated form of its file has this class.
+    const checkedClass = (store: string) => `
+export class K { n = 1;
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+  take(h: Holder, l: List) { ${store}; } }
+`;
     const verdicts = async (members: string, code: string) => {
       const verified = [];
       for (const files of layouts(members, code))
@@ -621,6 +632,21 @@ export function g(h: Holder, _k: number | string): any { return h; }
         'a copy with a second name of Object.assign',
         '',
         'const { assign } = Object;\nexport function f(h: Holder, l: List) { assign(h, { xs: [...l.a] }); }',
+      ],
+      ...[
+        [overloaded, "new G().g(h, 'a').xs = [...l.a]"],
+        [overloaded, "new G().z(h, 'a').xs = l.a"],
+        ['const { assign } = Object;', 'assign(h, { xs: [...l.a] })'],
+      ].map(([code, store]) => [`a class with a contract: ${store}`, '', code + checkedClass(store!)]),
+      [
+        'a copy with the key in a constant',
+        '',
+        "const key = 'assign';\nexport function f(h: Holder, l: List) { Object[key](h, { xs: [...l.a] }); }",
+      ],
+      [
+        'another function of Object with the key in a constant',
+        '',
+        "const key = 'is';\nexport function f(h: Holder, l: List) { Object[key](h, { xs: l.a }); }",
       ],
       [
         'another function with the name assign',
@@ -672,7 +698,15 @@ export function g(h: Holder, _k: number | string): any { return h; }
         overloaded + "export function f(h: Holder, l: List) { g(h, 'a').xs = l.a; }",
       ],
       ...[
+        [overloaded, "new G().g(h, 'a').xs = l.a"],
         ['const { assign } = Object;', 'assign(h, { xs: l.a })'],
+        ['const O = Object;', "O['assign'](h, { xs: l.a })"],
+      ].map(([code, store]) => [`a class with a contract: ${store}`, '', code + checkedClass(store!)]),
+      ...[
+        ['const { assign } = Object;', 'assign(h, { xs: l.a })'],
+        ["const key = 'assign';", 'Object[key](h, { xs: l.a })'],
+        ["const key = 'set';", "Reflect[key](h, 'xs', l.a)"],
+        ["const key = 'assign'; const { [key]: put } = Object;", 'put(h, { xs: l.a })'],
         ['const { assign: put } = Object;', 'put(h, { xs: l.a })'],
         ['const put = Object.assign;', 'put(h, { xs: l.a })'],
         ['const { set } = Reflect;', "set(h, 'xs', l.a)"],

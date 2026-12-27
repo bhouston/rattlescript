@@ -2,18 +2,18 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattle-float-product-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
-async function check(body: string) {
+async function check(body: string, queryResourceLimit?: number) {
   const file = join(dir, `input${count++}.ts`);
   writeFileSync(
     file,
     `import { ensures, requires, invariant, type int, type float64 } from '@rattlescript/core';\n${body}`,
   );
-  return verify([file], { numericMode: 'mixed' });
+  return verify([file], { numericMode: 'mixed', ...(queryResourceLimit && { queryResourceLimit }) });
 }
 
 test('floor of a normalized floating product stays in the integer range', async () => {
@@ -197,4 +197,180 @@ export function chain(xs: readonly int[], y: int): number {
 }`;
   expect((await check(code('result <= 1'))).verified).toEqual(['chain']);
   expect((await check(code('result <= 0'))).verified).toEqual([]);
+}, 60_000);
+
+test('the floor of a factor below 1 and a length is an index', async () => {
+  const item = (index: string, requires = 'xs.length > 0') => `/** @requires ${requires}
+ * @ensures true */
+export function item(xs: readonly number[], t: number): number { return xs[${index}]; }`;
+  const good = [
+    item('Math.floor(Math.random() * xs.length)'),
+    item('Math.floor(xs.length * Math.random())'),
+    item('Math.floor(Math.random() * xs.length)', 'xs.length === 1'),
+    item('Math.floor(t * xs.length)', 'xs.length > 0 && t >= 0 && t < 1'),
+  ];
+  for (const source of good) {
+    const { verified, diagnostics } = await check(source);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toEqual(['item']);
+  }
+  for (const [index, requires] of [
+    ['Math.floor(t * xs.length)', 'xs.length === 0 && t === 0.5'],
+    ['Math.floor(t * xs.length)', 'xs.length === 3 && t === 1'],
+    ['Math.floor(t * xs.length)', 'xs.length === 3 && t === -0.5'],
+    ['Math.floor(t * xs.length) + 1', 'xs.length === 4 && t === 0.75'],
+    ['Math.floor(t * (xs.length + 1))', 'xs.length === 3 && t === 0.75'],
+    ['Math.ceil(t * xs.length)', 'xs.length === 4 && t === 0.875'],
+  ] as const) {
+    const { verified, diagnostics } = await check(item(index, requires));
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message).join()).toContain('Array index out of bounds');
+  }
+}, 120_000);
+
+test('the bound below n holds at the ends of the range', async () => {
+  const below = (t: string, claim: string) =>
+    check(`/** @requires n >= 1 && ${t}
+ * @ensures ${claim} */
+export function below(t: number, n: int): int { return Math.floor(t * n); }`);
+  expect((await below('t >= 0 && t < 1', 'result >= 0 && result < n')).verified).toEqual(['below']);
+  expect((await below('t === 1 && n === 10', 'result < n')).verified).toEqual([]);
+  expect((await below('t === 0.75 && n === 4', 'result < n - 1')).verified).toEqual([]);
+  const largest = 1 - 2 ** -53;
+  for (let k = 0; k <= 53; k++)
+    for (const n of [2 ** k - 1, 2 ** k, 2 ** k + 1])
+      if (n >= 1 && Number.isSafeInteger(n)) expect(Math.floor(largest * n)).toBeLessThan(n);
+}, 120_000);
+
+test('a call that returns its integer argument gives that integer', async () => {
+  const verified = async (claim: string, given = 'Number.isInteger(x)') =>
+    (
+      await check(`/** @trusted
+ * @ensures implies(${given}, result === x) */
+function whole(x: number): number { return x || -0; }
+/** @ensures ${claim} */
+export function count(n: int, all: boolean): number {
+  const kept = all ? 1 : whole(n);
+  return kept > 0 ? kept : whole(0);
+}`)
+    ).verified;
+  expect(await verified('result === (all ? 1 : Math.max(0, n))')).toEqual(['count']);
+  expect(await verified('Number.isSafeInteger(result) && result >= 0')).toEqual(['count']);
+  expect(await verified('result === (all ? 0 : Math.max(0, n))')).toEqual([]);
+  // The contract leaves the sign of a zero open.
+  expect(await verified('!Object.is(result, -0)')).toEqual([]);
+  expect(await verified('Object.is(result, all ? 1 : Math.max(0, n))')).toEqual([]);
+  // It says nothing about an integer here.
+  expect(await verified('result === (all ? 1 : Math.max(0, n))', 'Number.isNaN(x)')).toEqual([]);
+}, 60_000);
+
+test('an index from such a call reads the same element', async () => {
+  const report = (requires: string, value: string) =>
+    check(`/** @trusted
+ * @ensures Number.isInteger(result)
+ * @ensures implies(Number.isSafeInteger(x), Number.isSafeInteger(result) && result === x) */
+function toInteger(x: number): number { return Math.trunc(x); }
+/** ${requires}
+ * @ensures result.length === Math.min(xs.length, n === undefined ? 1 : Math.max(0, n))
+ * @ensures forall(0, result.length, (i) => Object.is(result[i], xs[Math.max(0, xs.length - (n === undefined ? 1 : Math.max(0, n))) + i])) */
+export function takeRight(xs: readonly number[], n?: int): readonly number[] {
+  ${value}
+  return xs.slice(from < 0 ? 0 : from);
+}`);
+  const small = '@requires n === undefined || n >= xs.length - 9007199254740991';
+  for (const value of [
+    'const from: int = xs.length - (n === undefined ? 1 : toInteger(n));',
+    'const from = n === undefined ? xs.length - 1 : xs.length - toInteger(n);',
+  ]) {
+    const { verified, diagnostics } = await report(small, value);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toEqual(['takeRight']);
+    // The difference can pass 2^53, and then it is rounded.
+    expect((await report('', value)).verified).toEqual([]);
+    expect((await report(small.replace('991', '992'), value)).verified).toEqual([]);
+  }
+}, 60_000);
+
+test('a call that returns a length gives that integer', async () => {
+  const verified = async (type: string, length: string, claim: string, value = 'len(v)') =>
+    (
+      await check(
+        `/** @ensures result === ${length} */
+function len(v: ${type}): number { return ${length}; }
+/** @ensures ${claim} */
+export function count(v: ${type}, w: ${type}): number { return ${value}; }`,
+        50_000,
+      )
+    ).verified;
+  for (const [type, length] of [
+    ['string', 'v.length'],
+    ['readonly number[]', 'v.length'],
+    ['ReadonlySet<string>', 'v.size'],
+  ] as const) {
+    expect(await verified(type, length, `result >= 0 && result === ${length}`)).toEqual(['len', 'count']);
+    expect(await verified(type, length, 'result > 0')).toEqual(['len']);
+    expect(await verified(type, length, `result === ${length.replace('v', 'w')}`)).toEqual(['len']);
+    // The contract leaves the sign of a zero open.
+    expect(await verified(type, length, '!Object.is(result, -0)')).toEqual(['len']);
+  }
+  const sum = 'len(v) + len(w)';
+  for (const type of ['string', 'readonly number[]']) {
+    expect(await verified(type, 'v.length', 'result === v.length + w.length', sum)).toEqual(['len', 'count']);
+    expect(await verified(type, 'v.length', 'result === v.length', sum)).toEqual(['len']);
+  }
+}, 60_000);
+
+test('a test for a safe integer answers for the exact sum', async () => {
+  const code = (body: string, params = 'a: int, b: int') => `/** @ensures result <= 9007199254740991 */
+export function f(${params}): number { const A: float64 = a; ${body} }`;
+  const array = 'xs: readonly number[], a: int';
+  for (const source of [
+    code('const r = xs.length + A; if (!Number.isSafeInteger(r)) return 0; const k: int = r; return k;', array),
+    code('const r = xs.length - A; const k: int = Number.isSafeInteger(r) ? r : 0; return k;', array),
+    code('const r = A + b; if (Number.isSafeInteger(r) && r > 0) { const k: int = r; return k; } return 0;'),
+    code('const r = A + b; if (!Number.isSafeInteger(r)) return 0; const k: int = r; return k;'),
+    code('const r = A - b; if (!Number.isSafeInteger(r)) return 0; const k: int = r; return k;'),
+  ]) {
+    const { verified, diagnostics } = await check(source);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toEqual(['f']);
+  }
+  const max = 9007199254740991;
+  const edge = async (a: number, b: number, claim: string) =>
+    (
+      await check(`/** @requires a === ${a} && b === ${b}
+ * @ensures ${claim} */
+export function edge(a: int, b: int): boolean { const A: float64 = a; return Number.isSafeInteger(A + b); }`)
+    ).verified;
+  for (const sign of [1, -1])
+    for (const extra of [0, 1, 2]) {
+      const safe = Number.isSafeInteger(sign * max + sign * extra);
+      expect(safe).toBe(extra === 0);
+      expect(await edge(sign * max, sign * extra, `result === ${safe}`)).toEqual(['edge']);
+      expect(await edge(sign * max, sign * extra, `result === ${!safe}`)).toEqual([]);
+    }
+  const whole = await check(`/** @ensures result */
+export function whole(a: int, b: int): boolean {
+  const A: float64 = a;
+  const r = A + b;
+  return Number.isInteger(r) && Number.isFinite(r) && !Number.isNaN(r);
+}`);
+  expect(whole.verified).toEqual(['whole']);
+}, 60_000);
+
+test('evidence names the callee whose contract gives the integer', async () => {
+  const file = join(dir, `input${count++}.ts`);
+  writeFileSync(
+    file,
+    `import type { int } from '@rattlescript/core';
+/** @trusted
+ * @ensures result === x */
+function whole(x: number): number { return x; }
+/** @ensures result === n */
+export function same(n: int): number { return whole(n); }`,
+  );
+  const report = await verifyWithEvidence([file]);
+  expect(report.verified).toEqual(['same']);
+  const goals = report.evidence.find(({ name }) => name === 'same')!.goals;
+  expect(JSON.stringify(goals.map(({ support }) => support))).toContain('"whole"');
 }, 60_000);

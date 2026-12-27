@@ -67,6 +67,7 @@ The exit code is 0 when everything verifies, 1 when a check fails and 2 for a us
 | `unchecked`                              | Number of functions that were not checked                                         | Never describe these as verified                                                 |
 | `trusted`                                | Functions with `@trusted`, whose contracts were assumed and not checked           | Never describe these as verified. Name them, and test them                       |
 | `typesOnly`                              | Files with contracts that were not checked, because only their types are imported | Check these files too, or say that they were not checked                         |
+| `typeErrors`                             | Type errors that contracts depend on, with the number of these contracts          | Fix the first ones first. Correct the type, without a cast or `!`                |
 | `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns            |
 
 ## Do not weaken the contract to pass
