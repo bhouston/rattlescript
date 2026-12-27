@@ -219,8 +219,8 @@ export function optionalPath(
 }
 
 /** The way to the element of an array of records at an index. */
-export function elementPath({ name, sort }: RecordPath, index: Expr): RecordPath {
-  return { name: name + '[]', sort, ...maybeOf(sort as Shape), index };
+export function elementPath({ name, sort, map }: RecordPath, index: Expr): RecordPath {
+  return { name: name + '[]', sort, ...maybeOf(sort as Shape), ...(map && { map }), index };
 }
 
 /** The same for the element that a loop or a callback visits, whose fields a pattern reads. */
