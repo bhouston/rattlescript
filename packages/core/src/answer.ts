@@ -24,7 +24,7 @@ import { simplestModel, type Special } from './simplest-model.js';
 import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
 import { showString } from './strings.js';
 import { shows } from './tagged-unions.js';
-import { bool, isDate, stringIn, tags, timeOf, type AnyTerm, type Term } from './terms.js';
+import { bool, isDate, stringIn, tags, timeOf, type AnyTerm, type ObjectTerm, type Term } from './terms.js';
 import { queryDuration, sampleClock } from './verified-clock.js';
 import type { Settings } from './settings.js';
 import type { QueryTiming } from './verify.js';
@@ -648,6 +648,12 @@ export class Answering {
                     ],
               ),
             );
+            for (const [i, { name, nullable }] of fn.params.entries())
+              if (nullable && this.ctx.isTrue(model.eval(problem.heap!.isNull(args[i] as ObjectTerm), true))) {
+                for (const key of Object.keys(counterexample))
+                  if (key.replace('alias.', '').split('.').includes(name)) delete counterexample[key];
+                counterexample[name] = nullable;
+              }
             // A field that the object does not have.
             for (const { name, when } of fn.params)
               if (when && (!(when.tag in counterexample) || !shows(when, counterexample[when.tag]!)))
@@ -662,6 +668,7 @@ export class Answering {
             for (const array of without) {
               counterexample[array] = counterexample[presenceOf(array)]!;
               delete counterexample[array + '.length'];
+              delete counterexample[array + '.size'];
             }
             for (const { name } of fn.params) if (name === presenceOf(sourceNames(name))) delete counterexample[name];
             for (const { name, object } of fn.params)

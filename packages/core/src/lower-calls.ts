@@ -340,6 +340,7 @@ function instantiation(
     if (!arg) continue;
     const map = fn.records?.find((r) => r.name === input && r.map)?.sort as Shape | undefined;
     if (map) {
+      if (!map.some((part) => isGeneric(sortParts(part.sort as Sort).base))) continue;
       const given = mapSorts(lowering, arg, scope);
       map.forEach((part, at) => learn(part.sort as Sort, arg, given[at]!));
       continue;
@@ -656,7 +657,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
         ? lowering.presence(from, loc)
         : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
       const given = () =>
-        shape ? records(arg!, shape.sort as Shape, i) : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
+        shape?.map
+          ? mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope)
+          : shape
+            ? records(arg!, shape.sort as Shape, i)
+            : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
       const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`);
       return [expr, ...(from ? lowering.where(from, given) : given())];
     }

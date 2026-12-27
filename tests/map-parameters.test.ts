@@ -181,7 +181,7 @@ test.each([
   ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
   ['map: ReadonlyMap<string, { a: number }>', 'return 0;', 'must be bigint, number, boolean or string'],
   ['map: ReadonlyMap<string | null, number>', 'return 0;', 'Map and Set keys cannot be null'],
-  ['map?: ReadonlyMap<string, number>', 'return 0;', 'can be optional'],
+  ['map?: ReadonlyMap<string, number>', "return map?.get('a')!;", 'Expected map.get(key)'],
 ])('refuses %s with %s', async (parameter, body, message) => {
   const report = await check(`/** @ensures result >= 0 */\nexport function f(${parameter}): number { ${body} }`);
   expect(report.verified).toEqual([]);

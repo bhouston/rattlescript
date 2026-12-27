@@ -188,7 +188,13 @@ export interface ObjectForms {
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
-  expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined;
+  expression(
+    lowering: Lowering,
+    node: ts.Expression,
+    scope: Scope,
+    mode: Mode,
+    condition?: boolean,
+  ): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
   initializers?(lowering: Lowering): Stmt[];
@@ -527,11 +533,19 @@ export class Lowering {
 
   /** Whether an expression is the name of a parameter that is a Set. */
   isSet(node: ts.Expression) {
-    return ts.isIdentifier(node) && this.fn.params.some((p) => p.set && p.name === this.nameOf(node));
+    const id = plainName(node);
+    return ts.isIdentifier(id) && this.fn.params.some((p) => p.set && p.name === this.nameOf(id));
   }
 
-  /** The entries of a parameter that is a Map. */
+  /** The entries of a parameter that is a Map, for code that reads them. */
   mapOf(node: ts.Expression) {
+    const path = this.mapNamed(node);
+    if (path) this.reads(path.name);
+    return path;
+  }
+
+  /** The same for a look at what the name stands for, which reads nothing. */
+  mapNamed(node: ts.Expression) {
     const name = plainName(node);
     const path = ts.isIdentifier(name) && this.recordParams.get(this.checker.getSymbolAtLocation(name)!);
     return path && path.array && this.isMap(path) ? path : undefined;
@@ -557,7 +571,7 @@ export class Lowering {
     return part &&
       !more.length &&
       ts.isSpreadElement(part) &&
-      (this.isSet(part.expression) || this.mapOf(part.expression))
+      (this.isSet(part.expression) || this.mapNamed(part.expression))
       ? part.expression
       : undefined;
   }

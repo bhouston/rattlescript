@@ -178,7 +178,7 @@ test.each([
   ['set: ReadonlySet<string>', 'return Array.isArray(set) ? 1 : 0;', 'supports only size, has, for...of'],
   ['set: ReadonlySet<{ a: number }>', 'return 0;', 'Object keys are unsupported'],
   ['set: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
-  ['set?: ReadonlySet<string>', 'return 0;', 'can be optional'],
+  ['set?: ReadonlySet<string>', 'const other = set; return 0;', 'It cannot be changed or aliased'],
 ])('refuses %s with %s', async (parameter, body, message) => {
   const report = await check(`/** @ensures result >= 0 */\nexport function f(${parameter}): number { ${body} }`);
   expect(report.verified).toEqual([]);

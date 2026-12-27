@@ -31,9 +31,17 @@ function kinds({ sort, refinement }: Shape[number], policy: Policy): string | un
 
 const nilOnly = /^(null|undefined)(\|undefined)?$/;
 
-/** The fields of a tagged union of object types, or undefined for any other type. */
-export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
-  const types = type ? membersOf(type, checker) : [];
+/** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */
+export function taggedShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  nil = false,
+): Shape | undefined {
+  const { Null, Undefined } = ts.TypeFlags;
+  const types = (type ? membersOf(type, checker) : []).filter(
+    (member) => !nil || !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
+  );
   if (types.length < 2) return;
   if (!types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)) return;
   const shapes = types.map((member) => recordShape(member, checker, policy)!);
@@ -63,8 +71,7 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
     { name: tag, sort, refinement: tags.join('|'), tag: true },
     ...names.flatMap((name): Shape => {
       const fields = named(name);
-      // A read of any other field is an error. See `recordPath`.
-      if (name === tag || typeof fields.find((f) => f)!.sort !== 'string') return [];
+      if (name === tag) return [];
       const alike = (given: typeof fields): Shape | undefined => {
         const field = given.find((f) => f);
         if (!field || !given.every((f) => !f || JSON.stringify(f) === JSON.stringify(field))) return;
@@ -73,6 +80,8 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
       };
       const same = alike(fields);
       if (same) return same;
+      // A read of such a field is an error. See `recordPath`.
+      if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
       const cases = fields.flatMap((f, i) =>
         f ? [{ refinement: kinds(f, policy), when: { tag, sort, values: tags[i]! } }] : [],
       );

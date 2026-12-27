@@ -211,7 +211,7 @@ import {
   scalarSort,
   changedCollection,
   mapShape,
-  setElement,
+  setSort,
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
@@ -526,7 +526,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
-    methods?.expression(lowering, node, scope, mode) ??
+    methods?.expression(lowering, node, scope, mode, use.condition) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
@@ -1567,7 +1567,7 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
   return { ...location(statement), name: declaredName(name), declaration: text };
 }
 
-const onlyScalars = 'Only a bigint, number, boolean, string, array or plain object parameter can be optional';
+const onlyScalars = 'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional';
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -2141,7 +2141,7 @@ export function lower(
           nil.undefined = omitted;
           const missing = (nil.null || nil.undefined) && !library && !dated && !trusted;
           const array = missing ? presentType(type, checker) : type;
-          const map = library || shape || missing ? undefined : mapShape(param, checker, numericPolicy);
+          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy);
           const elements =
             library || shape
               ? undefined
@@ -2149,16 +2149,21 @@ export function lower(
                 (trusted
                   ? packageElements(param, type, checker, numericPolicy)
                   : elementsShape(array, checker, numericPolicy)));
-          const maybe = missing ? recordShape(array, checker, numericPolicy, reading(keys)) : undefined;
+          const maybe = missing
+            ? (recordShape(array, checker, numericPolicy, reading(keys)) ??
+              taggedShape(type, checker, numericPolicy, true))
+            : undefined;
           if (omitted && trusted && shape)
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || (elements && trusted) || library)) fail(param, onlyScalars);
           const optionalSort =
-            missing && !shape && !maybe ? arraySort(array, checker, general, 'parameter') : undefined;
+            missing && !shape && !maybe
+              ? (setSort(array, checker, general) ?? arraySort(array, checker, general, 'parameter'))
+              : undefined;
           const sort = nullable('boolean', nil) as Nullable;
           const behind = missing && (elements || optionalSort) ? { when: whenThere(presenceOf(id), sort) } : {};
           if (missing && (elements || optionalSort)) {
-            firstOrder(param, 'Arrays that can be null or undefined');
+            firstOrder(param, 'Arrays, Maps and Sets that can be null or undefined');
             params.push({ name: presenceOf(id), sort, object: true });
           }
           if (maybe) {
@@ -2207,7 +2212,7 @@ export function lower(
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
             if (float64 && !numericPolicy.mixed && isArray(own))
               fail(param, 'Array parameters are unsupported in float64 mode');
-            const set = setElement(param, checker) && isArray(own);
+            const set = setSort(array, checker, general);
             params.push({ ...behind, name: id, sort: own, ...(set && { set: true as const }) });
           }
         }
