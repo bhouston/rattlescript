@@ -5,6 +5,7 @@ import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { harmless } from './harmless.js';
+import { isFunctionValue } from './inner-functions.js';
 import { functionArgument } from './local-functions.js';
 import { inputsOf } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
@@ -25,7 +26,7 @@ import {
   presenceOf,
   sortParts,
 } from './ir.js';
-import type { ArraySort, Expr, Fn, Param, Scalar, Shape, Sort } from './ir.js';
+import type { ArraySort, Expr, Fn, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -39,19 +40,20 @@ import {
   hasObject,
   mapArgument,
   mapSorts,
+  missableArray,
+  noArray,
   nullableArgument,
   recordArgument,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
-import { isCallable, pickedLocals, unreadParameter } from './read-keys.js';
+import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
 import type { CheckedFunction } from './module-scope.js';
 import {
   convert,
   hasCall,
   isUndefined,
   marker,
-  narrowTo,
   once,
   parameterName,
   type Lowering,
@@ -429,8 +431,6 @@ function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: 
 
 const givenFunction = (input: string, name: string) =>
   `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
-const passedByName = (name: string, target: string) =>
-  `${target} can call ${name} with any arguments, so ${name} can only pick values, test them with ===, typeof or == null, and call functions that do the same`;
 
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
@@ -711,17 +711,28 @@ export function functionCall(
     if (functionTypes[input]) return [];
     if (unreadInputs[i]) {
       if (!passed || isUndefined(lowering, passed, scope)) return [];
+      const held = handedOver(passed);
+      const other = held?.some(isFunctionValue) && held.find((part) => !pickedLocals(part, checker));
+      if (other)
+        fail(
+          other,
+          `${other.getText()} is unsupported in an argument that has a function in it. ${ts.isShorthandPropertyAssignment(other.parent) ? `Write ${other.getText()}: ${other.getText()}` : 'Store it in a const before the call'}`,
+        );
       const locals =
         pickedLocals(passed, checker) ?? (isCallable(checker.getTypeAtLocation(passed)) ? undefined : [passed]);
       // Nothing reads the values, but evaluating them can need a proof.
       for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name))) {
-        if (!lowering.signatureOf(local)) {
-          unread.push(lowering.expression(local, scope, mode).expr);
+        const read = (part: ts.Expression) => {
+          const value = lowering.expression(part, scope, mode);
+          unread.push(value.expr);
+          return value;
+        };
+        if (!isFunctionValue(local) && !lowering.signatureOf(local)) {
+          read(local);
           continue;
         }
-        const names = harmless(lowering, local) ?? fail(local, passedByName(local.getText(), target.fn.name));
         // A function inside the checked one has no check of its own.
-        ((lowering.outer ?? lowering).fn.passes ??= []).push(...names.map((name) => ({ name, loc: location(local) })));
+        ((lowering.outer ?? lowering).fn.passes ??= []).push(...harmless(lowering, local, target.fn.name, read));
       }
       return [];
     }
@@ -736,29 +747,17 @@ export function functionCall(
     const missing = target.fn.params.find((p) => p.name === presenceOf(input));
     if (missing) {
       const own = target.fn.params.filter((p) => arrayName(p.name) === input);
-      // An array that is missing has no elements that the called function reads.
-      const none = () =>
-        own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
-      const given = arg ?? defaults[i];
-      const nil: Typed | undefined =
-        !given || isUndefined(lowering, given, scope)
-          ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }
-          : given.kind === ts.SyntaxKind.NullKeyword
-            ? { sort: 'null', expr: { kind: 'literal', value: null, loc } }
-            : undefined;
-      if (nil) return [convert(nil, missing.sort as Sort, arg ?? node), ...none()];
-      const from = lowering.missing(arg!);
-      const there: Typed = from
-        ? lowering.presence(from, loc)
-        : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+      const nil = missing.sort as Nullable;
+      const sorts = own.map((p) => sortOf(p.sort) as ArraySort);
+      const none = noArray(lowering, arg ?? defaults[i], nil, sorts, scope, node);
+      if (none) return none;
       const values = () =>
         shape?.map
           ? mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope)
           : shape
             ? records(arg!, shape.sort as Shape, i)
             : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
-      const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`);
-      return [expr, ...(from ? lowering.where(from, values) : values())];
+      return missableArray(lowering, lowering.missing(arg!), nil, values, arg!);
     }
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);

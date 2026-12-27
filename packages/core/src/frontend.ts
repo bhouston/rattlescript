@@ -101,7 +101,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { readKeys, unreadParameter } from './read-keys.js';
+import { lengthsRead, readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
@@ -131,7 +131,14 @@ import {
   withoutName,
 } from './lower-arrays.js';
 import { strip } from './inner-functions.js';
-import { changedArgument, callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
+import {
+  changedArgument,
+  changedOutside,
+  callsInner,
+  innerDeclaration,
+  localFunction,
+  unreadComments,
+} from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
@@ -1696,6 +1703,12 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
         `it changes ${change.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change an argument`,
       );
   }
+  const outside = changedOutside(node, node.body!, checker);
+  if (outside)
+    fail(
+      outside,
+      `it changes ${outside.getText().replace(/\s+/g, ' ')}, and checked code can hold the same object. A trusted function can change only what it makes itself, or a variable of the module that nothing else uses as a value`,
+    );
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
   const [clause] = unreadCode(node).flatMap((code) => written(code) ?? []);
@@ -2318,7 +2331,7 @@ export function lower(
                   ? packageElements(param, type, checker, numericPolicy)
                   : part?.array
                     ? ofSchema
-                    : elementsShape(array, checker, numericPolicy)));
+                    : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
               pairShape(array, checker, numericPolicy) ??

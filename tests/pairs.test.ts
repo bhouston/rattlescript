@@ -17,6 +17,8 @@ function save(source: string, extension = '.ts') {
 
 const callees = `type R = readonly [number, number];
 type M = [min: number, max: number];
+type Box<T> = { readonly rows: readonly T[] };
+type O = { readonly tags?: readonly string[] };
 type D = readonly [number | null, 'auto' | 'dataMin', string | number];
 /** @ensures Object.is(result[0], r[1]) && Object.is(result[1], r[0]) */
 export function swap(r: R): R { return [r[1], r[0]]; }
@@ -51,6 +53,8 @@ const samples: Record<string, unknown[]> = {
   'b: boolean': [true, false],
   'xs: readonly number[]': [[], [1, 2], [NaN]],
   'd: D': [null, 3].flatMap((a) => ['a', 7].map((b) => [a, 'auto', b])),
+  'o: O': [{}, { tags: [] }, { tags: ['a', 'b'] }],
+  'os: readonly O[]': [[], [{}], [{ tags: ['a'] }, {}], [{ tags: [] }]],
   '': [undefined],
 };
 
@@ -85,6 +89,31 @@ test.each([
   ],
   ['r: R', 'number', 'const g = (): number => r[0]; return g();', 'Object.is(result, r[0])'],
   ['xs: readonly number[], r: R', 'boolean', 'return xs.every((x) => x >= r[0]);', 'xs.length > 0 || result'],
+  // Beside an array in an object.
+  [
+    'o: O, r: R | null',
+    'number',
+    'return (o.tags?.length ?? 0) + (r?.length ?? 0);',
+    'result === (o.tags === undefined ? 0 : o.tags.length) + (r === null ? 0 : 2)',
+  ],
+  [
+    'os: readonly O[], r: R',
+    'number',
+    'return os[0]?.tags?.length ?? r.length;',
+    'os.length > 0 && os[0].tags !== undefined ? result === os[0].tags.length : result === 2',
+  ],
+  [
+    'os: readonly O[], r?: R',
+    'boolean',
+    'return os.some((o) => o.tags?.length === r?.length);',
+    'os.length > 0 || !result',
+  ],
+  [
+    'o: O, r: R',
+    'R',
+    'return o.tags?.length ? [r[1], r[0]] : r;',
+    'o.tags !== undefined || Object.is(result[0], r[0])',
+  ],
   ['d: D', 'boolean', 'return d[0] === null;', 'result === (d[0] === null)'],
   ['d: D', 'number', "return typeof d[2] === 'number' ? 1 : 2;", "result === (typeof d[2] === 'number' ? 1 : 2)"],
 ])('f(%s): %s { %s }', async (param, result, body, post) => {
@@ -154,6 +183,17 @@ test.each([
   ['r: readonly []', 'number', 'return r.length;', 'always empty'],
   ['r: readonly [R, R]', 'number', 'return r[0][0];', 'must be a number'],
   ['r: readonly [Date, Date]', 'number', 'return r[0].getTime();', 'Date'],
+  ['o: { r: R }', 'number', 'return o.r.length;', 'Record fields must be'],
+  ['o: { r?: R }', 'number', 'return o.r?.length ?? 0;', 'Record fields must be'],
+  ['o: { rs: readonly R[] }', 'number', 'return o.rs.length;', 'needs'],
+  ['o: { rs: readonly R[] }', 'number', 'return o.rs[0]!.length;', 'needs'],
+  ['os: readonly { r: R }[]', 'number', 'return os[0]!.r.length;', 'Record fields must be'],
+  ['os: readonly { r: R }[]', 'number', 'return os[0]!.r[0];', 'Record fields must be'],
+  ['os: readonly { r?: R }[]', 'number', 'return os[0]?.r?.length ?? 0;', 'Record fields must be'],
+  ['o: Box<R>', 'number', 'return o.rows.length;', 'needs'],
+  ['o: Box<number>, r: R', 'number', 'return o.rows[0]! + r.length;', 'out of bounds'],
+  ['r: readonly [readonly number[], number]', 'number', 'return r[0].length;', 'must be a number'],
+  ['r: readonly [O, number]', 'number', 'return r[0].tags?.length ?? 0;', 'must be a number'],
   ['r: readonly [number] | R', 'number', 'return r.length;', 'Expected bigint, number, boolean or string'],
 ])('rejects f(%s): %s { %s }', async (param, result, body, message) => {
   const { ok, messages } = await one(param, result, body);

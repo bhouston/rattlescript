@@ -119,11 +119,12 @@ export function elementsShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
+  lengths?: () => Set<string>,
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const union = element && taggedShape(element, checker, policy, true);
-  if (!union) return elementShape(type, checker, policy);
+  if (!union) return elementShape(type, checker, policy, lengths);
   const fields = elementFields(union, element!);
   const nil = nilOf(checker.getTypeFromTypeNode(element!));
   return nil.null || nil.undefined ? maybeElement(fields, nullable('boolean', nil) as Nullable) : fields;

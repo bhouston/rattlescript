@@ -281,10 +281,10 @@ function elementsOf(lowering: Lowering, given: ts.Expression, scope: Scope): Ele
   if (made?.recordResult?.array) return { shape: made.recordResult.sort };
   if (made?.arrayResult && !isGeneric(sortParts(elementSort(made.arrayResult)).base))
     return { scalar: made.arrayResult };
-  if (!ts.isIdentifier(node)) return;
-  const symbol = lowering.checker.getSymbolAtLocation(node);
-  const path = symbol && lowering.recordParams.get(symbol);
-  if (path?.array) return { shape: path.sort as Shape };
+  const symbol = ts.isIdentifier(node) && lowering.checker.getSymbolAtLocation(node);
+  const path = symbol ? lowering.recordParams.get(symbol) : lowering.fieldArray(node);
+  if (path?.array && typeof path.sort !== 'string') return { shape: path.sort };
+  if (!symbol && !path) return;
   const sort = scope.get(lowering.nameOf(node));
   return isArray(sort) ? { scalar: sort } : undefined;
 }

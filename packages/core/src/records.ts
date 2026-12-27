@@ -26,7 +26,17 @@ import {
   scalarUnion,
   type Policy,
 } from './declared-sorts.js';
-import { arrayOf, elementSort, identities, isArray, isGeneric, isNullable, nullable, sortParts } from './ir.js';
+import {
+  arrayOf,
+  elementSort,
+  identities,
+  isArray,
+  isGeneric,
+  isNullable,
+  nullable,
+  presenceOf,
+  sortParts,
+} from './ir.js';
 import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -467,6 +477,8 @@ export interface Reading {
   all?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
+  /** In an element of an array, the fields with an array whose length can be read. */
+  lengths?: () => Set<string>;
 }
 
 export function reading(keys?: () => Keys): Reading {
@@ -494,7 +506,7 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -529,6 +541,7 @@ function shapeOf(
             ...(all && { all }),
             ...(inner && { keys: inner }),
             ...(arrays && { arrays }),
+            ...(lengths && { lengths }),
           },
           all,
           key,
@@ -674,13 +687,21 @@ function recordField(
   const numericType = numericAnnotationName(written, checker);
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
-  const nested = shapeOf(
-    written ? members(written, checker) : membersIn(member, checker),
-    value,
-    checker,
-    policy,
-    reading && names ? { ...reading, arrays: false } : reading,
-  );
+  const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  const list = names ? presentType(propType, checker) : propType;
+  const array = written ? !!arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole));
+  // An array inside an element is an object of which only the length is known.
+  const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
+  const nested =
+    array && reading?.lengths?.().has(name)
+      ? length
+      : shapeOf(
+          written ? members(written, checker) : membersIn(member, checker),
+          value,
+          checker,
+          policy,
+          reading && names ? { ...reading, arrays: false } : reading,
+        );
   if (nested && names) {
     const nil = admit('boolean');
     if (!isNullable(nil) || defaulted)
@@ -688,9 +709,11 @@ function recordField(
     return { name, sort: nested, nil, ...mark };
   }
   if (nested) return { name, sort: nested };
-  if (reading?.arrays && arrayType(propType, checker)) {
-    if (names) unsupported(propType, `An array in a field that can be ${names} is unsupported`);
-    return { name, ...arrayField(written, propType, checker, policy), array: true };
+  if (array && reading?.arrays) {
+    const elements = written
+      ? arrayField(list!, propType, checker, policy)
+      : filledArray(member, propType, checker, policy);
+    return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
   return scalarField(name, propType, member, { written, names, admit, ...mark }, checker, policy, defaulted);
 }
@@ -790,24 +813,46 @@ export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker
 /** Whether a shape is that of an array with a fixed length. */
 export const isPair = (sort: Sort | Shape): sort is Shape => typeof sort !== 'string' && sort[0]?.name === '0';
 
+const plainElements = 'An array in a field needs elements that are scalars or objects of one plain type';
+
 /** The elements of an array in a field, which has the same inputs as an array parameter. See `arrayInputs`. */
 function arrayField(
-  written: ts.TypeNode | undefined,
+  written: ts.TypeNode,
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
 ): Pick<Shape[number], 'sort' | 'refinement'> {
-  if (!written) return unsupported(type, 'An array in a field whose type has type arguments is unsupported');
   if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
   const sort = array && elementSort(array);
-  if (!sort || isGeneric(sortParts(sort).base))
-    return unsupported(type, 'An array in a field needs elements that are scalars or objects of one plain type');
+  if (!sort || isGeneric(sortParts(sort).base)) return unsupported(type, plainElements);
   const { element } = arrayType(written, checker)!;
   const values = literalValues(checker.getNonNullableType(checker.getTypeFromTypeNode(element)));
   return { sort, ...refined(numericAnnotationName(scalarAnnotation(element), checker) ?? values, sort) };
+}
+
+/** The same where a type argument says what the elements are, as in `rows: T[]`. */
+function filledArray(
+  member: Member,
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Pick<Shape[number], 'sort' | 'refinement'> {
+  if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
+  const [element] = checker.getTypeArguments(checker.getNonNullableType(member.type!) as ts.TypeReference);
+  const from = [...(member.from ?? []), type];
+  const shape = shapeOf(typeMembers(element!, type, from, checker), type, checker, policy);
+  if (shape) return { sort: elementFields(shape, type) };
+  const nil = nilOf(element!);
+  if (nil.null || nil.undefined || generic(element!) || element!.flags & ts.TypeFlags.Object)
+    return unsupported(type, plainElements);
+  const base = primitive(element!, type);
+  if (base === 'number' && from.some((one) => hidesNumeric(one, checker)))
+    unsupported(type, member.changed ? changedNumeric : hiddenNumeric);
+  const sort = base === 'number' ? policy.defaultSort : base;
+  return { sort, ...refined(literalValues(element!), sort) };
 }
 
 /** Say at a use why a declared field is not in the shape of its record. */
@@ -1091,6 +1136,7 @@ export function elementShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
+  lengths?: () => Set<string>,
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
@@ -1099,7 +1145,7 @@ export function elementShape(
   const nil = nilOf(given);
   const missing = nil.null || nil.undefined;
   const present = missing ? presentType(element, checker) : element;
-  const shape = recordShape(present, checker, policy);
+  const shape = recordShape(present, checker, policy, { ...reading(), ...(lengths && { lengths }) });
   if (shape && missing) return maybeElement(elementFields(shape, element), nullable('boolean', nil) as Nullable);
   if (shape) return elementFields(shape, element);
   if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;
@@ -1145,7 +1191,8 @@ export const maybeOf = (shape: Shape) =>
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array }): Param[] => {
-    if (array) return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }) });
+    if (array)
+      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) });
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [
@@ -1170,12 +1217,21 @@ export const arraysOf = (name: string, sort: Sort | Shape): { name: string; sort
     ? [{ name, sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>) }]
     : fieldArrays(name, sort);
 
-/** The inputs for an array with this name, where a numeric type is that of the elements. */
-export const arrayInputs = (name: string, { sort, refinement }: Pick<Shape[number], 'sort' | 'refinement'>): Param[] =>
-  arraysOf(name, sort).map(({ refinement: own = refinement, ...array }) => ({
+/**
+ * The inputs for an array with this name, where a numeric type is that of the elements. If it can be missing, the first
+ * one says whether it is there.
+ */
+export const arrayInputs = (
+  name: string,
+  { sort, refinement, nil }: Pick<Shape[number], 'sort' | 'refinement' | 'nil'>,
+): Param[] => [
+  ...(nil ? [{ name: presenceOf(name), sort: nil, object: true as const }] : []),
+  ...arraysOf(name, sort).map(({ refinement: own = refinement, ...array }) => ({
+    ...(nil && { when: whenThere(presenceOf(name), nil) }),
     ...array,
     ...(own && { refinement: own + '[]' }),
-  }));
+  })),
+];
 
 /** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
 export const objectLeaves = (
