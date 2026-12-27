@@ -307,7 +307,10 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
       'export function f(m: ReadonlyMap<string, int>): boolean { return m.values() === m.values(); }',
       'supports only size, has, get',
     ],
-    ['export function f(m: ReadonlyMap<string, int>): int { const n = m; return n.size; }', 'cannot be changed or aliased'],
+    [
+      'export function f(m: ReadonlyMap<string, int>): int { const n = m; return n.size; }',
+      'cannot be changed or aliased',
+    ],
     [
       'export function f(): ReadonlyMap<string, int> { return new Map<string, int>(); }',
       'Map and Set results are unsupported',
@@ -324,7 +327,10 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
       'cannot be reassigned',
     ],
     ["export function f(m: ReadonlyMap<string, int>): int { return m['size']; }", 'supports only size, has, get'],
-    ['export function f(m: ReadonlyMap<string, int>, k: string): int { m.has(k); return 0; }', 'supports only size, has, get'],
+    [
+      'export function f(m: ReadonlyMap<string, int>, k: string): int { m.has(k); return 0; }',
+      'supports only size, has, get',
+    ],
     ['export function f(): int { const s = new Set(); return s.size; }', 'Annotate the element type'],
     ['export function f(): int { const d = new Date(); return 0; }', 'new Date is supported only with one argument'],
     ['export function f(m: globalThis.ReadonlyMap<string, int>): int { return m.size; }', 'without an alias'],

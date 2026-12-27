@@ -1607,10 +1607,8 @@ class Execution {
     this.bounds.pop();
     this.quantifierDepth--;
     for (let i = first; i < this.queries.length; i++) {
-      if (impure(this.queries[i]!)) throw new Unsupported(
-          e.loc,
-          'Impure array callback. Call find, filter and reduce outside of it',
-        );
+      if (impure(this.queries[i]!))
+        throw new Unsupported(e.loc, 'Impure array callback. Call find, filter and reduce outside of it');
     }
     return { array, index, range, body };
   }
@@ -1650,9 +1648,7 @@ class Execution {
     const either = found.eq(-1).or(inside);
     const { bounds } = this;
     this.queries.push({
-      assume: distinct(ctx, array, known).and(
-        bounds.length ? (ctx.ForAll(bounds as [Arith], either) as Bool) : either,
-      ),
+      assume: distinct(ctx, array, known).and(bounds.length ? (ctx.ForAll(bounds as [Arith], either) as Bool) : either),
       total: true,
     });
     return found;

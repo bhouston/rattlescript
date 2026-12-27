@@ -853,10 +853,7 @@ The entries of a `Map<K, V>` or `ReadonlyMap<K, V>` parameter work in the same w
  * @ensures none: implies(![...map].some(([k, v]) => doesMatch(v, k, map)), result === undefined)
  * @ensures one: result === undefined || (map.has(result) && doesMatch(map.get(result)!, result, map))
  */
-export function findKey<K, V>(
-  map: Map<K, V>,
-  doesMatch: (value: V, key: K, map: Map<K, V>) => boolean,
-): K | undefined {
+export function findKey<K, V>(map: Map<K, V>, doesMatch: (value: V, key: K, map: Map<K, V>) => boolean): K | undefined {
   for (const [key, value] of map) {
     if (doesMatch(value, key, map)) return key;
   }

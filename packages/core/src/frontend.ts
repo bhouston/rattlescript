@@ -1962,14 +1962,14 @@ export function lower(
                 : (schemaShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
-    const map = library || shape ? undefined : mapShape(param, checker, numericPolicy);
-    const elements =
-      library || shape
-        ? undefined
-        : (map ??
-          (trusted
-            ? packageElements(param, type, checker, numericPolicy)
-            : elementsShape(type, checker, numericPolicy)));
+          const map = library || shape ? undefined : mapShape(param, checker, numericPolicy);
+          const elements =
+            library || shape
+              ? undefined
+              : (map ??
+                (trusted
+                  ? packageElements(param, type, checker, numericPolicy)
+                  : elementsShape(type, checker, numericPolicy)));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&

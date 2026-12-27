@@ -74,7 +74,10 @@ export function mapEntry(
     if (other) return { sort, expr: choose(found, lowering.expected(other, scope, mode, sort)) };
     const missing = nullable(sortParts(sort).base, { ...sortParts(sort), undefined: true });
     const undef: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
-    return { sort: missing, expr: choose(convert({ sort, expr: found }, missing, node), convert(undef, missing, node)) };
+    return {
+      sort: missing,
+      expr: choose(convert({ sort, expr: found }, missing, node), convert(undef, missing, node)),
+    };
   });
 }
 
@@ -89,7 +92,8 @@ export function mapRead(lowering: Lowering, node: ts.Expression, scope: Scope, m
   const used = ts.isPropertyAccessExpression(callee) && !ts.isOptionalChain(node) && callee.name.text;
   if (used === 'size' && callee === node)
     return { sort: 'number', expr: { kind: 'length', name, loc: location(node) } };
-  if (used === 'has' && ts.isCallExpression(node)) return search(lowering, node, scope, mode, name, sort, 'includes', true);
+  if (used === 'has' && ts.isCallExpression(node))
+    return search(lowering, node, scope, mode, name, sort, 'includes', true);
   return fail(node, mapUses);
 }
 

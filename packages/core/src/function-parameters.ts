@@ -1,6 +1,14 @@
 import ts from 'typescript';
 import { mapShape, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
-import { isArray, isCollection, isNullable, type CollectionSort, type Expr, type FunctionType, type Shape } from './ir.js';
+import {
+  isArray,
+  isCollection,
+  isNullable,
+  type CollectionSort,
+  type Expr,
+  type FunctionType,
+  type Shape,
+} from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { pureParameters } from './module-writes.js';
