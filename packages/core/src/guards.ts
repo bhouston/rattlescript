@@ -414,7 +414,7 @@ export function guardExports(
       ...(records?.optional ? [`if (${returned} !== undefined) {`] : []),
       ...(records ? sortChecks(returned, records.sort, fail, records.array) : []),
       ...(records?.optional ? ['}'] : []),
-      ...(fn.void || records
+      ...(fn.void || fn.lemma || records
         ? []
         : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
       // Only the success arm of a tagged result has the other fields.

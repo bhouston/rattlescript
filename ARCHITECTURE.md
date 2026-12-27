@@ -62,7 +62,7 @@ export function clamp(x, low, high) {
 }
 ```
 
-The real insertion is on one line and the original comment stays in place. A comment inside a body becomes calls in the same way: `@invariant` and `@decreases` before a loop go to the start of its body, and `@assert` goes before its statement, as `bodyComments` in [contract-expression.ts](packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error. An import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
+The real insertion is on one line and the original comment stays in place. A comment inside a body becomes calls in the same way: `@invariant` and `@decreases` before a loop go to the start of its body, and `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement, as `bodyComments` in [contract-expression.ts](packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error. An import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
 Two other functions produce the same `Parsed` shape. `parse` in [syntax.ts](packages/core/src/syntax.ts) handles the clauses in `.rts` files. `isolate` in [isolated.ts](packages/core/src/isolated.ts) handles class methods and `--isolated` checks. TypeScript files that call `requires` and `ensures` directly need no rewriting.
 

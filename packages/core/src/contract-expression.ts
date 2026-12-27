@@ -94,6 +94,9 @@ function parsesAsExpression(text: string): boolean {
 /** The tags of a comment before a loop, in the order of their calls in its body. */
 export const loopMarkers = ['invariant', 'decreases'];
 
+/** The tags of a comment before a statement: a fact to prove there, and a lemma to use there. */
+const statementTags = ['assert', 'lemma'];
+
 const inBlock = (node: ts.Node) => !!node.parent && ts.isBlock(node.parent);
 
 /** Whether a node is the arrow function that a call of `reduce` gets first. The lowering reads its invariants. */
@@ -134,7 +137,7 @@ export function bodyComments(host: ts.Node): BodyComment[] {
     const loop = ts.isIterationStatement(node, false) && node;
     if (loop || inBlock(node)) {
       const tags = ts.getJSDocTags(node);
-      const assertions = inBlock(node) ? tags.filter(({ tagName }) => tagName.text === 'assert') : [];
+      const assertions = inBlock(node) ? tags.filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
       if (assertions.length) found.push({ node, tags: assertions });
       const clauses = tags.filter(({ tagName }) => loopMarkers.includes(tagName.text));
       if (loop && clauses.length) found.push({ node, tags: clauses, loop });
@@ -181,17 +184,25 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
     const name = tag.tagName.text;
     if (loop && (name === 'requires' || name === 'ensures'))
       return { tag, message: `@${name} belongs to a function. Use @invariant before a loop` };
-    const read =
-      name === 'assert' ? inBlock(node) : callback ? name === 'invariant' : loop && loopMarkers.includes(name);
+    const read = statementTags.includes(name)
+      ? inBlock(node)
+      : callback
+        ? name === 'invariant'
+        : loop && loopMarkers.includes(name);
     if (!read) continue;
     const clause = bodyClause(tag);
     if (!/^\s/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))
-      return { tag, message: expressionExpected(name, '') };
+      return { tag, message: name === 'lemma' ? lemmaUse : expressionExpected(name, '') };
     if (name === 'decreases' && measured) return { tag, message: 'Expected one @decreases before a loop' };
     measured ||= name === 'decreases';
   }
   return ts.forEachChild(node, bodyProblem);
 }
+
+const lemmaUse = 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)';
+
+const lemmaPlace =
+  'Expected @lemma alone on its line in the comment of a top-level function declaration, or @lemma name(a, b) on its own line directly before a statement in a block of a checked function';
 
 const invariantPlace =
   'Expected @invariant on its own line directly before a loop of a checked function, or before the callback of a reduce in one';
@@ -217,6 +228,7 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   const [name] = /^\w+/.exec(source.text.slice(offset + 1))!;
   if (name === 'assert')
     return 'Expected @assert on its own line directly before a statement in a block of a checked function';
+  if (name === 'lemma') return lemmaPlace;
   const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
   if (statement && addsToPrototype(statement)) return oldClassUnsupported;
   if (!inBody(source, offset)) return message;
