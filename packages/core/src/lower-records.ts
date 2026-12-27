@@ -211,25 +211,34 @@ export function optionalPath(
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
   const key = lowering.isMap(parent) ? entryField(node) : literalKey(node);
+  if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
+    return fail(node, innerArray);
   if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
   // An array of scalars has a name like any other. See `Lowering.irName`.
-  if (field?.array && !(stored && (field.when ?? whenOf(parent)))) {
+  if (field?.array && !(stored && (field.when ?? field.nil ?? whenOf(parent)))) {
     if (typeof field.sort === 'string') return;
     if (field.when ?? whenOf(parent)) return fail(node, unprovedArray(node));
+    lowering.reads(name + '.' + key);
   }
   if (field) return { ...fieldOf(parent, field), ...(missable && { optional: parent }) };
   refuseKey(node, parent.sort, key);
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
   const type = symbol && checker.getTypeOfSymbol(symbol);
   if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
+  const tagged = parent.sort.some((f) => f.tag);
+  if (parent.index && type && !tagged && checker.isArrayType(checker.getNonNullableType(type)))
+    return fail(node, innerArray);
   const other =
     type && isObject(checker.getNonNullableType(type))
       ? 'An object in a field of a tagged union needs the same type in each member that has the field. Give the function the object as a parameter of its own'
       : 'In a union, give this field the same scalar type in each member that has it, or another name in each';
-  return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
+  return missing(node, symbol, checker, tagged ? other : undefined);
 }
+
+const innerArray =
+  'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, or a filter, slice or spread of one';
 
 /** The way to the element of an array of records at an index. */
 export function elementPath({ name, sort, map }: RecordPath, index: Expr): RecordPath {
@@ -257,8 +266,7 @@ function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
     ...(index && { index }),
     ...(optional && { optional }),
     ...(when && { when }),
-    ...(field.array && { array: field.array }),
-    ...(field.nil && { nil: field.nil }),
+    ...(field.array ? { array: field.array } : field.nil && { nil: field.nil }),
     ...(field.indexed && { indexed: field.indexed }),
   };
 }
@@ -1094,9 +1102,14 @@ export function recordArgument(
         if (!field?.array || whenOf(source))
           return fail(
             arg,
-            `The type of the argument needs an array ${name} of a supported type, which is always there`,
+            `The type of the argument needs an array ${name} of a supported type in an object that is always there`,
           );
-        return arraysArgument(lowering, fieldOf(source, field), sort, arg);
+        const from = fieldOf(source, field);
+        const values = () => {
+          lowering.reads(from.name);
+          return arraysArgument(lowering, from, sort, arg);
+        };
+        return nil ? missableArray(lowering, from.name, nil, values, arg) : values();
       }
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
       const object = fieldOf(source, field);
@@ -1142,7 +1155,7 @@ export function recordArgument(
     values.set(
       name,
       field.array
-        ? arrayArgument(lowering, value, field.sort, scope, mode)
+        ? arrayArgument(lowering, value, field, scope, mode)
         : typeof field.sort === 'string'
           ? [convert(lowering.expression(value, scope, mode), field.sort, value)]
           : field.nil
@@ -1150,9 +1163,18 @@ export function recordArgument(
             : recordArgument(lowering, value, field.sort, scope, mode, element(name)?.name, unread),
     );
   }
-  return shape.flatMap(({ name, sort, nil, optional, when }) => {
+  return shape.flatMap(({ name, sort, nil, optional, when, array }) => {
     const given = values.get(name);
     if (given) return given;
+    if (optional && array)
+      return noArray(
+        lowering,
+        undefined,
+        nil!,
+        arraysOf('', sort).map((own) => own.sort),
+        scope,
+        arg,
+      )!;
     if (optional && nil)
       return nullableArgument(lowering, undefined, { name, sort: sort as Shape, nil }, scope, mode, unread, loc);
     if (optional) return [convert(absent, sort as Sort, arg)];
@@ -1351,8 +1373,64 @@ export function elementsArgument(lowering: Lowering, arg: ts.Expression, shape: 
   return arraysArgument(lowering, source, shape, arg);
 }
 
+/**
+ * What a call passes for an array that can be null or undefined: whether it is there, and its `values`. `from` is the
+ * name of an array of the caller, if that one can be missing too. Null and undefined give no elements.
+ */
+export function missableArray(
+  lowering: Lowering,
+  from: string | undefined,
+  nil: Nullable,
+  values: () => Expr[],
+  arg: ts.Expression,
+): Expr[] {
+  const loc = location(arg);
+  const missing = !!from && lowering.optionalArrays.has(from);
+  const there: Typed = missing
+    ? lowering.presence(from, loc)
+    : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+  const { expr } = narrowTo(there, nil, `${from ?? arg.getText()} can be null or undefined`);
+  return [expr, ...(missing ? lowering.where(from, values) : values())];
+}
+
+/** The same for an argument that is `null` or `undefined`, or that a call leaves out. Nothing for any other one. */
+export function noArray(
+  lowering: Lowering,
+  arg: ts.Expression | undefined,
+  nil: Nullable,
+  sorts: ArraySort[],
+  scope: Scope,
+  node: ts.Expression,
+): Expr[] | undefined {
+  const loc = location(node);
+  const none = arg?.kind === ts.SyntaxKind.NullKeyword;
+  if (arg && !none && !isUndefined(lowering, arg, scope)) return;
+  const value: Typed = {
+    sort: none ? 'null' : 'undefined',
+    expr: { kind: 'literal', value: none ? null : undefined, loc },
+  };
+  // An array that is missing has no elements that the called function reads.
+  return [
+    convert(value, nil, arg ?? node),
+    ...sorts.map((sort): Expr => ({ kind: 'elements', values: [], sort, loc })),
+  ];
+}
+
 /** The arrays that a field of a record argument passes. */
-function arrayArgument(lowering: Lowering, arg: ts.Expression, sort: Sort | Shape, scope: Scope, mode: Mode): Expr[] {
+function arrayArgument(
+  lowering: Lowering,
+  arg: ts.Expression,
+  { sort, nil }: Pick<Shape[number], 'sort' | 'nil'>,
+  scope: Scope,
+  mode: Mode,
+): Expr[] {
+  if (nil) {
+    const values = () => arrayArgument(lowering, arg, { sort }, scope, mode);
+    const sorts = arraysOf('', sort).map((array) => array.sort);
+    return (
+      noArray(lowering, arg, nil, sorts, scope, arg) ?? missableArray(lowering, lowering.missing(arg), nil, values, arg)
+    );
+  }
   if (typeof sort !== 'string') return elementsArgument(lowering, arg, sort, scope, mode);
   const name = lowering.isName(arg) ? lowering.irName(arg) : '';
   const [wanted] = arraysOf('', sort);
@@ -1364,10 +1442,19 @@ function arrayArgument(lowering: Lowering, arg: ts.Expression, sort: Sort | Shap
 }
 
 function arraysArgument(lowering: Lowering, source: RecordPath, wanted: Sort | Shape, arg: ts.Expression): Expr[] {
+  // See `lengthsRead`: such a length has an input only in a parameter. The field `items?` has another one before it.
+  const isLength = (name: string) =>
+    typeof wanted !== 'string' &&
+    fieldArrays('', wanted).some(
+      (w) =>
+        w.refinement === 'uint32' && [`[].${name}.length`, name.endsWith('.length') && `[].${name}`].includes(w.name),
+    );
   const refuse = (name: string, sort: ArraySort) =>
     fail(
       arg,
-      `The elements of the argument need ${name ? `a field ${name}` : 'values'} of type ${elementSort(sort)}. Declare it with the same type in both functions`,
+      isLength(name)
+        ? `The called function reads ${name.replace(/(\.length)?$/, '.length')} of an element. ${innerArray}`
+        : `The elements of the argument need ${name ? `a field ${name}` : 'values'} of type ${elementSort(sort)}. Declare it with the same type in both functions`,
     );
   if (typeof wanted === 'string') {
     if (source.sort !== wanted) refuse('', arraysOf('', wanted)[0]!.sort);

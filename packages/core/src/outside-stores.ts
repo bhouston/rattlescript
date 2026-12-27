@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { changed, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
+import { changed, changedParameter, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { classStandIns, misplaced } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
@@ -759,7 +759,7 @@ export function outsideStores(
     const own = numericType(declaration);
     if (!own || !typeFits(own, type)) return false;
     if (ts.isParameter(declaration))
-      return !reassigned(declaration) && (!declaration.initializer || valueFits(declaration.initializer, type));
+      return !changedParameter(declaration) && (!declaration.initializer || valueFits(declaration.initializer, type));
     // Nothing looks for the values of an interface, and no check covers the result of a getter here.
     const cls = ts.findAncestor(declaration, ts.isClassLike);
     if (!isAccess(value) || ts.isAccessor(declaration) || !cls) return false;
@@ -773,12 +773,6 @@ export function outsideStores(
     wrong.push(read);
     assumed.length = 0;
     return false;
-  }
-  function reassigned(parameter: ts.ParameterDeclaration) {
-    const visit = (node: ts.Node): boolean =>
-      (ts.isIdentifier(node) && node !== parameter.name && changed(node) && bindingOf(node) === parameter.name) ||
-      !!ts.forEachChild(node, visit);
-    return visit(parameter.parent);
   }
   /** A store that can give a field a value outside its numeric type. */
   const rangeStore = (
