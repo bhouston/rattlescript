@@ -52,7 +52,8 @@ test.each([
   [M, 'bigint | undefined', "return m?.get('a');", 'm != null || result === undefined'],
   [M, 'bigint', "if (!m || !m.has('a')) return 0n; return m.get('a')!;", "result === (m?.get('a') ?? 0n)"],
   [M, 'boolean', 'if (m) for (const [k, v] of m) return true; return false;', 'm != null || !result'],
-  [M, 'boolean', 'return sizeM(m) === -1 && sizeM(undefined) === -1;', 'result === (m == null)'],
+  [M, 'number', 'return sizeM(m);', 'result === (m == null ? -1 : m.size)'],
+  ['', 'boolean', 'return sizeM() === -1 && sizeM(null) === -1;', 'result'],
   [M, 'number', 'return m ? full(m) : 0;', 'result === (m ? m.size : 0)'],
 ])('f(%s): %s { %s }', async (param, result, body, post) => {
   expect(await one(param, result, body, post)).toEqual({ ok: true, messages: [] });
@@ -223,4 +224,38 @@ test.each([
 test('a contract of a method cannot read a missing object', async () => {
   const { ok, messages } = await method('p?: V', 'bigint', 'return 0n;', 'p!.x === p!.x');
   expect({ ok, messages }).toEqual({ ok: false, messages: ['p can be undefined'] });
+});
+
+test('an override takes every value that the method takes', async () => {
+  const run = async (base: string, override: string, body: string) => {
+    const file = save(`export class V {
+  x: bigint = 0n;
+  /** @writes this.x
+   * @ensures result >= 0n */
+  m(${base}): bigint { return 0n; }
+  /** @ensures result >= 0n */
+  call(p: V): bigint { return this.m(p); }
+}
+export class W extends V {
+  /** @ensures result >= 0n */
+  m(${override}): bigint { ${body} }
+}`);
+    const { verified, diagnostics } = await verify([file]);
+    return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
+  };
+  const square = 'return p ? p.x * p.x : 0n;';
+  for (const [base, override] of [
+    ['p: V | null', 'p: V | null'],
+    ['p?: V', 'p?: V'],
+    ['p: V', 'p: V | null'],
+    ['p: V', 'p?: V'],
+  ] as const) {
+    expect(await run(base, override, square)).toEqual({ verified: ['V.m', 'V.call', 'W.m'], messages: '' });
+    const wrong = await run(base, override, 'return p ? -1n : 0n;');
+    expect(wrong.verified).not.toContain('V.call');
+  }
+  // TypeScript lets the parameter of an override take less.
+  const less = await run('p: V | null', 'p: V', 'return p.x * p.x;');
+  expect(less.verified).not.toContain('V.call');
+  expect(less.messages).toContain('W.m overrides V.m, but its parameter p cannot be null');
 });
