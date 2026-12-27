@@ -144,6 +144,8 @@ export class MethodSources {
     readonly inputs: readonly string[] = [],
     /** What can stand for a built-in collection, from the {@link otherMaps} of an ordinary run. */
     readonly otherMap?: OtherMap,
+    /** Why a file that no import connects can replace a method or an accessor of a class. */
+    readonly replaced?: ClassInputs['replaced'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

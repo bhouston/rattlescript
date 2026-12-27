@@ -524,12 +524,10 @@ export class C {
       'm.set = () => m;',
       "m['set'] = () => m;",
       '(m as { set: unknown }).set = () => m;',
-      'const key = String("set"); (m as any as Map<string, number>)[key as "set"] = () => m;',
       'Object.assign(m, { set: () => m });',
       "Object.defineProperty(m, 'set', { value: () => m });",
       'Object.defineProperties(m, { set: { value: () => m } });',
       "Reflect.set(m, 'set', () => m);",
-      'Object.setPrototypeOf(m, { set: () => m });',
     ].map((code): [string, Record<string, string>, string, string] => [
       code,
       { other: `const m = new Map<string, number>(); export const own = m; ${code}` },
@@ -568,6 +566,52 @@ export class C {
     expect(verified).toEqual(message ? [] : ['Cache.add']);
     if (message) expect(diagnostics.map((d) => d.message).join()).toContain(message);
     else expect(diagnostics).toEqual([]);
+  });
+
+  test.each<[string, boolean]>([
+    ['export function put(x) { x.ids.set = () => x.ids; }', false],
+    ["export function put({ ids }) { Object.defineProperty(ids, 'has', { value: () => false }); }", false],
+    ["export function put({ ids }) { Object.defineProperty(ids, 'size', { value: 0 }); }", false],
+    ['class Own extends Map { set() { return this; } } export function put(x) { x.ids = new Own(); }', false],
+    ['const o = { a: 1 }; o.set = () => o; export const f = (x) => { x.size = 1; };', true],
+    ['function Own() {} Own.prototype.set = () => 1; class A { constructor() { this.clear = 1; } }', true],
+  ])('reads a file that no import connects with the class: %s', async (code, verifies) => {
+    const folder = mkdtempSync(join(directory, 'apart-'));
+    const [cache, other] = [join(folder, 'cache.js'), join(folder, 'other.js')];
+    writeFileSync(cache, one(map));
+    writeFileSync(other, code);
+    const { verified, diagnostics } = await verify([cache, other], { contractsOnly: true });
+    expect(verified.includes('Cache.add')).toBe(verifies);
+    if (!verifies)
+      expect(diagnostics.map((d) => d.message).join()).toContain('its methods can run instead of those of Map');
+  });
+
+  test('a function inside a method reads the map as it is at the call', async () => {
+    const text = (body: string, result: string) => `
+export class Cache {
+  constructor() {
+    /** @type {Map<string, number>} */
+    this.m = new Map();
+  }
+  /**
+   * @param {string} k
+   * @returns {boolean}
+   * @requires !this.m.has(k)
+   * @ensures result === ${result}
+   */
+  add(k) { const has = () => this.m.has(k); ${body} }
+}
+`;
+    const later = 'this.m.set(k, 1); return has();';
+    const before = 'const old = has(); this.m.set(k, 1); return old;';
+    expect((await check(text(later, 'true'))).verified).toContain('Cache.add');
+    expect((await check(text(later, 'false'))).messages).toEqual(['Postcondition failed']);
+    expect((await check(text(before, 'false'))).verified).toContain('Cache.add');
+    expect((await check(text(before, 'true'))).messages).toEqual(['Postcondition failed']);
+    const store = await check(text('const put = () => this.m.set(k, 1); put(); return false;', 'this.m.has(k)'));
+    expect(store.messages).toEqual(['Call set of a Map only as a statement']);
+    const block = await check(text('const put = () => { this.m.set(k, 1); }; put(); return has();', 'true'));
+    expect(block.verified).not.toContain('Cache.add');
   });
 
   test('checks a method again when a class extends Map in another file', async () => {

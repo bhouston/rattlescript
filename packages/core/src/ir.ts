@@ -235,6 +235,8 @@ export type Expr = { loc: Location } & (
       bind?: string;
       args: Expr[];
       callback?: { name: string; loc: Location };
+      /** What the call passes to each parameter that is a function. */
+      functions?: { [parameter: string]: FunctionArgument };
     }
   // An inline pure arrow over a readonly dense array. `map` is array-valued and
   // appears only as a const initializer, a return value or inside another array value.
@@ -327,8 +329,16 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'string':
     case 'sequence':
     case 'apply':
-    case 'call':
       return { ...e, args: e.args.map((x) => f(x)) };
+    case 'call': {
+      const args = e.args.map((x) => f(x));
+      if (!e.functions) return { ...e, args };
+      const functions = Object.entries(e.functions).map(([name, given]) => [
+        name,
+        'body' in given ? { ...given, body: f(given.body) } : given,
+      ]);
+      return { ...e, args, functions: Object.fromEntries(functions) };
+    }
     case 'elements':
     case 'fresh':
     case 'push':
@@ -542,6 +552,12 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
 
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
+
+/**
+ * A function that a call passes: a function parameter of the caller, or an expression over parameters of its own and
+ * values of the caller. The expression changes nothing, and the engine proves that it has a value for all arguments.
+ */
+export type FunctionArgument = { parameter: string } | { params: { name: string; sort: Sort }[]; body: Expr };
 
 /** The type of a parameter that is a function. */
 export interface FunctionType {

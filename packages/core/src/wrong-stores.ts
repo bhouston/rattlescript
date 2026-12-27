@@ -2,15 +2,16 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
-import { fieldChanges, placeValue, replaces, type FieldChange } from './field-types.js';
+import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
 import { classPlace, misfitOf } from './methods.js';
-import type { MethodSources } from './method-source.js';
-import { changes, outsideStores } from './outside-stores.js';
-import { memberKey, reflected } from './module-writes.js';
+import { isAccess, memberKey, wrapper } from './module-writes.js';
+import type { MethodSources, Misfit } from './method-source.js';
+import { changes, keyOf, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
+import { bindingOf, namesOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
 
@@ -56,8 +57,8 @@ function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location)
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
- * Finds the stores of a value of another type in a field, in any code of the files, and each store outside the classes
- * with contracts that can break an invariant or the range of a numeric type.
+ * Finds the stores of a value of another type in a field, in any code of the files, and each store in code that is not
+ * checked that can break an invariant or the range of a numeric type.
  */
 export function wrongStores(
   program: ts.Program,
@@ -67,20 +68,19 @@ export function wrongStores(
   /** The place in the file that the user wrote. */
   original: (loc: Location) => Location,
   generated: NonNullable<MethodSources['generated']>,
+  /** The files that run and that no import connects with these. No check reads them. */
+  apart: ts.SourceFile[],
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
-  const find = () =>
-    files.flatMap((source) => {
-      const line = (offset: number) => placeOf(source, offset).line;
-      const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
-      const errors = typeErrors(source, checker).map((error) =>
-        codes.has(error.code) ? { ...error, code: 2322 } : error,
-      );
-      const misfits = misfitsOf(source, checker, errors, line);
-      const stores = fieldChanges(source);
-      return misfits.length || stores.some(hiding) ? [{ source, misfits, stores }] : [];
-    });
+  const find = (source: ts.SourceFile) => {
+    const line = (offset: number) => placeOf(source, offset).line;
+    const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
+    const errors = typeErrors(source, checker).map((error) =>
+      codes.has(error.code) ? { ...error, code: 2322 } : error,
+    );
+    return misfitsOf(source, checker, errors, line);
+  };
   /** Whether a store such as `this.x = undefined!` hides a type error. The walk through a constructor finds its own. */
   const hiding = (store: FieldChange) => {
     if (ts.isClassLike(store.object)) return false;
@@ -89,13 +89,14 @@ export function wrongStores(
     const value = placeValue(store);
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
   };
-  let wrong: ReturnType<typeof find> | undefined;
-  const outside = outsideStores(files, checker, generated);
+  let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
+  const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
+  const outside = outsideStores(files, checker, generated, undefined, elsewhere);
+  const isApart = new Set(apart);
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
   };
-  const move = 'Move the change to a method of a class with contracts';
   const numeric = (cls: ts.ClassDeclaration, key: string) =>
     checker
       .getTypeAtLocation(cls)
@@ -112,24 +113,92 @@ export function wrongStores(
       ?.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === given.name?.text);
     if (!cls) return;
     if (key === undefined) {
-      const broken = outside.breaks(cls);
+      const broken = outside.breaks(cls) ?? elsewhere?.breaks(cls);
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
-      return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. ${move}`;
+      return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. Move the change to a method of a class with contracts`;
     }
-    for (const { source, misfits, stores } of (wrong ??= find()))
-      for (const store of stores) {
+    all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
+    for (const found of all)
+      for (const store of found.stores) {
+        const { source } = found;
         if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
+        if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
+        const misfits = (found.misfits ??= find(source));
+        // The type of the object is taken as it is in a file apart, so only a wrong value counts.
+        const wrong = isApart.has(source)
+          ? misfitOf(
+              store.node,
+              misfits.filter((misfit) => !unread(misfit, store.node)),
+              placeValue(store),
+            )
+          : misfitOf(store.node, misfits);
         const misfit =
-          misfitOf(store.node, misfits) ??
+          wrong ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
         if (!misfit) continue;
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
-    const store = numeric(cls, key) && outside.storeFrom(cls, key, small);
-    if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
+    const store = numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
+    if (store)
+      return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
   };
+}
+
+/**
+ * Whether a wrong value is that of a property in the object literal of a constant that no code of the file reads. The code
+ * uses the constant only for its other properties, each by its name, and gives it to a field at most after a store.
+ */
+function unread({ start, end }: Pick<Misfit, 'start' | 'end'>, store: ts.Node): boolean {
+  const visit = (node: ts.Node): boolean => {
+    if (node.getStart() > start || end > node.end) return false;
+    const constant = ts.isPropertyAssignment(node) && node.parent.parent;
+    return (
+      (constant && ts.isVariableDeclaration(constant) && neverRead(constant, memberKey(node.name), store)) ||
+      !!ts.forEachChild(node, (child) => visit(child) || undefined)
+    );
+  };
+  return visit(store.getSourceFile());
+}
+
+const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) &&
+  node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+  node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+
+function neverRead(constant: ts.VariableDeclaration, key: string | undefined, store: ts.Node): boolean {
+  const { name, initializer } = constant;
+  const stores = ({ parent }: ts.Node) => (isAssignment(parent) ? parent : undefined);
+  if (key === undefined || !ts.isIdentifier(name) || !(ts.getCombinedNodeFlags(constant) & ts.NodeFlags.Const))
+    return false;
+  // A method, or a function that is called as one, can read the other properties of the object, and an assignment in the
+  // literal gives the value to something else.
+  const plain = (node: ts.Node): boolean =>
+    !ts.isFunctionLike(node) && !stores(node) && !ts.forEachChild(node, (child) => !plain(child) || undefined);
+  if (!plain(initializer!)) return false;
+  const called = (node: ts.Node): boolean =>
+    wrapper(node.parent)
+      ? called(node.parent)
+      : (ts.isCallExpression(node.parent) && node.parent.expression === node) ||
+        (ts.isTaggedTemplateExpression(node.parent) && node.parent.tag === node);
+  const block = constant.parent.parent.parent;
+  // In a loop, code after the store can run before it.
+  const once =
+    ts.findAncestor(store, (n) => n === block || ts.isFunctionLike(n) || ts.isIterationStatement(n, false)) === block;
+  return namesOf(store.getSourceFile())
+    .get(name.text)!
+    .every((use) => {
+      if (use === name || bindingOf(use) !== name) return true;
+      const { parent } = use;
+      if (!isAccess(parent) || parent.expression !== use) {
+        const to = stores(use);
+        return to?.right === use && isAccess(to.left) && once && use.pos > store.end;
+      }
+      const used = keyOf(parent);
+      if (used === key) return stores(parent)?.left === parent && ts.isExpressionStatement(parent.parent.parent);
+      return used !== undefined && !called(parent);
+    });
 }
 
 /** Whether a new object gets 0 or 1, which each numeric type has. */
@@ -186,22 +255,8 @@ export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs 
   };
 }
 
-/** The members that a call such as `Object.assign(m, { set })` gives an object. The key is undefined if it is unknown. */
-function replacing(node: ts.Node): { object: ts.Expression; key: string | undefined }[] {
-  const call = reflected(node);
-  if (!ts.isCallExpression(node) || !call) return [];
-  if (!['assign', 'defineProperties', 'defineProperty', 'set', 'setPrototypeOf'].includes(call)) return [];
-  const [object, ...rest] = node.arguments;
-  const given = call === 'assign' ? rest : rest.slice(0, 1);
-  const keys = given.flatMap((arg) =>
-    ts.isObjectLiteralExpression(arg)
-      ? arg.properties.map((p) => p.name && memberKey(p.name))
-      : [ts.isStringLiteralLike(arg) ? arg.text : undefined],
-  );
-  // `Reflect.set(o, key, value, m)` changes `m`.
-  const objects = [object, call === 'set' ? rest[2] : undefined].filter((o) => o !== undefined);
-  return objects.flatMap((o) => keys.map((key) => ({ object: o, key })));
-}
+/** A write to a member of an object that can be a built-in one, as a store or as a definition. */
+export type BuiltinWrite = { key: string; object: ts.Expression; kind: 'foreign' | 'redefined' };
 
 /** What can be in a field for a built-in `Map`, or another collection with this name, although it is not one. */
 export type OtherMap = (name: string) => string | undefined;
@@ -214,6 +269,7 @@ export function otherMaps(
   program: ts.Program,
   files: ts.SourceFile[],
   original: (loc: Location) => Location,
+  writes: BuiltinWrite[],
 ): OtherMap {
   const checker = program.getTypeChecker();
   const library = (type: ts.Type) => !!type.getSymbol()?.declarations?.some(builtIn);
@@ -239,24 +295,24 @@ export function otherMaps(
     if (!prototype) return `The type ${name} of TypeScript is not found`;
     const map = checker.getTypeOfSymbol(prototype);
     const members = namesOf(map);
-    /** Whether an object that gets this member can be a map. A calculated key counts only for the type of the map. */
-    const replacesMethod = (object: ts.Expression, key: string | undefined) => {
-      if (key !== undefined && !members.includes(ts.escapeLeadingUnderscores(key))) return false;
-      const holds = (given: ts.Type): boolean => {
-        const type = checker.getBaseConstraintOfType(given) ?? given;
-        if (type.isUnionOrIntersection()) return type.types.some(holds);
-        if (key === undefined) return library(type) && hasAll(type, members);
-        return !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) && checker.isTypeAssignableTo(map, type);
-      };
-      return holds(checker.getTypeAtLocation(object));
+    /** Whether an object of a type can be a map. */
+    const holds = (given: ts.Type): boolean => {
+      const type = checker.getBaseConstraintOfType(given) ?? given;
+      return type.isUnionOrIntersection() ? type.types.some(holds) : checker.isTypeAssignableTo(map, type);
     };
+    const replaced = writes.find(
+      ({ key, object, kind }) =>
+        // The size has no setter, so only a definition changes it.
+        (kind === 'redefined' || key !== 'size') &&
+        members.includes(ts.escapeLeadingUnderscores(key)) &&
+        holds(checker.getTypeAtLocation(object)),
+    );
     const place = (node: ts.Node) => {
       const { file, line } = lineOf(node.getSourceFile(), node.getStart(), original);
       return `line ${line} of ${basename(file)}`;
     };
+    if (replaced) return `The code in ${place(replaced.object)} can replace a method of a ${name}`;
     const visit = (node: ts.Node): string | undefined => {
-      if (replacing(node).some(({ object, key }) => replacesMethod(object, key)))
-        return `The code in ${place(node)} can replace a method of a ${name}`;
       const base =
         ts.isClassLike(node) &&
         node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
@@ -270,16 +326,6 @@ export function otherMaps(
       return ts.forEachChild(node, visit);
     };
     for (const file of files) {
-      const change = fieldChanges(file).find(
-        // A store in the size, which has no setter, changes no map.
-        ({ node, object, key }) =>
-          key !== 'size' &&
-          !ts.isClassLike(object) &&
-          !ts.isIdentifier(node) &&
-          replaces(node) &&
-          replacesMethod(object, key),
-      );
-      if (change) return `The code in ${place(change.node)} can replace a method of a ${name}`;
       const found = visit(file);
       if (found) return found;
     }
