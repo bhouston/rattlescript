@@ -303,9 +303,14 @@ export function isSame(a: unknown, b: unknown): boolean {
 }
 ```
 
-The function has to be a top-level function declaration, or a `const` with an arrow function, that RattleScript can read. Such a function changes nothing in the caller. If it cannot be read, or if it assigns to a field of a parameter, the call is an error. The same holds for the functions that it calls or passes on.
+The function has to be a top-level function declaration, or a `const` with an arrow function. The trusted function can call it with any arguments, also with some that its types and its `@requires` rule out. So it can contain only code that changes nothing for any value:
 
-Nothing proves that the trusted function calls it with arguments that satisfy its `@requires`.
+- `return`, `if`, and a `const`, `let` or `var` for a value.
+- Parameters, constants such as `1` or `'a'`, and choices with `? :`, `&&`, `||` and `??`.
+- Tests with `===`, `!==`, `== null`, `typeof`, `!`, `Object.is` and `Array.isArray`.
+- Calls of trusted functions, and of functions that follow these rules.
+
+Other operators are errors, because `a < b` and `a + b` run the `valueOf` or `toString` of an object. So is a read such as `a.length`, because it can run a getter.
 
 With `--approved-contracts`, the function counts only if its file is named:
 

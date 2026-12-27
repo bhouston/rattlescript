@@ -127,7 +127,7 @@ export function nine(d: Date): 9 { return toDate<Date, Nine>(d).getDay(); }
 
 test('a function that only passes a parameter on to a trusted function does not read it', async () => {
   const given =
-    '16 context of toDate can be a function, and this one could change something. Leave it out, or pass undefined, a checked function by its name or a function that is a parameter, as in options?.in';
+    '16 context of toDate can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in';
   const field = '16 Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record';
   const cases: [string, string[]][] = [
     ['+toDate(d, options?.in)', []],
@@ -175,7 +175,7 @@ export function size(box: Box, other: unknown): number { return box.list.length;
     ['true', 'return +now(context) + +now(3) + +now("x");', []],
     ['true', 'return +same(d, { in: options?.in });', []],
     ['true', 'return size(box, box) + size(box, d) + size(box, x > 1);', []],
-    ['true', 'return size(box, next) + size(box, use);', []],
+    ['true', 'return size(box, next);', []],
     ['result === 0', 'return size(box, use);', ['Postcondition failed']],
     // Nothing is known of the result.
     ['result === 0', 'return +from(options?.in || d, 0);', ['Postcondition failed']],
@@ -794,16 +794,36 @@ interface B { n: number }
 let n = 0;
 `;
   const pure = 'function g(x: number): number { return x; }';
-  const refused = /can be a function, and this one could change something|^Unverified callee|^Unknown or unsupported/;
+  const refused = /^run can call g with any arguments/;
   const cases: [string, string, RegExp?][] = [
     [pure, 'run(x, g)'],
-    [pure, 'run(x, f, { cb: g })'],
-    ['const g = (x: number): number => x;', 'run(x, g)'],
-    ['', 'run(x, f)'],
+    [pure, 'run(x, g, { cb: g })'],
+    ['const g = (x: unknown): boolean => typeof x == "number" || x == null || Object.is(x, 1);', 'run(x, g)'],
+    ['function g(x: number): number { const y = x; if (!y) { return 1; } else return g(y) ?? 2; }', 'run(x, g)'],
     // The two pass each other, which is no recursion that needs a measure.
     ["/** @ensures typeof result === 'number' */ function g(x: number): number { return run(x, f); }", 'run(x, g)'],
     // Only the contract of the trusted function counts.
     ['/** @ensures result === 1 */ function g(x: number): number { return x; }', 'run(x, g)'],
+    ['', 'run(x, f)'],
+    // The trusted function can pass values that the types rule out, so code that they rule out can run.
+    ['function g(x: number, b: any): number { return x ?? (b.n = 1); }', 'run(x, g, b)', refused],
+    [
+      'function h(x: never): number { n = 1; return x; } function g(x: number): number { return typeof x === "number" ? x : h(x); }',
+      'run(x, g)',
+      refused,
+    ],
+    [
+      "function g(x: number): number { if (typeof x === 'number') return x; x satisfies never; n = 1; return 0; }",
+      'run(x, g)',
+      refused,
+    ],
+    // Each of these runs code of an object.
+    ['function g(v: unknown): string { return String(v); }', 'run(x, g)', refused],
+    ['function g(x: number): number { return x + 1; }', 'run(x, g)', refused],
+    ['function g(x: number): boolean { return x < 1; }', 'run(x, g)', refused],
+    ['function g(x: string): number { return x.length; }', 'run(x, g)', refused],
+    ['async function g(x: number): Promise<number> { return x; }', 'run(x, g)', refused],
+    // These change something, also through a function that they call or pass.
     ['function g(x: number): number { n = x; return n; }', 'run(x, g)', refused],
     [
       'function h(x: number): number { n = x; return n; } function g(x: number): number { return h(x); }',
@@ -816,8 +836,8 @@ let n = 0;
       refused,
     ],
     ['function g(b: B): void { b.n = 1; }', 'run(x, g, b)', refused],
-    ['function h(b: B): void { b.n = 1; } function g(b: B): void { h(b); }', 'run(x, g, b)', refused],
     ['function g(d: Date): void { d.setTime(0); }', 'run(x, g)', refused],
+    ['function g(x: number, y: number = (n = 1)): number { return x; }', 'run(x, g)', /./],
     ['class K { static g(): void { n = 1; } }', 'run(x, K.g)', /./],
     ['let g = (x: number): number => x;', 'run(x, g)', /./],
   ];

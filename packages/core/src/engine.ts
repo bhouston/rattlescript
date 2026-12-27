@@ -4516,15 +4516,6 @@ async function solveAlone(
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
-  const named = new Map(functions.map((fn) => [fn.name, fn]));
-  // A function that could be lowered changes nothing outside itself, unless it runs one that could not.
-  const changesNothing = (name: string, seen = new Set<string>()): boolean => {
-    if (seen.has(name)) return true;
-    seen.add(name);
-    const fn = named.get(name);
-    const runs = fn && [...calls.get(fn)!.keys(), ...(fn.passes ?? []).map((given) => given.name)];
-    return !!runs?.every((callee) => changesNothing(callee, seen));
-  };
   const throws = mayThrow(functions);
   const throwing = mayThrow(functions, false);
   const converting = conversions(functions);
@@ -4673,7 +4664,7 @@ async function solveAlone(
           for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert')))
             if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
         for (const { name, loc } of fn.passes ?? [])
-          if (!changesNothing(name)) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
+          if (!groups.has(name)) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
           if (!target)

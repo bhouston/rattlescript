@@ -148,7 +148,7 @@ export function collectAssumptions(
     const reachable = new Set([name]);
     for (const target of reachable) {
       const use = direct.get(target);
-      // A function that is only passed on can have a contract that does not hold.
+      // A function that is only passed by name can have a contract that does not hold.
       if (!use) continue;
       for (const key of use.trusted) trusted.add(key);
       for (const callee of use.calls) reachable.add(callee);

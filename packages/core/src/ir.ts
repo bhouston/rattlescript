@@ -593,7 +593,7 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
-  /** The functions of the project that calls pass for a parameter that no check reads. Each must change nothing. */
+  /** The functions that calls pass by name for a parameter that no check reads, and those that they reach. */
   passes?: { name: string; loc: Location }[];
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
   // an input of the sort `nil` under its own name, which is a boolean if there is an object. A Map is the array of its
