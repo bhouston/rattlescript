@@ -107,6 +107,7 @@ import {
   sortParts,
   sourceNames,
   statements,
+  resultField,
 } from './ir.js';
 import type {
   ArraySort,
@@ -140,7 +141,7 @@ import {
 } from 'z3-solver';
 import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
-import { exactReplacement, splitParts, stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, joinedText, splitParts, stringOperation, type StringTerm } from './strings.js';
 import {
   dayOf,
   madeFrom,
@@ -376,6 +377,13 @@ function floatingLiteral(expr: Expr) {
 // Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4). With one less, the number of its parts is a safe
 // integer too, and no engine makes one of either length.
 const maxText = Number.MAX_SAFE_INTEGER - 1;
+/** The value of an integer literal, which can have a minus sign. */
+function integerLiteral(e: Expr): number | undefined {
+  if (e.kind === 'convert') return integerLiteral(e.operand);
+  if (e.kind === 'unary' && e.op === '-') return -(integerLiteral(e.operand) ?? NaN) || undefined;
+  return e.kind === 'literal' && Number.isSafeInteger(e.value) ? (e.value as number) : undefined;
+}
+
 const lengthBound = (term: StringTerm) => term.z.length().le(maxText);
 /** The length of the text of a safe integer, with its sign. */
 const maxDigits = 17;
@@ -390,7 +398,7 @@ const engineBound = (z: Seq) =>
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
 /** Whether a clause can say something about the length of a string. */
-const measures = (e: Expr): boolean => e.kind === 'string' || e.kind === 'call' || children(e).some(measures);
+const measures = (e: Expr): boolean => ['string', 'joined', 'call'].includes(e.kind) || children(e).some(measures);
 
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
@@ -663,6 +671,8 @@ class Execution {
   /** The array parameters that something reads. */
   private readonly touched = new Set<string>();
   /** The content of each local Map or Set that a function got, in some order. */
+  // Z3 gives the id of a term that is gone to another one, so each is kept.
+  private readonly joins = new Map<string, { all: Seq; rest: Seq; terms: { id(): number }[] }>();
   private readonly sequences = new Map<Coll, { name: string; arrays: Record<string, ArrayValue> }>();
   /** The results of toLowerCase and toUpperCase, by the number of the term. */
   private readonly cased = new Map<number, Cased>();
@@ -1891,7 +1901,11 @@ class Execution {
     }
     const { length, at, facts } = same;
     this.queries.push({ assume: facts });
-    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
+    const read = (i: Arith) => array.read(at(i));
+    const sort = elementSort(e.sort!);
+    if (!isNullable(array.sort) || isNullable(sort)) return { length, sort: array.sort, read };
+    // The callback has the obligation to keep no null and no undefined.
+    return { length, sort, read: (i) => (read(i) as NullableTerm).value! };
   }
 
   /**
@@ -2150,7 +2164,12 @@ class Execution {
         const position = (x: Expr) => slicePosition(this.expr(x, env, path).z as Arith, array.length);
         const from = e.from ? position(e.from) : this.ctx.Int.val(0);
         const to = e.to ? position(e.to) : array.length;
+        const [first, last] = [e.from ? integerLiteral(e.from) : 0, e.to && integerLiteral(e.to)];
+        const { parts } = array;
+        const known =
+          parts && !parts.from && parts.to === undefined && first !== undefined && !e.to === (last === undefined);
         return {
+          ...(known && { parts: { ...parts, from: first, to: last } }),
           length: this.ctx.If(to.gt(from), to.sub(from), this.ctx.Int.val(0)),
           sort: array.sort,
           read: (index) => array.read(from.add(index)),
@@ -2250,15 +2269,14 @@ class Execution {
       }
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
+      // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
+      const none = x.kind === 'elements' || x.kind === 'iterate' ? this.arrayValue(x, env, path) : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
           : x.kind === 'var'
             ? this.array(x.name, env)
-            : // The arguments for a rest parameter.
-              x.kind === 'elements'
-              ? this.arrayValue(x, env, path)
-              : undefined;
+            : none;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -2301,7 +2319,7 @@ class Execution {
       const { result, output, arrays: made } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
-        fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
+        fn.fields.forEach((field, i) => env.set(resultField(e.bind!, field.name), output[i]));
       }
       if (fn.recordResult) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
@@ -2313,6 +2331,19 @@ class Execution {
       this.arrays = caller;
       this.given = given;
     }
+  }
+
+  /** The text of a `join`, and what follows its first separator. The same elements and separator give the same text. */
+  private unknownJoin({ length, read }: ArrayValue, separator: Seq) {
+    const terms = [length, (read(this.ctx.Int.const('#joined')) as StringTerm).z, separator];
+    const key = terms.map((term) => term.id()).join(' ');
+    let known = this.joins.get(key);
+    if (!known) {
+      const name = '#join' + this.joins.size;
+      known = { all: this.ctx.String.const(name), rest: this.ctx.String.const(name + 'rest'), terms };
+      this.joins.set(key, known);
+    }
+    return known;
   }
 
   /** The keys of a Map or Set in some order, which stays the same until it changes, and the values in this order. */
@@ -3537,6 +3568,32 @@ class Execution {
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
       case 'count':
         return { sort: 'number', z: this.arrayValue(e.array, env, path).length };
+      case 'joined': {
+        const array = this.arrayValue(e.array, env, path);
+        const { z: separator } = evaluate(e.separator) as StringTerm;
+        const lemma = (assume: Bool) => {
+          if (!this.quantifierDepth) this.queries.push({ assume });
+        };
+        const define = (assume: Bool) => {
+          if (this.quantifierDepth)
+            throw new Unsupported(
+              loc,
+              'join of an array of unknown length is unsupported in a quantifier or an array callback',
+            );
+          this.queries.push({ assume });
+        };
+        const { z, exact } = joinedText(
+          this.ctx,
+          array,
+          separator,
+          () => this.unknownJoin(array, separator),
+          define,
+          lemma,
+        );
+        // Little is known about more elements, so a counterexample can be impossible.
+        if (!exact) this.fresh++;
+        return this.concat(z, path);
+      }
       case 'array':
       case 'elements':
       case 'join':
@@ -3739,9 +3796,16 @@ class Execution {
    * with what is known about the values.
    */
   private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    const changed = new Set(names);
+    // The facts about what an object has go by its identity. Only a value that is an object has one.
+    for (const name of [...statements(body)].flatMap((s) => (s.kind === 'wait' ? s.kept : []))) {
+      const old = env.get(name);
+      if (changed.has(name) || old?.sort !== 'unknown' || !old.identity) continue;
+      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.fresh++ + 'identity') });
+    }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
-    for (const name of names) {
+    for (const name of changed) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
@@ -3922,6 +3986,7 @@ class Execution {
           path,
           result: { sort: 'number', z: array.length },
           arrays: this.returned([array], path, stmt.loc),
+          fields: 'fields' in stmt ? stmt.fields?.map((x) => this.anyExpr(x, env, path)) : undefined,
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -3944,16 +4009,18 @@ class Execution {
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
-        const records = stmt.fields?.every((x) => this.isArrayExpr(x));
+        const [arrays, fields] = [true, false].map((array) =>
+          stmt.fields?.filter((x) => this.isArrayExpr(x) === array),
+        );
         exits.push({
           path,
           result: value,
           arrays: this.returned(
-            records ? stmt.fields!.map((x) => this.arrayValue(x, env, path)) : undefined,
+            arrays?.map((x) => this.arrayValue(x, env, path)),
             path,
             stmt.loc,
           ),
-          fields: records ? undefined : stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
+          fields: fields && this.inOrder(fields, (x) => this.anyExpr(x, env, path)),
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -4129,6 +4196,15 @@ class Execution {
     // The proof of an override relies on fields that the constructor of the subclass has not set yet.
     if (this.unfinished.length)
       throw new Unsupported(loc, `A constructor cannot call ${name}, which a subclass overrides`);
+    // The proof of an override takes each object that it gets for one that is not private to the module.
+    for (const { name: param, sort } of fn.params)
+      if (sort === 'object')
+        this.refuse(
+          this.heap!.isGlobal(env.get(param) as ObjectTerm),
+          `Cannot pass a @scratch or @fixed object to ${name}, which a subclass overrides`,
+          loc,
+          path,
+        );
     let held = path;
     for (const live of this.live) held = this.maintain(live, env, held, loc, 'call');
     this.before = new Map(env);
@@ -4145,6 +4221,18 @@ class Execution {
         this.queries.push({ assume: holds.implies(test) });
     }
     return { result: exits[0]?.result };
+  }
+
+  /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
+  private satisfiable(fn: Fn, facts: Bool[], path: Bool, loc: Location) {
+    if (!facts.length) return;
+    this.queries.push({
+      loc,
+      message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
+      formula: this.ctx.And(path, ...facts),
+      expectSat: true,
+      library: path,
+    });
   }
 
   private invoke(
@@ -4165,7 +4253,7 @@ class Execution {
     const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
       arrays.forEach((array, i) => this.arrays.set(name + parts[i]!.name, array));
-      fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
+      fn.fields?.forEach((field, i) => scope.set(resultField(name, field.name), output[i]));
       return scope;
     };
     // Even when a summary is available, each internal edge must descend
@@ -4244,11 +4332,12 @@ class Execution {
       const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.fresh++, this.ctx.Int.val(0));
       Object.assign(starting, { name: fn.name, made });
       const result = made.read(index);
-      if (previous || summary)
+      if (previous || summary || refined)
         for (const post of fn.ensures)
           starting.facts.push(
             predicate(this.clause(post.expr, postScope(post.result, result), this.ctx.Bool.val(false)), post.expr.loc),
           );
+      if (fn.trusted) this.satisfiable(fn, starting.facts, path, loc);
       return { result, output, arrays, path };
     }
     // A proven callee, or a smaller legal recursive call by induction,
@@ -4261,7 +4350,7 @@ class Execution {
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);
       for (const field of fn.fields ?? []) {
-        if (isNullable(field.sort)) {
+        if (isMixed(field.sort)) {
           const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
           this.queries.push({ assume: holds.implies(domain) });
           output.push(term);
@@ -4311,15 +4400,7 @@ class Execution {
         const scope = postScope(post.result, result);
         return predicate(this.clause(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
       });
-      // No proof stands behind these facts. Facts that no result satisfies would prove anything.
-      if (fn.trusted && facts.length)
-        this.queries.push({
-          loc,
-          message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
-          formula: this.ctx.And(path, ...facts),
-          expectSat: true,
-          library: path,
-        });
+      if (fn.trusted) this.satisfiable(fn, facts, path, loc);
       for (const test of facts)
         this.queries.push({
           source,
@@ -4446,7 +4527,7 @@ class Execution {
             (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
-          result: fn.fields || fn.recordResult || fn.void ? undefined : exit.result,
+          result: (fn.fields && !fn.object) || fn.recordResult || fn.void ? undefined : exit.result,
           fields: fn.fields && output,
         });
       }

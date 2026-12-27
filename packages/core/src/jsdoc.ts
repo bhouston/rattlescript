@@ -2,9 +2,11 @@ import { notificationTag } from './notifications.js';
 import type { MethodFields } from './field-access.js';
 import {
   bodyClause,
+  bare,
   bodyComments,
   bodyProblem,
   bodyTags,
+  listEnd,
   confusedLimit,
   contractEdits,
   expressionExpected,
@@ -27,6 +29,7 @@ import { declaredNames, entryDeclaration } from './entry-value.js';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import { boundNames } from './jsdoc-numeric.js';
+import { isAsync, promised } from './lower-await.js';
 import type { MethodSources } from './method-source.js';
 import { classInvariants } from './methods.js';
 import { errorChecks } from './error-budget.js';
@@ -256,6 +259,8 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     const params = new Set(fn?.parameters.flatMap((p) => boundNames(p.name).map(({ text }) => text)));
     // Clauses are inserted into the body, where a local could hide the name that a clause means.
     const block = body && ts.isBlock(body) && hides(body, params, contractNames(node, name)) ? body : undefined;
+    // A statement that is a whole branch goes into braces with the calls of the comment before it, and so stays in it.
+    const branch = comment && !loop && !comment.callback && !comment.end && bare(node);
     let wrapped = false;
     const tags = cls
       ? classInvariants(cls)
@@ -288,13 +293,19 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         expr = '';
       }
 
-      const at = body ? body.getStart() + (concise ? 0 : 1) : comment && !comment.end ? node.getStart() : node.end - 1;
+      const at = body
+        ? body.getStart() + (concise ? 0 : 1)
+        : !comment
+          ? node.end - 1
+          : comment.end
+            ? listEnd(node)
+            : node.getStart();
       // An assertion at the end of a block stays inside the braces that are added for a body with a hiding local.
       close(comment?.end ? at - 1 : at);
       text += input.slice(cursor, at);
       cursor = at;
       if (cls && !wrapped) wrap(';' + invariantMethod + '() {', at);
-      if (concise && !wrapped) wrap('{', at);
+      if ((concise || branch) && !wrapped) wrap('{', at);
       wrapped = true;
       const start = text.length;
       text += (assigned && 'const ' + assigned) + prefix + kind + '(';
@@ -313,8 +324,9 @@ function insertClauses(file: string, input: string, functions: readonly Contract
             ? 'boolean'
             : declared.getText()
           : 'ReturnType<typeof ' + name + '>';
-        // The contract of an async function describes the value that its promise is fulfilled with.
-        if (!method && fn && ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
+        // The contract of an async function describes the value that its promise is fulfilled with. Only a function that
+        // no check reads, with `@trusted` or in a package, can give one without `async`.
+        if (!method && fn && (isAsync(fn) || (written && promised(written))))
           resultType = 'Awaited<' + resultType + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
@@ -348,6 +360,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
       wrap('{', cursor);
       open.push({ end: block.end - 1, text: '}' });
     }
+    if (branch && wrapped) open.push({ end: node.end, text: '}' });
     if (concise && wrapped) {
       if (!loop) wrap('return ', cursor);
       open.push({ end: concise.end, text: loop ? '}' : ';}' });
@@ -488,6 +501,8 @@ export function annotate(
   // A tag that means nothing in a body must not look checked there. The checker skips a component.
   const inChecked = (offset: number) =>
     inBody(source, offset) && !source.statements.some((s) => s.pos <= offset && offset < s.end && findJsx(s));
+  const inClass = (offset: number) =>
+    source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end);
   // Walk parsed tokens so that regex literals and template substitutions
   // cannot put a standalone scanner out of sync with later comments.
   function comment(start: number, end: number, kind: ts.CommentKind) {
@@ -497,11 +512,9 @@ export function annotate(
       : /^(?:requires|ensures|decreases|invariant|assert|lemma)$/;
     for (const match of input.slice(start, end).matchAll(everyTag)) {
       const at = start + match.index;
-      if (match[1] !== 'lemma' || !project) {
-        if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
-      } else if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= at && at < s.end))
-        // The ordinary check owns the lemmas of top-level functions in a class-only pass.
-        reject(at, '@lemma is unsupported in a class and with --isolated');
+      // A method is lowered on its own, where no lemma is known.
+      if (project && match[1] === 'lemma' && inClass(at)) reject(at, '@lemma is unsupported in a class');
+      else if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
     }
   }
   // Every problem by its position, so that one run lists them all.

@@ -466,9 +466,12 @@ test.each([
   [`const ${annotated}o = { n: 'a' }; const m = o.n; this.f = m`, false],
   ["const /** @type {number} */ n = 'a'; const m = n; const k = m; this.f = k", false],
   ["const /** @type {number[]} */ ns = ['a']; for (const n of ns) this.f = n", false],
+  ["let n = 1; ({ n } = { n: 'a' }); this.f = n", false],
+  ["let n = 1; for ({ n } of [{ n: 'a' }]); this.f = n", false],
   [`const ${annotated}o = { n: 1 }; const m = o.n; this.f = m`, true],
   [`const ${annotated}o = { n: 'a' }; const m = 1; this.f = m`, true],
   ["const g = () => { /** @type {number} */ const n = 'a'; return 1; }; this.f = g()", true],
+  ["let n = 1, m = 1; ({ n: m } = { n: 'a' }); this.f = n", true],
 ])('follows a value through variables: %s', async (body, valid) => {
   const { verified, messages } = await check(lamp('number', method(body)));
   expect(verified).toEqual(valid ? ['Lamp.read'] : []);

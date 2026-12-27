@@ -158,7 +158,10 @@ export interface Param {
   when?: When;
   /** The refinements of a field that has another type in some members of a tagged union. */
   cases?: { refinement: string; when: When }[];
-  /** The value only says whether there is an object: any boolean if there is one, or null or undefined. */
+  /**
+   * The value only says whether there is an object or an array: any boolean if there is one, or null or undefined. That
+   * of an array has the name from `presenceOf`.
+   */
   object?: true;
   range?: Range;
   name: string;
@@ -295,6 +298,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
   | { kind: 'count'; array: Expr }
+  // `array.join(separator)` for an array of strings.
+  | { kind: 'joined'; array: Expr; separator: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
@@ -376,6 +381,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, checks: e.checks.map((x) => f(x)) };
     case 'count':
       return { ...e, array: f(e.array) };
+    case 'joined':
+      return { ...e, array: f(e.array), separator: f(e.separator) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'date':
@@ -489,8 +496,9 @@ export type Stmt = {
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
   // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
   | { kind: 'switch'; body: Stmt[] }
-  // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
-  | { kind: 'wait'; names: string[]; facts: Expr[] }
+  // Other code ran, so these inputs can have any value of their type, of which only the facts are known. Those in
+  // `kept` are parameters of the type unknown: each is the same value, but an object can have changed.
+  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[] }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
@@ -599,6 +607,12 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
   return method.replaceAll('$', '.') + name.slice(method.length);
 }
 
+/** The input that says whether the array parameter with this name is there. */
+export const presenceOf = (array: string) => array + '#0';
+
+/** The name of a field of a result, or of the value that says whether there is an array. See `Fn.missing`. */
+export const resultField = (result: string, field: string) => result + (field.startsWith('#') ? '' : '.') + field;
+
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
@@ -641,10 +655,17 @@ export interface Fn {
   arrayResult?: ArraySort;
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
+  /** A call gives a promise, and the contract describes its value. */
+  promise?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.
   recordResult?: { sort: Shape; array?: true; optional?: boolean; made?: true };
+  // An array result that can be null or undefined. `fields` is then only the value that says whether there is an array.
+  missing?: Nullable;
+  // The result is one object, or can be null or undefined instead of one. `sort` is then `nil`, whose value is a boolean
+  // if there is an object, and `fields` has the scalars in the object by their paths.
+  object?: { sort: Shape; nil?: Nullable };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

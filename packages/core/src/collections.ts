@@ -104,17 +104,26 @@ export const positionOf = (ctx: Context, name: string, key: Arith) =>
   // oxlint-disable-next-line unicorn/no-array-sort
   ctx.Function.declare('position' + name, key.sort, ctx.Int.sort()).call(key) as Arith;
 
+/** Whether a value is not -0, which a Set stores as 0. `key` is its normalized key. */
+const plain = (value: Term, key: Arith) =>
+  value.sort === 'number' ? minusZero(value).not() : key.eq(value.z as Arith);
+
 /** The values of a Set and the keys of a Map differ from each other, so each one has one position. None is -0. */
 export function distinct(ctx: Context, array: ArrayValue, name: string): Bool {
   const i = ctx.Int.const('at' + name);
   const value = array.read(i) as Term;
   const key = keyOf(ctx, value) as Arith;
   const position = positionOf(ctx, name, key);
-  const plain = value.sort === 'number' ? minusZero(value).not() : key.eq(value.z as Arith);
-  return ctx.ForAll([i], i.ge(0).and(i.lt(array.length)).implies(position.eq(i).and(plain)));
+  return ctx.ForAll(
+    [i],
+    i
+      .ge(0)
+      .and(i.lt(array.length))
+      .implies(position.eq(i).and(plain(value, key))),
+  );
 }
 
-/** What makes an array the values of a Set: each one is present, and each present key has a position. */
+/** What makes an array the values of a Set: each one is present and not -0, and each present key has a position. */
 export function ordered(ctx: Context, set: Coll, array: ArrayValue, name: string): Bool {
   const domain = smtSort(ctx, collectionParts(set.type).key);
   const i = ctx.Int.const('at' + name);
@@ -123,7 +132,7 @@ export function ordered(ctx: Context, set: Coll, array: ArrayValue, name: string
   const inside = (index: Arith) => index.ge(0).and(index.lt(set.z));
   const key = (index: Arith) => keyOf(ctx, array.read(index) as Term) as Arith;
   return ctx
-    .ForAll([i], inside(i).implies(has(set, key(i))))
+    .ForAll([i], inside(i).implies(has(set, key(i)).and(plain(array.read(i) as Term, key(i)))))
     .and(ctx.ForAll([k], has(set, k).implies(inside(position).and(key(position).eq(k as Arith)))));
 }
 

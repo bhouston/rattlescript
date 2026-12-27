@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { readParts, trustedBody } from './contract-expression.js';
 import { hasDate, nilOf } from './declared-sorts.js';
 import { platformFile } from './library.js';
-import { implementation, resolveSymbol } from './module-scope.js';
+import { implementation, resolveSymbol, valueSymbol } from './module-scope.js';
 import { pureParameters } from './module-writes.js';
 import { hasNoGetter } from './property-origin.js';
 import { namesOf } from './scopes.js';
@@ -16,12 +16,6 @@ export function literalKey(node: ts.AccessExpression): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
 }
-
-/** The binding that a name reads, also in the shorthand `{ name }`. */
-export const valueSymbol = (node: ts.Identifier, checker: ts.TypeChecker) =>
-  ts.isShorthandPropertyAssignment(node.parent)
-    ? checker.getShorthandAssignmentValueSymbol(node.parent)
-    : checker.getSymbolAtLocation(node);
 
 /** The function of the project that a call runs. */
 function called({ expression }: ts.CallExpression, checker: ts.TypeChecker) {
@@ -242,7 +236,14 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
   const ofValue = (node: ts.Expression): Keys => {
     const { parent } = node;
     if (passedOn(node, checker)) return new Map();
-    if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return ofValue(parent);
+    // The left side of && is the value only where it is no object.
+    const and = chooses(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+    if (
+      wrapped(parent) ||
+      (chooses(parent) && !(and && parent.left === node)) ||
+      (ts.isConditionalExpression(parent) && parent.condition !== node)
+    )
+      return ofValue(parent);
     if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
       if (passedOn(parent, checker)) return new Map();
       const key = literalKey(parent);

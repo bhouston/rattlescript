@@ -74,6 +74,28 @@ export function ownModule(name: string, from: string, given?: ts.CompilerOptions
     }
 }
 
+/**
+ * Why the files of a package can be part of the checked code: it has the name of the nearest `package.json`, or its
+ * folder in `node_modules` is a link to another folder, as in a workspace. The package need not be built.
+ */
+export function packageProblem(name: string, from: string): string | undefined {
+  const parts = name.split('/').slice(0, name.startsWith('@') ? 2 : 1);
+  const config = ts.findConfigFile(dirname(from), (path) => ts.sys.fileExists(path), 'package.json');
+  const own = config && ts.parseConfigFileTextToJson(config, ts.sys.readFile(config) ?? '').config?.name;
+  if (own === parts.join('/')) return ownPackage(name);
+  const folder = ts.findConfigFile(
+    dirname(from),
+    (path) => ts.sys.directoryExists(path),
+    `node_modules/${parts.join('/')}`,
+  );
+  const real = folder && (ts.sys.realpath?.(folder) ?? folder);
+  if (real && !/[\\/]node_modules[\\/]/.test(real))
+    return `Cannot import '${name}' with --isolated: it is a link to ${real}, whose files can be checked too. Check the project without --isolated`;
+}
+
+export const ownPackage = (name: string) =>
+  `Cannot import '${name}': this is the package being checked. Import it by its relative path, so that it is checked`;
+
 /** The scripts that an import such as `./c.js?x` in the file `from` can load. TypeScript finds no file for it. */
 export function urlScripts(name: string, from: string, options: ts.CompilerOptions): string[] {
   const [, ...paths] = urlPaths(name);

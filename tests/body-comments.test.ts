@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
+import { evaluate } from './adversarial-helpers.js';
 
 // `@invariant` and `@decreases` before a loop, and `@assert` before a statement or the closing brace of a block.
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-body-comments-'));
@@ -253,11 +254,6 @@ test('an assertion in a comment is checked, and later code can use it', async ()
 });
 
 test.each([
-  [
-    'before a branch without braces',
-    'if (n > 5n)\n    /** @assert n > 4n */\n    return n;\n  return n;',
-    '4:9 Expected',
-  ],
   ['before an expression', 'return /** @assert n > 4n */ n;', '3:14 Expected @assert'],
   ['with prose', '/** @assert n is big */\n  return n;', '3:7 Expected one expression after @assert'],
   [
@@ -409,7 +405,7 @@ test.each([
   [
     'at the end of a switch',
     'switch (n) {\n    case 1n:\n      break;\n    /** @assert n > 4n */\n  }\n  return n;',
-    '6:9 Expected @assert',
+    '6:9 Nothing gets to this @assert',
   ],
   [
     'at the end of a function inside the function',
@@ -447,10 +443,10 @@ test('an assertion before a statement after a case is checked there', async () =
   expect((await check(text.replace('@assert n !== 1n', '@assert n !== 2n'))).problems).toEqual([
     '8:19 Assertion failed',
   ]);
-  // Before a case, the comment is before no statement.
-  expect((await check(text.replace('    default:', '    /** @assert n === 1n */\n    default:'))).problems).toEqual([
-    `7:9 Expected @assert ${closing}`,
-  ]);
+  // Before a case, the comment is at the end of the case above it, which the return leaves.
+  expect(
+    (await check(text.replace('    default:', '    /** @assert n === 1n */\n    default:'))).problems.join('\n'),
+  ).toContain('7:9 Nothing gets to this @assert');
 });
 
 // The clauses of the contract go before braces that are added around the body. The assertion stays inside them.
@@ -714,6 +710,263 @@ test.each(
     expect(verified).not.toContain(name);
     expect(problems.join('\n')).toContain(tag.split(' ')[0]);
   }
+});
+
+// A comment before the whole branch of an `if` or the whole body of a loop, and one after the last statement of a
+// `case`. Each means the call in the braces that could stand there. Node runs the call to say which program is wrong.
+const places: [name: string, comment: string, call: string, wrong: [from: string, to: string][]][] = [
+  [
+    'the branch of an if',
+    'if (n > 3n)\n    /** @assert n > 3n */\n    r = n;',
+    'if (n > 3n) { assert(n > 3n); r = n; }',
+    [
+      ['assert n > 3n', 'assert n > 4n'],
+      // The statement stays in the branch.
+      ['@ensures true', '@ensures result === n'],
+    ],
+  ],
+  [
+    'both branches of an if',
+    'if (n > 3n)\n    /** @assert n > 3n */\n    r = 1n;\n  else\n    /** @assert n <= 3n */\n    r = 2n;',
+    'if (n > 3n) { assert(n > 3n); r = 1n; } else { assert(n <= 3n); r = 2n; }',
+    [
+      ['assert n <= 3n', 'assert n < 3n'],
+      ['assert n > 3n', 'assert n > 4n'],
+      ['@ensures true', '@ensures result === 2n'],
+    ],
+  ],
+  [
+    'an if that is the branch of an else',
+    'if (n > 3n) r = 1n;\n  else\n    /** @assert n <= 3n */\n    if (n > 1n) r = 2n;\n    else r = 3n;',
+    'if (n > 3n) r = 1n; else { assert(n <= 3n); if (n > 1n) r = 2n; else r = 3n; }',
+    [
+      ['assert n <= 3n', 'assert n > 1n'],
+      ['@ensures true', '@ensures result !== 3n'],
+    ],
+  ],
+  [
+    'an if with an else that is the branch of an if',
+    'if (n > 0n)\n    /** @assert n > 0n */\n    if (n > 3n)\n      /** @assert n > 3n */\n      r = 1n;\n    else\n      /** @assert 0n < n && n <= 3n */\n      r = 2n;',
+    'if (n > 0n) { assert(n > 0n); if (n > 3n) { assert(n > 3n); r = 1n; } else { assert(0n < n && n <= 3n); r = 2n; } }',
+    [
+      ['assert n > 0n', 'assert n > 1n'],
+      ['assert 0n < n && n <= 3n', 'assert 1n < n && n <= 3n'],
+      ['@ensures true', '@ensures result !== 0n'],
+    ],
+  ],
+  [
+    'the body of a while',
+    'let i = 0n;\n  /** @invariant 0n <= i\n   * @decreases n - i */\n  while (i < n)\n    /** @assert i < n && r === 0n */\n    i++;',
+    'let i = 0n;\n  while (i < n) { invariant(0n <= i); decreases(n - i); assert(i < n && r === 0n); i++; }',
+    [
+      ['assert i < n && r === 0n', 'assert i + 1n < n'],
+      // The assertion runs in each turn, and not once before the loop.
+      ['assert i < n && r === 0n', 'assert i === 0n'],
+    ],
+  ],
+  [
+    'the body of a for',
+    'for (let i = 0n; i < 3n; i++)\n    /** @assert r === i */\n    r++;',
+    'for (let i = 0n; i < 3n; i++) { assert(r === i); r++; }',
+    [['assert r === i', 'assert r === 0n']],
+  ],
+  [
+    'the body of a for of',
+    'const xs = [1n, 2n];\n  for (const x of xs)\n    /** @assert x >= 1n && r >= 0n */\n    r += x;',
+    'const xs = [1n, 2n];\n  for (const x of xs) { assert(x >= 1n && r >= 0n); r += x; }',
+    [['assert x >= 1n && r >= 0n', 'assert x === 1n']],
+  ],
+  [
+    'a loop that is the branch of an if',
+    'let i = 0n;\n  if (n > 0n)\n    /** @assert n > 0n\n     * @invariant 0n <= i && i <= n\n     * @decreases n - i */\n    while (i < n)\n      /** @assert i < n */\n      i++;\n  r = i;',
+    'let i = 0n;\n  if (n > 0n) { assert(n > 0n); while (i < n) { invariant(0n <= i && i <= n); decreases(n - i); assert(i < n); i++; } }\n  r = i;',
+    [
+      ['assert n > 0n', 'assert n > 1n'],
+      ['assert i < n', 'assert i + 1n < n'],
+      ['@ensures true', '@ensures result === n'],
+    ],
+  ],
+  [
+    'a var that is the branch of an if',
+    'if (n > 3n)\n    /** @assert n > 3n */\n    var x = n;',
+    'if (n > 3n) { assert(n > 3n); var x = n; }',
+    [['assert n > 3n', 'assert n > 4n']],
+  ],
+  [
+    'the end of a default',
+    'switch (n) {\n    case 1n:\n      r = 1n;\n      break;\n    default:\n      r = 2n;\n      /** @assert r === 2n && n !== 1n */\n  }',
+    'switch (n) {\n    case 1n:\n      r = 1n;\n      break;\n    default:\n      r = 2n;\n      assert(r === 2n && n !== 1n);\n  }',
+    [['assert r === 2n && n !== 1n', 'assert r === 2n && n > 1n']],
+  ],
+  [
+    'the end of a case that falls through',
+    'switch (n) {\n    case 1n:\n      r = 1n;\n      /** @assert r === 1n && n === 1n */\n    case 2n:\n      r += 1n;\n      /** @assert (n === 1n && r === 2n) || (n === 2n && r === 1n) */\n    default:\n      r += 10n;\n      /** @assert r >= 10n */\n  }',
+    'switch (n) {\n    case 1n:\n      r = 1n;\n      assert(r === 1n && n === 1n);\n    case 2n:\n      r += 1n;\n      assert((n === 1n && r === 2n) || (n === 2n && r === 1n));\n    default:\n      r += 10n;\n      assert(r >= 10n);\n  }',
+    [
+      // The end of a case is reached from the case above it too.
+      ['assert (n === 1n && r === 2n) || (n === 2n && r === 1n)', 'assert n === 2n && r === 1n'],
+      ['assert (n === 1n && r === 2n) || (n === 2n && r === 1n)', 'assert n === 1n && r === 2n'],
+      ['assert r >= 10n', 'assert r === 10n'],
+      // It is not the start of the next case.
+      ['assert r === 1n && n === 1n', 'assert n === 2n'],
+    ],
+  ],
+  [
+    'the end of a default in the middle',
+    'switch (n) {\n    case 1n:\n      r = 1n;\n      break;\n    default:\n      r = 5n;\n      /** @assert n !== 1n && n !== 2n */\n    case 2n:\n      r += 1n;\n      /** @assert r === 6n || n === 2n */\n  }',
+    'switch (n) {\n    case 1n:\n      r = 1n;\n      break;\n    default:\n      r = 5n;\n      assert(n !== 1n && n !== 2n);\n    case 2n:\n      r += 1n;\n      assert(r === 6n || n === 2n);\n  }',
+    [
+      ['assert r === 6n || n === 2n', 'assert r === 6n'],
+      ['assert n !== 1n && n !== 2n', 'assert n > 2n'],
+    ],
+  ],
+  [
+    'the end of a case without statements',
+    'switch (n) {\n    case 1n:\n    /** @assert n === 1n */\n    case 2n:\n      r = 2n;\n  }',
+    'switch (n) {\n    case 1n:\n      assert(n === 1n);\n    case 2n:\n      r = 2n;\n  }',
+    [['assert n === 1n', 'assert n === 2n']],
+  ],
+  [
+    'the end of a case after a block, and in a switch in a switch',
+    'switch (n) {\n    case 1n: {\n      r = 1n;\n    }\n    /** @assert r === 1n */\n    default:\n      switch (r) {\n        case 0n:\n          r = 7n;\n          /** @assert n !== 1n */\n      }\n      /** @assert r === 1n || r === 7n */\n  }',
+    'switch (n) {\n    case 1n: {\n      r = 1n;\n    }\n    assert(r === 1n);\n    default:\n      switch (r) {\n        case 0n:\n          r = 7n;\n          assert(n !== 1n);\n      }\n      assert(r === 1n || r === 7n);\n  }',
+    [
+      ['assert n !== 1n', 'assert n > 1n'],
+      ['assert r === 1n || r === 7n', 'assert r === 7n'],
+    ],
+  ],
+  [
+    'a function in a function',
+    'const g = (/** @type {bigint} */ a) => {\n    let s = 0n;\n    if (a > 3n)\n      /** @assert a > 3n */\n      s = a;\n    switch (s) {\n      case 0n:\n        s = 1n;\n        /** @assert a <= 3n */\n    }\n    return s;\n  };\n  r = g(n);',
+    'const g = (/** @type {bigint} */ a) => {\n    let s = 0n;\n    if (a > 3n) { assert(a > 3n); s = a; }\n    switch (s) {\n      case 0n:\n        s = 1n;\n        assert(a <= 3n);\n    }\n    return s;\n  };\n  r = g(n);',
+    [
+      ['assert a > 3n', 'assert a > 4n'],
+      ['assert a <= 3n', 'assert a < 3n'],
+      ['assert b > 3n', 'assert b > 4n'],
+      ['assert b <= 3n', 'assert b < 3n'],
+    ],
+  ],
+];
+const method = (inner: string) => `export class A {
+  /** @param {bigint} b
+   * @returns {bigint}
+   * @ensures result > 0n */
+  m(b) {
+    let s = 0n;
+    ${inner}
+    return s;
+  }
+}`;
+const place = (
+  body: string,
+  call: boolean,
+) => `${call ? "import { assert, decreases, invariant } from '@rattlescript/core';\n" : ''}${method(
+  call
+    ? 'if (b > 3n) { assert(b > 3n); s = b; } else { assert(b <= 3n); s = 1n; }'
+    : 'if (b > 3n)\n      /** @assert b > 3n */\n      s = b;\n    else\n      /** @assert b <= 3n */\n      s = 1n;',
+)}
+/** @param {bigint} n
+ * @returns {bigint}
+ * @ensures true */
+export function f(n) {
+  let r = 0n;
+  ${body}
+  return r;
+}`;
+/** Whether Node runs the function and the method with calls for each input without a failed assertion or postcondition. */
+function runs(text: string): boolean {
+  const ensures = /@ensures (.*) \*\/\nexport function f/.exec(text)![1]!;
+  const stubs =
+    'const assert = (c) => { if (!c) throw new Error("assert"); };\nconst invariant = assert;\nconst decreases = () => {};\n';
+  const { f, A } = evaluate(stubs + text.replace(/^import .*\n/, ''), 'f', 'A');
+  const holds = new Function('result', 'n', 'return ' + ensures) as (result: bigint, n: bigint) => boolean;
+  try {
+    for (let n = -3n; n <= 8n; n++) if (!holds(f(n), n) || new A().m(n) <= 0n) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+// An isolated check takes no function in a function.
+const placeModes = (name: string): Options[] =>
+  name.includes('function in a function') ? [{}] : [{}, { isolated: true }];
+test.each(places.flatMap((row) => placeModes(row[0]).map((options) => [...row, options] as const)))(
+  'a comment at %s means the call there',
+  async (_name, comment, call, wrong, options) => {
+    const verdict = async (text: string) => {
+      const { verified, problems } = await check(text, 'js', options);
+      return problems.length ? problems : verified.includes('f') && verified.includes('A.m');
+    };
+    const [commented, called] = [place(comment, false), place(call, true)];
+    expect(runs(called)).toBe(true);
+    expect(await verdict(commented)).toBe(true);
+    // An isolated check takes no import, and so no call of assert.
+    if (!options.isolated) expect(await verdict(called)).toBe(true);
+    for (const [from, to] of wrong) {
+      // The same change in both forms: to the expression of one assertion, or to the postcondition.
+      const change = (text: string, call: boolean) => {
+        const [a, b] =
+          call && from.startsWith('assert ') ? [`assert(${from.slice(7)})`, `assert(${to.slice(7)})`] : [from, to];
+        expect(text).toContain(a);
+        return text.replace(a, b);
+      };
+      expect(runs(change(called, true)), to).toBe(false);
+      expect(await verdict(change(commented, false)), to).not.toBe(true);
+      if (!options.isolated) expect(await verdict(change(called, true)), to).not.toBe(true);
+    }
+  },
+  120_000,
+);
+
+test('a failed assertion in a branch without braces and at the end of a case is reported at its tag', async () => {
+  const text = identity(
+    'if (n > 3n)\n    /** @assert n > 4n */\n    n = n;\n  switch (n) {\n    case 1n:\n      n = 1n;\n      /** @assert n === 2n */\n    default:\n  }\n  return n;',
+  );
+  expect((await check(text)).problems).toEqual(['4:17 Assertion failed']);
+  expect((await check(text.replace('n > 4n', 'n > 3n'))).problems).toEqual(['9:19 Assertion failed']);
+  // A type error after the added braces is at its own place.
+  expect((await check(text.replace('return n;', 'return n + 1;'))).problems.join('\n')).toContain('12:10 TS2365');
+});
+
+test.each([
+  ['a let', 'if (n > 3n)\n    /** @assert n > 3n */\n    let x = n;\n  return n;', '4:9 Expected @assert'],
+  ['a function', 'if (n > 3n)\n    /** @assert n > 3n */\n    function g() {}\n  return n;', '4:9 Expected @assert'],
+  ['a class', 'if (n > 3n)\n    /** @assert n > 3n */\n    class C {}\n  return n;', '4:9 Expected @assert'],
+  [
+    'a let with a label',
+    'if (n > 3n)\n    /** @assert n > 3n */\n    a: let x = n;\n  return n;',
+    '4:9 Expected @assert',
+  ],
+  [
+    'the statement of a label',
+    'a:\n    /** @assert n > 3n */\n    while (n > 3n) break a;\n  return n;',
+    '4:9 Expected @assert',
+  ],
+  ['the line of the test', 'if (n > 3n) /** @assert n > 3n */\n    n = n;\n  return n;', '3:19 Expected @assert'],
+  ['before else', 'if (n > 3n) n = n;\n  /** @assert n > 3n */\n  else n = n;\n  return n;', '4:7 Expected @assert'],
+  [
+    'before the first case',
+    'switch (n) {\n    /** @assert n > 3n */\n    case 1n:\n      n = 1n;\n  }\n  return n;',
+    '4:9 Expected @assert',
+  ],
+  [
+    'before a case, after a line comment',
+    'switch (n) {\n    case 1n:\n      n = 1n;\n    /** @assert n > 3n */\n    // Notes.\n    default:\n  }\n  return n;',
+    '6:9 Expected @assert',
+  ],
+  ...['break;', 'return n;', 'throw new RangeError();', 'continue;', '{ n = 0n; break; }', '{ { return n; } }'].flatMap(
+    (last) =>
+      ['default:\n  ', ''].map((next): [string, string, string] => [
+        `after ${last} before ${next ? 'a default' : 'the brace of a switch'}`,
+        `while (n > 3n) {\n    switch (n) {\n      case 1n:\n        ${last}\n      /** @assert n > 3n */\n      ${next}  }\n    n -= 1n;\n  }\n  return n;`,
+        '7:11 Nothing gets to this @assert, because the statement before it leaves the block',
+      ]),
+  ),
+])('a comment for a branch without braces or the end of a case is never ignored: %s', async (_name, body, message) => {
+  const { verified, problems } = await check(identity(body));
+  expect(verified).toEqual([]);
+  expect(problems.join('\n')).toContain(message);
+  expect(problems.length).toBeGreaterThan(0);
 });
 
 test('a .rts file rejects an assertion in a comment', async () => {

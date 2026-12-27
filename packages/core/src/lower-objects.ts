@@ -24,7 +24,7 @@ export function objectPath(lowering: Lowering, node: ts.Expression): string | un
   // Every read through the path checks that it is not null.
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return objectPath(lowering, node.expression);
   if (ts.isIdentifier(node)) {
-    const name = lowering.irName(node);
+    const name = lowering.nameOf(node);
     return objects.has(name) ? name : undefined;
   }
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
@@ -58,7 +58,7 @@ export function fieldPath(lowering: Lowering, node: ts.Expression): [owner: stri
   const { objects } = lowering;
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return fieldPath(lowering, node.expression);
   if (ts.isIdentifier(node)) {
-    const name = lowering.irName(node);
+    const name = lowering.nameOf(node);
     const dot = name.lastIndexOf('.');
     return dot > 0 && !objects.has(name) ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
   }

@@ -238,6 +238,23 @@ export function wrongIncludes(s: ReadonlySet<string>): boolean {
   expect(verified).toEqual(['some', 'keys', 'entries', 'includes']);
 }, 120_000);
 
+test('a local Set and the keys of a local Map hold 0 for -0, and a value of a Map can be -0', async () => {
+  const f = (name: string, code: string) => `/** @ensures result === 0 */
+export function ${name}(): number { ${code} return 0; }
+`;
+  const set = 'const s = new Set<number>(); s.add(-0); s.add(2);';
+  const map = 'const m = new Map<number, number>(); m.set(-0, -0);';
+  const { verified, results } = await check(
+    f('loop', `${set} for (const x of s) if (Object.is(x, -0)) return 1;`) +
+      f('wrongLoop', `${set} for (const x of s) if (Object.is(x, 0)) return 1;`) +
+      f('copy', `${set} const copy = [...s]; for (const x of copy) if (Object.is(x, -0)) return 1;`) +
+      f('keys', `${map} for (const k of m.keys()) if (Object.is(k, -0)) return 1;`) +
+      f('wrongValues', `${map} for (const v of m.values()) if (Object.is(v, -0)) return 1;`),
+  );
+  expect(results).toEqual({ loop: 0, wrongLoop: 1, copy: 0, keys: 0, wrongValues: 1 });
+  expect(verified).toEqual(['loop', 'copy', 'keys']);
+}, 60_000);
+
 test('break leaves values that were not visited', async () => {
   const { verified, results } = await check(`
 /** @ensures result === 2 */

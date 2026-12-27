@@ -590,7 +590,7 @@ export function f(xs: readonly Item[], ys: readonly Item[], us: readonly U[], ms
 
 test.each([
   ['xs: readonly ({ readonly a: int } | { readonly b: int })[]', 'A union of object types needs a tag'],
-  ['xs: readonly (U | null)[]', 'Elements that are objects cannot be null or undefined'],
+  ['xs: readonly (U | null)[]', 'null or undefined need the type of one plain object'],
 ])('the elements %s are rejected', async (params, message) => {
   const report = await verify([save(`${imports}${types}export function f(${params}): int { return xs.length; }`)]);
   expect(report.verified).not.toContain('f');
@@ -722,26 +722,4 @@ test.each([
   ]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
-});
-
-test('a method of a class takes no array of objects', async () => {
-  const report = await verify([
-    save(
-      `/** @typedef {{ readonly id: number, readonly price: number }} Item */
-export class Cart {
-  /**
-   * @param {readonly Item[]} items
-   * @returns {number}
-   * @requires items.length > 0
-   * @ensures result === items[0].id
-   */
-  first(items) {
-    return items[0].id;
-  }
-}`,
-      'js',
-    ),
-  ]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Arrays of Item are unsupported here');
 });
