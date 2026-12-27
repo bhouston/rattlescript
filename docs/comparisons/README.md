@@ -28,7 +28,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Overridden getters, abstract methods, static methods              | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811)   |
 | Async functions that change an object                             | Theorem accepts them, and treats `await x` as `x`                    | [#1017](https://github.com/bhouston/rattlescript/issues/1017) |
 | `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637)   |
-| Iterating a local `Map` or `Set`                                  | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497)   |
 | Loop invariants for steps that are not constant                   | Theorem suggests them. RefScript infers refinements                  | [#997](https://github.com/bhouston/rattlescript/issues/997)   |
 | Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910)   |
 | Lemmas about specification functions outside `.rts` files         | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993)   |
