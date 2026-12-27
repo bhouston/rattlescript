@@ -664,7 +664,8 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
   function property(key: string, object: ts.Expression, value?: Stored) {
     writes.properties.add(key);
     if (value) put(writes.stores, key, value);
-    if (ownInstance(object)) writes.own.add(key);
+    // A function can run a method of a class with itself as `this`.
+    if (ownInstance(object) && key !== 'prototype') writes.own.add(key);
     else put(writes.foreign, key, object);
     // `window.one = one` keeps the function.
     if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
@@ -792,7 +793,11 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
       !ts.isSourceFile(node) &&
       ts.isBinaryExpression(node.parent) &&
       /^[!=]==?$/.test(node.parent.operatorToken.getText());
-    if (ts.isStringLiteralLike(node) && node.text === 'prototype' && !compared) writes.computed.push(node);
+    const named =
+      ts.isIdentifier(node) &&
+      (ts.isObjectLiteralElementLike(node.parent) || ts.isClassElement(node.parent)) &&
+      node.parent.name === node;
+    if ((ts.isStringLiteralLike(node) || named) && node.text === 'prototype' && !compared) writes.computed.push(node);
     // Scripts allow a second declaration of a function, and a nested one can
     // be hoisted over it.
     if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) {

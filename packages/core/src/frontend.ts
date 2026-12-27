@@ -2304,6 +2304,8 @@ export function lower(
     if (file.isDeclarationFile || writes instanceof Unsupported || (name && writes?.bindings.has(name))) return;
     const constant = ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
     const code = constant && declared.initializer ? unwrap(declared.initializer) : declared;
+    // A decorator can give the name another class.
+    if (ts.canHaveDecorators(code) && ts.getDecorators(code)?.length) return;
     // Not a getter, which can give any value, nor a method, which code can replace.
     return ts.isFunctionDeclaration(code) || ts.isFunctionExpression(code) || ts.isClassLike(code) ? code : undefined;
   };
@@ -2314,7 +2316,7 @@ export function lower(
         ? [
             ...(writes.foreign.get('prototype') ?? []),
             // An array gets most of these values.
-            ...writes.computed.filter((object) => ts.isStringLiteralLike(object) || codeOf(object)),
+            ...writes.computed.filter((object) => ('text' in object && object.text === 'prototype') || codeOf(object)),
             ...writes.classes.flatMap(({ name, key }) =>
               (key === undefined || key === 'prototype') && ts.isIdentifier(name) ? name : [],
             ),

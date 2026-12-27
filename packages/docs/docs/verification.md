@@ -53,7 +53,7 @@ A new name on a prototype changes no method, so `Vector.prototype.isVector = tru
 **Assumed not to happen.** RattleScript may report nothing, and a contract could be reported as verified although it is false:
 
 - **A change through another name,** as in `const m = Math; m.max = f` and `export const Other = Counter`, also one for the global object.
-- **A calculated key,** as in `Counter.prototype[key] = f` and `target[key] = f`, or an object whose keys are not written there, as in `Object.assign(counter, methods)`.
+- **A calculated key,** as in `Counter.prototype[key] = f` and `target[key] = f`, also if the key is `prototype`, or an object whose keys are not written there, as in `Object.assign(counter, methods)`.
 - **A value passed to code that changes it,** as in `mixin(Array, methods)`, and code in a text, as in `x.constructor(text)`. In a project file without a contract that no import connects with a checked file, this includes `eval(text)` and `new Function(text)`.
 - **An object of a class with other methods,** as in `Object.create(Counter.prototype, { next: { value: f } })`, or with another prototype, as in `Object.setPrototypeOf(this, other)` and `counter.__proto__ = other`.
 - **A prototype or a constructor that a value leads to,** as in `({}).__proto__.b = 7`, `Object.getPrototypeOf(value)[key] = f` and `xs.constructor = { [Symbol.species]: Other }`.

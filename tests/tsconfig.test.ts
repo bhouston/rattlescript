@@ -920,6 +920,17 @@ test.each<[string, string, boolean]>([
     'export function H() {}\nconst m = { prototype: Set.prototype };\nObject.assign(H, m);\nH.prototype.has = () => 1;',
     false,
   ],
+  [
+    'the prototype that a method gives',
+    'export function H() {}\nclass K { put() { this.prototype = Set.prototype; } }\nH.put = new K().put;\nH.put();\nH.prototype.has = () => false;',
+    false,
+  ],
+  ['a decorated class', 'const d = () => Set;\n@d export class H {}\nH.prototype.has = () => false;', false],
+  [
+    'the prototype in an object literal',
+    'export function H() {}\nconst m = { prototype: Set.prototype };\nObject.assign(H || {}, m);\nH.prototype.has = () => false;',
+    false,
+  ],
 ])('a method of %s counts only if it can be one of a built-in', async (_, code, verified) => {
   const options = { 'tsconfig.json': config({ allowJs: true }) };
   const report = await check({ 'a.js': has, 'b.js': code, ...options });
