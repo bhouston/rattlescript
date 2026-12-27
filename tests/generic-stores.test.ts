@@ -164,6 +164,19 @@ export const set = ${store};
     for (const inner of ['inner: In = new In();', 'inner = new In();'])
       expect(await verified(files(inner, 'this.box.inner.leaf.size', leaf))).toBe(false);
   });
+  test.each([
+    ['the function returns', '(b: In) => () => { b.size = %; }'],
+    ['the function calls', `(b: Box${argument}) => { const put = () => { b.inner.size = %; }; put(); }`],
+    [
+      'gets the value and has the inner object in a variable',
+      `(b: Box${argument}) => { const { inner } = b; const put = (v: typeof value) => { inner.size = v; }; const value = %; put(value); }`,
+    ],
+  ])('finds a store in a closure that %s', async (_, store) => {
+    for (const inner of ['inner: In = new In();', 'inner = new In();']) {
+      expect(await verified(files(inner, undefined, store.replace('%', "'a'")))).toBe(false);
+      expect(await verified(files(inner, undefined, store.replace('%', '2')))).toBe(true);
+    }
+  });
   test('finds a store in an object that has the type of an interface', async () => {
     const store = `(b: Box${argument}) => { b.size = 'a'; }`;
     expect(await verified(files('', 'this.box.size', store, 'Sized'))).toBe(false);
