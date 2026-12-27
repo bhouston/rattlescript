@@ -136,7 +136,30 @@ The 6 are changes to `copyFrom` that TypeScript already refuses, so they do not 
 - `Rectangle.ceil`: only that it returns the same object.
 - `squaredDistanceToLineSegment`: that the result is never negative and is `NaN` for a `NaN` point, but not the distance itself.
 
-Most of the other methods stop because a subclass overrides them, or a method or accessor that they use.
+To find what stops the other functions, we checked all of them. For this run we left out the type errors that the `declare global` blocks of PixiJS reach, because each of them would stop the check of the whole project. 27 more functions pass the built-in checks without a contract of their own. The other 2,642 are in the table.
+
+| What stops the function first                                         | Functions |
+| --------------------------------------------------------------------- | --------: |
+| Method that is overridden or may be replaced                          |     1,487 |
+| Type error in the code, with the strict types that RattleScript needs |       608 |
+| Import of a file that is not code, such as `./alpha.frag`             |       138 |
+| Class that cannot be read                                             |        83 |
+| Type of a parameter, field or result                                  |        69 |
+| `new Function`, which may replace built-ins                           |        57 |
+| Module constant or variable whose value is unknown                    |        38 |
+| Operator, statement or method                                         |        36 |
+| Platform object, such as `Request` or a DOM element                   |        26 |
+| Parameter or object that the function changes                         |        19 |
+| `async` function                                                      |        16 |
+| Function used as a value, or call of a function parameter             |        12 |
+| Default, rest or destructured parameter                               |        10 |
+| Call of a function that is not verified                               |         8 |
+| Enum                                                                  |         7 |
+| Regular expression                                                    |         6 |
+| Loop without an invariant                                             |         4 |
+| Other                                                                 |        18 |
+
+The first row is large because PixiJS builds on a few classes with many subclasses. If a subclass overrides one method, each method that uses it stops too.
 
 ## Hono
 
@@ -191,7 +214,27 @@ The checker also found two contracts that looked right but were too strong: one 
 
 Some contracts say less than one would like. `convertToPx` proves only that the result is `NaN` exactly when the input is, so a wrong conversion factor would not be found. `parseDeltaAngle` and the two `getDeltaAngle` functions prove the limit and the sign of the difference, but not its size. `getAnimationStartedTime` and `getBeginStartedTime` prove only when the result is `undefined`.
 
-Four more functions pass the built-in checks without a contract of their own. Many of the others stop at the type of a parameter, field or result, or at JSX.
+Five more functions pass the built-in checks without a contract of their own. The other 1,052 are in the table.
+
+| What stops the function first                             | Functions |
+| --------------------------------------------------------- | --------: |
+| Type of a parameter, field or result                      |       356 |
+| JSX or a React hook                                       |       241 |
+| Hidden type error (`@ts-ignore`, `@ts-expect-error`)      |        80 |
+| Overload added to a built-in                              |        80 |
+| Operator, statement or method                             |        45 |
+| Function used as a value, or call of a function parameter |        40 |
+| New object without an inline readonly result type         |        36 |
+| Module constant or variable whose value is unknown        |        35 |
+| Call of a function that is not verified                   |        26 |
+| Function in a `const` in a form that is not supported     |        24 |
+| Class that cannot be read                                 |        24 |
+| Default, rest or destructured parameter                   |        20 |
+| Platform object                                           |        17 |
+| Type from an index read that leaves out `undefined`       |        11 |
+| Regular expression                                        |         3 |
+| Loop without an invariant                                 |         2 |
+| Other                                                     |        12 |
 
 ## Run it yourself
 
