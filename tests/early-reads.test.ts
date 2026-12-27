@@ -1545,6 +1545,32 @@ test.each<[name: string, body: string, members?: string, before?: string, heir?:
   ],
   ['another prototype', `Object.setPrototypeOf(this, { put: ${nothing} }); this.put();`, `${putX}`],
   [
+    'a spread of any functions in an object literal',
+    `const p: ${dict} = { put: ${nothing} }; Object.assign(this, { size: 1, ...p }); this.put();`,
+    putX,
+  ],
+  [
+    'a spread in one of two object literals',
+    `const p: ${dict} = { put: ${nothing} }; Object.assign(this, a > 100 ? {} : { size: 1, ...p }); this.put();`,
+    putX,
+  ],
+  [
+    'a spread in an object of a constant',
+    `const p: ${dict} = { put: ${nothing} }; const all = { size: 1, ...p }; Object.assign(this, all); this.put();`,
+    putX,
+  ],
+  [
+    'a store into a dictionary in a variable that is set again',
+    `let l: ${dict} = {}; l = this as unknown as ${dict}; l['pu' + 't'] = ${nothing}; this.put();`,
+    putX,
+  ],
+  [
+    'another prototype that a class gives the same object',
+    'new Second(this); this.put();',
+    putX,
+    'class First { constructor(o: object) { return o; } }\nclass Second extends First { put(): void {} constructor(o: object) { super(o); Object.setPrototypeOf(this, new.target.prototype); } }',
+  ],
+  [
     'a store in the constructor of a class that gives the same object',
     'new Second(this); this.put();',
     putX,
@@ -1591,6 +1617,23 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
     'this.put();',
     'put() { this.x = 1; }',
     'export function clear(/** @type {Record<string, object>} */ o, /** @type {string} */ k) { o[k] = {}; }',
+  ],
+  [
+    'a method next to a dictionary that is null at the end',
+    'this.put();',
+    '/** @type {Record<string, () => void> | null} */\nall = {}; put() { this.x = 1; } end() { this.all = null; } on(/** @type {string} */ k, /** @type {() => void} */ f) { this.all[k] = f; }',
+  ],
+  [
+    'a method next to a dictionary in a variable',
+    'this.put();',
+    'put() { this.x = 1; }',
+    'export function table() { /** @type {Record<string, () => void>} */ let t = {}; for (const k of ["a"]) t[k] = () => {}; return t; }',
+  ],
+  [
+    'a method next to an error class that sets its prototype',
+    'this.put();',
+    'put() { this.x = 1; }',
+    'export class Wrong extends Error { constructor() { super(); Object.setPrototypeOf(this, Wrong.prototype); } }',
   ],
   [
     'a method next to a store of a class',
