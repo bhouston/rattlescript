@@ -1422,7 +1422,79 @@ class Y extends X { override b: <<Other|||B>> = new <<Other|||B>>(); }`,
 class Y extends X { static override b(): <<Other|||B>> { return new <<Other|||B>>(); } }`,
       'Y.get()',
     ],
+    [
+      'numeric keys',
+      'const q: { [k: number]: <<Other|||B>> } = { 0: new <<Other|||B>>() };\nconst p: { [k: number]: B } = q;',
+      'p[0]!',
+    ],
+    [
+      'an object that is like an array',
+      'const q = { 0: new <<Other|||B>>(), length: 1 };\nconst p: ArrayLike<B> = q;',
+      'p[0]!',
+    ],
+    [
+      'the keys of an enum',
+      'enum K { a, b }\nconst q = { [K.a]: new <<Other|||B>>(), [K.b]: new B() };\nconst p: Record<K, B> = q;',
+      'p[K.a]',
+    ],
+    [
+      'an overload',
+      `function load(a: string): B;
+function load(a: number): <<Other|||B>>;
+function load(a: string | number): B | Other { return typeof a === 'string' ? new B() : new <<Other|||B>>(); }
+const p: (a: number) => B = load;`,
+      'p(1)',
+    ],
+    ['call', 'const p = (b: B): B => b;', 'p.call(null, new <<Other|||B>>())'],
+    [
+      'call with a list of parameters',
+      'const p = (...b: B[]): B => b[1]!;',
+      'p.call(null, new B(), new <<Other|||B>>())',
+    ],
+    ['apply', 'const p = (b: B): B => b;', 'p.apply(null, [new <<Other|||B>>()])'],
+    ['bind', 'const p = (b: B): B => b;', 'p.bind(null, new <<Other|||B>>())()'],
+    [
+      'a generic type in itself',
+      `interface X<T> { v: T }\ninterface Y<T> { v: T }
+const q: X<X<X<X< <<Other|||B>> >>>> = { v: { v: { v: { v: new <<Other|||B>>() } } } };
+const p: Y<Y<Y<Y<B>>>> = q;`,
+      'p.v.v.v.v',
+    ],
+    [
+      'a generic type below other types',
+      `interface X<T> { v: { t: T } }\ninterface Y<T> { v: { t: T } }
+const x = <T>(t: T): X<T> => ({ v: { t } });
+const q = x({ a: x({ a: x({ a: x(new <<Other|||B>>()) }) }) });
+const p: Y<{ a: Y<{ a: Y<{ a: Y<B> }> }> }> = q;`,
+      'p.v.t.a.v.t.a.v.t.a.v.t',
+    ],
+    [
+      'thirty levels',
+      `const q = ${'{ a: '.repeat(30)}new <<Other|||B>>()${' }'.repeat(30)};
+const p: ${'{ a: '.repeat(30)}B${' }'.repeat(30)} = q;`,
+      `p${'.a'.repeat(30)}`,
+    ],
   ])('%s with an object of another class', refuses);
+
+  // Each step makes a new type, so without a limit the comparison does not end.
+  const steps = (names: string, own: string) =>
+    [...names]
+      .map((n, i) => `${n}: ${own}<${['T[]', '{ t: T }', 'Set<T>', '[T, T]', 'Map<string, T>'][i]}>;`)
+      .join(' ');
+  test.each(['abc', 'abcde'])(
+    'a generic type that grows without end: %s',
+    async (names) => {
+      const code = (b: string) => `import { B } from './a.js';
+class Other { x: number = -1; constructor() {} v(): number { return -7; } }
+interface X<T> { v: T; ${steps(names, 'X')} }
+interface Y<T> { v: T; ${steps(names, 'Y')} }
+export const p = (q: X<${b}>): Y<B> => q;
+`;
+      expect((await check({ 'a.ts': classes, 'b.ts': code('B') })).verified).toContain('H.f');
+      expect((await check({ 'a.ts': classes, 'b.ts': code('Other') })).verified).not.toContain('H.f');
+    },
+    30_000,
+  );
 
   const shape = 'const s: { x: number; v(): number } = b;';
   test.each([

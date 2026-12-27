@@ -103,6 +103,50 @@ const primitive =
   ts.TypeFlags.VoidLike |
   ts.TypeFlags.Null;
 
+/** Whether the arguments of a type contain another one, as in `Box<{ a: Box<number> | null }>`. */
+function holds(type: ts.Type, part: ts.Type, checker: ts.TypeChecker) {
+  const args = (t: ts.Type) => t.aliasTypeArguments ?? typeArguments(t, checker);
+  // The set grows in the loop. A type can contain itself, and `type Deep<T> = Box<Deep<T[]>>` has no last one.
+  const all = new Set(args(type));
+  for (const t of all) {
+    if (t === part) return true;
+    if (all.size > deepest) return false;
+    const parts = t.isUnionOrIntersection() ? t.types : args(t);
+    for (const inner of parts) all.add(inner);
+    if (t.isClassOrInterface() || typeArguments(t, checker).length || !(t.flags & ts.TypeFlags.Object)) continue;
+    for (const property of t.getProperties()) all.add(checker.getTypeOfSymbol(property));
+    for (const signature of t.getCallSignatures()) all.add(signature.getReturnType());
+  }
+  return false;
+}
+
+/** The type of what a function gets at a place, also for a rest parameter. */
+function parameterAt({ parameters }: ts.Signature, i: number, checker: ts.TypeChecker) {
+  const parameter = parameters[Math.min(i, parameters.length - 1)];
+  const d = parameter?.valueDeclaration;
+  const type = parameter && checker.getTypeOfSymbol(parameter);
+  if (!d || !ts.isParameter(d) || !d.dotDotDotToken) return parameters[i] && type;
+  const item = type!.getProperty(String(i - parameters.length + 1));
+  return item ? checker.getTypeOfSymbol(item) : type!.getNumberIndexType();
+}
+
+/** Whether a call as another signature can run this overload. */
+function reaches(overload: ts.Signature, wanted: ts.Signature, checker: ts.TypeChecker) {
+  const needed = overload.parameters.slice(wanted.parameters.length).filter(({ valueDeclaration: d }) => {
+    return d && ts.isParameter(d) && !d.dotDotDotToken && !checker.isOptionalParameter(d);
+  });
+  return (
+    !needed.length &&
+    wanted.parameters.every((_, i) => {
+      const [given, taken] = [wanted, overload].map((signature) => parameterAt(signature, i, checker));
+      return !given || !taken || checker.isTypeAssignableTo(given, taken) || checker.isTypeAssignableTo(taken, given);
+    })
+  );
+}
+
+/** The most pairs of types that one comparison looks at, and how deep it goes. */
+const [mostPairs, deepest] = [2000, 100];
+
 type Misplaced = Set<Omit<ClassStandIn, 'node'>>;
 
 type Misfits = 'none' | 'classes' | 'all';
@@ -128,34 +172,56 @@ export function misplaced(
   // A type can contain itself, as in `type Tree = Tree[]`.
   const compared = new Map<ts.Type, Map<ts.Type, Misplaced>>();
   const typeOf = (symbol: ts.Symbol) => checker.getTypeOfSymbol(symbol);
-  // ponytail: a generic type can grow without end, as in `interface Box<T> { boxes: Box<Box<T>> }`, so this stops at 12.
-  const compare = (own: ts.Type, declared: ts.Type, misfits: Misfits, depth: number): Misplaced => {
+  let pairs = 0;
+  // The types of `path` are those whose members lead to these two.
+  const compare = (own: ts.Type, declared: ts.Type, misfits: Misfits, path: [ts.Type, ts.Type][]): Misplaced => {
     const known = compared.get(own) ?? new Map<ts.Type, Misplaced>();
-    if (own === declared || depth > 12 || known.has(declared)) return known.get(declared) ?? new Set();
+    if (own === declared || known.has(declared)) return known.get(declared) ?? new Set();
+    if (++pairs > mostPairs || path.length > deepest) return new Set();
     const all: Misplaced = new Set();
     compared.set(own, known.set(declared, all));
-    const next = (a: ts.Type, b: ts.Type, what = misfits) => compare(a, b, what, depth + 1);
+    const next = (a: ts.Type, b: ts.Type) => compare(a, b, misfits, path);
+    /** Whether a generic type grows without end, as in `interface Box<T> { boxes: Box<Box<T>> }`. */
+    const grows = (type: ts.Type, side: 0 | 1) => {
+      if (!type.aliasTypeArguments && !typeArguments(type, checker).length) return false;
+      const same = path.map((pair) => pair[side]).filter((t) => t !== type && t.symbol && t.symbol === type.symbol);
+      return same.length > 1 && !holds(same.at(-1)!, type, checker);
+    };
     const inside = (part: ts.Type, place: ts.Type) => {
+      if (grows(part, 0) || grows(place, 1)) return [];
       const found: Misplaced[] = [];
-      const [from, made] = [part, place].map((type) => type.getStringIndexType());
-      if (from && made) found.push(next(from, made));
+      const along: typeof path = [...path, [part, place]];
+      const next = (a: ts.Type, b: ts.Type, what = misfits) => compare(a, b, what, along);
+      const indexes = checker.getIndexInfosOfType(place);
+      for (const { type } of checker.getIndexInfosOfType(part))
+        for (const to of indexes) found.push(next(type, to.type));
       // `getProperty` does not find a symbol, such as `Symbol.iterator`.
       const properties = new Map(place.getProperties().map((p) => [p.escapedName, p]));
       for (const value of part.getProperties()) {
         const property = properties.get(value.escapedName);
-        const to = property ? typeOf(property) : made;
-        if (to && property !== value) found.push(next(typeOf(value), to));
+        const { name } = value;
+        const to = property
+          ? [typeOf(property)]
+          : indexes
+              .filter(({ keyType }) =>
+                keyType.flags & ts.TypeFlags.Number
+                  ? String(Number(name)) === name
+                  : checker.isTypeAssignableTo(checker.getStringLiteralType(name), keyType),
+              )
+              .map(({ type }) => type);
+        if (property !== value) for (const type of to) found.push(next(typeOf(value), type));
       }
       for (const wanted of place.getCallSignatures()) {
-        const calls = part.getCallSignatures().map((signature) => [
-          next(signature.getReturnType(), wanted.getReturnType()),
+        // TypeScript accepts a function if one of its overloads fits, but the call can run another one.
+        for (const signature of part.getCallSignatures()) {
+          if (!reaches(signature, wanted, checker)) continue;
+          found.push(next(signature.getReturnType(), wanted.getReturnType()));
           // The function gets what the declared type gives. TypeScript accepts a parameter that takes less.
-          ...signature.parameters.flatMap((parameter, i) => {
-            const given = wanted.parameters[i];
-            return given ? [next(typeOf(given), typeOf(parameter), 'none')] : [];
-          }),
-        ]);
-        if (calls.every((call) => call.some(({ size }) => size))) found.push(...calls.flat());
+          for (let i = 0; i < Math.max(signature.parameters.length, wanted.parameters.length); i++) {
+            const [given, taken] = [wanted, signature].map((one) => parameterAt(one, i, checker));
+            if (given && taken) found.push(next(given, taken, 'none'));
+          }
+        }
       }
       return found;
     };
@@ -201,7 +267,7 @@ export function misplaced(
   const cache = caches[misfits];
   const results = cache.get(own) ?? new Map<ts.Type, Misplaced>();
   cache.set(own, results);
-  if (!results.has(declared)) results.set(declared, compare(own, declared, misfits, 0));
+  if (!results.has(declared)) results.set(declared, compare(own, declared, misfits, []));
   return results.get(declared)!;
 }
 
@@ -286,9 +352,28 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     for (const [i, arg] of (node.arguments ?? []).entries())
       if (ts.isSpreadElement(arg))
         for (const item of checker.getTypeAtLocation(arg.expression).getProperties()) {
-          const to = /^\d+$/.test(item.name) && call?.parameters[i + Number(item.name)];
-          if (to) compare(arg.expression, checker.getTypeOfSymbol(item), checker.getTypeOfSymbol(to));
+          const to = call && /^\d+$/.test(item.name) && parameterAt(call, i + Number(item.name), checker);
+          if (to) compare(arg.expression, checker.getTypeOfSymbol(item), to);
         }
+  };
+  /** `f.call(o, a)`, `f.bind(o, a)` and `f.apply(o, [a])` give `f` the argument `a`. */
+  const passes = (node: ts.CallExpression) => {
+    const callee = node.expression;
+    if (!ts.isPropertyAccessExpression(callee) || !/^(call|bind|apply)$/.test(callee.name.text)) return;
+    if (!builtIn(checker.getSymbolAtLocation(callee.name)?.valueDeclaration)) return;
+    const [, ...rest] = node.arguments;
+    const args =
+      callee.name.text !== 'apply'
+        ? rest.map((arg) => [arg, checker.getTypeAtLocation(arg)] as const)
+        : rest.flatMap((list) =>
+            checker
+              .getTypeAtLocation(list)
+              .getProperties()
+              .filter(({ name }) => /^\d+$/.test(name))
+              .map((item) => [list, checker.getTypeOfSymbol(item)] as const),
+          );
+    for (const signature of checker.getTypeAtLocation(callee.expression).getCallSignatures())
+      for (const [i, [arg, type]] of args.entries()) compare(arg, type, parameterAt(signature, i, checker));
   };
   /** `this` in a base class has the members that a subclass declares again. */
   const overrides = (cls: ts.ClassLikeDeclaration) => {
@@ -306,6 +391,7 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     ts.forEachChild(node, visit);
     if (ts.isClassLike(node)) overrides(node);
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) constraints(node);
+    if (ts.isCallExpression(node)) passes(node);
     if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer))
       store(node.initializer, itemsOf(checker.getTypeAtLocation(node.expression), checker));
     if (!ts.isExpression(node)) return;
