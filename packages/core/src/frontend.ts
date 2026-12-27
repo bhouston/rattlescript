@@ -200,6 +200,7 @@ import {
   checkClaims,
   hasDate,
   isDate,
+  isAny,
   knownSort,
   nilOf,
   scalarUnion,
@@ -2232,7 +2233,9 @@ export function lower(
         const nil = nilOf(written ? checker.getTypeFromTypeNode(written) : result);
         // The type of an array beside null or undefined.
         const present = plain && !object && (nil.null || nil.undefined) ? presentType(written, checker) : undefined;
-        const list = present && checker.isArrayLikeType(checker.getTypeFromTypeNode(present)) ? present : undefined;
+        const own = present && checker.getTypeFromTypeNode(present);
+        // TypeScript also calls `any` an array.
+        const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
         const missing = list && (nullable('boolean', nil) as Nullable);
         const fields = uncallable
           ? undefined

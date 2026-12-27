@@ -221,8 +221,9 @@ export const shows = ({ sort, values }: When, tag: string) =>
 /** The message for a read of a value that can be missing. */
 export const canBe = (name: string, sort: Sort) => {
   const nil = sortParts(sort);
+  const shown = sourceNames(name);
   // The checker gives a name to a value without one.
-  return `${name.startsWith('#') ? 'This value' : sourceNames(name)} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
+  return `${shown.startsWith('#') ? 'This value' : shown} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
 };
 
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {

@@ -152,14 +152,19 @@ test('an imported refinement is proved for a result with a contract', async () =
   ]);
 });
 
-test.each([
-  ['type P = { readonly x: bigint };', 'P', 'To return a new object, declare the return type inline'],
-  ['interface P { readonly x: bigint }', 'P', 'To return a new object, declare the return type inline'],
-  ['', 'Missing', "Cannot find name 'Missing'"],
-])('the checker says what is wrong with a named return type: %s %s', async (declared, type, message) => {
-  const { verified, messages } = await checkFiles({
-    'use.rts': make(declared, type).replace('result === x', 'true').replace('return x', 'return { x }'),
-  });
+test.each(['type P = { readonly x: bigint };', 'interface P { readonly x: bigint }'])(
+  'a named return type can be that of an object: %s',
+  async (declared) => {
+    const file = (value: string) => ({
+      'use.rts': make(declared, 'P', value).replace('result ===', 'result.x ===').replace('return x', 'return { x }'),
+    });
+    expect(await checkFiles(file('x'))).toMatchObject({ verified: ['make'], messages: [] });
+    expect(await checkFiles(file('1n'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  },
+);
+
+test('the checker says that a named return type is missing', async () => {
+  const { verified, messages } = await checkFiles({ 'use.rts': make('', 'Missing') });
   expect(verified).toEqual([]);
-  expect(messages).toContainEqual(expect.stringContaining(message));
+  expect(messages).toContainEqual(expect.stringContaining("Cannot find name 'Missing'"));
 });
