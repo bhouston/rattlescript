@@ -365,3 +365,79 @@ export class Q {
     'class Other { get: () => number = () => 1; }\nexport function setup(o: Other): void { o.get = () => 2; }';
   expect(await uses(`import { type T } from './t.ts';\n${other}`)).toContain('Q.get');
 });
+
+// `f` calls the checked method `User.use` with an object on which `m.add` was stored.
+const bounds = `export class Bounds {
+  size = 1;
+  /** @ensures Object.is(result, this.size) */
+  add(): number { return this.size; }
+}
+export class User {
+  n = 1;
+  /** @ensures Object.is(result, b.size) */
+  use(b: Bounds): number { return b.add(); }
+}
+export const use = (b: Bounds) => new User().use(b);
+`;
+async function usesAdd(code: string) {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'a.ts'), `import { f } from './m.js';\nexport const keep = f;\n${bounds}`);
+  writeFileSync(
+    join(folder, 'm.ts'),
+    `import { Bounds, use } from './a.js';\nexport const all = [Bounds, use];\n${code}\n`,
+  );
+  const { verified } = await verify([join(folder, 'a.ts')], { contractsOnly: true });
+  return verified.includes('User.use');
+}
+
+test.each(['[1, 1]', '{ src: 1 }', "'lighter'", '1', '[1, 1] as const'])(
+  'plain data in a constant with an object literal replaces no method: %s',
+  async (value) => {
+    const f = (data: string) =>
+      `export function f() { const m: Record<string, unknown> = {}; m.add = ${data}; return m; }`;
+    expect(await usesAdd(f(value))).toBe(true);
+    expect(await usesAdd(f('() => 5'))).toBe(false);
+  },
+);
+
+const optional = 'const m: { size: number; add?: () => number } = { size: 1 };';
+test.each([
+  // A function, in an object that takes the place of an instance or of a prototype.
+  [
+    'returned',
+    `const g = () => { ${optional} m.add = () => 5; return m as Bounds; }; export const f = () => use(g());`,
+  ],
+  ['passed on', `export function f() { ${optional} m.add = () => 5; return use(m as Bounds); }`],
+  [
+    'stored',
+    `const all: Bounds[] = []; export function f() { ${optional} m.add = () => 5; all.push(m as Bounds); return use(all[0]!); }`,
+  ],
+  [
+    'a prototype',
+    `export function f() { ${optional} m.add = () => 5; const b = new Bounds(); Object.setPrototypeOf(b, m); return use(b); }`,
+  ],
+  [
+    'in Object.assign',
+    `export function f() { ${optional} m.add = () => 5; const b = new Bounds(); Object.assign(b, m); return use(b); }`,
+  ],
+  [
+    'with a prototype',
+    `export function f() { const m = { __proto__: Bounds.prototype, size: 1 } as any; m.add = () => 5; return use(m); }`,
+  ],
+  // A name that can stand for a function.
+  ['a named value', `const five = () => 5; export function f() { ${optional} m.add = five; return use(m as Bounds); }`],
+  // The object of the store is not the literal.
+  [
+    'holds an instance',
+    'export function f() { const m = { b: new Bounds() }; m.b.add = [5] as any; return use(m.b); }',
+  ],
+  [
+    'another constant',
+    'const b = new Bounds(); export function f() { const m = b; m.add = [5] as any; return use(m); }',
+  ],
+  ['a parameter', 'const m = {}; export function f(m: Bounds) { m.add = [5] as any; return use(m); }'],
+  ['a pattern', 'export function f() { const { m } = { m: new Bounds() }; m.add = [5] as any; return use(m); }'],
+])('a store on an object that can stand for an instance counts: %s', async (_, code) => {
+  expect(await usesAdd(code)).toBe(false);
+});

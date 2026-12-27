@@ -36,7 +36,7 @@ export type ModuleWrites = {
   computed: ts.Expression[];
   /** What the module stores under a name, on any object. */
   stores: Map<string, Stored[]>;
-  /** The names that `Object.assign` gives a constant with an object literal, with that constant. */
+  /** The names that `Object.assign` or a value that is no function gives a constant with an object literal, with it. */
   added: Map<string, ts.Expression[]>;
   /** Property names that may be defined as accessors, with the objects that get them. */
   accessors: Map<string, ts.Expression[]>;
@@ -254,6 +254,13 @@ function isNewObject(given: ts.Expression) {
   const constant =
     declared && ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
   return ts.isObjectLiteralExpression(unwrap((constant && declared.initializer) || node));
+}
+
+/** Whether a value is written as an array, an object or a literal, so that no call can run it. */
+function isPlainValue(value: Stored | undefined) {
+  if (!value || value === 'unseen') return false;
+  const node = unwrap(value);
+  return ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isLiteralExpression(node);
 }
 
 /** Whether a value is written out with literals only, so that no code and no built-in is in it. */
@@ -668,6 +675,9 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
     if (value) put(writes.stores, key, value);
     // A function can run a method of a class with itself as `this`.
     if (ownInstance(object) && key !== 'prototype') writes.own.add(key);
+    // As in `const modes = {}; modes.add = [1, 1]`. This object is no instance of a class. If a cast or a prototype
+    // makes it one, a call of the member throws and gives no wrong result. A function there still counts.
+    else if (isPlainValue(value) && key !== 'prototype' && isNewObject(object)) put(writes.added, key, object);
     else put(writes.foreign, key, object);
     // `window.one = one` keeps the function.
     if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
