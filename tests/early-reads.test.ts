@@ -1282,6 +1282,20 @@ export class C {
   expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
 });
 
+test('many classes with dictionaries take no factorial time', async () => {
+  const cls = (_: unknown, i: number) => `export class D${i} {
+  h${i}: Record<string, () => void> = {}; g${i}: Record<string, () => void> = {}; x: number = 0; y: number;
+  constructor() { this.init${i}(); this.y = this.x; }
+  init${i}(): void { this.x = 1; }
+  on(k: string, f: () => void): void { this.h${i}[k] = f; this.g${i}[k] = f; }
+}`;
+  const source = Array.from({ length: 100 }, cls).join('\n');
+  const last = `export class C { y!: number; constructor() { this.init(); } init(): void { this.y = 1; }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return this.y; } }`;
+  expect((await check(`${source}\n${last}`, { ext: 'ts' })).verified).toContain('C.read');
+}, 60_000);
+
 test('methods that call each other with new functions take no exponential time', async () => {
   const members = Array.from(
     { length: 12 },
@@ -1291,3 +1305,308 @@ test('methods that call each other with new functions take no exponential time',
   const body = 'this.m0(() => { this.x = 1; }); this.x = a; this.y = this.x;';
   expect((await check(js(body, 'k = 0; ' + members.join('\n')))).verified).toContain('C.read');
 }, 60_000);
+
+// The walk runs the first function, which sets x, but Node runs the second one.
+const setX = '(): void => { this.x = 1; }';
+const nothing = '(): void => {}';
+const fieldF = 'f: () => void;';
+const putX = 'put(): void { this.x = 1; }';
+const dict = 'Record<string, () => void>';
+const inOneCall = (made: string, before = '') =>
+  `let f: (() => void) | undefined; const g = (h: () => void, n: number): void => { ${before} if (n === 1) f = ${made}; }; g(${nothing}, 1); g(${setX}, 0); f!();`;
+const typed = (body: string, members = '', before = '', heir = '') => `${before}
+export class C${heir && ' extends B'} {
+  x: number;
+  y: number;
+  ${members}
+  constructor(a: number) { ${heir && 'super();'} ${body} }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return this.y; }
+}`;
+test.each<[name: string, body: string, members?: string, before?: string, heir?: string]>([
+  ['a store in an object', `const o = { f: ${setX} }; o.f = ${nothing}; o.f();`],
+  ['a pattern', `const o = { f: ${setX} }; [o.f] = [${nothing}]; o.f();`],
+  [
+    'another name of an object',
+    `const o = { f: ${setX} }; const l: { f: () => void }[] = [o]; l[0]!.f = ${nothing}; o.f();`,
+  ],
+  ['one of two objects', `const o = a > 5 ? { f: ${setX} } : { f: ${nothing} }; o.f();`],
+  ['another object in a variable', `let o = { f: ${setX} }; o = { f: ${nothing} }; o.f();`],
+  [
+    'an element access',
+    `this.f = ${setX}; const l: { f: () => void }[] = [this]; l[0]!['f'] = ${nothing}; this.f();`,
+    fieldF,
+  ],
+  [
+    'a calculated key',
+    `this.f = ${setX}; for (const k of ['f'] as ('f' | 'g')[]) this[k] = ${nothing}; this.f();`,
+    `${fieldF} g: () => void = () => {};`,
+  ],
+  [
+    'Object.assign with an optional property',
+    `this.f = ${setX}; const p: { f?: () => void } = { f: ${nothing} }; Object.assign(this, p); this.f();`,
+    fieldF,
+  ],
+  [
+    'Object.assign by another name',
+    `this.f = ${setX}; Object.assign([this][0]!, { f: ${nothing} }); this.f();`,
+    fieldF,
+  ],
+  ['Reflect.set', `this.f = ${setX}; Reflect.set(this, 'f', ${nothing}); this.f();`, fieldF],
+  [
+    'a list',
+    `this.f = ${setX}; const l: (() => void)[] = [(): void => { this.f = ${nothing}; }]; l[0]!(); this.f();`,
+    fieldF,
+  ],
+  [
+    'a method of the base class',
+    `this.f = ${setX}; const l: (() => void)[] = [(): void => this.reset()]; l[0]!(); this.f();`,
+    '',
+    'class B { f: () => void = () => {}; reset(): void { this.f = () => {}; } }',
+    'B',
+  ],
+  [
+    'a store that replaces the initializer',
+    `const l: (() => void)[] = [(): void => { this.f = ${nothing}; }]; l[0]!(); this.f();`,
+    `f: () => void = ${setX};`,
+  ],
+  ['Object.assign that replaces a method', `Object.assign([this][0]!, { put: ${nothing} }); this.put();`, putX],
+  [
+    'a key that replaces a method',
+    `const k: string = 'put'; (this as unknown as Record<string, () => void>)[k] = ${nothing}; this.put();`,
+    putX,
+  ],
+  ['bind with another object', 'this.put = this.put.bind({ x: 1 } as this); this.put();', putX],
+  [
+    'a derived class of a helper',
+    'const h: H = new K(); h.set(this);',
+    '',
+    'class H { set(o: { x: number }): void { o.x = 1; } }\nclass K extends H { override set(): void {} }',
+  ],
+  ['a parameter of an earlier call', inOneCall('(): void => { h(); }')],
+  ['a constant of an earlier call', inOneCall('(): void => { k(); }', 'const k = h;')],
+  [
+    'a parameter that a nested function passes on',
+    inOneCall('(): void => { r(h); }', 'const r = (k: () => void): void => k();'),
+  ],
+  [
+    'a parameter of a call that a list makes',
+    `let f: (() => void) | undefined; const g = (h: () => void): void => { f = (): void => { h(); }; }; const l: ((h: () => void) => void)[] = [g]; g(${setX}); l[0]!(${nothing}); f!();`,
+  ],
+  [
+    'a parameter of a call in the call',
+    `let f: (() => void) | undefined; const g = (h: () => void, n: number): void => { f = (): void => { h(); }; if (n > 0) g(${nothing}, n - 1); }; g(${setX}, 1); f!();`,
+  ],
+  [
+    'a tag of an earlier call',
+    `let f: (() => void) | undefined; const g = (h: (l: TemplateStringsArray) => void, n: number): void => { if (n === 1) f = (): void => { h\`k\`; }; }; g(${nothing}, 1); g(${setX}, 0); f!();`,
+  ],
+  [
+    'an argument that is one of two functions',
+    `const s = ${setX}; const g = (h: () => void): void => h(); if (a > 5) g(s); g(a > 5 ? s : ${nothing});`,
+  ],
+  [
+    'the default of a parameter',
+    `let f: (() => void) | undefined; if (a > 100) f = ${setX}; this.run(f);`,
+    `run(h: () => void = ${nothing}): void { h(); }`,
+  ],
+  [
+    'the default of a parameter for an object',
+    'let t: { x: number } | undefined; if (a > 100) t = this; const g = (o = { x: 0 }): void => { o.x = 1; }; g(t);',
+  ],
+  [
+    'the initializer of a derived class',
+    'this.init();',
+    'override init: () => void = list[0]!;',
+    `const list = [${nothing}];\nabstract class B { abstract x: number; init: () => void = ${setX}; }`,
+    'B',
+  ],
+  [
+    'Object.assign in a helper with type parameters',
+    `extend(this as C, { put: ${nothing} }); this.put();`,
+    putX,
+    'const extend = <T extends object>(o: T, p: Partial<T>): T => Object.assign(o, p);',
+  ],
+  [
+    'a store in a helper with type parameters',
+    `put(this as C, 'put', ${nothing}); this.put();`,
+    putX,
+    'const put = <T, K extends keyof T>(o: T, k: K, value: T[K]): void => { o[k] = value; };',
+  ],
+  [
+    'a loop in a helper with type parameters',
+    `extend(this as C, { put: ${nothing} }); this.put();`,
+    putX,
+    'const extend = <T extends object>(o: T, p: Partial<T>): void => { for (const k in p) o[k] = p[k]!; };',
+  ],
+  [
+    'Object.defineProperty in a helper',
+    `put(this, 'put', ${nothing}); this.put();`,
+    putX,
+    'const put = <T>(o: object, k: string, value: T): void => { Object.defineProperty(o, k, { value }); };',
+  ],
+  [
+    'Reflect.set in a helper',
+    `put(this, 'put', ${nothing}); this.put();`,
+    putX,
+    'const put = <T>(o: object, k: string, value: T): void => { Reflect.set(o, k, value); };',
+  ],
+  [
+    'Object.assign under another name',
+    `set([this][0]!, { put: ${nothing} }); this.put();`,
+    putX,
+    'const { assign: set } = Object;',
+  ],
+  [
+    'a pattern that gives a setter a function',
+    `const l = [${setX}]; l[0] = ${nothing}; [this.run] = l;`,
+    'set run(h: () => void) { h(); }',
+  ],
+  [
+    'a store under a calculated key of the object with another type',
+    `(this as unknown as Record<string, () => void>)['pu' + 't'] = ${nothing}; this.put();`,
+    putX,
+  ],
+  [
+    'a store into a dictionary that is the object',
+    `this.all = this as unknown as Record<string, () => void>; this.all['pu' + 't'] = ${nothing}; this.put();`,
+    `all: Record<string, () => void> = {}; ${putX}`,
+  ],
+  [
+    'a store into a dictionary that a calculated key makes the object',
+    `(this as unknown as Record<string, unknown>)['al' + 'l'] = this; this.all['pu' + 't'] = ${nothing}; this.put();`,
+    `all: Record<string, () => void> = {}; ${putX}`,
+  ],
+  [
+    'a store into a dictionary that a derived class makes the object',
+    `this.on('put', ${nothing}); this.put();`,
+    `override all: ${dict} = this as unknown as ${dict}; ${putX}`,
+    `class B { all: ${dict} = {}; on(k: string, f: () => void): void { this.all[k] = f; } }`,
+    'B',
+  ],
+  [
+    'a store into a dictionary that a literal makes the object',
+    `const h = { all: this as unknown as ${dict} }; h.all['pu' + 't'] = ${nothing}; this.put();`,
+    `${putX}`,
+  ],
+  [
+    'a store into a dictionary that Reflect.set makes the object',
+    `Reflect.set(this, 'al' + 'l', this); this.all['pu' + 't'] = ${nothing}; this.put();`,
+    `all: ${dict} = {}; ${putX}`,
+  ],
+  [
+    'a store into a dictionary that another object has under the same name',
+    `const r: { all: Record<string, unknown> } = { all: this as unknown as Record<string, unknown> }; r.all['al' + 'l'] = this; this.all['pu' + 't'] = ${nothing}; this.put();`,
+    `all: ${dict} = {}; ${putX}`,
+  ],
+  [
+    'a store into a dictionary of a parameter',
+    `const on = (d: ${dict}, k: string): void => { d[k] = ${nothing}; }; on(this as unknown as ${dict}, 'put'); this.put();`,
+    `${putX}`,
+  ],
+  [
+    'a value of type Function',
+    `put(this, 'put', ${nothing}); this.put();`,
+    `${putX}`,
+    `const put = (o: object, k: string, f: Function): void => { (o as Record<string, Function>)[k] = f; };`,
+  ],
+  [
+    'a value of a type parameter that extends Function',
+    `put(this, 'put', ${nothing}); this.put();`,
+    `${putX}`,
+    `const put = <T extends Function>(o: object, k: string, f: T): void => { (o as Record<string, T>)[k] = f; };`,
+  ],
+  [
+    'a record of values of type Function',
+    `const p: Record<string, Function> = { put: ${nothing} }; Object.assign(this, p); this.put();`,
+    `${putX}`,
+  ],
+  [
+    'Object.defineProperty with a value of type Function',
+    `put(this, 'put', ${nothing}); this.put();`,
+    `${putX}`,
+    `const put = (o: object, k: string, value: Function): void => { Object.defineProperty(o, k, { value }); };`,
+  ],
+  [
+    'a value of type any in a place for functions',
+    `const f: any = ${nothing}; (this as unknown as ${dict})['pu' + 't'] = f; this.put();`,
+    `${putX}`,
+  ],
+  [
+    'the default of a parameter for a function that bind may not make',
+    `let f: (() => void) | undefined; if (a > 100) f = ${setX}; this.run(f?.bind(this));`,
+    `run(h: () => void = ${nothing}): void { h(); }`,
+  ],
+  ['Reflect.set with a receiver', `Reflect.set({}, 'put', ${nothing}, this); this.put();`, `${putX}`],
+  [
+    'Object.assign with a list of arguments',
+    `const l: [C, object] = [this, { put: ${nothing} }]; Object.assign(...l); this.put();`,
+    `${putX}`,
+  ],
+  ['another prototype', `Object.setPrototypeOf(this, { put: ${nothing} }); this.put();`, `${putX}`],
+  [
+    'a store in the constructor of a class that gives the same object',
+    'new Second(this); this.put();',
+    putX,
+    'class First { constructor(o: object) { return o; } }\nclass Second extends First { put: () => void; constructor(o: object) { super(o); this.put = () => {}; } }',
+  ],
+])('does not count what a function stores that can be replaced by %s', async (_, body, members, before, heir) => {
+  const read = 'const q = this; this.y = q.x; this.x = a;';
+  const { verified, diagnostics } = await check(typed(`${body} ${read}`, members, before, heir), { ext: 'ts' });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  const twin = await check(typed(`this.x = a; ${body} ${read}`, members, before, heir), { ext: 'ts' });
+  expect(twin.verified, JSON.stringify(twin.diagnostics)).toEqual(['C.read']);
+});
+
+test.each<[name: string, body: string, members?: string, before?: string]>([
+  ['a constant', 'const f = () => { this.x = 1; }; const g = () => { f(); }; g();'],
+  ['a field', 'this.f = () => { this.x = 1; }; const l = [1]; l[0] = 2; this.f();', '/** @type {() => void} */\nf;'],
+  ['a method that bind keeps', 'this.put = this.put.bind(this); this.put();', 'put() { this.x = 1; }'],
+  ['a method after Object.assign', 'Object.assign(this, { z: 1 }); this.put();', 'z = 0; put() { this.x = 1; }'],
+  [
+    'a method that gets two functions',
+    'this.run(() => {}); this.run(() => { this.x = 1; });',
+    'run(/** @type {() => void} */ h) { this.then(h); } then(/** @type {() => void} */ h) { h(); }',
+  ],
+  [
+    'a method next to a dictionary of functions',
+    'this.put();',
+    '/** @type {Record<string, () => void>} */\nall = {}; put() { this.x = 1; } on(/** @type {string} */ k, /** @type {() => void} */ f) { this.all[k] = f; }',
+  ],
+  [
+    'a method next to a dictionary of the module',
+    'this.put();',
+    'put() { this.x = 1; }',
+    '/** @type {Record<string, () => void>} */\nconst all = {};\nexport function on(/** @type {string} */ k, /** @type {() => void} */ f) { all[k] = f; }',
+  ],
+  [
+    'a field that another class has too',
+    'this.f = () => { this.x = 1; }; this.f();',
+    '/** @type {() => void} */\nf;',
+    'export class D { constructor() { this.f = () => {}; } }',
+  ],
+  [
+    'a method next to a store of an object literal',
+    'this.put();',
+    'put() { this.x = 1; }',
+    'export function clear(/** @type {Record<string, object>} */ o, /** @type {string} */ k) { o[k] = {}; }',
+  ],
+  [
+    'a method next to a store of a class',
+    'this.put();',
+    'put() { this.x = 1; }',
+    'export function use(/** @type {Record<string, unknown>} */ o, /** @type {string} */ k, /** @type {new () => object} */ T) { o[k] = T; }',
+  ],
+  [
+    'an argument for a parameter with a default',
+    'const f = () => { this.x = 1; }; this.run(f);',
+    'run(/** @type {() => void} */ h = () => {}) { h(); }',
+  ],
+  ['a static method', 'H.set(this);', '', 'class H { static set(/** @type {{ x: number }} */ o) { o.x = 1; } }'],
+  ['a constant object', 'H.set(this);', '', 'const H = { set(/** @type {{ x: number }} */ o) { o.x = 1; } };'],
+])('counts what %s stores', async (_, body, members = '', before = '') => {
+  const all = `/** @type {number} */\nx;\n/** @type {number} */\ny;\n${members}`;
+  const { verified, diagnostics } = await check(js(`${body} const q = this; this.y = q.x;`, all, before));
+  expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
+});
