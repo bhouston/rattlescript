@@ -488,6 +488,11 @@ describe('unsupported declarations', () => {
       'can change the array x',
     ],
     [
+      'a mutable Set',
+      '/** @ensures true */ export declare function half(x: Set<bigint>): bigint;',
+      'it can change the Set x. Declare it as ReadonlySet',
+    ],
+    [
       'a mutable record',
       '/** @ensures true */ export declare function half(x: { y: bigint }): bigint;',
       'can change the field x.y',

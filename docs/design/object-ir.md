@@ -29,6 +29,7 @@ interface HeapField {
   refinement?: string; // such as uint8
   nullable?: boolean;
   class?: string; // the class of a reference, if it has invariants
+  keys?: Sort; // the sort of the key, if the field has a value for every key
 }
 
 interface Fn {
@@ -164,11 +165,11 @@ An array of records has no elements in the IR. [lower-sequences.ts](../../packag
 
 A field or parameter holds a Float64Array, or view, if its type or a clause such as `float64View` says so. [lower-views.ts](../../packages/core/src/lower-views.ts) lowers these clauses. The heap keeps three fields of a view:
 
-| Field    | Sort      | Meaning                                                                           |
-| -------- | --------- | --------------------------------------------------------------------------------- |
-| `length` | `number`  | A nonnegative safe integer. Nothing writes it                                     |
-| `#start` | `bigint`  | The address of the first element on one line of 64-bit cells. Nothing writes it   |
-| `#cells` | `float64` | The elements. Only this field has an `index` in the IR, in `field` and in `write` |
+| Field    | Sort      | Meaning                                                                         |
+| -------- | --------- | ------------------------------------------------------------------------------- |
+| `length` | `number`  | A nonnegative safe integer. Nothing writes it                                   |
+| `#start` | `bigint`  | The address of the first element on one line of 64-bit cells. Nothing writes it |
+| `#cells` | `float64` | The elements. In the IR, a `field` or a `write` of it has an `index`            |
 
 **One place for each address.** Two accesses of `#cells` name the same place if `#start` plus the index is equal, so views can share storage at any offset. Views of separate buffers have separate intervals on the line. An index outside `0 <= index < length` is an obligation of its own, which is why the address of a valid access is always inside its view.
 
@@ -179,6 +180,15 @@ A field or parameter holds a Float64Array, or view, if its type or a clause such
 **Types from clauses.** A clause makes the paths in it views, and the parts of a layout or a value compared with an integer literal integers. The value of a field is trusted like a declared type. A caller must have the same view in its contract, or a declaration of the field.
 
 A store rounds nothing, because every other element type is rejected. The view must be attached and must not be resized, which is an assumption.
+
+## Maps in fields
+
+A `Map`, `Set`, `WeakMap` or `WeakSet` in a field is an object. [lower-maps.ts](../../packages/core/src/lower-maps.ts) gives it hidden fields: `#map size`, `#has K` and `#value K V`, where K and V are the sorts of the key and the value. The last two have a value for each key, which is the `index` in the IR. Keys are normalized as `SameValueZero` does. Two accesses name the same place if the object and the key are equal, so aliases and calls need no rule of their own.
+
+- `get(k) === v` is `#has K && #value K V === v`, and `set`, `add` and `delete` write `#map size` and the entry of the key. A write without a key changes the entries of all keys, as for `clear` and `new Map()`.
+- Code that is not checked can give one map to fields with different types. So `clear` writes `#has` for every sort of key, and `set` forgets the value of the key in every other sort. The engine skips a write to a field that nothing reads.
+- The heap knows one relation at entry: a map with a key has a size of at least 1. No other fact lists keys or values, and the types that would allow such a claim are rejected.
+- A map cannot leave its field, and a `ReadonlyMap` parameter is a value and no object. So a method that uses a map in a field cannot have such a parameter.
 
 ## Soundness assumptions
 

@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { javascriptFile } from './extensions.js';
+import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
@@ -146,6 +146,10 @@ const borrows = (own: ts.Type, checker: ts.TypeChecker) =>
     );
   });
 
+/** Whether a member is the `size` of a Map or a Set, which is a getter although its type does not say so. */
+const collectionSize = (d: ts.Declaration) =>
+  builtIn(d) && ts.isInterfaceDeclaration(d.parent) && /^(Readonly)?(Map|Set)$/.test(d.parent.name.text);
+
 /**
  * The first value that can stand for an object whose members a checked class uses, with a message. A plain value of a
  * field is what an object of the class would hold, unless the class has an invariant. What a method only uses of `this`
@@ -161,7 +165,9 @@ export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], 
       if (!literal && isInstance(own, cls, checker)) continue;
       const value = own.getProperty(key);
       const named = literal || classes.some((c) => checker.getTypeAtLocation(c).getProperty(key));
-      const accessor = named && value?.declarations?.some((d) => (!literal || d.parent === node) && ts.isAccessor(d));
+      const accessor =
+        named &&
+        value?.declarations?.some((d) => (!literal || d.parent === node) && (ts.isAccessor(d) || collectionSize(d)));
       // What a contract reads is only known by name, so it can be of any class or no member at all.
       const member = checker.getTypeAtLocation(cls).getProperty(key);
       const replaces = member && classes.some((c) => c === cls || mayDerive(c, cls, checker));

@@ -757,6 +757,50 @@ test('a project check looks for writes in a file without a contract that break a
   expect(await run('1')).toEqual({ verified: ['P.get'], messages: [] });
 });
 
+// No import connects the file with the store.
+test.each([
+  ['', ''],
+  ['<T>', '<number>'],
+])(
+  'a project check looks for wrong values in the objects of an object of a class Box%s',
+  async (parameter, argument) => {
+    const run = async (inner: string, read: string, store: string, box = `Box${argument}`) => {
+      const user = `import type { uint8 } from '@rattlescript/core';
+export class Leaf { size: number = 1; }
+export class In { size: number = 1; small: uint8 = 1; leaf: Leaf = new Leaf(); }
+export interface Sized { size: number; }
+export class Box${parameter} { size: number = 1; ${inner} }
+export class User {
+  box: ${box} = new Box${argument}();
+  /** @ensures ${read.endsWith('small') ? 'result <= 255' : 'result !== result || result <= 0 || result > 0'} */
+  read(): number { return this.box.${read}; }
+}
+`;
+      const other = `import type { Box, In, Leaf, Sized } from './user.js';\n// @ts-ignore\nexport const set = ${store};`;
+      return check({ 'user.ts': user, 'other.ts': other, 'tsconfig.json': config() });
+    };
+    const wrong = (key: string) => ({
+      verified: [],
+      messages: [expect.stringMatching(new RegExp(`^Field ${key} is .* in line 3 of other\\.ts`))],
+    });
+    const right = { verified: ['User.read'], messages: [] };
+    for (const inner of ['inner: In = new In();', 'inner = new In();']) {
+      expect(await run(inner, 'inner.size', '(b: In) => { b.size = 2; }')).toEqual(right);
+      expect(await run(inner, 'inner.size', "(b: In) => { b.size = 'a'; }")).toEqual(wrong('size'));
+      expect(await run(inner, 'inner.size', `(b: Box${argument}) => { b.inner = { size: 'a' }; }`)).toEqual(
+        wrong('inner'),
+      );
+      expect(await run(inner, 'inner.leaf.size', "(b: Leaf) => { b.size = 'a'; }")).toEqual(wrong('size'));
+      expect(await run(inner, 'inner.small', '(b: In) => { b.small = 256; }')).toEqual(wrong('small'));
+    }
+    const sized = (store: string) => run('', 'size', store, 'Sized');
+    for (const type of [`Box${argument}`, 'Sized'])
+      expect(await sized(`(b: ${type}) => { b.size = 'a'; }`)).toEqual(wrong('size'));
+    expect(await sized('(b: Sized) => { b.size = 2; }')).toEqual(right);
+    expect(await sized("() => { const o = { size: 1 }; o.size = 'a'; }")).toEqual(right);
+  },
+);
+
 test('a field that another file gives any number is no proof of the range of a field that copies it', async () => {
   const files = {
     'a.ts': `import type { uint8 } from '@rattlescript/core';

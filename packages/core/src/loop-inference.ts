@@ -11,6 +11,7 @@ import {
   type Sort,
   type Stmt,
 } from './ir.js';
+import { linear } from './linear-invariants.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -31,10 +32,10 @@ export function inferLoop(
     e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
   const found = conjuncts(test).flatMap((guard) => inferGuard(guard, scope, body, start, startsAtZero) ?? []);
   const changes = new Set([...statements(body)].map((s) => s.kind === 'assign' && s.name));
-  return (
+  const chosen =
     found.find(({ index, limit }) => changes.has(index) || (limit.kind === 'var' && changes.has(limit.name))) ??
-    found[0]
-  );
+    found[0];
+  return linear(chosen, test, scope, body, start);
 }
 
 function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, startsAtZero: (index: string) => boolean) {
