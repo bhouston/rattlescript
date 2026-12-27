@@ -8,8 +8,8 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'rattle-loop-conditions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-async function check(text: string) {
-  const file = join(dir, `input${++id}.ts`);
+async function check(text: string, ext = 'ts') {
+  const file = join(dir, `input${++id}.${ext}`);
   writeFileSync(file, text);
   const { verified, diagnostics } = await verify([file]);
   return { verified, messages: diagnostics.map((d) => d.message) };
@@ -127,4 +127,34 @@ test.each([
   const { verified, messages } = await check(loop(contract, head, body));
   expect(verified).not.toContain('f');
   expect(messages.join('\n')).toContain(message);
+});
+
+test('a condition in a method cannot call a checked function', async () => {
+  const contract = '/** @returns {number}\n * @ensures result <= 3 */\n';
+  const { verified, messages } = await check(
+    `/** @param {number} k
+ * @returns {number}
+ * @ensures result === 0 || result === 1 */
+export function sign(k) { return k > 0 ? 1 : 0; }
+export class Counter {
+  constructor() { /** @type {number} */ this.n = 3; }
+  /** @returns {number} */
+  get() { return this.n; }
+  ${contract}one() { let i = 0; while (i < 3 && this.get() > 0) { this.n = 0; i++; } return i; }
+  ${contract}two() { let i = 0; while (i < 3 && sign(this.n) > 0) { this.n = 0; i++; } return i; }
+  ${contract}three() {
+    let i = 0;
+    while (i < 3) { const v = sign(this.n); if (!(v > 0)) break; this.n = 0; i++; }
+    return i;
+  }
+}
+`,
+    'js',
+  );
+  const refused = 'The condition of a loop in a method cannot call ';
+  expect(messages).toEqual([
+    expect.stringContaining(refused + 'this.get.'),
+    expect.stringContaining(refused + 'sign.'),
+  ]);
+  expect(verified).toContain('Counter.three');
 });

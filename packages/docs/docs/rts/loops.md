@@ -114,7 +114,7 @@ The call has to prove the `@requires` of the function at each evaluation, from t
 - Each evaluation is a new call. So a trusted function or `Math.random()` can give another value in the body, in the next evaluation and after the loop.
 - If the call throws, the loop ends with the error, as for a call in the body.
 - An invariant or a measure cannot call the function. Bounds and progress are inferred from the other comparisons, such as `i < words.length`.
-- `await`, a function that returns an array or an object or changes an object, a method of a class, and a function inside the function whose body has statements are errors in a condition. Store the result in a `const` at the start of the body, and leave the loop there with `if (...) break`.
+- `await`, a function that returns an array or an object or changes an object, a method of a class, and a function inside the function whose body has statements are errors in a condition. So is any call of a checked function in the condition of a loop in a method. Store the result in a `const` at the start of the body, and leave the loop there with `if (...) break`.
 
 ## Update a counter in an index
 
