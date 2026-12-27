@@ -509,3 +509,12 @@ export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new 
   }
   return libs;
 }
+
+/** A variable that the platform declares and no code of the project does. */
+export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
+  if (!ts.isIdentifier(node)) return false;
+  const values = checker
+    .getSymbolAtLocation(node)
+    ?.declarations?.filter((d) => !ts.isInterfaceDeclaration(d) && !ts.isTypeAliasDeclaration(d));
+  return !!values?.length && values.every((d) => platformFile(d.getSourceFile()));
+}

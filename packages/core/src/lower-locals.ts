@@ -6,7 +6,7 @@ import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
-import { checkLocal } from './lower-await.js';
+import { checkLocal, fulfilled, immutable, isAsync, promiseAll, refuseStarted, unwrap } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
@@ -38,7 +38,9 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
-    // This names the problem with `const [a, b] = await Promise.all([p, q])`.
+    const all = !ghost && d.initializer && promiseAll(lowering, d.initializer);
+    if (all && !ts.isIdentifier(d.name)) return startedTogether(lowering, all, scope, d);
+    // This names the problem with an `await` that is unsupported.
     if (!ts.isIdentifier(d.name) && d.initializer && ts.isAwaitExpression(d.initializer))
       lowering.expression(d.initializer, scope, executable);
     if (!ts.isIdentifier(d.name)) return fail(d, 'Expected local with initializer');
@@ -315,4 +317,63 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       ? (binding.type ?? ts.getJSDocType(binding))
       : undefined;
   return lowering.write({ loc, kind: 'assign', name, expr }, type, name, node, sort);
+}
+
+/**
+ * Lower `const [a, b] = await Promise.all([f(x), g(y), p])`, or this `await` as a statement. JavaScript evaluates the
+ * elements in order, where each call runs up to its first `await`. An async function changes no object of its caller, so
+ * each call finds the objects as they were before the first. It has to be right without the guarantees of the others,
+ * which come only when they are done.
+ */
+export function startedTogether(lowering: Lowering, all: ts.Expression, scope: Scope, d?: ts.VariableDeclaration) {
+  const { checker } = lowering;
+  const loc = location(d ?? all);
+  if (!ts.isArrayLiteralExpression(all)) {
+    const from = all.parent.parent as ts.Expression;
+    if (d) fail(d.name, `Give the array of this Promise.all a name, as in const values = ${from.getText()}`);
+    const before: Stmt[] = [];
+    const made = arrayValue(lowering, from, scope, executable, undefined, false, chained(lowering, scope, before));
+    return [
+      ...before,
+      { loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr: made!.expr },
+    ] satisfies Stmt[];
+  }
+  const pattern = d?.name;
+  if (d && (!ts.isArrayBindingPattern(d.name) || d.type || !(d.parent.flags & ts.NodeFlags.Const)))
+    fail(
+      d,
+      'Declare a constant for each value of Promise.all, without a type, as in const [a, b] = await Promise.all([...])',
+    );
+  const names = pattern && ts.isArrayBindingPattern(pattern) ? [...pattern.elements] : [];
+  const ids = names.map((name) => {
+    if (ts.isOmittedExpression(name)) return;
+    if (!ts.isIdentifier(name.name) || name.dotDotDotToken || name.initializer)
+      return fail(name, 'Only a name can stand for a value of Promise.all here');
+    return name.name;
+  });
+  const elements = all.elements.map((element, i) => {
+    const value = unwrap(element);
+    const type = checker.getTypeAtLocation(value);
+    const callee = ts.isCallExpression(value) ? lowering.signatureOf(value.expression) : undefined;
+    const waited = callee && isAsync(callee.declaration);
+    if (waited || (ts.isIdentifier(value) && fulfilled(type, checker)))
+      lowering.started.set(value, { array: true, statement: !ids[i] });
+    else if (ts.isSpreadElement(value) || ts.isOmittedExpression(value) || !immutable(type)) refuseStarted(value);
+    const { sort, expr } = lowering.expression(value, scope, executable);
+    if (waited && expr.kind !== 'call')
+      fail(
+        value,
+        'An argument of a call in Promise.all cannot choose between objects or read an element of an array of objects. Store the fields that it needs in constants, or await the call on its own',
+      );
+    return { sort: (waited && callee.fn.arrayResult) || sort, expr };
+  });
+  return [
+    { loc, kind: 'start', values: elements.map(({ expr }) => expr) },
+    ...elements.map(({ sort, expr }, i): Stmt => {
+      const at = ids[i];
+      const name = at ? lowering.introduce(at, scope, true) : `#await:${expr.loc.line}:${expr.loc.column}`;
+      if (at) scope.set(name, sort);
+      return { loc: expr.loc, kind: 'const', name, expr };
+    }),
+  ] satisfies Stmt[];
 }

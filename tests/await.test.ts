@@ -253,7 +253,7 @@ export async function f(p: Promise<number>): Promise<boolean> {
   return counter === before;
 }`;
   const report = await check(source);
-  expect(report.verified).toEqual([]);
+  expect(report.verified).not.toContain('f');
   expect(report.messages).toContain(
     'counter is a module variable that can change. Declare it with const, or pass its value as a parameter',
   );
@@ -500,6 +500,78 @@ test.each<Case>([
       delete s.r;
     },
     TypeError,
+  ],
+  [
+    'a field during Promise.all',
+    '(o: P): Promise<boolean> { const [a] = await Promise.all([load(o.x), load(1n)]); return a === o.x; }',
+    '(o: P): Promise<boolean> { const v = o.x; const [a, b] = await Promise.all([load(o.x), load(1n)]); return a === v && b === 1n; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'a field during an empty Promise.all',
+    '(o: P): Promise<boolean> { const a = o.x; await Promise.all([]); return a === o.x; }',
+    '(o: P): Promise<boolean> { const a = o.x; await Promise.all([]); return a === a; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'a field where a call in Promise.all is rejected',
+    '(o: P): Promise<boolean> { const a = o.x; try { await Promise.all([check(-1n), load(1n)]); } catch { return a === o.x; } return true; }',
+    '(o: P): Promise<boolean> { const a = o.x; try { await Promise.all([check(-1n), load(1n)]); } catch { return a === a; } return true; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'the length of an array that Promise.all maps',
+    '(xs: readonly bigint[]): Promise<boolean> { const ys = await Promise.all(xs.map((x) => load(x))); return ys.length === xs.length; }',
+    '(xs: readonly bigint[]): Promise<boolean> { const n = xs.length; const ys = await Promise.all(xs.map((x) => load(x))); return ys.length === n; }',
+    failed,
+    () => [[1n]],
+    (xs: bigint[]) => void xs.push(1n),
+  ],
+  [
+    'an element of an array that Promise.all maps',
+    '(xs: readonly bigint[]): Promise<boolean> { const ys = await Promise.all(xs.map((x) => load(x))); return ys.length === 0 || xs.length === 0 || ys[0] === xs[0]; }',
+    '(xs: readonly bigint[]): Promise<boolean> { const a = xs.length > 0 ? xs[0]! : 0n; const ys = await Promise.all(xs.map((x) => load(x))); return ys.length === 0 || ys[0] === a; }',
+    failed,
+    () => [[1n]],
+    (xs: bigint[]) => void (xs[0] = 2n),
+  ],
+  [
+    'an object that can be null during Promise.all',
+    '(r: { p: P | null }): Promise<boolean> { if (r.p === null) return true; await Promise.all([load(r.p.x)]); return r.p !== null; }',
+    '(r: { p: P | null }): Promise<boolean> { if (r.p === null) return true; const v = r.p.x; const [a] = await Promise.all([load(r.p.x)]); return a === v && (r.p === null || r.p.x === r.p.x); }',
+    failed,
+    () => [{ p: { x: 1n } }],
+    (r: { p: unknown }) => void (r.p = null),
+  ],
+  [
+    'an optional read that Promise.all gets',
+    '(r: { p: P | null }): Promise<boolean> { const [a, b] = await Promise.all([load(r.p?.x ?? 0n), r.p?.x]); return a === (r.p?.x ?? 0n) && b === b; }',
+    '(r: { p: P | null }): Promise<boolean> { const v = r.p?.x; const [a, b] = await Promise.all([load(r.p?.x ?? 0n), r.p?.x]); return a === (v ?? 0n) && b === v; }',
+    failed,
+    () => [{ p: { x: 1n } }],
+    (r: { p: unknown }) => void (r.p = null),
+  ],
+  [
+    'an optional read of each object that Promise.all maps',
+    '(rs: readonly { p: P | null }[]): Promise<boolean> { const ys = await Promise.all(rs.map((r) => load(r.p?.x ?? 0n))); return ys.length === 0 || rs.length === 0 || ys[0] === (rs[0]!.p?.x ?? 0n); }',
+    '(rs: readonly { p: P | null }[]): Promise<boolean> { const v = rs.length > 0 ? rs[0]!.p?.x ?? 0n : 0n; const ys = await Promise.all(rs.map((r) => load(r.p?.x ?? 0n))); return ys.length === 0 || ys[0] === v; }',
+    failed,
+    () => [[{ p: { x: 1n } }]],
+    (rs: { p: unknown }[]) => void (rs[0]!.p = null),
+  ],
+  [
+    'what an inner function reads during Promise.all',
+    '(o: P): Promise<boolean> { function twice(k: bigint): bigint { return o.x * k; } const [a] = await Promise.all([load(twice(2n))]); return a === twice(2n); }',
+    '(o: P): Promise<boolean> { function twice(k: bigint): bigint { return o.x * k; } const v = o.x; const [a] = await Promise.all([load(twice(2n))]); return a === v * 2n; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
   ],
 ])('%s can change during an await', async (_, wrong, right, message, args, change, result = false) => {
   const report = await check(source(wrong));
@@ -806,6 +878,157 @@ export async function f(p: Promise<bigint>): Promise<bigint> { try { return p; }
   expect((await check(last)).messages).toEqual([expect.stringContaining('return g(x) in a try statement')]);
 });
 
+const group = `${load}
+/** @ensures result === x && x > 0n */
+export async function gives(x: bigint): Promise<bigint> { await null; if (x <= 0n) throw new RangeError('x'); return x; }
+/** @requires x > 0n
+ * @ensures result === x */
+export async function needs(x: bigint): Promise<bigint> { await null; return x; }
+/** @requires x > 0n
+ * @ensures result === x */
+export function positive(x: bigint): bigint { return x; }
+export async function drop(x: bigint): Promise<void> { await null; }
+/** @ensures result === s */
+export async function text(s: string): Promise<string> { await null; return s; }
+/** @ensures result.length === 2 && result[0] === x */
+export async function pair(x: bigint): Promise<bigint[]> { return [x, x]; }
+/** @ensures result === old(o.x) */
+export async function first(o: P): Promise<bigint> { return o.x; }
+`;
+const inGroup = (body: string) =>
+  `${group}/** @ensures result */
+export async function f(x: bigint, y: bigint, xs: readonly bigint[], ss: readonly string[], ps: readonly P[], p: Promise<bigint>): Promise<boolean> { ${body} }`;
+
+test.each([
+  ['the values in order', 'const [a, , b] = await Promise.all([load(x), p, load(y)]); return a === x && b === y;'],
+  ['a value that is no promise', 'const [a, b, c] = await Promise.all([x, "s", p]); return a === x && b === "s";'],
+  ['what all calls guarantee', 'await Promise.all([gives(x), gives(y)]); return x > 0n && y > 0n;'],
+  [
+    'calls without a value',
+    'await Promise.all([drop(x), drop(y)]); await Promise.all(xs.map((v) => drop(v))); return true;',
+  ],
+  [
+    'a call in an argument',
+    'if (x <= 0n) return true; const [a] = await Promise.all([needs(positive(x))]); return a === x;',
+  ],
+  ['arrays', 'const [a, b] = await Promise.all([pair(x), pair(y)]); await null; return a.length === 2 && b[0] === y;'],
+  [
+    'new names',
+    'const [a] = await Promise.all([load(x)]); { const [a] = await Promise.all([load(y)]); if (a !== y) return false; } return a === x;',
+  ],
+  [
+    'a map with a precondition',
+    'if (!xs.every((v) => v > 0n)) return true; const ys = await Promise.all(xs.map((v) => needs(v))); return ys.every((v) => v > 0n);',
+  ],
+  [
+    'a map of strings',
+    'const n = ss.length; const a = n > 0 ? ss[0]! : ""; const ys = await Promise.all(ss.map((s) => text(s))); return ys.length === n && (n === 0 || ys[0] === a);',
+  ],
+  [
+    'a map of objects',
+    'const n = ps.length; const a = n > 0 ? ps[0]!.x : 0n; const ys = await Promise.all(ps.map((q) => first(q))); return n === 0 || ys[0] === a;',
+  ],
+  [
+    'a map of an array of the function',
+    'const r = [x]; r.push(y); const ys = await Promise.all(r.map((v) => load(v))); r.push(x); await null; return ys.length === 2 && ys[1] === y && r.length === 3;',
+  ],
+])('Promise.all gives %s', async (_, body) => {
+  expect(await check(inGroup(body))).toMatchObject({
+    messages: [],
+    verified: expect.arrayContaining(['f']) as string[],
+  });
+});
+
+// Node runs each wrong program. There, `needs` rejects a wrong argument.
+test.each([
+  ['the order of the values', 'const [a, b] = await Promise.all([load(x), load(y)]); return b === x;', failed],
+  ['two values of one promise', 'const [a, b] = await Promise.all([p, p]); return a === b && a === x;', failed],
+  [
+    'what a call guarantees where a later one starts',
+    'await Promise.all([gives(x), needs(x)]); return true;',
+    'Precondition failed calling needs',
+  ],
+  [
+    'what a later call guarantees where an earlier one starts',
+    'await Promise.all([needs(x), gives(x)]); return true;',
+    'Precondition failed calling needs',
+  ],
+  [
+    'what a call guarantees where a value is computed',
+    'await Promise.all([gives(x), positive(x)]); return true;',
+    'Precondition failed calling positive',
+  ],
+  [
+    'that every call finished where one is rejected',
+    'try { await Promise.all([gives(x), gives(y)]); } catch { return y <= 0n; } return true;',
+    failed,
+  ],
+  [
+    'the precondition for each element of a map',
+    'await Promise.all(xs.map((v) => needs(v))); return true;',
+    'Precondition failed calling needs',
+  ],
+  [
+    'that a map calls the function at all',
+    'const ys = await Promise.all(xs.slice(0, 0).map((v) => load(v))); return ys.length > 0;',
+    failed,
+  ],
+  [
+    'what a call guarantees where an inner function computes an argument',
+    'function same(v: bigint): bigint { const w = v; return w; } await Promise.all([gives(x), needs(same(x))]); return true;',
+    'Precondition failed calling needs',
+  ],
+  ['that a map has a value', 'const ys = await Promise.all(ss.map((s) => text(s))); return ys.length > 0;', failed],
+])('Promise.all does not give %s', async (_, body, message) => {
+  const { verified, messages } = await check(inGroup(body));
+  expect(verified).not.toContain('f');
+  expect(messages.join('\n')).toContain(message);
+  const noted = inGroup(body).replace(/(function needs\(.*\{)/g, '$1 if (x <= 0n) throw new TypeError("requires");');
+  const result: unknown = await run(noted, 'f')
+    .f(0n, 1n, [0n], [], [], Promise.resolve(1n))
+    .catch((error: unknown) => (error instanceof Error ? error.message : error));
+  expect([false, 'requires', 'x']).toContain(result);
+});
+
+test('an async function can return the array of Promise.all, and call itself in one', async () => {
+  const text = `${load}
+/** @ensures result.length === old(xs.length)
+ * @ensures forall(0, result.length, (i) => result[i] === old(xs[i])) */
+export async function all(xs: readonly bigint[]): Promise<bigint[]> { return Promise.all(xs.map((x) => load(x))); }
+/** @requires n >= 0n
+ * @decreases n
+ * @ensures result >= n - 1n */
+export async function fib(n: bigint): Promise<bigint> {
+  if (n < 2n) return n;
+  const [a, b] = await Promise.all([fib(n - 1n), fib(n - 2n)]);
+  return n < 4n ? n : a + b;
+}`;
+  expect((await check(text)).messages).toEqual([]);
+  // The second call starts before the first is done, so it cannot rely on the measure of a value that is not there.
+  const wrong = text.replace('fib(n - 2n)', 'fib(n)');
+  expect((await check(wrong)).messages).toContain('Recursive call did not strictly decrease');
+});
+
+test('the values of Promise.all can get a wider type', async () => {
+  const text = `import type { int } from '@rattlescript/core';
+/** @ensures result === x */
+export async function same(x: int): Promise<int> { return x; }
+/** @ensures result.length === old(xs.length) */
+export async function f(xs: readonly int[]): Promise<number[]> { return await Promise.all(xs.map((x) => same(x))); }`;
+  expect((await check(text)).messages).toEqual([]);
+  expect((await check(text.replace('=== old(xs.length)', '> old(xs.length)'))).messages).toEqual([failed]);
+});
+
+test('a value of Promise.all can be undefined with noUncheckedIndexedAccess', async () => {
+  const body =
+    'const ys = await Promise.all(ss.map((s) => text(s))); if (ys.length < 2) return true; return ys[1] === undefined || ys[1] === ys[1];';
+  const { verified, diagnostics } = await verify([fixture(inGroup(body))], {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, strict: true, noUncheckedIndexedAccess: true },
+  });
+  expect(diagnostics).toEqual([]);
+  expect(verified).toContain('f');
+});
+
 const wrap = (body: string, params = 'p: Promise<number>') => `
 /** @ensures result === 1 */
 export async function f(${params}): Promise<number> { ${body} }`;
@@ -815,14 +1038,72 @@ export async function one(): Promise<number> { return 1; }`;
 
 test.each([
   [
-    'Promise.all',
-    wrap('const [x] = await Promise.all([p]); return 1;'),
-    'Unsupported await of Promise.all([p]). Await a parameter of the type Promise<T>',
+    'Promise.all as an array',
+    wrap('const r = await Promise.all([p, 1]); return 1;'),
+    'Give each value of this Promise.all a name, as in const [a, b] = await Promise.all([p, 1])',
+  ],
+  ['Promise.all without await', wrap('Promise.all([p]); return 1;'), 'Promise.all gives a promise. Read its values'],
+  ['the promise of Promise.all', wrap('const q = Promise.all([p]); return 1;'), 'Only a parameter can hold a promise'],
+  ...['allSettled', 'race', 'any'].map(
+    (name) =>
+      [
+        `Promise.${name}`,
+        wrap(`const r = await Promise.${name}([p]); return 1;`),
+        `Promise.${name} is unsupported, because its result depends on which promise settles first or on a rejection`,
+      ] as const,
+  ),
+  ['a returned race', wrap('return Promise.race([p, 1]);'), 'Promise.race is unsupported'],
+  [
+    'a rest in Promise.all',
+    wrap('const [a, ...r] = await Promise.all([p, p]); return 1;'),
+    'Only a name can stand for',
+  ],
+  ['let with Promise.all', wrap('let [a] = await Promise.all([p]); return 1;'), 'Declare a constant for each value'],
+  ...['Promise.resolve(1)', 'p.then((v) => v)', 'c ? p : 1', 'Promise.all([p])', '...[p]', '{ a: 1 }'].map(
+    (value) =>
+      [
+        `the value ${value} in Promise.all`,
+        wrap(`await Promise.all([${value}]); return 1;`, 'p: Promise<number>, c: boolean'),
+        'Unsupported value of Promise.all: ',
+      ] as const,
+  ),
+  ...['xs', 'xs.map(id)', 'xs.map((x) => x)', 'xs.map((x) => { return id(x); })', 'xs.slice()'].map(
+    (value) =>
+      [
+        `${value} in Promise.all`,
+        'async function id(x: bigint): Promise<bigint> { return x; }' +
+          wrap(`await Promise.all(${value}); return 1;`, 'xs: readonly bigint[]'),
+        'Write an array literal of calls of checked async functions, promise parameters and values that are not objects, or xs.map((x) => f(x))',
+      ] as const,
+  ),
+  [
+    'an inner function as the callback in Promise.all',
+    'async function id(x: bigint): Promise<bigint> { return x; }' +
+      wrap('function g(x: bigint) { return id(x); } await Promise.all(xs.map(g)); return 1;', 'xs: readonly bigint[]'),
+    'or xs.map((x) => f(x)) with a checked async function',
   ],
   [
-    'Promise.all as a value',
-    wrap('await Promise.all([p]); return 1;'),
-    'Unsupported await of Promise.all([p]). Await a parameter of the type Promise<T>, a call of a checked async function, or a value that is not an object',
+    'a map of an async arrow function in Promise.all',
+    wrap('await Promise.all(xs.map(async (x) => { await null; return x; })); return 1;', 'xs: readonly bigint[]'),
+    'Declare it at the top level, and pass a call of it, as in xs.map((x) => f(x))',
+  ],
+  [
+    'a map to arrays in Promise.all',
+    'async function pair(x: bigint): Promise<bigint[]> { return [x, x]; }' +
+      wrap('await Promise.all(xs.map((x) => pair(x))); return 1;', 'xs: readonly bigint[]'),
+    'pair returns an array, and an array of arrays is unsupported',
+  ],
+  [
+    'another Promise',
+    'const Promise = { all: (v: readonly number[]): readonly number[] => v };\n' +
+      '/** @ensures result === 1 */\nexport async function f(x: number) { const [a] = await Promise.all([x]); return 1; }',
+    '',
+  ],
+  [
+    'a replaced Promise.all',
+    'Promise.all = (async () => [2]) as unknown as typeof Promise.all;' +
+      wrap('const [a] = await Promise.all([1]); return a;'),
+    'Promise',
   ],
   ['then', wrap('return await p.then(() => 1);'), 'Unsupported await of p.then(() => 1)'],
   ['then in a return', wrap('return p.then(() => 1);'), 'Unsupported library method Promise.then'],
@@ -908,7 +1189,7 @@ test.each([
   ],
 ] as const)('%s is unsupported', async (_, source, message) => {
   const report = await check(source, source.includes('class C') ? 'js' : 'ts');
-  expect(report.verified.filter((name) => name !== 'one')).toEqual([]);
+  expect(report.verified.filter((name) => !['one', 'id', 'pair'].includes(name))).toEqual([]);
   expect(report.messages.join('\n')).toContain(message);
 });
 
