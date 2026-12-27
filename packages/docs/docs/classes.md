@@ -264,8 +264,9 @@ RattleScript looks for the common forms of this mistake. It follows the code tha
 
 - base classes, class fields and the constructor
 - the methods, getters and setters that they use through `this`, `super` or a local name for `this`
-- functions that they call by name, with `this` or an object that holds it as an argument
-- local functions, and callbacks of built-in methods such as `forEach`
+- functions that get `this` or an object that holds it, also through `import * as`, an object, a list, another name, a default or a rest parameter
+- local functions and classes, other constructors, and callbacks of built-in methods such as `forEach`
+- `this` in a list, a `Map`, a static field or a variable of the module, and a local name that is `this` only in some cases
 
 If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
@@ -290,10 +291,10 @@ In a constructor, a read that only tests the value is accepted, as in `if (this.
 
 **Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
 
-- a function that gets `this` as an argument of `bind` or `apply`, or that comes from a list, a pattern or `import * as`
-- `this` in a list, a `Map`, a static field or a variable of the module
-- a local name that is `this` only in some cases, or that gets another value later
-- a pattern such as `({ start: this.next } = this)`
+- a function that gets `this` through `bind`, `apply` or `arguments`, through `call` if the function comes from a list, or as the second argument of `forEach`
+- a function or an object whose type is `any`, as in `handlers.run = () => this.start; handlers.run()` with `handlers: any`
+- a callback that another object keeps and calls before the constructor ends
+- a function that calls itself with other arguments
 - a key that is only known at run time
 - code without a source, such as a package with only a `.d.ts` file. Its classes are trusted to set their fields.
 
