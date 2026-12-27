@@ -1,6 +1,6 @@
 // Calls that can run the method of a subclass, and reads that can run its getter, rely on the contract of the base class,
 // and each override is checked against it (#811). In each case, the right program verifies. Its wrong twin breaks a contract in Node and is rejected.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -28,7 +28,7 @@ async function check(files: Record<string, string>, isolated = false) {
 const twins = (source: string) =>
   [1, 2].map((i) => source.replace(/<<([\s\S]*?)\|\|\|([\s\S]*?)>>/g, (...match) => match[i])) as [string, string];
 const run = (source: string, ...names: string[]) =>
-  evaluate(ts.transpileModule(source, { compilerOptions: { target: 99, module: 99 } }).outputText, ...names);
+  evaluate(ts.transpileModule(source, { compilerOptions: { target: 9, module: 99 } }).outputText, ...names);
 
 const shapes = `export class Shape {
   /**
@@ -844,4 +844,200 @@ test('an assumption of a base method counts for its callers', async () => {
   expect(assumptions.map(({ name, callees }) => [name, callees])).toEqual(
     expect.arrayContaining([['Holder.shapeArea', ['Shape.area', 'Square.area']]]),
   );
+});
+
+// The type of a base class goes by shape, so it can name another class than the value.
+describe('a base class that the type names wrongly', () => {
+  const shape = `/** @invariant this.x >= 0 */
+export class B {
+  x: number = 0;
+  constructor() {}
+  /** @ensures result === 1 */
+  v(): number { return 1; }
+}
+export class H {
+  /** @ensures result === 1 */
+  f(b: B): number { return b.v(); }
+  /** @ensures result >= 0 */
+  g(b: B): number { return b.x; }
+}
+`;
+  const other = 'class Other { x: number = -1; constructor() {} v(): number { return -7; } }\n';
+  const use = '\nexport const f = () => new H().f(new E());\nexport const g = () => new H().g(new E());\n';
+  test.each([
+    ['a constant', 'const X: typeof B = <<Other|||B>>;\nclass E extends X {}'],
+    ['a constant with the type of the other class', 'const X: typeof Other = <<Other|||B>>;\nclass E extends X {}'],
+    ['a cast', 'class E extends (<<Other|||B>> as typeof B) {}'],
+    ['a class between', 'const X: typeof B = <<Other|||B>>;\nclass M extends X {}\nclass E extends M {}'],
+    ['a conditional', 'const X: typeof B = Date.now() > 0 ? <<Other|||B>> : B;\nclass E extends X {}'],
+    ['a mixin', 'const mix = (X: typeof B) => class extends X {};\nclass E extends mix(<<Other|||B>>) {}'],
+    [
+      'a mixin that names its class first',
+      'function mix(X: typeof B) { class M extends X {} return M; }\nclass E extends mix(<<Other|||B>>) {}',
+    ],
+    [
+      'an arm that is a class of the language',
+      'const X = (Date.now() < 0 ? Date : <<Other|||B>>) as typeof B;\nclass E extends X {}',
+      ' ',
+    ],
+    [
+      'a mixin with a type for this',
+      'function mix(this: void, X: typeof B, Y: typeof B) { return class extends X {}; }\nclass E extends mix(<<Other|||B>>, B) {}',
+      '. The code does not show which class mix(Other, B) is, the base of E',
+    ],
+    [
+      'a mixin of an object with the type of another one',
+      'const all = { mix: (X: typeof B) => class extends X {} };\nconst o: typeof all = { mix: () => class extends <<Other|||B>> {} };\nclass E extends o.mix(B) {}',
+      '. The code does not show which class o.mix(B) is, the base of E',
+    ],
+    [
+      'a function that ignores its argument',
+      'function mix(X: typeof B) { return class extends (<<Other|||X>> as typeof B) {}; }\nclass E extends mix(B) {}',
+    ],
+    [
+      'a decorator',
+      'const swap = (_: unknown, __: unknown): any => Other;\n<<@swap |||>>class E extends B {}',
+      '. E has a decorator, which can replace the class',
+    ],
+    [
+      'a result',
+      'const id = (X: typeof B) => X;\nclass E extends id(<<Other|||B>>) {}',
+      '. The code does not show which class id(Other) is, the base of E',
+    ],
+    [
+      'a property',
+      'const o: { X: typeof B } = { X: <<Other|||B>> };\nclass E extends o.X {}',
+      '. The code does not show which class o.X is, the base of E',
+    ],
+  ])('%s', async (_, code, unseen = '') => {
+    const [wrong, right] = twins(shape + other + code + use);
+    const node = run(wrong, 'f', 'g');
+    expect([node['f'](), node['g']()]).toEqual([-7, -1]);
+    const uses = (verified: string[]) => verified.filter((name) => name.startsWith('H.'));
+    const { verified, messages } = await check({ 'a.ts': wrong });
+    expect(uses(verified)).toEqual([]);
+    expect(messages.join('\n')).toContain('must be an object made with new, not a value of type E');
+    expect(messages.join('\n')).toContain(unseen);
+    if (!unseen.startsWith('. The') && unseen !== ' ')
+      expect(uses((await check({ 'a.ts': right })).verified)).toEqual(['H.f', 'H.g']);
+    const apart = { 'b.ts': `import { B, H } from './a.js';\n${twins(other + code + use)[0]}` };
+    for (const files of [
+      { 'a.ts': shape, ...apart },
+      { ...apart, 'a.ts': shape },
+    ])
+      expect(uses((await check(files)).verified)).toEqual([]);
+  });
+});
+
+describe('a base class that another file names through an object', () => {
+  const a = `export class B {
+  constructor() {
+    /** @type {number} */
+    this.y = 1;
+  }
+  /** @returns {number}
+   * @ensures result === 1 */
+  v() { return 1; }
+  get w() { return this.y; }
+}
+export class H {
+  /** @param {B} b
+   * @returns {number}
+   * @ensures result === 1 */
+  f(b) { return b.v(); }
+  /** @param {B} b
+   * @returns {number}
+   * @ensures Object.is(result, b.y) */
+  g(b) { return b.w; }
+}
+`;
+  const own = '{ v() { return -7; } get w() { return -7; } }';
+  const users = async (code: string, isolated: boolean, reverse = false) => {
+    const files = Object.entries({ 'a.js': a, 'b.js': `import { B } from './a.js';\n${code}\n` });
+    const { verified } = await check(Object.fromEntries(reverse ? files.toReversed() : files), isolated);
+    return verified.filter((name) => name.startsWith('H.'));
+  };
+  test.each([
+    ['a global', 'globalThis.GX = B;', 'GX'],
+    ['a member of the global object', 'globalThis.GX = B;', 'globalThis.GX'],
+    ['a member of a global that the files do not set', '', 'globalThis.lib.GX'],
+    ['a member of a built-in object', 'Reflect.GX = B;', 'Reflect.GX'],
+    ['a class of the browser that a file replaces', 'globalThis.HTMLElement = B;', 'HTMLElement'],
+    ['the same through window', 'globalThis.window = globalThis;\nwindow.EventTarget = B;', 'EventTarget'],
+    ['a member of a package', "import fs from 'node:fs';\nfs.GX = B;", 'fs.GX'],
+  ])('%s', async (_, store, base) => {
+    for (const isolated of [false, true])
+      for (const reverse of [false, true])
+        expect(await users(`${store}\nexport class E extends ${base} ${own}`, isolated, reverse)).toEqual([]);
+  });
+
+  test.each(['Map', 'globalThis.Map', 'Intl.Collator', 'EventTarget', 'HTMLElement'])(
+    'but %s is a class of the language or the browser',
+    async (base) => {
+      expect(await users(`export class E extends ${base} ${own}`, true)).toEqual(['H.f', 'H.g']);
+    },
+  );
+
+  test('and so is a class of a package', async () => {
+    for (const load of ["import { EventEmitter } from 'node:events';", "import events from 'node:events';"])
+      expect(
+        await users(`${load}\nexport class E extends ${load.includes('{') ? '' : 'events.'}EventEmitter ${own}`, true),
+      ).toEqual(['H.f', 'H.g']);
+  });
+
+  test('a class that --isolated imports by the name of a package', async () => {
+    const folder = join(root, 'workspace');
+    const save = (path: string, text: string) => {
+      mkdirSync(join(folder, path, '..'), { recursive: true });
+      writeFileSync(join(folder, path), text);
+      return join(folder, path);
+    };
+    // The files of `exports` need not exist, as in a package that is not built.
+    const manifest = (name: string) => JSON.stringify({ name, type: 'module', exports: './dist/a.js' });
+    save('one/package.json', manifest('@x/one'));
+    save('two/package.json', manifest('two'));
+    save('two/node_modules/lib/package.json', manifest('lib'));
+    symlinkSync(
+      join(folder, 'one'),
+      (mkdirSync(join(folder, 'two/node_modules/@x')), join(folder, 'two/node_modules/@x/one')),
+    );
+    const base = save('one/a.js', a);
+    const check = async (path: string, from: string) => {
+      const files = [base, save(path, `import { B } from '${from}';\nexport class E extends B ${own}\n`)];
+      const { verified, diagnostics } = await verify(files, { isolated: true, numericMode: 'float64' });
+      return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
+    };
+    for (const from of ['@x/one', '@x/one/a.js']) {
+      const { verified, messages } = await check('one/b.js', from);
+      expect(verified).not.toContain('H.f');
+      expect(verified).not.toContain('H.g');
+      expect(messages).toContain(
+        `E in b.js may be a subclass of B. Cannot import '${from}': this is the package being checked`,
+      );
+    }
+    const linked = await check('two/b.js', '@x/one');
+    expect(linked.verified).not.toContain('H.f');
+    expect(linked.messages).toContain("Cannot import '@x/one' with --isolated: it is a link to");
+    for (const from of ['lib', 'node:fs'])
+      expect((await check('two/b.js', from)).verified).toEqual(expect.arrayContaining(['H.f', 'H.g']));
+  });
+
+  test('but not a class with a stand-in for a class of the language', async () => {
+    const files = (none: string) => ({
+      'a.js': a,
+      'b.ts': `import { B } from './a.js';\nconst Base = typeof Error === 'undefined' ? (${none} as unknown as typeof Error) : Error;\nexport class E extends Base { v(): number { return -7; } }\n`,
+    });
+    expect((await check(files('class {}'))).verified).toContain('H.f');
+    expect((await check(files('B'))).verified).not.toContain('H.f');
+  });
+
+  test('the message says which base is unknown', async () => {
+    const { messages } = await check({
+      'a.js': a,
+      'b.js': `import { B } from './a.js';\nlet Q = B;\nexport class E extends Q ${own}\n`,
+    });
+    expect(messages).toContain(
+      'B.v is overridden in E, at b.js:3. The code does not show which class Q is, the base of E',
+    );
+  });
 });

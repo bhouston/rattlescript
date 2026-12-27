@@ -3,8 +3,7 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
-import { wrapper } from './module-writes.js';
-import { mayDerive, type MemberUse } from './patches.js';
+import { derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
 
 /**
  * A program of the files as they are written, with their imports. An isolated run checks a projection of them
@@ -56,24 +55,9 @@ export function classesOf(declared: ts.Type, checker: ts.TypeChecker): ts.ClassL
   );
 }
 
-/** Whether a class derives from another one as its type says. The type of a base such as `X as any` says nothing. */
-function extendsType(cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
-  const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
-  if (!base) return false;
-  let { expression }: { expression: ts.Expression } = base;
-  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
-  if (wrapper(expression)) return true;
-  const type = checker.getTypeAtLocation(base);
-  return (type.isIntersection() ? type.types : [type]).some(({ symbol }) => {
-    const d = (symbol as ts.Symbol | undefined)?.valueDeclaration;
-    if (!d) return true;
-    if (d.getSourceFile().isDeclarationFile) return false;
-    return !ts.isClassLike(d) || d === from || extendsType(d, from, checker);
-  });
-}
-
+/** Whether a type names a class or one that derives from it. The type of a base does not count, since it goes by shape. */
 const isInstance = (own: ts.Type, cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) =>
-  classesOf(own, checker).some((c) => c === cls || extendsType(c, cls, checker));
+  classesOf(own, checker).some((c) => c === cls || derives(c, cls, checker));
 
 const partsOf = (type: ts.Type, checker: ts.TypeChecker) => {
   const known = checker.getBaseConstraintOfType(type) ?? type;
@@ -193,7 +177,11 @@ export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], 
         const name = classes[0]!.name?.text ?? 'The type';
         const advice = data ? '. If plain objects are meant, declare an interface' : '';
         const kind = literal ? 'an object literal' : 'a value of type ' + checker.typeToString(own);
-        const message = `${name} is a class, and a checked method uses its member ${key}, so this must be an object made with new, not ${kind}${advice}`;
+        const unseen = classesOf(own, checker).map((c) => {
+          const other = replaced(c);
+          return other ? '. ' + other : unseenBase(c, checker);
+        });
+        const message = `${name} is a class, and a checked method uses its member ${key}, so this must be an object made with new, not ${kind}${unseen.find(Boolean) ?? advice}`;
         return { node, message };
       }
     }
