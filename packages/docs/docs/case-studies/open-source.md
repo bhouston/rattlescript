@@ -1,27 +1,27 @@
 ---
-title: 'Five open-source projects: 506 of 5,500 functions'
+title: 'Five open-source projects: 530 of 5,500 functions'
 ---
 
-# Five open-source projects: 506 of 5,500 functions
+# Five open-source projects: 530 of 5,500 functions
 
 We added contracts to forks of five TypeScript projects that were not written for a verifier, and checked each project as a whole. The projects were chosen by kind before we tried any of them: dates, utilities, graphics, a server and React components.
 
-**506 of the 5,500 functions and methods verify with a contract (9%), 396 of them with the original code.** These numbers describe these projects. They do not predict how much of your code will work. [Will it work on my code?](../supported.md) helps with that. Three.js is not one of the five projects. Its results are on [a page of their own](threejs.md), and not in these numbers.
+**530 of the 5,500 functions and methods verify with a contract (10%), 396 of them with the original code.** These numbers describe these projects. They do not predict how much of your code will work. [Will it work on my code?](../supported.md) helps with that. Three.js is not one of the five projects. Its results are on [a page of their own](threejs.md), and not in these numbers.
 
 | Project                           | Functions | Verified, original code | Verified after a change | Time of the check |
 | --------------------------------- | --------: | ----------------------: | ----------------------: | ----------------: |
-| [date-fns](#date-fns) v4.4.0      |       360 |                     120 |                       0 |             444 s |
-| [es-toolkit](#es-toolkit) v1.54.0 |       643 |                     138 |                      16 |              93 s |
-| [PixiJS](#pixijs) v8.24.0         |     2,763 |                       0 |                      94 |             100 s |
-| [Hono](#hono) v5.0.5              |       567 |                      28 |                       0 |              15 s |
-| [Recharts](#recharts) v3.11.3     |     1,167 |                     110 |                       0 |              98 s |
-| Total                             |     5,500 |                     396 |                     110 |                   |
+| [date-fns](#date-fns) v4.4.0      |       360 |                     120 |                       0 |             385 s |
+| [es-toolkit](#es-toolkit) v1.54.0 |       643 |                     138 |                      16 |              79 s |
+| [PixiJS](#pixijs) v8.24.0         |     2,763 |                       0 |                      94 |             102 s |
+| [Hono](#hono) v5.0.5              |       567 |                      28 |                       0 |              19 s |
+| [Recharts](#recharts) v3.11.3     |     1,167 |                     110 |                      24 |             206 s |
+| Total                             |     5,500 |                     396 |                     134 |                   |
 
 - **Original code** means that only contracts and types of numbers were added, such as `float64` for `number`. The code that runs is the same.
 - **After a change** means that the function was rewritten to code that RattleScript reads, or that other code of the project had to be corrected first. In PixiJS, no function with a contract was changed.
 - **Time** is processor time for one check of the whole project, on a computer that was busy with other work.
 
-The numbers are from RattleScript [0.0.14](https://github.com/bhouston/rattlescript/tree/v0.0.14).
+The numbers are from RattleScript [0.0.15](https://github.com/bhouston/rattlescript/tree/v0.0.15). The tables of what stops the other functions are from 0.0.14, which verifies the same functions.
 
 ## What the numbers mean
 
@@ -69,7 +69,7 @@ This is what stops the other 238 functions first:
 
 ## es-toolkit
 
-[es-toolkit](https://github.com/toss/es-toolkit/tree/v1.54.0) v1.54.0 has 643 functions. **154 of them verify with a contract**, 138 with their original code and 16 after a rewrite, in one check of the whole project with its own `tsconfig.json`. The contracts and the rewrites are in [a fork](https://github.com/bhouston/es-toolkit/tree/661aa61b0cd548f8aad1f3715142a7359ad3cc61). es-toolkit's own tests give the same result with it. Two more functions, `noop` and `asyncNoop`, are empty. They pass the built-in checks and have nothing to state.
+[es-toolkit](https://github.com/toss/es-toolkit/tree/v1.54.0) v1.54.0 has 643 functions. **154 of them verify with a contract**, 138 with their original code and 16 after a rewrite, in one check of the whole project with its own `tsconfig.json`. The contracts and the rewrites are in [a fork](https://github.com/bhouston/es-toolkit/tree/f837a36415e2675be88f24ffc9304297bc110e66). es-toolkit's own tests give the same result with it. Two more functions, `noop` and `asyncNoop`, are empty. They pass the built-in checks and have nothing to state.
 
 We wrote a wrong contract for each function. We also changed the code of each function so that it does something else. If RattleScript still verified it, we tried another change, so these tables count functions and not changes:
 
@@ -102,6 +102,8 @@ This is the first cause for each of the other 487 functions. Most have more than
 | Default values of parameters that are not constant                                    |        18 |
 | Hidden type errors (`@ts-ignore`, `@ts-expect-error`)                                 |         9 |
 | Other                                                                                 |        13 |
+
+The fork also has two changes that verify no further function. `isBuffer` has no hidden type error. `template`, which compiles text into a function, does this through a small package of its own. Nothing checks the compiled text, and the declaration of that package names the assumption that it replaces no built-in.
 
 As published, about 114 functions stop at a hidden type error, most of them at one line in `isBuffer`. For this table we replaced the comments in `isBuffer`, `isPlainObject` and `cloneDeepWith` with casts, so that the next cause shows. None of the functions verifies through that change alone.
 
@@ -245,7 +247,7 @@ git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns
 cd date-fns
 git checkout bda1da52bdcd23aa36d8020660d1cf196dd60464
 pnpm install --frozen-lockfile --ignore-scripts
-npx -p @rattlescript/cli@0.0.14 rts check -p pkgs/core/tsconfig.json
+npx -p @rattlescript/cli@0.0.15 rts check -p pkgs/core/tsconfig.json
 ```
 
 The forks of the other projects work in the same way, with their own package manager and the `tsconfig.json` that is named in the section.
