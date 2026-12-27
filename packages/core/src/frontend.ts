@@ -8,6 +8,7 @@ import {
   packageElements,
   arrayInputs,
   arraysOf,
+  holdsArray,
   inputsOf,
   objectLeaves,
   whenThere,
@@ -101,7 +102,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { lengthsRead, readKeys, unreadParameter } from './read-keys.js';
+import { lengthsRead, readKeys, readsResultArray, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
@@ -114,6 +115,7 @@ import {
   ofRecord,
   mapUses,
   recordValue,
+  refuseUnclaimed,
 } from './lower-records.js';
 import {
   arrayValue,
@@ -140,6 +142,7 @@ import {
   noElement,
   noObject,
   objectNamed,
+  literalProblem,
   objectResult,
   recordPush,
   recordResult,
@@ -827,11 +830,14 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !!lowering.fieldArray(node.expression.expression);
-  if (ts.isCallExpression(node) && !ofArray && ofRecord(lowering, node.expression))
+  if (ts.isCallExpression(node) && !ofArray && ofRecord(lowering, node.expression)) {
+    if (ts.isPropertyAccessExpression(node.expression))
+      refuseUnclaimed(lowering, node.expression.expression, scope, mode);
     fail(
       node,
       `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
     );
+  }
   if (
     !member &&
     ts.isCallExpression(node) &&
@@ -1072,7 +1078,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
       if (s.kind === 'assign' && lowering.dates.has(s.name))
         fail(finallyBlock, 'A finally block cannot change a Date in a function that can return it');
   // The result is the array itself, so it would change with it.
-  if (last && (fn.arrayResult ?? fn.recordResult?.array))
+  if (last && (fn.arrayResult ?? fn.recordResult?.array ?? holdsArray(fn)))
     for (const s of statements(last))
       if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
@@ -1632,7 +1638,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
           if (fn.object)
-            lowering.recordParams.set(checker.getSymbolAtLocation(param.name)!, objectNamed(result, fn.object, inner));
+            lowering.recordParams.set(
+              checker.getSymbolAtLocation(param.name)!,
+              objectNamed(lowering, result, fn.object, inner),
+            );
           else if (fn.missing) lowering.admit(result, fn.missing, inner);
           else if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
           if (fn.recordResult)
@@ -2222,7 +2231,8 @@ export function lower(
                   const type = parameterType(p, checker);
                   return array(type, 'parameter') || readsFieldArray(p, type, checker);
                 }) ||
-                  array(resultType(node, checker)))
+                  array(resultType(node, checker)) ||
+                  readsResultArray(node, checker))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -2493,7 +2503,7 @@ export function lower(
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
         const returnTag = !inline && !arrayResult && !recordsResult && !object && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
-          fail(returnTag, literalResult);
+          fail(returnTag, trusted ? literalResult : literalProblem(node, checker, numericPolicy));
         const sort =
           arrayResult || recordsResult
             ? 'number'

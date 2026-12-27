@@ -115,23 +115,6 @@ export function once(lowering: Lowering, value: Typed, body: (value: Typed) => T
   return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
 }
 
-// Recognize the local binding (including import aliases), never the spelling
-// of a call. A shadowing parameter called "requires" is not a contract.
-export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
-  if (!ts.isIdentifier(call.expression)) return;
-  const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.[0];
-  if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
-  const clause = binding.parent.parent;
-  const source = clause.parent.moduleSpecifier;
-  if (
-    clause.phaseModifier === ts.SyntaxKind.TypeKeyword ||
-    !ts.isStringLiteral(source) ||
-    source.text !== '@rattlescript/core'
-  )
-    return;
-  return (binding.propertyName ?? binding.name).text;
-}
-
 /** Whether a name is the global undefined, which has no declaration. */
 export const isUndefined = (lowering: Lowering, node: ts.Expression, scope: Scope): boolean =>
   ts.isParenthesizedExpression(node)
@@ -275,7 +258,11 @@ export interface RecordPath {
   indexed?: true;
   /** For a field behind `?.`, the object that can be missing. */
   optional?: RecordPath;
+  /** For the result of a function without arrays in its model: whether a claim about one would let callers read them. */
+  claimable?: () => boolean;
 }
+
+export { marker } from './contract-expression.js';
 
 export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
 
@@ -702,8 +689,9 @@ export class Lowering {
     if (!this.optionalArrays.size) return;
     const id = plainName(node);
     const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
-    const path = symbol ? this.recordParams.get(symbol) : this.fieldArray(id);
-    const name = path?.array ? path.name : symbol && this.names.get(symbol);
+    const part = this.parts.get(node);
+    const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldArray(id);
+    const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 
