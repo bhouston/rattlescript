@@ -104,7 +104,7 @@ const comparison = [
       ['Generic functions', 392, 'Partial', 'Yes', 'Yes', 'Yes', 'Untyped', 'Yes'],
       ['Closures and function parameters', 491, 'Partial', 'Yes', 'Partial', 'No', 'Yes', 'Yes'],
       ['Writes to object parameters', null, 'Yes', 'No', 'Yes', 'No', 'No', 'Yes'],
-      ['Classes', 505, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
+      ['Classes', 811, 'Partial', 'Partial', 'Yes', 'No', 'Partial', 'Yes'],
       ['await', 894, 'Partial', 'No', 'Partial', 'No', 'No', 'No'],
     ],
   ],
