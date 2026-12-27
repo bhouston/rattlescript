@@ -1,9 +1,19 @@
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { isArray, nullable, type ArraySort, type Expr, type Sort, type Stmt, type StringMethod } from './ir.js';
+import {
+  isArray,
+  nullable,
+  sortParts,
+  type ArraySort,
+  type Expr,
+  type Sort,
+  type Stmt,
+  type StringMethod,
+} from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { convert, executable, narrowTo, type Lowering, type Mode } from './lowering.js';
+import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
+import { optionalPath } from './lower-records.js';
 import { namedConstant, regexOf } from './module-scope.js';
 import { coversSet, exactMatch, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { namesOf } from './scopes.js';
@@ -307,14 +317,57 @@ export function optionalRead(lowering: Lowering, node: ts.Expression, scope: Sco
   if (read || !ts.isCallExpression(node)) return read;
   const { expression: callee, arguments: args } = node;
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'at') return;
-  if (!stringType(lowering.checker.getTypeAtLocation(callee.expression))) return;
-  if (ts.isOptionalChain(node)) fail(node, 'Optional chaining on strings is unsupported');
+  if (!stringType(receiverType(lowering, callee)) || skips(lowering, callee)) return;
+  if (node.questionDotToken) fail(node, 'Optional chaining on a method is unsupported');
   if (args.length !== 1) fail(node, 'Invalid argument count for String method at');
   const operands = [
     lowering.expected(callee.expression, scope, mode, 'string'),
     lowering.expected(args[0]!, scope, mode, 'number'),
   ];
   return { sort: optional, expr: { kind: 'string', loc: location(node), method: 'at', args: operands } };
+}
+
+/** Whether `?.` can skip a read of a string. `stringChain` has decided that where the string has a value in `updates`. */
+const skips = (lowering: Lowering, access: ts.AccessExpression) =>
+  !!access.questionDotToken && !lowering.updates.has(access.expression);
+
+/** The type of what a property is read from. In a chain, null and undefined do not get there. */
+function receiverType({ checker }: Lowering, access: ts.AccessExpression) {
+  const type = checker.getTypeAtLocation(access.expression);
+  return ts.isOptionalChain(access) ? checker.getNonNullableType(type) : type;
+}
+
+/** `s?.length`, `s?.trim().length` and the like, for a string that can be null or undefined. */
+export function stringChain(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isOptionalChain(node)) return;
+  const isAccess = (n: ts.Node) => ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n);
+  // `a?.s.length` skips the read where there is no `a`. A key of an index signature can be missing for another reason.
+  const behind = ({ expression }: ts.AccessExpression) => {
+    if (!ts.isOptionalChain(expression) || lowering.updates.has(expression)) return false;
+    const path = isAccess(expression) ? optionalPath(lowering, expression, scope, mode) : undefined;
+    return !!path?.optional && path.sort === 'string' && !path.indexed;
+  };
+  let link: ts.Expression = node;
+  while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken && !behind(link)))
+    link = link.expression;
+  if (!isAccess(link) || !stringType(receiverType(lowering, link)) || lowering.updates.has(link.expression)) return;
+  const { expression: string } = link;
+  const loc = location(node);
+  return once(lowering, lowering.expression(string, scope, mode), (value) => {
+    const { base, ...nil } = sortParts(value.sort);
+    if (base !== 'string')
+      return fail(node, 'Optional chaining on strings needs a value of type string, null or undefined');
+    lowering.updates.set(string, narrowTo(value, base));
+    const rest = lowering.expression(node, scope, mode);
+    lowering.updates.delete(string);
+    if (!nil.null && !nil.undefined) return rest;
+    const parts = sortParts(rest.sort);
+    const sort = nullable(parts.base, { ...parts, undefined: true });
+    const literal = (given: null | undefined): Expr => ({ kind: 'literal', value: given, loc });
+    const test: Expr = { kind: 'binary', op: '!=', left: value.expr, right: literal(null), loc };
+    const none = convert({ sort: 'undefined', expr: literal(undefined) }, sort, node);
+    return { sort, expr: { kind: 'conditional', test, yes: convert(rest, sort, node), else: none, loc } };
+  });
 }
 
 function stringType(type: ts.Type): boolean {
@@ -452,7 +505,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     if (value.sort === 'unknown') fail(node, untested('toString()'));
     return { sort: 'string', expr: toText(value, receiver, fail) };
   }
-  if (!stringType(checker.getTypeAtLocation(access.expression))) {
+  if (!stringType(receiverType(lowering, access))) {
     // Report the unsupported method in `s.split(',')[0]`, not the outer access.
     const inner = access.expression;
     if (
@@ -463,7 +516,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       lowering.expression(inner, scope, mode);
     return;
   }
-  if (access.questionDotToken || call?.questionDotToken) fail(node, 'Optional chaining on strings is unsupported');
+  if (skips(lowering, access) || call?.questionDotToken) fail(node, 'Optional chaining on a method is unsupported');
   if (ts.isElementAccessExpression(access)) {
     const args = [
       lowering.expected(access.expression, scope, mode, 'string'),

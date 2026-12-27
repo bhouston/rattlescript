@@ -84,17 +84,18 @@ test('unsupported operators and deeply nested formulas cannot be certified from 
   const x = ctx.Int.const('x');
   let deep = x.eq(0);
   for (let i = 0; i < 130; i++) deep = deep.not();
-  const predicate = ctx.Function.declare('custom', x.sort, x.sort, deep.sort);
-  const unary = ctx.Function.declare('unary', x.sort, x.sort);
-  for (const formula of [deep, predicate.call(x, x), unary.call(x).eq(x), x.mod(2).eq(0)]) {
+  const fifth = x.mul(x).mul(x).mul(x).mul(x).eq(0);
+  const quantified = ctx.ForAll([x], x.ge(0).or(x.lt(0)));
+  const rounded = ctx.ToInt(ctx.Real.const('r')).eq(x);
+  for (const formula of [deep, fifth, quantified, rounded]) {
     expect(certifyUnsat([x.lt(0), x.ge(0), formula])).toBe(false);
   }
 });
 
-test('proof replay independently checks whether the original query is linear', async () => {
+test('proof replay independently checks whether the original query is supported', async () => {
   const ctx = await getContext();
   const x = ctx.Int.const('x');
-  const nonlinear = x.mul(x).lt(0);
+  const nonlinear = x.mul(x).mul(x).mul(x).mul(x).mul(x).lt(0);
   const recording = new ProofTape();
   expect(recording.remaining).toBe(0);
   expect(recording.step('a.ts', 'f', 1, [nonlinear], false)).toContain('Unsupported linear proof step');

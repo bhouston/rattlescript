@@ -5,7 +5,7 @@ export { writeSpanSuggester } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { Assumptions, NumericAssumptions } from './assumptions.js';
 import { ProofTape, type LinearProof } from './certificates.js';
-export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
+export type { LinearProof, LinearProofStep, LinearProofGoal, DerivationStep } from './certificates.js';
 import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import type ts from 'typescript';
@@ -85,7 +85,7 @@ export interface Options {
   onSummary?: (summary: ContractSummary) => void;
   /** Require an explicit ensures clause other than literal true on every executable value-returning function. */
   requirePostconditions?: boolean;
-  /** Require checked linear certificates for all unsatisfiability proofs. */
+  /** Require a certificate that the independent checker confirms for every unsatisfiability proof. */
   requireCertificates?: boolean;
   /**
    * Options that choose declarations and resolve imports, as for `ts.createProgram`. {@link loadProject} reads them
@@ -177,7 +177,7 @@ export interface EvidenceReport extends Report {
  * Inspect individual proof obligations and the assumptions used to discharge them.
  *
  * @param paths - Source files accepted by {@link verify}.
- * @param config - Set `requireCertificates` to require independent checks of unsatisfiable linear queries.
+ * @param config - Set `requireCertificates` to require independent checks of unsatisfiable queries.
  * @returns The verification report and an `evidence` array for successful functions.
  * Each entry contains the proof inputs and ordered {@link GoalEvidence} records.
  * @example
@@ -202,7 +202,7 @@ export interface LinearProofReport extends Report {
   proof?: LinearProof;
 }
 
-/** Record exact integer weights for each branch. Publish only complete proofs. */
+/** Record exact integer weights or a derivation for each branch. Publish only complete proofs. */
 export async function generateLinearProof(paths: string[], config: Options = {}): Promise<LinearProofReport> {
   const tape = new ProofTape();
   const { outputs: _, ...report } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });

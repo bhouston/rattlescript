@@ -213,9 +213,10 @@ function sortChecks(
         const value = path + '.' + field.name;
         // An optional field can be absent, but not inherited.
         const none = field.optional ? `${JSON.stringify(field.name)} in ${path}` : 'true';
+        const inner = sortChecks(value, field.sort, fail, field.array);
         const checks = [
           `if (${cell} ? !globalThis.Object.hasOwn(${cell}, "value") : ${none}) ${fail(value)}`,
-          ...sortChecks(value, field.sort, fail, field.array),
+          ...(field.nil ? unlessMissing(value, field.nil, inner) : inner),
         ];
         // The tag is the first field, so it is checked already.
         return field.when ? [`if (${selected(path, field.when)}) {`, ...checks, '}'] : checks;
@@ -242,14 +243,14 @@ const unlessMissing = (path: string, nil: string, checks: string[]) => {
 };
 
 // The value of a parameter at entry. A record is copied, because the body can pass it to code that a package gives.
-const entry = (path: string, sort: Param['sort'] | Shape): string =>
+const entry = (path: string, sort: Param['sort'] | Shape, nil?: Nullable): string =>
   typeof sort === 'string'
     ? path
-    : `{ ${sort
+    : `${nil ? `${path} == null ? ${path} : ` : ''}{ ${sort
         .map((field) => {
           const value = path + '.' + field.name;
           // An array is not copied, and neither are the objects in it.
-          const copy = `${field.name}: ${field.array ? value : entry(value, field.sort)}`;
+          const copy = `${field.name}: ${field.array ? value : entry(value, field.sort, field.nil)}`;
           return field.when ? `...(${selected(path, field.when)} && { ${copy} })` : copy;
         })
         .join(', ')} }`;
@@ -260,18 +261,22 @@ const copyChecks = (
   fail: (path: string) => string,
   nil?: Nullable,
 ): string[] => {
-  if (nil) return unlessMissing(steps[0]!.name, nil, copyChecks(steps, fail));
-  return steps.slice(1).flatMap(({ name, optional }, i) => {
+  const from = (i: number, missing?: Nullable): string[] => {
+    if (i + 1 === steps.length) return [];
+    const { name, optional, nil: next } = steps[i + 1]!;
     const object = steps
       .slice(0, i + 1)
       .map((step) => step.name)
       .join('.');
     const [data] = sortChecks(object, [{ name, sort: [] }], fail).slice(1);
-    return [
+    const checks = [
       ...(i ? sortChecks(object, [], fail) : []),
       optional ? `if (${JSON.stringify(name)} in ${object}) { ${data} }` : data!,
+      ...from(i + 1, next),
     ];
-  });
+    return missing ? unlessMissing(object, missing, checks) : checks;
+  };
+  return from(0, nil);
 };
 
 /** The arrays that a check of a value reads. */
@@ -434,8 +439,7 @@ export function guardExports(
     const atEntry = (input: string) => {
       const value = values.find((p) => p.name === input)!;
       if ('array' in value) return input;
-      const made = entry(input, value.sort);
-      return 'nil' in value ? `${input} == null ? ${input} : ${made}` : made;
+      return entry(input, value.sort, 'nil' in value ? value.nil : undefined);
     };
     // The clauses read the parameters at entry, so they are arguments that JavaScript evaluates before the body.
     // An arrow function keeps `this` and `arguments`, and a body that throws has no result to check.

@@ -443,7 +443,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const applied = parameterCall(lowering, node, scope, mode, use.statement);
   if (applied) return applied;
   const target = lowering.signatureOf(node.expression);
-  if (isEntryCall(node, checker)) fail(node, entryOnly);
+  // A postcondition reads the parameters as they are at entry, so the value is that of the argument.
+  if (isEntryCall(node, checker))
+    return isAsync(declaration) && mode.inContract
+      ? lowering.expression(node.arguments[0]!, scope, mode, use)
+      : fail(node, entryOnly);
   if (!target)
     return (
       aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')

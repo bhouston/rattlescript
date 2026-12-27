@@ -10,6 +10,7 @@ import {
   fieldArrays,
   inputsOf,
   leaves,
+  objectLeaves,
   classFieldTypes,
   packageRecord,
   patternInputs,
@@ -92,7 +93,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { matchTest, optionalRead, text } from './lower-strings.js';
+import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
@@ -101,6 +102,7 @@ import {
   changedRecord,
   checkDefaults,
   hasElement,
+  objectAnd,
   missingBinding,
   ofRecord,
   mapUses,
@@ -238,11 +240,28 @@ import {
   schemaTypeName,
 } from './zod-schemas.js';
 import { parsed, unnamedParse } from './zod-parses.js';
-import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './lower-await.js';
+import {
+  afterBlocks,
+  afterStatement,
+  awaited,
+  checkAsync,
+  checkNarrow,
+  checkPostcondition,
+  isAsync,
+  promiseType,
+  resultAnnotation,
+} from './lower-await.js';
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
-import { hasContractTag, readParts, trustedBodies, trustedBody, unreadCode } from './contract-expression.js';
+import {
+  hasContractTag,
+  invariantFirst,
+  readParts,
+  trustedBodies,
+  trustedBody,
+  unreadCode,
+} from './contract-expression.js';
 import type { TrustedDeclaration } from './assumptions.js';
 
 /** Whether code has a clause of a contract. */
@@ -463,7 +482,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const own =
     methods?.expression(lowering, node, scope, mode) ??
     awaited(lowering, node, scope, mode, use) ??
-    localFunction(lowering, node, scope, mode);
+    localFunction(lowering, node, scope, mode, use) ??
+    (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -586,7 +606,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
   }
   const tested = lowering.nullable
-    ? (typeTest(lowering, node, scope, mode) ?? dateValue(lowering, node, scope, mode))
+    ? (objectAnd(lowering, node, scope, mode) ??
+      typeTest(lowering, node, scope, mode) ??
+      dateValue(lowering, node, scope, mode))
     : undefined;
   if (tested) return tested;
   const only =
@@ -634,6 +656,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ofMap) return ofMap;
   const field = recordValue(lowering, node, scope, mode);
   if (field) {
+    if (field.whole) return field;
     if (!field.indexed) return narrowed(lowering, node, field, mode);
     return takesUndefined(lowering, node)
       ? field
@@ -930,13 +953,19 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
     loc: location(node),
     kind: 'try',
     body: branch(lowering, tryBlock, scope),
-    ...(catchClause && { catch: branch(lowering, catchClause.block, scope) }),
-    ...(last && { finally: last }),
+    ...(catchClause && {
+      catch: [...afterBlocks(lowering, catchClause, [tryBlock]), ...branch(lowering, catchClause.block, scope)],
+    }),
+    ...(last && {
+      finally: [...afterBlocks(lowering, finallyBlock, [tryBlock, ...(catchClause ? [catchClause] : [])]), ...last],
+    }),
   };
 }
 
-const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] =>
-  withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope));
+const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
+  ...withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope)),
+  ...afterStatement(lowering, node),
+];
 
 function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
   const { checker, returnsVoid, methods, unreachable } = lowering;
@@ -1072,7 +1101,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     node,
     unsupportedStyle(node, checker) ??
       `Unsupported statement: ${ts.SyntaxKind[node.kind]}` +
-        (late ? '. Put requires, ensures and decreases first.' : ''),
+        (late ? '. Put requires, ensures and decreases first.' : called === 'invariant' ? '. ' + invariantFirst : ''),
   );
 }
 
@@ -1133,7 +1162,11 @@ function inferNumbers(signature: Signature, environment: Environment): () => Wid
       if (!(e instanceof Unsupported)) throw e;
       return undefined;
     }
-    return sameBodies([fn], [signature.fn]) ? undefined : [[signature.fn, fn]];
+    // The functions inside it are lowered with it, one for each call.
+    const [own, other] = [signature.fn.locals ?? [], fn.locals ?? []];
+    if (own.length !== other.length || own.some(({ name }, i) => name !== other[i]!.name)) return undefined;
+    if (sameBodies([fn, ...other], [signature.fn, ...own])) return undefined;
+    return [[signature.fn, fn], ...own.map((local, i): [Fn, Fn] => [local, other[i]!])];
   };
 }
 
@@ -1191,7 +1224,8 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   try {
     lowerBody(signature, environment, numbers);
     const more = [...widened].filter((d) => !whole.has(d));
-    const uses = more.length ? undefined : neededIntegers(signature.fn.body);
+    const { fn } = signature;
+    const uses = more.length ? undefined : neededIntegers([fn, ...(fn.locals ?? [])].flatMap(({ body }) => body));
     const found = [...floats].filter((d) => uses?.has(names.get(d)!));
     if (!more.length && !found.length) {
       const { requires, ensures, body } = signature.fn;
@@ -1224,13 +1258,14 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
-  const lowering = new Lowering(signature, environment, expression, statement);
+  const lowering = new Lowering(signature, environment, expression, statement, lowerBody);
   lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)])
       lowering.introduce(id, params);
+  signature.captured?.(lowering, params);
   lowering.refine(fn.params);
   // The rules of a schema are requirements like those of a numeric type.
   if (!fn.trusted)
@@ -1374,6 +1409,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           ) {
             fail(arg, 'Expected a synchronous one-parameter arrow with an expression body');
           }
+          checkPostcondition(lowering, arg.body);
           const param = arg.parameters.at(0);
           if (!param) {
             const result = lowering.freshCallbackBinding();
@@ -1435,6 +1471,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (fn.trusted) break;
     fn.body.push(...lowering.statement(node, locals));
   }
+  checkNarrow(lowering);
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (returnsVoid) fn.body.push(complete(fn.loc));
@@ -2033,6 +2070,8 @@ export function lower(
               : undefined;
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
+          if (library && isAsync(node))
+            fail(param, `Other code can change ${id} while an async function waits. Pass the values that it needs`);
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           const keys = () => readKeys(param.name, checker);
           const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
@@ -2073,7 +2112,7 @@ export function lower(
             firstOrder(param, 'Objects that can be null or undefined');
             const sort = nullable('boolean', nil) as Nullable;
             records.push({ name: id, sort: maybe, nil: sort });
-            params.push({ name: id, sort }, ...leaves(id, maybe, { tag: id, sort, values: '' }));
+            params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
             records.push({ name: id, sort: shape });
             params.push(...inputsOf(id, shape));
@@ -2327,7 +2366,6 @@ export function lower(
       const global =
         !isModule(file, checker) && writes.shadowing.find(({ node }) => !ts.findAncestor(node, ts.isImportDeclaration));
       if (global) throw global;
-      if (!elsewhere.has(file)) for (const name of writes.properties) replaced.add(name);
       for (const [body, problem] of writes.refused) if (!trustedCode.has(body)) unknown ??= problem;
       written.set(file, writes);
     } catch (e) {
@@ -2346,13 +2384,27 @@ export function lower(
     if (file.isDeclarationFile || writes instanceof Unsupported || (name && writes?.bindings.has(name))) return;
     const constant = ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
     const code = constant && declared.initializer ? unwrap(declared.initializer) : declared;
+    // A decorator can give the name another class.
+    if (ts.canHaveDecorators(code) && ts.getDecorators(code)?.length) return;
     // Not a getter, which can give any value, nor a method, which code can replace.
     return ts.isFunctionDeclaration(code) || ts.isFunctionExpression(code) || ts.isClassLike(code) ? code : undefined;
   };
+  // What code gives another prototype, also under a key that is not known or with `Object.assign`.
   const prototypes = [...written.values()]
-    .flatMap((writes) => ('foreign' in writes ? (writes.foreign.get('prototype') ?? []) : []))
+    .flatMap((writes) =>
+      'foreign' in writes
+        ? [
+            ...(writes.foreign.get('prototype') ?? []),
+            // An array gets most of these values.
+            ...writes.computed.filter((object) => ('text' in object && object.text === 'prototype') || codeOf(object)),
+            ...writes.classes.flatMap(({ name, key }) =>
+              (key === undefined || key === 'prototype') && ts.isIdentifier(name) ? name : [],
+            ),
+          ]
+        : [],
+    )
     .map(codeOf);
-  // Whether a write to a member in a file that no import leads to can replace that of a built-in. It cannot replace it on
+  // Whether a write to a member can replace that of a built-in. It cannot replace it on
   // the prototype of a function or a class of the project, unless code gives that one another prototype, nor on a
   // constant with an object literal. For any other object, neither its type nor `new` is a proof: TypeScript accepts a
   // Set for a class with only some of its members, and a constructor can return one.
@@ -2371,13 +2423,16 @@ export function lower(
     );
   };
   const foreignNames = new Set(
-    [...written].flatMap(([file, writes]) => {
-      if (writes instanceof Unsupported) return [];
-      const names = [...writes.foreign];
-      return (elsewhere.has(file) ? names.filter(([, to]) => to.some(mayBeBuiltin)) : names).map(([key]) => key);
-    }),
+    [...written.values()].flatMap((writes) =>
+      writes instanceof Unsupported
+        ? []
+        : [...writes.foreign].filter(([, to]) => to.some(mayBeBuiltin)).map(([key]) => key),
+    ),
   );
   for (const name of foreignNames) replaced.add(name);
+  // A method can run with another object as `this`.
+  for (const [file, writes] of written)
+    if ('own' in writes && !elsewhere.has(file)) for (const name of writes.own) replaced.add(name);
   const builtinWrites = [...written.values()].flatMap((writes) =>
     writes instanceof Unsupported
       ? []
@@ -2572,6 +2627,10 @@ export function lower(
     if (strict.size || members.size) sources.forEach((file) => ts.forEachChild(file, visit));
     return { withoutContract, uncheckedCalls };
   }
+  // A function inside a function with statements is listed after the functions of the module, whose calls run it.
+  for (const entry of signatures.values())
+    if (!entry.uncallable && !unsupported.has(entry.fn.name))
+      for (const local of entry.fn.locals ?? []) signatures.set(local.name, { ...entry, fn: local, preconditions: 0 });
   // A file that others import types from has done its part.
   const [first] = sources;
   const empty = !signatures.size && !diagnostics.length && !classes && !statementsOnly && !contractsOnly;
