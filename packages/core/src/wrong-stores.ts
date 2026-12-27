@@ -13,7 +13,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { derivedClasses, mayDerive } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
-import { hiddenIn, typeErrors } from './undone-checks.js';
+import { hiddenIn, typeErrors, unsetField, unsetNames } from './undone-checks.js';
 import type { Location } from './ir.js';
 
 /**
@@ -136,13 +136,15 @@ export function wrongStores(
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
+  let names: ReturnType<typeof unsetNames> | undefined;
+  const passed = () => (names ??= unsetNames([...files, ...apart], checker, unset));
   const find = (source: ts.SourceFile) => {
     const line = (offset: number) => placeOf(source, offset).line;
     const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
     const errors = typeErrors(source, checker).map((error) =>
       codes.has(error.code) ? { ...error, code: 2322 } : error,
     );
-    return misfitsOf(source, checker, errors, unset, line);
+    return misfitsOf(source, checker, errors, unset, passed(), line);
   };
   /** Whether a store such as `this.x = undefined!` hides a type error. The walk through a constructor finds its own. */
   const hiding = (store: FieldChange) => {
@@ -185,7 +187,7 @@ export function wrongStores(
       if (!call || (reflected(place.node.parent.parent) === 'assign' && isPrototype(object, checker))) continue;
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
-        const [hidden] = hiddenIn(place.node, value, target, { checker, unset });
+        const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
         if (hidden) found.push({ node: place.node, object, message: hidden.message });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
     }
@@ -205,6 +207,10 @@ export function wrongStores(
             for (const part of type.isUnion() ? type.types : [type]) {
               const given = typeOf(part, key, from);
               if (given) add(call, object, given);
+              const symbol = checker.getPropertyOfType(part, key);
+              const message = unsetField({ symbol, object: from }, from, { checker, unset, passed: passed() });
+              if (message && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
+                found.push({ node: call, object, message });
             }
           }
         }
