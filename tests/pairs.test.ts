@@ -177,6 +177,31 @@ export function f(r) { return [r[1], r[0]]; }`,
   expect((await run("result[0] === 'a'")).diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
 
+// A cast can give a value the type of an array with another length.
+test.each([
+  ['readonly [number, number, number]', 'x', 'needs the length that its type has here'],
+  ['number', '[1, 2, x]', 'Expected a new array such as [a, b]'],
+  ['readonly number[]', 'x', 'does not declare 0 as a plain field'],
+  ['ReadonlySet<number>', 'x', 'Expected a new array such as [a, b]'],
+  ['{ x: number }', 'x', 'does not declare 0 as a plain field'],
+])('rejects a cast of %s in size(%s)', async (type, value, message) => {
+  const { verified, diagnostics } = await verify([
+    save(
+      `/** @param {readonly [number, number]} r
+ * @returns {number}
+ * @ensures result === 2 */
+export function size(r) { return r.length; }
+/** @param {${type}} x
+ * @returns {number}
+ * @ensures true */
+export function f(x) { return size(/** @type {readonly [number, number]} */ (/** @type {unknown} */ (${value}))); }`,
+      '.js',
+    ),
+  ]);
+  expect(verified).toEqual(['size']);
+  expect(diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
 // Other code can change the elements while the function waits.
 test.each([
   ['r: R', 'const a = r[0]; await null; return a;', 'Object.is(result, old(r[0]))', true],

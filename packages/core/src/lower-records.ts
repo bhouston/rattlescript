@@ -93,6 +93,8 @@ const literalIndex = (node: ts.AccessExpression) =>
     ? node.argumentExpression.text
     : undefined;
 
+const otherLength = 'This array needs the length that its type has here';
+
 const pairUses =
   'An array with a fixed length supports only a read by a literal index, as in p[0], a pattern such as const [a, b] = p, length, and calls that take a value of the same type';
 
@@ -1146,6 +1148,7 @@ export function recordArgument(
   const source = from ?? recordPath(lowering, arg, scope, mode);
   if (source?.array) return fail(arg, 'Expected an object, not an array');
   if (source) {
+    if (isPair(all) && source.sort.length !== all.length) fail(arg, otherLength);
     unread.push(...reached(lowering, source, loc));
     // No input proves that the element is there if the called function reads none of its keys.
     if (source.index && !shape.length) unread.push(existing(source, loc));
@@ -1157,7 +1160,7 @@ export function recordArgument(
   if (arms) return arms;
   const made = ts.isCallExpression(arg) && lowering.signatureOf(arg.expression)?.fn;
   if (made && (made.object || made.recordResult)) fail(arg, made.object ? unboundObject : unbound);
-  const local = isPair(all) && lowering.isName(arg) ? lowering.irName(arg) : '';
+  const local = isPair(all) && lowering.isName(arg) && !lowering.isSet(arg) ? lowering.irName(arg) : '';
   const elements = scope.get(local);
   if (isArray(elements)) {
     // The called function can return the array, and this one could change it after.
@@ -1166,12 +1169,25 @@ export function recordArgument(
         arg,
         'A mutable local array cannot be passed or returned as one with a fixed length. Use a new one, as in [p[0], p[1]]',
       );
+    const size = (value: number): Expr => ({ kind: 'literal', value, loc });
+    // A cast can give the array this type.
+    const fits: Expr = {
+      kind: 'binary',
+      op: '===',
+      left: { kind: 'length', name: local, loc },
+      right: size(all.length),
+      loc,
+    };
+    unread.push(
+      checked(lowering.freshCallbackBinding(), { kind: 'literal', value: true, loc }, fits, otherLength, loc),
+    );
     return shape.map(({ sort }, i) => {
-      const expr: Expr = { kind: 'index', name: local, index: { kind: 'literal', value: i, loc }, loc };
+      const expr: Expr = { kind: 'index', name: local, index: size(i), loc };
       return convert({ sort: elementSort(elements), expr }, sort as Sort, arg);
     });
   }
   const pair = isPair(all) && ts.isArrayLiteralExpression(arg);
+  if (pair && arg.elements.length !== all.length) fail(arg, otherLength);
   if (!pair && !ts.isObjectLiteralExpression(arg))
     return fail(
       arg,
