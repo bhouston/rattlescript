@@ -5,7 +5,7 @@ import { numericRefinement, predicate } from './numeric-refinement.js';
 import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
-  elementShape,
+  packageElements,
   fieldArrays,
   leaves,
   classFieldTypes,
@@ -119,10 +119,13 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { known, typeTest, unknownLength } from './lower-unknown.js';
+import { elementSearch } from './record-search.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   checked,
   claimsNever,
+  elementsShape,
+  ifPresent,
   nullableShape,
   onlyBranch,
   recordDeclaration,
@@ -667,7 +670,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
-  const visited = ts.isCallExpression(node) && !member && recordCall(lowering, node, scope, mode);
+  const visited =
+    ts.isCallExpression(node) &&
+    !member &&
+    (elementSearch(lowering, node, scope, mode) ?? recordCall(lowering, node, scope, mode));
   if (visited) return visited;
   if (ts.isCallExpression(node) && ofRecord(lowering, node.expression))
     fail(
@@ -1173,8 +1179,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
   if (fn.recordResult)
-    for (const { name, sort, refinement: type } of leaves(resultName + '[]', fn.recordResult.sort)) {
-      const expr = type && numericRefinement(type, name, location(declaration), true, sort);
+    for (const { name, sort, refinement: type, when } of leaves(resultName + '[]', fn.recordResult.sort)) {
+      const all = type && numericRefinement(type, name, location(declaration), true, sort);
+      // Only an element whose tag gives it the field has a value there.
+      const expr =
+        all && when && all.kind === 'quantifier' ? { ...all, body: ifPresent(when, all.body, all.name) } : all;
       if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
     }
   const implementation = declaration.body!;
@@ -1801,7 +1810,8 @@ export function lower(
         )
           fail(node, 'Expected a generic step with one opaque context');
         const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
-          !!arraySort(type, checker, float64Policy, plain) || (!!plain && !!elementShape(type, checker, float64Policy));
+          !!arraySort(type, checker, float64Policy, plain) ||
+          (!!plain && !!elementsShape(type, checker, float64Policy));
         const general = numericDefaults(
           node,
           checker,
@@ -1924,7 +1934,12 @@ export function lower(
                 : (schemaShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
-          const elements = library || shape ? undefined : elementShape(type, checker, numericPolicy);
+          const elements =
+            library || shape
+              ? undefined
+              : trusted
+                ? packageElements(param, type, checker, numericPolicy)
+                : elementsShape(type, checker, numericPolicy);
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -1947,8 +1962,6 @@ export function lower(
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (elements) {
-            // Its declaration would have to show that it writes to no element.
-            if (trusted) fail(param, 'it takes an array of objects, which only a checked function can take');
             if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
             records.push({ name: id, sort: elements, array: true });
             for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
