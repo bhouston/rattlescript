@@ -334,6 +334,14 @@ test.each<Case>([
     TypeError,
   ],
   [
+    'a field that a function inside reads',
+    '(o: P): Promise<boolean> { function x(): bigint { return o.x; } const a = x(); await null; return a === x(); }',
+    '(o: P): Promise<boolean> { function x(): bigint { return o.x; } await null; const a = x(); return a === x(); }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
     'an entry of a Map',
     "(m: ReadonlyMap<string, bigint>): Promise<boolean> { const had = m.has('a'); await null; return had === m.has('a'); }",
     "(m: ReadonlyMap<string, bigint>): Promise<boolean> { await null; const had = m.has('a'); return had === m.has('a'); }",
@@ -534,6 +542,16 @@ export async function collections(): Promise<boolean> {
   await null;
   return m.get('a') === 3n && s.has(1n);
 }
+/** @ensures result === old(xs.length) */
+export async function size(xs: readonly bigint[]): Promise<number> { const n = xs.length; await null; return n; }
+/** @ensures result */
+export async function given(): Promise<boolean> {
+  const r = [1n];
+  const n = await size(r);
+  r.push(2n);
+  await null;
+  return n === 1 && r.length === 2 && r[0] === 1n;
+}
 /** @requires xs.length > 0
  * @ensures result */
 export async function derived(xs: readonly bigint[], o: P): Promise<boolean> {
@@ -554,7 +572,7 @@ export async function visits(xs: readonly bigint[]): Promise<bigint> {
 }`;
   expect(await check(own)).toMatchObject({
     messages: [],
-    verified: ['load', 'check', 'fill', 'calls', 'returns', 'collections', 'derived', 'visits'],
+    verified: ['load', 'check', 'fill', 'calls', 'returns', 'collections', 'size', 'given', 'derived', 'visits'],
   });
   const xs = [1n, 2n];
   const o = { x: 1n };
@@ -707,6 +725,11 @@ test.each([
     'an array of the function in an object of the caller',
     '/** @ensures result */ (o: { r: bigint[] }): Promise<boolean> { const r = [1n]; o.r = r; await null; return r.length === 1; }',
     'An async function can only read the objects that it gets',
+  ],
+  [
+    'an array that a function inside reads',
+    '/** @ensures result */ (): Promise<boolean> { const r = [1n]; const size = () => r.length; await null; r.push(2n); return size() === 1; }',
+    'so size is unsupported here',
   ],
   [
     'an array of the caller as the result',
