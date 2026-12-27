@@ -18,7 +18,7 @@ We added contracts to forks of five TypeScript projects that were not written fo
 | Total                             |     5,500 |                     396 |                     134 |                   |
 
 - **Original code** means that only contracts and types of numbers were added, such as `float64` for `number`. The code that runs is the same.
-- **After a change** means that the function was rewritten to code that RattleScript reads, or that other code of the project had to be corrected first. In PixiJS, no function with a contract was changed.
+- **After a change** means that the function was rewritten to code that RattleScript reads, that its types other than those of numbers were changed, or that other code of the project had to be corrected first. In PixiJS, no function with a contract was changed.
 - **Time** is processor time for one check of the whole project, on a computer that was busy with other work.
 
 The numbers are from RattleScript [0.0.15](https://github.com/bhouston/rattlescript/tree/v0.0.15). The tables of what stops the other functions are from 0.0.14, which verifies the same functions.
@@ -203,7 +203,16 @@ Each function is counted once, under the first message that really stops it; mes
 
 ## Recharts
 
-[Recharts](https://github.com/recharts/recharts/tree/v3.11.3) v3.11.3 has 1,167 functions and methods in 241 files. **110 of them verify with a contract**, in one check of the whole project with its own `tsconfig.json`. [The fork](https://github.com/bhouston/recharts/tree/2f675b6e8511d159ec738c91ccc9171d75c1d8e9) adds only contracts and number types.
+[Recharts](https://github.com/recharts/recharts/tree/v3.11.3) v3.11.3 has 1,167 functions and methods in 241 files. **134 of them verify with a contract**, 110 with their original code and 24 after a change, in one check of the whole project with its own `tsconfig.json`. The contracts and the changes are in [a fork](https://github.com/bhouston/recharts/tree/5ab5fe44f29bf12af45b7663ee3dbf1cf85a0df9). The tests of Recharts give the same result before and after the changes, which are small:
+
+| Change                                                                                                                             | Functions |
+| ---------------------------------------------------------------------------------------------------------------------------------- | --------: |
+| Only types: the result type is written in place with readonly fields, or a parameter has a type with only the fields that are read |        10 |
+| The object from a helper is copied into a new object, as in `panViewport`                                                          |         8 |
+| `null` is handled before it reaches a template string, in `addToTreemapNodeIndex` and `addToSunburstNodeIndex`                     |         2 |
+| Declared fields in place of parameter properties, in the class `OffsetPathContext`                                                 |         2 |
+| A local variable in place of the swap `[start, end] = [end, start]`, in `clampViewport`                                            |         1 |
+| A function declaration in place of a `const` with a function type, `refEquality`                                                   |         1 |
 
 We tested each contract in two ways, and nothing wrong was verified:
 
@@ -216,21 +225,21 @@ The checker also found two contracts that looked right but were too strong: one 
 
 Some contracts say less than one would like. `convertToPx` proves only that the result is `NaN` exactly when the input is, so a wrong conversion factor would not be found. `parseDeltaAngle` and the two `getDeltaAngle` functions prove the limit and the sign of the difference, but not its size. `getAnimationStartedTime` and `getBeginStartedTime` prove only when the result is `undefined`.
 
-Five more functions pass the built-in checks without a contract of their own. The other 1,052 are in the table.
+Five more functions pass the built-in checks without a contract of their own. The other 1,028 are in the table.
 
 | What stops the function first                             | Functions |
 | --------------------------------------------------------- | --------: |
-| Type of a parameter, field or result                      |       356 |
+| Type of a parameter, field or result                      |       349 |
 | JSX or a React hook                                       |       241 |
 | Hidden type error (`@ts-ignore`, `@ts-expect-error`)      |        80 |
 | Overload added to a built-in                              |        80 |
-| Operator, statement or method                             |        45 |
-| Function used as a value, or call of a function parameter |        40 |
-| New object without an inline readonly result type         |        36 |
+| Operator, statement or method                             |        44 |
+| Function used as a value, or call of a function parameter |        39 |
+| New object without an inline readonly result type         |        31 |
 | Module constant or variable whose value is unknown        |        35 |
-| Call of a function that is not verified                   |        26 |
-| Function in a `const` in a form that is not supported     |        24 |
-| Class that cannot be read                                 |        24 |
+| Call of a function that is not verified                   |        19 |
+| Function in a `const` in a form that is not supported     |        23 |
+| Class that cannot be read                                 |        22 |
 | Default, rest or destructured parameter                   |        20 |
 | Platform object                                           |        17 |
 | Type from an index read that leaves out `undefined`       |        11 |
