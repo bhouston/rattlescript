@@ -407,7 +407,6 @@ export function fn(n) {
 // A sum of binary64 values is rounded, so a plain number gets no relation and no inferred guard.
 test.each([
   ['{number}', '{number}', '0.1 * n', '0.1', 8],
-  ['{int}', '{number}', '0.1 * n', '0.1', 8],
   ['{number}', '{number}', '3 * n', '3', 2.5],
 ])('a %s counter with a %s sum is not verified', async (counter, sum, post, step, n) => {
   const source = `

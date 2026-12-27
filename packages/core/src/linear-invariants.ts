@@ -153,8 +153,12 @@ export function linear(
     };
     const gcd = (a: bigint, b: bigint): bigint => (b ? gcd(b, a % b) : a < 0n ? -a : a);
     const moved = loop.start ? bin('-', ref(loop.index), ref(start)) : ref(loop.index);
+    // A `continue` skips the steps after it, so a relation for one of them would only cost a round of guessing.
+    const skip = body.findIndex((s) => [...statements([s])].some((inner) => inner.kind === 'continue'));
+    const skipped = new Set(skip < 0 ? [] : body.slice(skip).map((s) => (s.kind === 'assign' ? s.name : '')));
     for (const [name, other] of step) {
       if (name === loop.index || scope.get(name) !== sort || relations.length >= maxRelations) continue;
+      if (skipped.has(name)) continue;
       const of = `${start}:${name}`;
       entry.push({ name: of, of: name });
       const change = bin('-', ref(name), ref(of));
