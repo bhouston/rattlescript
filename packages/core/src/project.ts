@@ -303,6 +303,8 @@ export function resolveImports(
     (name) => host.getCanonicalFileName(name),
     options,
   );
+  // Without it, TypeScript reads the package.json again for each file of a package, and keeps every copy.
+  host.getModuleResolutionCache = () => cache;
   host.resolveModuleNameLiterals = (literals, from, redirected, _, source) =>
     literals.map((literal) => {
       if (literal.text === core)
