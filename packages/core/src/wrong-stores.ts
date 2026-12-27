@@ -2,12 +2,13 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
-import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
+import type { UnsetField } from './early-reads.js';
+import { fieldChanges, placesOf, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
 import { classPlace, misfitOf } from './methods.js';
-import { isAccess, memberKey, wrapper } from './module-writes.js';
+import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
 import { changes, keyOf, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
@@ -19,7 +20,12 @@ import type { Location } from './ir.js';
  * The problem of a field that some code gives a value of another type, for a class of the second pass. Without a field,
  * that of the invariants of the class.
  */
-export type WrongStore = (cls: ts.ClassDeclaration, key?: string) => string | undefined;
+export type WrongStore = (
+  cls: ts.ClassDeclaration,
+  key?: string,
+  /** Leave out the stores that only the range of a numeric type forbids. */
+  anyNumber?: boolean,
+) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
@@ -48,6 +54,20 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+const assignCalls = new WeakMap<ts.SourceFile, ts.CallExpression[]>();
+/** The calls of `Object.assign` in a file. */
+function assigns(source: ts.SourceFile) {
+  let calls = assignCalls.get(source);
+  if (calls) return calls;
+  assignCalls.set(source, (calls = []));
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && reflected(node) === 'assign') calls.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return calls;
+}
+
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
@@ -64,6 +84,8 @@ export function wrongStores(
   generated: NonNullable<MethodSources['generated']>,
   /** The files that run and that no import connects with these. No check reads them. */
   apart: ts.SourceFile[],
+  /** Why `new` can leave a field without a value. */
+  unset: UnsetField,
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => {
@@ -76,7 +98,7 @@ export function wrongStores(
     const errors = typeErrors(source, checker).map((error) =>
       codes.has(error.code) ? { ...error, code: 2322 } : error,
     );
-    return misfitsOf(source, checker, errors, line);
+    return misfitsOf(source, checker, errors, unset, line);
   };
   /** Whether a store such as `this.x = undefined!` hides a type error. The walk through a constructor finds its own. */
   const hiding = (store: FieldChange) => {
@@ -85,6 +107,30 @@ export function wrongStores(
     if (code && ts.isConstructorDeclaration(code)) return false;
     const value = placeValue(store);
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
+  };
+  /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the type of the value. */
+  const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type) => {
+    const found: { node: ts.Node; object: ts.Expression; type: ts.Type }[] = [];
+    const add = (node: ts.Node, object: ts.Expression, type: ts.Type) => {
+      if (!checker.isTypeAssignableTo(type, target)) found.push({ node, object, type });
+    };
+    for (const place of placesOf(source).get(key) ?? []) {
+      const value = placeValue(place);
+      const call = ts.isCallExpression(place.node) || (ts.isObjectLiteralElementLike(place.node) && place.node.parent);
+      if (call && value) add(place.node, place.object as ts.Expression, checker.getTypeAtLocation(value));
+    }
+    for (const call of assigns(source))
+      for (const given of call.arguments.slice(1)) {
+        // The names in a literal are found above.
+        if (ts.isObjectLiteralExpression(given) && given.properties.some((p) => p.name && memberKey(p.name) === key))
+          continue;
+        const type = checker.getTypeAtLocation(given);
+        for (const part of type.isUnion() ? type.types : [type]) {
+          const property = checker.getPropertyOfType(part, key);
+          if (property) add(call, call.arguments[0]!, checker.getTypeOfSymbolAtLocation(property, given));
+        }
+      }
+    return found;
   };
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
@@ -103,7 +149,7 @@ export function wrongStores(
           (word) => word !== 'float64' && knownNumericType(word),
         ),
       );
-  return (given, key) => {
+  return (given, key, anyNumber) => {
     const file = resolve(written(resolve(given.getSourceFile().fileName)));
     const cls = program
       .getSourceFile(file)
@@ -137,6 +183,16 @@ export function wrongStores(
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
+    const property = checker.getTypeAtLocation(cls).getProperty(key);
+    const target = property && checker.getTypeOfSymbol(property);
+    for (const { source } of target ? all : [])
+      for (const { node, object, type } of reflectedStores(source, key, target!)) {
+        if (!mayHold(object, cls, checker) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
+        const place = placeOf(source, node.getStart());
+        const types = `${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target!)}`;
+        return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: Type ${types}`;
+      }
+    if (anyNumber) return;
     const store = numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
     if (store)
       return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;

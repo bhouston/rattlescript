@@ -1,5 +1,7 @@
 import ts from 'typescript';
 import { marker } from './lowering.js';
+import { setsField } from './class-fields.js';
+import type { UnsetField } from './early-reads.js';
 import { builtIn } from './extensions.js';
 import { changed, changers } from './field-types.js';
 import { wrapper } from './module-writes.js';
@@ -13,6 +15,12 @@ export interface HiddenMisfit {
   by?: ts.Node;
   /** Whether the check only excludes null. */
   nullable: boolean;
+}
+
+interface Context {
+  checker: ts.TypeChecker;
+  /** Why `new` can leave a field without a value. */
+  unset: UnsetField;
 }
 
 /** The expressions that can give a value its result, also through a variable without a type. */
@@ -133,8 +141,25 @@ function plainValue(
     return among(variable.initializer);
 }
 
+/** Why a field that gives a value can be undefined, as with `size!: number` that nothing sets. TypeScript reports nothing. */
+function unsetField(read: ts.Expression, { checker, unset }: Context): string | undefined {
+  if (!ts.isPropertyAccessExpression(read)) return;
+  const symbol = checker.getSymbolAtLocation(read.name);
+  const cls = symbol?.valueDeclaration && ts.findAncestor(symbol.valueDeclaration, ts.isClassDeclaration);
+  if (!cls?.name || checker.isTypeAssignableTo(checker.getUndefinedType(), checker.getTypeOfSymbol(symbol!))) return;
+  // `earlyReads` follows the order in which `new` sets the fields of its object, which no parameter holds.
+  const holder = ts.isIdentifier(read.expression) && checker.getSymbolAtLocation(read.expression)?.valueDeclaration;
+  const making = ts.findAncestor(read, (n) => ts.isConstructorDeclaration(n) || ts.isPropertyDeclaration(n));
+  if (making && !(holder && ts.isParameter(holder))) return;
+  const own = read.expression.kind === ts.SyntaxKind.ThisKeyword;
+  const code = own && ts.findAncestor(read, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
+  if (code && 'body' in code && setsField(code.body as ts.Block | undefined, read.name.text, read)) return;
+  return unset(cls.getSourceFile().fileName, cls.name.text, read.name.text);
+}
+
 /** The type of a value that a function returns although its declared type says something else. */
-function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts.Node>): string | undefined {
+function wrongResult(value: ts.Expression, context: Context, seen: Set<ts.Node>): string | undefined {
+  const { checker } = context;
   const { fn, declared } = called(value, checker) ?? {};
   if (!fn?.body || seen.has(fn) || ('asteriskToken' in fn && fn.asteriskToken)) return;
   seen.add(fn);
@@ -150,8 +175,10 @@ function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts
       return checker.typeToString(type);
     const plain = result && plainValue(result, target, checker);
     if (plain) return checker.typeToString(plain);
+    if (result && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
+      if (sources(result, checker).some((read) => unsetField(read, context))) return 'undefined';
     for (const inner of result ? results(result, checker) : []) {
-      const found = wrongResult(inner, checker, seen);
+      const found = wrongResult(inner, context, seen);
       if (found) return found;
     }
   };
@@ -253,7 +280,8 @@ function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | und
  * The stores that can be wrong without a type error there. TypeScript keeps what a check says about a field, although
  * a call that follows can change the field, and it takes the declared result of a function for the one that it returns.
  */
-export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
+export function hiddenMisfits(file: ts.SourceFile, context: Context) {
+  const { checker } = context;
   const found: HiddenMisfit[] = [];
   const store = (node: ts.Node, value: ts.Expression, target: ts.Type) => {
     const plain = plainValue(value, target, checker);
@@ -264,7 +292,7 @@ export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
         nullable: false,
       });
     for (const result of results(value, checker)) {
-      const type = wrongResult(result, checker, new Set());
+      const type = wrongResult(result, context, new Set());
       if (type)
         found.push({
           store: node,
@@ -275,6 +303,8 @@ export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
     for (const read of sources(value, checker)) {
       const symbol = ts.isPropertyAccessExpression(read) && checker.getSymbolAtLocation(read.name);
       if (!symbol) continue;
+      const unset = !checker.isTypeAssignableTo(checker.getUndefinedType(), target) && unsetField(read, context);
+      if (unset) found.push({ store: node, message: unset, nullable: false });
       const declared = checker.getTypeOfSymbol(symbol);
       if (checker.isTypeAssignableTo(declared, target)) continue;
       if (!checker.isTypeAssignableTo(checker.getTypeAtLocation(read), target)) continue;

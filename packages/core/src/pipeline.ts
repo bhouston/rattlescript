@@ -894,6 +894,7 @@ function classInputs(
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
     generated,
     apart.flatMap((file) => program.getSourceFile(file) ?? []),
+    (...field) => unsetField?.(...field),
   );
   return {
     diagnostics,

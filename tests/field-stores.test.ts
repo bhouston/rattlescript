@@ -648,3 +648,66 @@ export class H {
   expect(verified).toEqual(valid ? ['H.read'] : []);
   if (!valid) expect(messages).toEqual([expect.stringContaining('import their names with `import` or `@import`')]);
 });
+
+const either = 'result <= 0 || result > 0 || Number.isNaN(result)';
+const shape = (field: string, members = '') => `export class Shape {
+  ${field}
+  other: number = 1;
+  ${members}
+  /** @ensures ${either} */
+  read(): number { return this.other; }
+}
+`;
+test.each([
+  ['size!: number;', 'copy() { this.other = this.size; }', false],
+  ['size!: number;', 'init() { this.size = 2; }\n  copy() { const n = this.size; this.other = n; }', false],
+  ['size!: number;', 'get() { return this.size; }\n  copy() { this.other = this.get(); }', false],
+  ['declare size: number;', 'copy() { this.other = this.size; }', false],
+  ['size!: number;', 'constructor(from: Shape) { this.size = 1; this.other = this.size; }', true],
+  ['size!: number;', 'constructor(from: Shape) { this.other = from.size; }', false],
+  ['size!: number;', 'constructor() { this.size = 2; }\n  copy() { this.other = this.size; }', true],
+  ['size!: number;', 'copy() { this.size = 2; this.other = this.size; }', true],
+  ['size!: number;', 'copy() { this.other = this.size ?? 1; }', true],
+  ['size: number = 2;', 'copy() { this.other = this.size; }', true],
+])('rejects a copy of a field that can be unset: %s %s', async (field, members, valid) => {
+  const { verified, messages } = await run({ 'main.ts': shape(field, members) });
+  expect(verified).toEqual(valid ? ['Shape.read'] : []);
+  expect(messages).toEqual(valid ? [] : [expect.stringMatching(/^Field other is given a value of another type in /)]);
+});
+
+// A function that reads a field of a class relies on the same stores as a method.
+test.each([
+  ['s.other = null;', false],
+  ['// @ts-ignore\n  s.other = null;', false],
+  ['s.other = undefined!;', false],
+  ['Object.assign(s, { other: null });', false],
+  ["const patch = { other: 'a' };\n  Object.assign(s, patch);", false],
+  ["Reflect.set(s, 'other', null);", false],
+  ["Object.defineProperty(s, 'other', { value: null });", false],
+  ['s.other = 2;', true],
+  ['Object.assign(s, { other: 2 });', true],
+  ['Object.assign(s, { size: null });', true],
+  ['Object.assign({}, { other: null });', true],
+])('compares a store with the type of a field that a method and a function read: %s', async (store, valid) => {
+  const files = {
+    'shape.ts': shape('size: number | null = 1;'),
+    'main.ts': `import { Shape } from './shape.js';
+export function change(s: Shape): void {
+  ${store}
+}
+/** @ensures ${either} */
+export function f(o: Shape): number { return o.other; }
+`,
+  };
+  const { verified, messages } = await run(files, ['main.ts', 'shape.ts']);
+  expect(verified.toSorted()).toEqual(valid ? ['Shape.read', 'f'] : []);
+  // A plain type error already stops the function's own file.
+  if (!valid) expect(messages).toHaveLength(store === 's.other = null;' ? 1 : 2);
+  for (const message of messages) expect(message).toMatch(/^Field other is given a value .* in line \d of main\.ts: /);
+});
+
+test('finds a patch object that can leave a field undefined', async () => {
+  const code = (type: string) => shape('size = 1;', `set(patch: ${type}) { Object.assign(this, patch); }`);
+  expect((await run({ 'main.ts': code('Partial<Shape>') })).verified).toEqual([]);
+  expect((await run({ 'main.ts': code("Pick<Shape, 'other'>") })).verified).toEqual(['Shape.read']);
+});
