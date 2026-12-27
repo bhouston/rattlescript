@@ -595,7 +595,11 @@ function created(
 }
 
 /** Whether an expression is a variable or an array in a field, as in `order.items`. */
-const isPlainName = (lowering: Lowering, node: ts.Expression) => ts.isIdentifier(node) || !!lowering.fieldArray(node);
+const isPlainName = (lowering: Lowering, node: ts.Expression) =>
+  ts.isIdentifier(node) ||
+  !!lowering.fieldArray(node) ||
+  // `this.items` in a method. The entries of a map, as in `[...map]`, are new objects at each place.
+  (ts.isPropertyAccessExpression(node) && lowering.isName(node));
 
 /**
  * A name of its own for a value without a name. A place in the source is not enough: a conditional and its last arm end

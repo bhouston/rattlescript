@@ -3,8 +3,7 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
-import { wrapper } from './module-writes.js';
-import { mayDerive, type MemberUse } from './patches.js';
+import { baseOf, classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
 
 /**
  * A program of the files as they are written, with their imports. An isolated run checks a projection of them
@@ -34,6 +33,15 @@ function cast(node: ts.Expression) {
   return ts.isParenthesizedExpression(parent) || ts.isAssertionExpression(parent) || ts.isSatisfiesExpression(parent);
 }
 
+/** Whether an expression is a part of one that has a cast, as in `[shape] as Square[]`. */
+const inCast = (node: ts.Expression) =>
+  !!ts.findAncestor(node.parent, (n) => {
+    if (ts.isAssertionExpression(n) || (ts.isParenthesizedExpression(n) && ts.getJSDocType(n))) return true;
+    return ts.isStatement(n) || ts.isFunctionLike(n) || ts.isCallExpression(n) || ts.isNewExpression(n)
+      ? 'quit'
+      : false;
+  });
+
 const optional = (property: ts.Symbol) => !!(property.flags & ts.SymbolFlags.Optional);
 
 /** The classes that a type names. */
@@ -56,35 +64,33 @@ export function classesOf(declared: ts.Type, checker: ts.TypeChecker): ts.ClassL
   );
 }
 
-/** Whether a class derives from another one as its type says. The type of a base such as `X as any` says nothing. */
-function extendsType(cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
-  const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
-  if (!base) return false;
-  let { expression }: { expression: ts.Expression } = base;
-  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
-  if (wrapper(expression)) return true;
-  const type = checker.getTypeAtLocation(base);
-  return (type.isIntersection() ? type.types : [type]).some(({ symbol }) => {
-    const d = (symbol as ts.Symbol | undefined)?.valueDeclaration;
-    if (!d) return true;
-    if (d.getSourceFile().isDeclarationFile) return false;
-    return !ts.isClassLike(d) || d === from || extendsType(d, from, checker);
-  });
-}
-
+/** Whether a type names a class or one that derives from it. The type of a base does not count, since it goes by shape. */
 const isInstance = (own: ts.Type, cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) =>
-  classesOf(own, checker).some((c) => c === cls || extendsType(c, cls, checker));
+  classesOf(own, checker).some((c) => c === cls || derives(c, cls, checker));
 
 const partsOf = (type: ts.Type, checker: ts.TypeChecker) => {
   const known = checker.getBaseConstraintOfType(type) ?? type;
   return known.isUnion() ? known.types : [known];
 };
 
+/** The type of the objects that `new` makes with a class. */
+const madeBy = (type: ts.Type) => type.getConstructSignatures()[0]?.getReturnType();
+
+/** Whether TypeScript knows no base of a class, as below a mixin whose parameter has no type. */
+function openBase(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
+  const base = baseOf(cls);
+  if (!base) return false;
+  if (checker.getTypeAtLocation(base.expression).flags & ts.TypeFlags.Any) return true;
+  return classesOf(checker.getTypeAtLocation(base), checker).some((c) => c !== cls && openBase(c, checker));
+}
+
 /** The part of a type that fits a declared type only by its shape, with the classes that the declared type names there. */
 function misplaced(
   own: ts.Type,
   declared: ts.Type,
   checker: ts.TypeChecker,
+  /** Whether a value that fits nowhere is no mistake, as below a cast. */
+  trusted: boolean,
   // A type can contain itself, as in `type Tree = Tree[]`.
   compared = new Map<ts.Type, Set<ts.Type>>(),
 ): Omit<ClassStandIn, 'node'> | undefined {
@@ -94,20 +100,28 @@ function misplaced(
   for (const part of partsOf(own, checker)) {
     // A value of type `any` is assumed to fit.
     if (!(part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) continue;
-    const places = partsOf(declared, checker).filter((type) => checker.isTypeAssignableTo(part, type));
-    const found = places.map((place) => {
+    const named = partsOf(declared, checker);
+    const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
+    // An isolated run reports no type error, so a class can fit nowhere.
+    const open = classesOf(part, checker).some((c) => openBase(c, checker));
+    const places = fitting.length || trusted ? fitting : open ? named : madeBy(part) ? named.filter(madeBy) : [];
+    const found = places.map((where) => {
+      // `const C: typeof Shape = Other` gives each object that `new C()` makes the type Shape.
+      const [made, as] = [madeBy(part), madeBy(where)];
+      const [value, place] = made && as ? [made, as] : [part, where];
       // RattleScript checks no class of a package.
       const classes = classesOf(place, checker).filter((c) => !c.getSourceFile().isDeclarationFile);
-      if (classes.length) return classes.some((c) => isInstance(part, c, checker)) ? undefined : { own: part, classes };
+      if (classes.length)
+        return classes.some((c) => isInstance(value, c, checker)) ? undefined : { own: value, classes };
       // An array, or another object with the same generic type, such as a `Map`.
-      const [from, to] = [part, place].map((type) => type.getNumberIndexType());
-      if (from && to) return misplaced(from, to, checker, compared);
-      const [a, b] = [part, place] as ts.TypeReference[];
+      const [from, to] = [value, place].map((type) => type.getNumberIndexType());
+      if (from && to) return misplaced(from, to, checker, trusted, compared);
+      const [a, b] = [value, place] as ts.TypeReference[];
       if (!a!.target || a!.target !== b!.target) return;
       const types = checker.getTypeArguments(b!);
       return checker
         .getTypeArguments(a!)
-        .map((type, i) => misplaced(type, types[i]!, checker, compared))
+        .map((type, i) => misplaced(type, types[i]!, checker, trusted, compared))
         .find(Boolean);
     });
     if (found.length && found.every(Boolean)) return found[0];
@@ -131,9 +145,23 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
     if (!ts.isExpression(node)) return;
+    // The type of `new (test ? Shape : Other)()` and of `new (Other as typeof Shape)()` names only Shape.
+    if (ts.isNewExpression(node)) {
+      const classes = classesOf(checker.getTypeAtLocation(node), checker);
+      // The class that a mixin returns is in its body, and `classesIn` gives the one that it extends.
+      const mixed = (named: ts.Node) => !!ts.findAncestor(named, ts.isFunctionLike);
+      const fits = (c: ts.ClassLikeDeclaration) =>
+        classes.some(
+          (named) => c === named || derives(c, named, checker) || (mixed(named) && mayDerive(named, c, checker)),
+        );
+      const other = classesIn(node.expression, checker)?.find((c) => c !== 'other' && !fits(c));
+      if (classes.length && other) found.push({ node, own: checker.getTypeAtLocation(other as ts.Node), classes });
+    }
     if (!ts.isObjectLiteralExpression(node)) {
       const declared = !cast(node) && checker.getContextualType(node);
-      const wrong = declared && misplaced(checker.getTypeAtLocation(node), declared, checker);
+      // `{ x: 3, ...rest }` gives only a part of the object.
+      const trusted = inCast(node) || ts.isSpreadAssignment(node.parent);
+      const wrong = declared && misplaced(checker.getTypeAtLocation(node), declared, checker, trusted);
       if (wrong) found.push({ node, ...wrong });
       return;
     }
@@ -192,8 +220,15 @@ export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], 
       if (data ? accessor || (replaces && (missing || classInvariants(cls).length)) : replaces) {
         const name = classes[0]!.name?.text ?? 'The type';
         const advice = data ? '. If plain objects are meant, declare an interface' : '';
-        const kind = literal ? 'an object literal' : 'a value of type ' + checker.typeToString(own);
-        const message = `${name} is a class, and a checked method uses its member ${key}, so this must be an object made with new, not ${kind}${advice}`;
+        const type = checker.typeToString(own);
+        const wanted = checker.getTypeAtLocation(node).getConstructSignatures().length
+          ? `that class or one that extends it, not ${type}`
+          : `an object made with new, not ${literal ? 'an object literal' : 'a value of type ' + type}`;
+        const unseen = classesOf(own, checker).map((c) => {
+          const other = replaced(c);
+          return other ? '. ' + other : unseenBase(c, checker);
+        });
+        const message = `${name} is a class, and a checked method uses its member ${key}, so this must be ${wanted}${unseen.find(Boolean) ?? advice}`;
         return { node, message };
       }
     }

@@ -220,7 +220,7 @@ export function above(order: Order, limit: number): boolean {
 ```
 
 - `order.items` works like an array parameter, with the same rules for [scalars](#check-array-callbacks) and for [records](#read-an-array-of-records). `const items = order.items`, a local pattern and a pattern in the parameter give it a name.
-- Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array. If the function reads the field, `items: []` and other array literals are rejected there. Give the array a name first.
+- Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array. If the function reads the field, `items: []` and other array literals are rejected there. Give the array a name first, as in `const none: readonly Item[] = []`.
 - Two fields can hold the same array, and an object can be in several arrays, as for [elements of arrays](#read-an-array-of-records). Two arrays cannot be compared with `===`.
 - The function cannot change the array or its elements, and a function that [changes a record](#change-a-record) cannot read an array in a field.
 - A local array that `push` can still change cannot be passed in a literal if its elements are scalars or if the called function returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
@@ -463,7 +463,8 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 - A [function of a package](contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`. A call proves the range of every field of every element.
 - A function that [changes a record](#change-a-record), or calls one that does, cannot take an array of records, because an element could be the object that changes.
 - An element can have a field with an array, but no function can read that field, as in `orders[i].items`. Give the function the array as a parameter of its own.
-- Elements can be [`null` or `undefined`](supported.md#arrays-and-objects-that-can-be-missing), as in `readonly (Item | null)[]`. Class methods with an array of records are rejected.
+- Elements can be [`null` or `undefined`](supported.md#arrays-and-objects-that-can-be-missing), as in `readonly (Item | null)[]`.
+- A class method can [read such an array](classes.md#read-an-array-of-objects-in-a-method) in a parameter or in a field, without elements that can be missing.
 
 ## Check array callbacks
 
