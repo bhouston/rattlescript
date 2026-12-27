@@ -530,12 +530,25 @@ export function reachesTrusted(lowering: Lowering, target: Signature): string | 
  */
 export function refuseShared({ checker, declaration }: Lowering, node: ts.Node, starts: string) {
   const objects = new Set<ts.Node | undefined>(shared(declaration, checker));
+  const seen = new Set<ts.Node>();
   const visit = (at: ts.Node): void => {
-    if (ts.isIdentifier(at) && objects.has(checker.getSymbolAtLocation(at)?.valueDeclaration))
+    const named = ts.isIdentifier(at) ? checker.getSymbolAtLocation(at)?.valueDeclaration : undefined;
+    if (objects.has(named))
       fail(
-        at,
-        `${starts} is trusted, and it could change ${at.text} before Promise.all reads it here. Read what you need into constants first`,
+        at.pos >= node.pos && at.end <= node.end ? at : node,
+        `${starts} is trusted, and it could change ${at.getText()} before Promise.all reads it here. Read what you need into constants first`,
       );
+    // A function inside this one can read the object where it is called.
+    const inner = named && ts.isVariableDeclaration(named) ? named.initializer && unwrap(named.initializer) : named;
+    if (
+      inner &&
+      ts.isFunctionLike(inner) &&
+      !seen.has(inner) &&
+      ts.findAncestor(inner.parent, (n) => n === declaration)
+    ) {
+      seen.add(inner);
+      visit(inner);
+    }
     ts.forEachChild(at, visit);
   };
   visit(node);

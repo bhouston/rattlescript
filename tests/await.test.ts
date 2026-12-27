@@ -1507,6 +1507,45 @@ export async function f(o: { x: bigint }): Promise<boolean> { const x = o.x; con
   expect(await run(source('mid(o), id(o.x)'), 'f').f({ x: 1n })).toBe(false);
 });
 
+test('a function inside an async function reads an object where it is called', async () => {
+  const source = (first: string, values: string, rest = 'return b === x;') => `/** @trusted
+ * @requires true */
+async function touch(o: { readonly x: bigint }): Promise<void> { (o as { x: bigint }).x = 0n; }
+/** @ensures result === x */
+async function id(x: bigint): Promise<bigint> { return x; }
+/** @ensures result */
+export async function f(o: { x: bigint }): Promise<boolean> {
+  function s(y: bigint): bigint { return r() + y; }
+  function r(): bigint { return o.x; }
+  ${first} const [, b] = await Promise.all([${values}]); ${rest}
+}`;
+  const refused = expect.stringContaining('touch is trusted, and it could change o before Promise.all reads it here');
+  for (const value of ['id(r())', 'r()', 'id(s(0n))'])
+    expect(await check(source('const x = o.x;', `touch(o), ${value}`))).toMatchObject({
+      verified: ['id'],
+      messages: [refused],
+    });
+  for (const good of [
+    source('const x = r();', 'touch(o), id(x)'),
+    source('const x = o.x;', '1n, id(r()), touch(o)'),
+    source('const x = o.x; function c(): bigint { return x; }', 'touch(o), id(c())'),
+  ])
+    expect(await check(good)).toMatchObject({ verified: ['id', 'f'], messages: [] });
+  expect(await check(source('const x = r();', '1n, 1n', 'return r() === x;'))).toMatchObject({
+    verified: ['id'],
+    messages: ['Postcondition failed'],
+  });
+  expect(await run(source('const x = o.x;', 'touch(o), id(r())'), 'f').f({ x: 1n })).toBe(false);
+  const map = (value: string) => `/** @trusted
+ * @requires true */
+async function pay(x: bigint): Promise<void> { JSON.stringify(String(x)); }
+export async function f(o: { x: bigint }): Promise<void> { const ys = [1n]; const x = o.x; function r(): bigint { return o.x; } await Promise.all(ys.map((y) => pay(y + ${value}))); }`;
+  expect(await check(map('x'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(map('r()'))).messages).toEqual([
+    expect.stringContaining('pay is trusted, and it could change o'),
+  ]);
+});
+
 test('a returned Promise.all reads no object of the caller under another name', async () => {
   const source = (first: string, from: string) => `/** @trusted
  * @requires x > 0n
