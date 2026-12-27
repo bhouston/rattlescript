@@ -89,7 +89,7 @@
     "repository": "https://github.com/pixijs/pixijs",
     "tag": "v8.24.0",
     "commit": "faa85b9db4656c4cfcca7ad21a2d0049b18ff85b",
-    "tsconfig": "tsconfig.json",
+    "tsconfig": ".configs/tsconfig.build.json",
     "source": "src",
     "functions": [
       {

@@ -54,6 +54,8 @@ With `--coverage`, the script uses the contracts in `coverage/<project>.json` in
 - `functions`: the contracts, in the format of `contracts.json`. `loops` has the tags of each loop of the function, in the order of the text.
 - `builtInOnly`: functions that verify, but have nothing to state about the result.
 - `blocked`: every other exported function with the first `cause` that stops it. `helper` is the function with this cause, if it is not the function itself. `suppression` marks a function that also reaches a `@ts-ignore` or `@ts-expect-error`. `then` is what stops it, or `verifies`, in a copy of the project where the common causes are replaced by code that RattleScript can read.
+- `blockedClasses`: the methods that do not verify, as a count for each class and cause.
+- `fork`: the branch with the same contracts. It also corrects types of the project, without which PixiJS verifies no function.
 
 An error counts for the function if it is on the lines of the function or its comment. When a file has TypeScript errors, the checker reports only those, so later causes in the same file are not counted.
 
