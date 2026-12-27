@@ -807,6 +807,38 @@ test('a wrong value in a file without a contract counts for the fields that can 
     expect(await run(code), code).toEqual(wrong);
 });
 
+const has =
+  '/** @param {ReadonlySet<string>} c @param {string} k @returns {boolean} @ensures result === c.has(k) */\n' +
+  'export function has(c, k) { return c.has(k); }\n';
+const set = '/** @param {Set<string>} c */\nexport function f(c) { ';
+test.each<[string, string, boolean]>([
+  ['the prototype of a function', 'export function Hash() {}\nHash.prototype.has = () => 1;', true],
+  ['the prototype of a class', 'export class Hash {}\nHash.prototype.has = () => 1;', true],
+  ['the prototype of a constant', 'export const Hash = function () {};\nHash.prototype.has = () => 1;', true],
+  ['a constructor function', 'export function Hash() { this.has = () => 1; }', true],
+  ['an object literal', 'const o = { has: () => 1 };\no.has = () => 2;', true],
+  ['a class', 'class Own { has() { return 1; } }\nconst o = new Own();\no.has = () => 2;', true],
+  ['a Set', set + 'c.has = () => false; }', false],
+  ['a new Set', 'const c = new Set();\nc.has = () => false;', false],
+  ['another name of a prototype', 'const p = Set.prototype;\np.has = () => false;', false],
+  ['another name of Set', 'const S = Set;\nS.prototype.has = () => false;', false],
+  ['any value', 'export function f(c) { c.has = () => false; }', false],
+  ['any prototype', 'export function f(c) { c.prototype.has = () => false; }', false],
+  ['a function that is a Set', 'export function H() {}\nH = Set;\nH.prototype.has = () => false;', false],
+  ['a variable', 'let H = function () {};\nH = Set;\nH.prototype.has = () => false;', false],
+  ['the prototype of a Set', 'export function H() {}\nH.prototype = Set.prototype;\nH.prototype.has = () => 1;', false],
+  [
+    'the prototype of a Set under another name',
+    'export function H() {}\nconst I = H;\nI.prototype = Set.prototype;\nH.prototype.has = () => 1;',
+    false,
+  ],
+  ['a subclass of Set', 'class S extends Set {}\nS.prototype.has = () => false;', false],
+])('a method of %s in another file counts only if it can be one of a built-in', async (_, code, verified) => {
+  const report = await check({ 'a.js': has, 'b.js': code, 'tsconfig.json': config({ allowJs: true }) });
+  expect(report.verified).toEqual(verified ? ['has'] : []);
+  if (!verified) expect(report.messages.join()).toContain('may be replaced');
+});
+
 test('a method that a file without a contract replaces counts for the methods that use it', async () => {
   const cls = `export class R {
   /** @ensures result === 1 */
