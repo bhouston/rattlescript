@@ -30,7 +30,7 @@ import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
-import { isParse, unnamedParse } from './zod-schemas.js';
+import { isParse, parsesDate, unnamedParse } from './zod-schemas.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
 // a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`
@@ -251,7 +251,7 @@ function standsAlone(node: ts.AwaitExpression): boolean {
 
 /**
  * Whether an expression is the result of a parse or a part of it. Each schema that a check reads makes new arrays and
- * objects with only scalars in them, so no other code has one.
+ * objects with only scalars in them, so no other code has one, except for a Date.
  */
 function fromParse(node: ts.Expression, checker: ts.TypeChecker): boolean {
   const e = unwrap(node);
@@ -259,7 +259,7 @@ function fromParse(node: ts.Expression, checker: ts.TypeChecker): boolean {
   const d = ts.isIdentifier(e) && localDeclaration(e, checker);
   if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.parent.flags & ts.NodeFlags.Const)
     return !!d.initializer && fromParse(d.initializer, checker);
-  return isParse(e, checker);
+  return isParse(e, checker) && !parsesDate(e, checker);
 }
 
 /**
