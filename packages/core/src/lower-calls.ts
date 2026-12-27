@@ -612,7 +612,7 @@ export function functionCall(
     if (at < 0 || unreadInputs[at] || node.arguments.some(ts.isSpreadElement))
       return fail(node, `Cannot tell which function this call passes for ${name}`);
     const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
-    return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
+    return [name, functionArgument(lowering, node.arguments[offset + at], given, parameters[at]!, scope)] as const;
   });
   /** The result can be an array of objects that the call passes, itself or in an object, so it must not change later. */
   const refuseShared = (arg: ts.Expression, values: Expr[]) => {

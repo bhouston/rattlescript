@@ -275,7 +275,7 @@ test('a passed function takes every argument that the function type allows', asy
     ['ap(bare, 300)', 'result === 300', narrow('uint8', 'number')],
     ['on(low, 300)', 'result === 300', narrow('uint8', 'number')],
     ['whole(low, 300)', 'result === 300', narrow('uint8', 'int')],
-    ['gen(low, 300)', 'result === 300', narrow('uint8', 'int')],
+    ['gen(low, 300)', 'result === 300', 'k has the type uint8 here, and the parameter f of gen allows 300'],
     ['ap(lowInt, 0.5)', 'result === 0.5', narrow('int', 'number')],
     ['ap(integers, 0.5)', 'result === 0.5', narrow('int', 'number')],
     ['ap(single, 0.1)', 'result === 0.1', narrow('float32', 'number')],
@@ -400,4 +400,100 @@ export function whole(f: (k: int) => number): number { return m(f, 300); }
 `);
   expect(other.verified).toEqual(['m']);
   expect(other.messages).toContain('its type is the type of the parameter f of m');
+});
+
+// TypeScript compares the function with the type that callers see, and the body passes what its own type allows.
+const seen = `interface M { any(k: number): number; bit(k: 0 | 1): number }
+interface P { (k: 0 | 1): number; tag?: 1 }
+interface Two { (k: 0 | 1): number; (k: 0 | 1, z: 1): number }
+/** @ensures result <= 1 */
+export function bit(k: 0 | 1): number { return k; }
+export function num(k: number): number { return k; }
+`;
+const contract = '/** @pure f\n * @ensures Object.is(result, f(300)) */\n';
+const body = `(f: M['any']): number { return f(300); }`;
+const narrowBit = 'k has the type 0 | 1 here, and the parameter f of run allows every number';
+test.each([
+  ['any', `export function run(f: any): number;\n${contract}export function run${body}`],
+  ['an interface', `export function run(f: P): number;\n${contract}export function run${body}`],
+  ['a union', `export function run(f: P | M['bit']): number;\n${contract}export function run${body}`],
+  ['a type parameter', `export function run<F>(f: F): number;\n${contract}export function run${body}`],
+  [
+    'a type parameter with a constraint',
+    `export function run<F extends M['bit']>(f: F): number;\n${contract}export function run${body}`,
+  ],
+  ['several signatures', `export function run(f: Two): number;\n${contract}export function run${body}`],
+  ['a constant with a type', `${contract}export const run: (f: P) => number = (f: M['any']) => f(300);`],
+  ['a constant that takes any', `${contract}export const run: (f: any) => number = (f: M['any']) => f(300);`],
+])('compares a passed function with the implementation behind %s', async (_, run) => {
+  const uses = `
+/** @ensures result === 300 */
+export function use(): number { return run(bit); }
+/** @ensures result === 300 */
+export function wide(): number { return run(num); }
+/** @pure f */
+export function on(f: (k: 0 | 1) => number): number { return run(f); }
+/** @pure f
+ * @ensures Object.is(result, f(300)) */
+export function onWide(f: (k: number) => number): number { return run(f); }
+`;
+  const { verified, messages } = await check(seen + run + uses);
+  expect(verified.toSorted()).toEqual(['bit', 'num', 'onWide', 'run', 'wide']);
+  expect(messages.split(narrowBit)).toHaveLength(3);
+});
+
+test('compares a passed function with the implementation behind an @overload', async () => {
+  const { verified, messages } = await check(
+    `/** @typedef {{ any(k: number): number }} M */
+/** @param {0 | 1} k
+ * @returns {number}
+ * @ensures result <= 1 */
+export function bit(k) { return k; }
+/** @param {number} k
+ * @returns {number} */
+export function num(k) { return k; }
+/** @overload
+ * @param {any} f
+ * @returns {number} */
+/** @pure f
+ * @param {M['any']} f
+ * @returns {number}
+ * @ensures Object.is(result, f(300)) */
+export function run(f) { return f(300); }
+/** @returns {number}
+ * @ensures result === 300 */
+export function use() { return run(bit); }
+/** @returns {number}
+ * @ensures result === 300 */
+export function wide() { return run(num); }
+/** @pure f
+ * @param {(k: 0 | 1) => number} f
+ * @returns {number} */
+export function on(f) { return run(f); }
+`,
+    'js',
+  );
+  expect(verified.toSorted()).toEqual(['bit', 'num', 'run', 'wide']);
+  expect(messages.split(narrowBit)).toHaveLength(3);
+});
+
+test('a type parameter behind an overload can be any type that it allows', async () => {
+  const { verified, messages } = await check(`${seen}
+export function gen(f: (k: 0 | 1) => number, x: number): number;
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function gen<T>(f: (k: T) => number, x: T): number { return f(x); }
+export function some(f: any, x: number): number;
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function some<T extends number>(f: (k: T) => number, x: T): number { return f(x); }
+/** @ensures result === 300 */
+export function a(): number { return gen(bit, 300); }
+/** @ensures result === 300 */
+export function b(): number { return some(bit, 300); }
+/** @ensures result === 300 */
+export function c(): number { return some(num, 300); }
+`);
+  expect(verified.toSorted()).toEqual(['bit', 'c', 'gen', 'num', 'some']);
+  expect(messages.split('does not say what T is in the type of f')).toHaveLength(3);
 });
