@@ -495,7 +495,9 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   if (!fixed && !stored)
     fail(
       d,
-      pattern ? 'Names for the fields of an object must be const' : 'A name for an object in an array must be const',
+      pattern
+        ? 'Names for the fields of an object must be const'
+        : `A name for an object${path.index ? ' in an array' : ''} must be const`,
     );
   const { optional, ...known } = path;
   if (optional) return behindOptional(lowering, d, known, optional, scope);
