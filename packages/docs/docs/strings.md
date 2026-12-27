@@ -86,10 +86,10 @@ export function yellow(text: string): string {
 
 A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
 
-A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. Store the result in a `const` and use that in the assertion:
+A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. This applies to nearly every function that copies an array with a spread or keeps the parts of a `split`, because JavaScript throws for an array that is too long as well. Store the result in a `const` and use that in the assertion:
 
 ```text
-Only code that runs can call label, which throws if a string gets too long. An assertion can use a const with the result
+Only code that runs can call label, which throws if a string or an array gets too long. An assertion can use a const with the result
 ```
 
 ### Computed replacements
@@ -297,6 +297,6 @@ Strings work in every numeric mode. Lengths and indices are safe integers. In fl
 
 The checker never treats an inconclusive answer as success. Quantified string properties and prefix facts about slices of concatenations, such as `label.startsWith(result.slice(0, -1))`, can exceed the solver budget. Restate them as equalities between slices where possible, as in the example above.
 
-Each string has at most 2<sup>53</sup> - 1 code units. JavaScript throws a `RangeError` before exceeding that limit, so a concatenation outside a quantifier or callback is checked only on paths where it succeeds. Actual engines throw at much smaller lengths. As with memory limits, that failure is outside the model.
+Each string that a parameter holds has at most 2<sup>53</sup> - 1 code units. About a string that the code makes, the checker knows this only where it uses [the limit](#the-longest-string). Actual engines throw at much smaller lengths. As with memory limits, that failure is outside the model.
 
 Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
