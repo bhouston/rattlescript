@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { aliased, arrayType, type Policy } from './declared-sorts.js';
+import { arrayType, type Policy } from './declared-sorts.js';
 import {
   isGeneric,
   isNullable,
@@ -12,22 +12,13 @@ import {
   type When,
 } from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
-import { elementFields, elementShape, members, recordShape, type Reading } from './records.js';
+import { elementFields, elementShape, members, membersOf, presentType, recordShape, type Reading } from './records.js';
 import { numeric } from './scalar.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
 
 // A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
 // The input of a field that the actual member lacks has any value, so each read first proves that the tag allows it.
-
-/** The members of a union type, also through aliases. A type that is no union is its own only member. */
-function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
-  if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
-  if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
-  const alias = aliased(type, checker);
-  const types = alias ? membersOf(alias, checker) : [];
-  return types.length > 1 ? types : [type];
-}
 
 /** The type of a field as in `scalarUnion`, or undefined if it says more than the kinds and values, as uint8 does. */
 function kinds({ sort, refinement }: Shape[number], policy: Policy): string | undefined {
@@ -111,18 +102,6 @@ export function elementsShape(
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const union = element && taggedShape(element, checker, policy);
   return union ? elementFields(union, element!) : elementShape(type, checker, policy);
-}
-
-/** T for `T | null`, `?T` or an optional parameter of type T. Undefined for a union with several other members. */
-export function presentType(type: ts.TypeNode | undefined, checker: ts.TypeChecker): ts.TypeNode | undefined {
-  let given = type;
-  while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
-    given = given.type;
-  const { Null, Undefined } = ts.TypeFlags;
-  const [object, ...others] = (given ? membersOf(given, checker) : []).filter(
-    (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
-  );
-  return others.length ? undefined : object;
 }
 
 /** The fields of an object that can be null or undefined. */

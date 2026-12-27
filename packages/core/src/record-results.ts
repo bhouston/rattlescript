@@ -56,9 +56,18 @@ import {
   type Mode,
   type RecordPath,
 } from './lowering.js';
-import { elementFields, fieldArrays, leaves, maybeOf, objectLeaves, padding, recordShape } from './records.js';
+import {
+  elementFields,
+  fieldArrays,
+  leaves,
+  maybeOf,
+  objectLeaves,
+  padding,
+  presentType,
+  recordShape,
+} from './records.js';
 import { numeric, type Typed } from './scalar.js';
-import { canBe, elementsShape, presentType, taggedShape } from './tagged-unions.js';
+import { canBe, elementsShape, taggedShape } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 
 export const literalResult =
@@ -161,7 +170,6 @@ function objectValues(
   object: ObjectResult,
   scope: Scope,
 ): { made: Stmt[]; values: Expr[] } {
-  const { checker } = lowering;
   const node = strip(given);
   const loc = location(node);
   const made = leftCall(lowering, node, scope);

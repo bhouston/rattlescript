@@ -17,6 +17,7 @@ import {
   reading,
   readableField,
   recordFields,
+  presentType,
   recordShape,
   recordValues,
 } from './records.js';
@@ -159,7 +160,6 @@ import {
   elementsShape,
   ifPresent,
   present,
-  presentType,
   onlyBranch,
   recordDeclaration,
   taggedShape,

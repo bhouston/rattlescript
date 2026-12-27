@@ -8,6 +8,7 @@ import {
   type ClassField,
 } from './class-fields.js';
 import {
+  aliased,
   anything,
   arrayType,
   declared,
@@ -26,7 +27,6 @@ import {
 } from './declared-sorts.js';
 import { arrayOf, identities, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
-import { presentType } from './tagged-unions.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -977,7 +977,27 @@ export function elementShape(
   return;
 }
 
-/** The input for each scalar field of an object. `outer` says when there is an object. */
+/** The members of a union type, also through aliases. A type that is no union is its own only member. */
+export function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
+  if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
+  if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
+  const alias = aliased(type, checker);
+  const types = alias ? membersOf(alias, checker) : [];
+  return types.length > 1 ? types : [type];
+}
+
+/** T for `T | null`, `?T` or an optional parameter of type T. Undefined for a union with several other members. */
+export function presentType(type: ts.TypeNode | undefined, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  let given = type;
+  while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
+    given = given.type;
+  const { Null, Undefined } = ts.TypeFlags;
+  const [object, ...others] = (given ? membersOf(given, checker) : []).filter(
+    (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
+  );
+  return others.length ? undefined : object;
+}
+
 /** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
 const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
 
@@ -985,6 +1005,7 @@ const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, n
 export const maybeOf = (shape: Shape) =>
   shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
 
+/** The input for each scalar field of an object. `outer` says when there is an object. */
 export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { sort: Sort })[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases }) => {
