@@ -8,7 +8,7 @@ const at = (d: { file: string; line: number; column: number }) =>
 
 export const command = defineCommand({
   command: 'suggest [files..]',
-  describe: 'Suggest preconditions for functions that have no contract',
+  describe: 'Suggest a @requires for each function without a contract that can fail a built-in check',
   builder: (parser) =>
     sourceOptions(parser, 'JavaScript or TypeScript files').options({
       json: { type: 'boolean', describe: 'Print the suggestions as JSON' },

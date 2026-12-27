@@ -38,8 +38,11 @@ jobs:
           REF: ${{ inputs.ref || github.ref_name }}
         run: |
           if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            npm pkg set "version=${REF#v}" --prefix packages/cli
+            VERSION="${REF#v}"
+          else
+            VERSION="$(npm view @rattlescript/cli version)"
           fi
+          npm pkg set "version=$VERSION" --prefix packages/cli
       - run: pnpm docs:build
       - uses: actions/upload-pages-artifact@v5
         with:

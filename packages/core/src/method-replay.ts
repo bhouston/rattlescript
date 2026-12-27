@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { Diagnostic } from './ir.js';
+import { isAsync } from './lower-await.js';
 import { literal } from './regression.js';
 
 // Only print a small, pure expression language. Never splice the original
@@ -61,7 +62,7 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
     );
     if (!named && (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default)) continue;
     for (const method of cls.members) {
-      if (!ts.isMethodDeclaration(method) || !ts.isIdentifier(method.name) || !method.body) continue;
+      if (!ts.isMethodDeclaration(method) || !ts.isIdentifier(method.name) || !method.body || isAsync(method)) continue;
       const tag = ts
         .getJSDocTags(method)
         .find((t) => t.tagName.text === 'ensures' && t.getStart() <= offset && offset < t.end);
