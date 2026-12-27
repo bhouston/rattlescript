@@ -6,8 +6,10 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
+  arrayOf,
   byPlace,
   children,
+  collectionParts,
   declaredName,
   elementSort,
   excluded,
@@ -18,7 +20,7 @@ import {
   nullable,
   sortParts,
 } from './ir.js';
-import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
+import type { Expr, Fn, Param, Scalar, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -272,6 +274,14 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
   };
 }
 
+/** The array that a function gets for an argument. It gets the values of a local Set, as of a Set parameter. */
+function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
+  const sort = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
+  if (!isCollection(sort)) return sort;
+  const { key, value } = collectionParts(sort);
+  return value ? undefined : arrayOf(key as Scalar);
+}
+
 /**
  * What each type parameter of a called function stands for: the sort that holds every argument given for it. A contract
  * holds for each type, so the choice only decides how a value is represented.
@@ -306,7 +316,7 @@ function instantiation(
     if (!isGeneric(base)) continue;
     let given: Sort;
     if (isArray(sort)) {
-      const array = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
+      const array = arrayArgument(lowering, arg, scope);
       if (!isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
       given = elementSort(array);
     } else {
@@ -599,7 +609,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
     if (isArray(sort)) {
-      if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
+      if (!ts.isIdentifier(arg) || arrayArgument(lowering, arg, scope) !== sort)
         fail(arg, `Expected the name of a ${sort} array`);
       // The callee reads the current state. Only an array result could keep a reference to it.
       if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)

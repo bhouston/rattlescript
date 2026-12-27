@@ -583,6 +583,7 @@ test('the tag needs a contract, a result type and a function that supports it', 
 test('the declared types follow the rules for the function of a package', async () => {
   const cases: [string, string][] = [
     ['(xs: number[]): number', 'it can change the array xs. Only readonly array parameters are supported'],
+    ['(set: Set<string>): number', 'it can change the Set set. Declare it as ReadonlySet'],
     ['<T>(x: T): number', 'only type parameters with a constraint such as D extends Date are supported'],
     [
       '<D extends Date | null>(x: D): number',

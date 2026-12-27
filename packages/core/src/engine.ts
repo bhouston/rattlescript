@@ -65,13 +65,14 @@ import {
   type Cells,
   type Nils,
 } from './arrays.js';
-import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type Coll } from './collections.js';
+import { emptied, freshCollection, has, inserted, keyOf, ordered, removed, valueAt, type Coll } from './collections.js';
 import { resultArrays } from './records.js';
 import type { Settings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
   arrayName,
+  arrayOf,
   byPlace,
   children,
   collectionParts,
@@ -103,6 +104,7 @@ import type {
   Nullable,
   ProofDiagnostic,
   ProofReport,
+  Scalar,
   Sort,
   Stmt,
 } from './ir.js';
@@ -597,6 +599,8 @@ class Execution {
   private hasExpensiveMath = false;
   /** The array parameters that something reads. */
   private readonly touched = new Set<string>();
+  /** The order of the values of each local Set that a function got. */
+  private readonly sequences = new Map<Coll, { name: string; array: ArrayValue }>();
   /** The results of toLowerCase and toUpperCase, by the number of the term. */
   private readonly cased = new Map<number, Cased>();
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
@@ -1810,7 +1814,14 @@ class Execution {
       }
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
-      const value = local?.sort === 'cells' ? view(this.ctx, local) : x.kind === 'var' ? caller.get(x.name) : undefined;
+      const value =
+        local?.sort === 'cells'
+          ? view(this.ctx, local)
+          : local?.sort === 'collection'
+            ? this.valuesOf(local, path)
+            : x.kind === 'var'
+              ? caller.get(x.name)
+              : undefined;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -1850,6 +1861,17 @@ class Execution {
       this.callDepth--;
       this.arrays = caller;
     }
+  }
+
+  /** The values of a Set in some order, which stays the same until the Set changes. */
+  private valuesOf(set: Coll, path: Bool): ArrayValue {
+    const known = this.sequences.get(set);
+    const name = known?.name ?? 'order' + this.fresh++;
+    const array = known?.array ?? freshArray(this.ctx, arrayOf(collectionParts(set.type).key as Scalar), name, set.z);
+    this.sequences.set(set, { name, array });
+    // An assumption in a quantifier could depend on its variable.
+    if (!this.quantifierDepth) this.queries.push({ assume: path.implies(ordered(this.ctx, set, array, name)) });
+    return array;
   }
 
   /** Call a function, and record where it throws in the state of the caller. */
@@ -3910,7 +3932,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
-    const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
+    const args = fn.params.map(({ name, sort, range, class: type, set }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol);
@@ -3966,13 +3988,22 @@ class Execution {
         };
         this.arrays.set(name, array);
         this.inputs.set(array, name);
-        path = path.and(length.ge(0)).and(length.le(0xffffffff));
+        path = path.and(length.ge(0)).and(length.le(set ? Number.MAX_SAFE_INTEGER : 0xffffffff));
         return { sort: 'number', z: length };
       }
       const term = this.symbol(sort, symbol);
       if (term.sort === 'string') narrow(lengthBound(term));
       return term;
     });
+    const { quantifiers, fresh } = this;
+    const sets = fn.sets?.map((e) => predicate(this.clause(e, new Map(), path), e.loc));
+    const own = this.fresh - fresh;
+    // These facts oblige nothing, and the function has read nothing yet.
+    if (sets) {
+      this.quantifiers = quantifiers;
+      this.queries.length = this.reads.length = 0;
+      this.touched.clear();
+    }
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     if (rounding.length) this.omitRounding(rounding);
@@ -3991,8 +4022,9 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ...(sets && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0,
-      hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
+      hasFreshSymbols: this.fresh > own || this.cells.size > 0,
     };
   }
 }

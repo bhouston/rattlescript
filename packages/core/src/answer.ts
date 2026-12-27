@@ -163,6 +163,8 @@ export interface Problem {
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
+  /** What is true of the Set parameters. */
+  sets?: Bool;
   /** Some query uses a square root or a trigonometric function. */
   hasExpensiveMath: boolean;
   /** The array parameters that something reads. */
@@ -428,6 +430,11 @@ export class Answering {
             ? await search(texts, resourceLimits.restricted)
             : 'unknown';
         let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
+        // Most goals need nothing of this, and the solver takes two or three times as many steps with it.
+        if (status !== 'unsat' && problem.sets && !guessed && !requireCertificates) {
+          solver.add(problem.sets);
+          if (status === 'sat') status = await attempt('solver', allowed, () => solver.check());
+        }
         if (filled) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
@@ -510,13 +517,13 @@ export class Answering {
               name.startsWith('alias.') &&
               !this.ctx.isTrue(model.eval((args[i] as Term).z as Bool, true));
             const counterexample = Object.fromEntries(
-              fn.params.flatMap(({ name, sort, range }, i) =>
+              fn.params.flatMap(({ name, sort, range, set }, i) =>
                 sort === 'object' || (range && range.min === range.max) || distinct(name, i)
                   ? []
                   : [
                       [
                         problem.arrays.has(name)
-                          ? arrayName(name) + '.length'
+                          ? arrayName(name) + (set ? '.size' : '.length')
                           : isCollection(sort)
                             ? name + '.size'
                             : name,
@@ -621,6 +628,7 @@ export class Answering {
             const facts = problem.queries
               .slice(0, problem.queries.indexOf(q))
               .flatMap((earlier) => ('assume' in earlier ? [earlier.assume] : []));
+            if (problem.sets) facts.push(problem.sets);
             const violation = this.ctx.And(q.formula, ...facts);
             const simplified = (await this.ctx.simplify(violation)) as Bool;
             // Extra facts only choose which violation to show.

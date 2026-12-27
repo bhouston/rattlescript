@@ -425,6 +425,38 @@ export function sameValueZero(
   return same ? { kind: 'binary', op: '||', loc, left: expr, right: same } : expr;
 }
 
+/** What a Set parameter allows. Its `entries()` gives each value twice and no position. */
+export const setUses =
+  'A Set parameter supports only size, has, for...of, [...set] and calls that take it by its name. It cannot be changed or aliased';
+
+/** The values of a Set differ from each other, and none is -0. */
+export function setFacts(lowering: Lowering, param: ts.ParameterDeclaration, name: string, sort: ArraySort): Expr {
+  const loc = location(param);
+  const at = param.name as ts.Identifier;
+  const all = (index: string, upper: Expr, body: Expr): Expr => ({
+    kind: 'quantifier',
+    op: 'forall',
+    loc,
+    name: index,
+    lower: { kind: 'literal', loc, value: 0 },
+    upper,
+    body,
+  });
+  const [i, j] = [lowering.freshCallbackBinding(), lowering.freshCallbackBinding()];
+  const value = (index: string): Typed => ({
+    sort: elementSort(sort),
+    expr: { kind: 'index', loc, name, index: { kind: 'var', loc, name: index } },
+  });
+  const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', loc, operand });
+  let holds = all(j, { kind: 'var', loc, name: i }, not(sameValueZero(lowering, at, [at, value(i)], [at, value(j)])));
+  if (numeric(elementSort(sort) as Sort)) {
+    const right: Expr = { kind: 'literal', loc, floating: true, value: -0 };
+    const negative: Expr = { kind: 'binary', op: 'is', loc, left: convert(value(i), 'float64', at), right };
+    holds = { kind: 'binary', op: '&&', loc, left: not(negative), right: holds };
+  }
+  return all(i, { kind: 'length', loc, name }, holds);
+}
+
 // A left fold with an explicit initial value. The callback may start with
 // invariant(...) clauses over the accumulator, the index and captured values.
 // They describe the state before visiting each index, and at the end.
@@ -636,6 +668,7 @@ export function arrayValue(
     const name = lowering.irName(node);
     const sort = scope.get(name);
     if (!isArray(sort)) return;
+    if (!returning && lowering.isSet(node)) fail(node, setUses);
     if (mutable.has(name) && !returning)
       fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
     result = { sort, expr: { kind: 'array', loc, name } };

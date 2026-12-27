@@ -486,12 +486,27 @@ export class Lowering {
 
   /** Whether an expression has an IR name: an identifier, or an array that got one. */
   isName(node: ts.Expression) {
-    return ts.isIdentifier(node) || this.parts.has(node);
+    return ts.isIdentifier(node) || this.parts.has(node) || !!this.spreadSet(node);
   }
 
-  irName(id: ts.Expression) {
+  /** Whether an expression is the name of a parameter that is a Set. */
+  isSet(node: ts.Expression) {
+    return ts.isIdentifier(node) && this.fn.params.some((p) => p.set && p.name === this.irName(node));
+  }
+
+  /** The Set parameter whose values `[...set]` has. Nothing changes a Set, so this copy is the array that stands for it. */
+  private spreadSet(node: ts.Expression) {
+    const [part, ...more] = ts.isArrayLiteralExpression(node) ? node.elements : [];
+    return part && !more.length && ts.isSpreadElement(part) && this.isSet(part.expression)
+      ? part.expression
+      : undefined;
+  }
+
+  irName(id: ts.Expression): string {
     const part = this.parts.get(id);
     if (part) return part.name;
+    const set = this.spreadSet(id);
+    if (set) return this.irName(set);
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
       : this.checker.getSymbolAtLocation(id);

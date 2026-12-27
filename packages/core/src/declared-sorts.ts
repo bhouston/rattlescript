@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
+import { arrayOf, collectionParts, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
@@ -929,6 +929,17 @@ export function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.T
     : undefined;
 }
 
+/** The element type of a parameter that is a Set, as in `Set<T>` or `ReadonlySet<string>`. */
+export function setElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  const type = param.type ?? ts.getJSDocType(param);
+  if (!type || !ts.isTypeReferenceNode(type) || !/^(?:Readonly)?Set$/.test(type.typeName.getText())) return;
+  return builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ? type.typeArguments?.[0] : undefined;
+}
+
+/** Whether the type of a parameter lets a function whose body is not read change a Set. */
+export const changesSet = (param: ts.ParameterDeclaration, checker: ts.TypeChecker) =>
+  !!setElement(param, checker) && (param.type ?? ts.getJSDocType(param))!.getText().startsWith('Set');
+
 export function parameterSort(
   param: ts.ParameterDeclaration,
   checker: ts.TypeChecker,
@@ -937,7 +948,13 @@ export function parameterSort(
   nil = false,
 ): Param['sort'] {
   const annotation = param.type ?? ts.getJSDocType(param);
+  // Without arrays a Set stays a collection.
+  const element = policy.method || (policy.floating && !policy.mixed) ? undefined : setElement(param, checker);
+  const generic = element && parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
+  if (generic && isNullable(generic)) fail(element, nullableElements);
+  if (generic) return arrayOf(generic as Exclude<Sort, 'object' | 'unknown'>);
   const collection = annotatedCollection(annotation, checker, policy);
+  if (element && collection) return arrayOf(collectionParts(collection.sort).key as Scalar);
   if (collection) {
     if (!collection.readonly)
       fail(

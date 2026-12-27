@@ -28,7 +28,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Subclasses and private fields by default                          | RefScript checks subclasses                                          | [#505](https://github.com/bhouston/rattlescript/issues/505) |
 | Objects and arrays in async functions, `Promise.all`              | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/rattlescript/issues/894) |
 | `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
-| Iterating `Map` and `Set`                                         | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
+| Iterating a `Map` or a local `Set`                                | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
 | Linear loop invariants                                            | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
 | Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910) |
 | Lemmas outside `.rts` files                                       | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504) |

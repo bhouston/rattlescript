@@ -1,7 +1,7 @@
 import type { Arith, Bool, Context, FP, Seq, SMTArray } from 'z3-solver';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
-import { freshNils, readNils, writeNils, type Nils } from './arrays.js';
+import { freshNils, readNils, writeNils, type ArrayValue, type Nils } from './arrays.js';
 import { collectionParts, isNullable, sortParts, type CollectionSort, type Sort } from './ir.js';
 import { bool, lifted, minusZero, safe, type AnyTerm, type Term } from './terms.js';
 
@@ -95,6 +95,19 @@ export function emptied(ctx: Context, coll: Coll): Coll {
 
 export function has(coll: Coll, key: unknown): Bool {
   return coll.present.select(key as Arith) as Bool;
+}
+
+/** What makes an array the values of a Set: each one is present, and each present key has a position. */
+export function ordered(ctx: Context, set: Coll, array: ArrayValue, name: string): Bool {
+  const domain = smtSort(ctx, collectionParts(set.type).key);
+  const i = ctx.Int.const('at' + name);
+  const k = ctx.Const('key' + name, domain);
+  const position = ctx.Array.const('positions' + name, domain, ctx.Int.sort()).select(k as Arith) as Arith;
+  const inside = (index: Arith) => index.ge(0).and(index.lt(set.z));
+  const key = (index: Arith) => keyOf(ctx, array.read(index) as Term) as Arith;
+  return ctx
+    .ForAll([i], inside(i).implies(has(set, key(i))))
+    .and(ctx.ForAll([k], has(set, k).implies(inside(position).and(key(position).eq(k as Arith)))));
 }
 
 export function removed(ctx: Context, coll: Coll, key: unknown): Coll {
