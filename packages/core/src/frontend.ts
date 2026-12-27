@@ -121,7 +121,7 @@ import {
   setUses,
   withoutName,
 } from './lower-arrays.js';
-import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
+import { changedArgument, callsInner, innerDeclaration, localFunction } from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
@@ -1478,6 +1478,12 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
+    const change = changedArgument(node.body!, p, checker);
+    if (change)
+      fail(
+        change,
+        `it changes ${change.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change an argument`,
+      );
   }
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
