@@ -245,4 +245,30 @@ export function add(xs) { return xs.length === 0 ? 0 : xs[0] * 2; }
       expect.stringContaining('* is unsupported on a value of type unknown or any'),
     ]);
   });
+
+  test('a method can read the length of an {Array}, but not write it', async () => {
+    const text = (body: string, claim: string) => `/** @typedef {Array} Arr */
+/** @returns {number}
+ * @ensures result === 1 */
+export function one() { return 1; }
+export class C {
+  constructor() {
+    /** @type {number} */
+    this.n = 0;
+  }
+  /** @param {Arr} xs
+   * @param {number} n
+   * @returns {number}
+   * @ensures ${claim} */
+  f(xs, n) { ${body} return xs.length; }
+}
+`;
+    const good = await check(text('this.n = n;', 'Object.is(result, xs.length)'), '.js', isolated);
+    expect(good.messages).toEqual([]);
+    expect(good.verified).toContain('C.f');
+    // `new C().f([], -0)` returns 0.
+    const bad = await check(text('xs.length = n;', 'Object.is(result, n)'), '.js', isolated);
+    expect(bad.verified).not.toContain('C.f');
+    expect(bad.messages.join()).toContain('A write to the length of an array parameter is unsupported');
+  });
 });

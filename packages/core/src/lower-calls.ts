@@ -6,6 +6,7 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { harmless } from './harmless.js';
 import { functionArgument } from './local-functions.js';
+import { inputsOf } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -40,7 +41,6 @@ import {
   mapSorts,
   nullableArgument,
   recordArgument,
-  recordPath,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
@@ -613,13 +613,19 @@ export function functionCall(
     const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
     return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
   });
-  const records = (arg: ts.Expression, shape: Shape, i: number) => {
-    const values = elementsArgument(lowering, arg, shape, scope, mode);
-    if (mutable.has(recordPath(lowering, arg, scope, mode)!.name) && target.fn.recordResult?.array)
+  /** The result can be an array of objects that the call passes, itself or in an object, so it must not change later. */
+  const refuseShared = (arg: ts.Expression, values: Expr[]) => {
+    const changes = (e: Expr): boolean =>
+      e.kind === 'var' ? e.name.includes('[]') && mutable.has(arrayName(e.name)) : children(e).some(changes);
+    if (target.fn.recordResult?.array && values.some(changes))
       fail(
         arg,
         'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
       );
+  };
+  const records = (arg: ts.Expression, shape: Shape, i: number) => {
+    const values = elementsArgument(lowering, arg, shape, scope, mode);
+    refuseShared(arg, values);
     checkFields(checker, arg, checker.getTypeAtLocation(parameters[i]!), true);
     return values;
   };
@@ -758,8 +764,12 @@ export function functionCall(
     if (shape) {
       const { name } = parameters[i]!;
       const given = arg ?? defaults[i]!;
+      const check = () => checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      // An argument without a field for an array can have a getter there, which says more than the missing field.
+      if (inputsOf('', shape.sort as Shape).some(({ sort }) => isArray(sort))) check();
       const values = recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
-      checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      refuseShared(given, values);
+      check();
       return values;
     }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);

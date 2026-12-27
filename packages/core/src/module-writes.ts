@@ -151,7 +151,7 @@ function accessKey(node: Access) {
   return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key : undefined;
 }
 
-const globalObject = (given: ts.Expression): boolean => {
+export const globalObject = (given: ts.Expression): boolean => {
   const node = unwrap(given);
   if (isAccess(node)) {
     const key = accessKey(node)?.text ?? '';

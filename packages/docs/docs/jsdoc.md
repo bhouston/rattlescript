@@ -256,7 +256,9 @@ Nothing calls the lemma when the program runs. A call such as `ordered(xs, 0, 0)
 
 A lemma that fails its own proof proves nothing: each function that uses it is reported with `Unverified callee`. A name that is no lemma, a wrong number or type of arguments and a comment that is not directly before a statement or a closing brace are errors.
 
-A lemma must be a top-level function declaration with a body. `@lemma` is unsupported in a class, with `--isolated`, with `@trusted` and on a function that a declaration file of a package declares. A `.ts` or `.js` file cannot import a lemma from a `.rts` module.
+A lemma must be a top-level function declaration with a body. `@lemma` is unsupported with `@trusted` and on a function that a declaration file of a package declares. A `.ts` or `.js` file cannot import a lemma from a `.rts` module.
+
+A use stands in a top-level function, or in a [function inside one](supported.md#functions-inside-functions) that has statements. A use in a method of a class, or in the callback of an array method, is an error, and so is a method that calls a function with a use. A use before a `case` belongs to the end of the case above it, so it holds only where that case falls through: after a `break` or a `return`, and before the first `case`, it is an error. With `--isolated`, a function uses the lemmas of its own file, and a lemma from an import is an error.
 
 ## Check array callbacks
 

@@ -6,8 +6,8 @@ import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   packageElements,
+  arrayInputs,
   arraysOf,
-  fieldArrays,
   inputsOf,
   objectLeaves,
   whenThere,
@@ -17,6 +17,7 @@ import {
   patternShape,
   reading,
   readableField,
+  readsFieldArray,
   recordFields,
   presentType,
   recordShape,
@@ -44,6 +45,7 @@ import {
   builtinUse,
   derivedClasses,
   mayDerive,
+  unseenBase,
   mayReplace,
   memberPlace,
   comparable,
@@ -115,6 +117,7 @@ import {
 import {
   arrayValue,
   count,
+  join,
   isNewArray,
   iterate,
   noteArrays,
@@ -597,6 +600,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
           )
         : coalesce(inner, value, lowering.expression(inner.right, scope, mode));
   }
+  const joined = join(lowering, node, scope, mode);
+  if (joined) return joined;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
     const missing = `${node.getText()} can be undefined`;
@@ -1142,7 +1147,12 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     const proved =
       use && ts.isCallExpression(use) && !use.questionDotToken && lowering.signatureOf(use.expression)?.fn.lemma;
     if (comment && (!proved || call.arguments.length !== 1))
-      fail(call, 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)');
+      fail(
+        call,
+        lowering.policy.method
+          ? 'A method cannot call a function that uses a lemma'
+          : 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)',
+      );
     if (proved && ts.isCallExpression(use)) {
       // Such a call would run, and the proof takes it for erased.
       if (!comment && !lowering.fn.lemma && !isNative(node.getSourceFile()))
@@ -1440,8 +1450,15 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // A default runs only when the argument is omitted. Evaluate it once at
   // entry so its checks hold even when no verified caller omits it.
   // In a method, it can name the parameters before it.
-  const before = (i: number): Scope =>
-    new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
+  const before = ({ name }: ts.ParameterDeclaration): Scope =>
+    new Map(
+      fn.params
+        .slice(
+          0,
+          fn.params.findIndex((p) => p.name === name.getText()),
+        )
+        .map((p) => [p.name, p.sort]),
+    );
   // The parameters whose default has such a clause at the end of the requirements.
   const floating: number[] = [];
   /** The last parameter that a clause names, or all of them if a name is not plain. */
@@ -1485,7 +1502,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           loc: location(parameter.initializer),
           kind: 'const',
           name: '#default:' + i,
-          expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
+          expr: lowering.expected(parameter.initializer, methods ? before(parameter) : new Map(), contract, sort),
         },
         parameterType(parameter, checker),
         '#default:' + i,
@@ -2156,7 +2173,10 @@ export function lower(
             ? true
             : forceMixed === 'arrays'
               ? !declaredName(name).includes('$') &&
-                (node.parameters.some((p) => array(parameterType(p, checker), 'parameter')) ||
+                (node.parameters.some((p) => {
+                  const type = parameterType(p, checker);
+                  return array(type, 'parameter') || readsFieldArray(p, type, checker);
+                }) ||
                   array(resultType(node, checker)))
               : forceMixed,
         );
@@ -2280,7 +2300,7 @@ export function lower(
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
                   taggedShape(type, checker, numericPolicy) ??
-                  recordShape(type, checker, numericPolicy, reading(keys)));
+                  recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -2332,8 +2352,7 @@ export function lower(
               ...(map && { map: true as const }),
               ...(missing && { nil: sort }),
             });
-            for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
-              params.push({ ...behind, ...field, ...(numericType && { refinement: numericType + '[]' }) });
+            for (const field of arrayInputs(id, { sort: elements })) params.push({ ...behind, ...field });
           } else if (part?.array) {
             if (omitted) fail(param, onlyScalars);
             params.push(...arraysOf(id, part.sort));
@@ -2751,7 +2770,7 @@ export function lower(
             overriding.map((c) => {
               const { fileName } = c.getSourceFile();
               const name = c.name?.text ?? 'a class expression';
-              const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}`;
+              const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}${unseenBase(c, checker)}`;
               // Another class at the top level can have the name of a class inside a function.
               const top = ts.isClassDeclaration(c) && ts.isSourceFile(c.parent);
               return { file: resolve(fileName), name: top ? name : '', ...(!compared(c) && { problem }) };
