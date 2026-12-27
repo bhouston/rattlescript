@@ -276,7 +276,7 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.record`, `z.
 
 ### What is trusted
 
-For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. It also trusts that no getter of the input and no function of a `.refine` changes a `Date` that Zod has already checked. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
+For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. It also trusts that no getter of the input and no function in a schema, such as one of `.refine` or `.transform`, changes a `Date` that Zod has already checked. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
 
 ```json
 {

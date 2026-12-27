@@ -6,7 +6,7 @@ import { isNullable, nullable } from './ir.js';
 import type { Expr, Location, Nullable, Scalar, Shape, Sort } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
 import { predicate } from './numeric-refinement.js';
-import { arraysOf, explain, inputsOf, mixedElement, presentType, refuseKey, whenThere } from './records.js';
+import { arraysOf, explain, inputsOf, mixedElement, presentType, reasonOf, refuseKey, whenThere } from './records.js';
 import { ifPresent } from './tagged-unions.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
@@ -580,7 +580,12 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
     const [kind] = kinds;
     const sort = kinds.size === 1 && kind !== 'Date' ? nullable(kind, nil) : 'unknown';
     if (within === 'array' && sort === 'unknown')
-      fail(node, kinds.has('Date') ? 'A Date in an array is unsupported in a schema' : mixedElement);
+      fail(
+        node,
+        kinds.has('Date')
+          ? 'A Date in an array, or in an object that a function returns, is unsupported in a schema'
+          : mixedElement,
+      );
     return { sort, ...(nil.undefined && { optional: true }) };
   }
   if (nil.null || nil.undefined) {
@@ -603,7 +608,7 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
       node,
       within === 'nullable'
         ? 'An array in an object that can be null or undefined is unsupported in a schema'
-        : 'An array in the elements of another array is unsupported in a schema',
+        : 'An array in the elements of another array, or in an object that a function returns, is unsupported in a schema',
     );
   const { sort } = partOf(element!, policy, 'array');
   if (!inputsIn('', { sort }).length) fail(node, 'No field of the objects in this array can be read');
@@ -627,7 +632,11 @@ function shapeOf(fields: NonNullable<Schema['fields']>, policy: Policy, within: 
 function refuseUnread(shape: Shape, { fields }: Schema, type: ts.Node) {
   for (const [name, field] of fields!) {
     const own = shape.find((one) => one.name === name);
-    if (!own) fail(type, `A result needs a schema whose fields can all be read. The field ${name} of this one cannot`);
+    if (!own)
+      fail(
+        type,
+        `A result needs a schema whose fields can all be read. The field ${name} of this one cannot: ${reasonOf(shape, name)}`,
+      );
     if (typeof own.sort !== 'string') refuseUnread(own.sort, field as Schema, type);
   }
 }

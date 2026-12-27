@@ -868,8 +868,10 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
       return !!lowering.signatures.get(expr.name)?.fn.newArray;
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
+    case 'external':
+      return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted', 'external'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
   }
 }
 

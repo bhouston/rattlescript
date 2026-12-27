@@ -323,7 +323,10 @@ const unsupported: [schema: string, message: string][] = [
   ],
   ['z.object({ x: z.number().brand<"Id">() })', 'Expected a schema made of z.object'],
   ['z.object({ x: z.file() })', 'z.file is unsupported in a schema'],
-  ['z.object({ x: z.array(z.date()) })', 'A Date in an array is unsupported in a schema'],
+  [
+    'z.object({ x: z.array(z.date()) })',
+    'A Date in an array, or in an object that a function returns, is unsupported in a schema',
+  ],
   ['z.object({ x: z.date().refine((d) => d.setTime(NaN)) })', 'Its function gets the Date and can change it'],
   ['z.object({ x: z.date().default(new Date(0)) })', '.default is read only with one string'],
   ['z.object({ x: z.literal(0) })', 'z.literal of 0 also accepts -0'],
@@ -1304,6 +1307,43 @@ export async function f(${param}): Promise<boolean> { ${body} }`;
   at.setTime(NaN);
   expect(+(await parsing).at).toBeNaN();
   expect(zod3.date().parse(at.setTime(0) === 0 && at)).not.toBe(at);
+});
+
+// Such a parse gives the Date itself, which other code can change during the wait.
+test.each([
+  ['z.date()', 'const d = S.parse(x);', '!Number.isNaN(+d)'],
+  ['z.date()', 'const d: Date = S.parse(x);', '!Number.isNaN(+d)'],
+  ['z.union([z.date(), z.number().min(1)])', 'const d = S.parse(x);', "typeof d === 'number' || !Number.isNaN(+d)"],
+  ['z.date().nullable()', 'const d = S.parse(x);', 'd === null || !Number.isNaN(+d)'],
+])('an async function reads a Date from %s only before an await', async (schema, read, holds) => {
+  const text = (body: string) => `import { z } from 'zod';
+export const S = ${schema};
+/** @ensures result */
+export async function f(x: unknown): Promise<boolean> { ${body} }`;
+  const cases = [
+    [`${read} await null; return ${holds};`, `await null; ${read} return ${holds};`],
+    [
+      `${read} for (let i = 0; i < 2; i++) { if (!(${holds})) return false; await null; } return true;`,
+      `for (let i = 0; i < 2; i++) { await null; ${read} if (!(${holds})) return false; } return true;`,
+    ],
+  ];
+  for (const [wrong, right] of cases) {
+    const { verified, messages } = await check(text(wrong!));
+    expect(verified, wrong).toEqual([]);
+    expect(messages.join('\n'), wrong).toContain('so d is unsupported here');
+    expect(await check(text(right!)), right).toMatchObject({ verified: ['f'], messages: [] });
+  }
+  // Node, with Zod 4: the wrong function gives false.
+  const S = new Function('z', `return ${schema}`)(zod4) as { parse: (x: unknown) => Date };
+  const f = async (x: unknown) => {
+    const d = S.parse(x);
+    await null;
+    return !Number.isNaN(+d);
+  };
+  const at = new Date(5);
+  const result = f(at);
+  at.setTime(NaN);
+  expect(await result).toBe(false);
 });
 
 test('a checked export tests a Date in the type of a schema', async () => {
