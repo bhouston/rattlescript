@@ -739,6 +739,8 @@ class Execution {
   private others = new Map<ObjectTerm, { shared?: string }>();
   /** What the methods that run now preserve. */
   private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
+  /** The path of each check of a default in the function that is checked on its own. */
+  private early?: Map<Stmt, Bool>;
   /** The objects whose constructor runs now. Their invariants need not hold yet. */
   private readonly unfinished: ObjectTerm[] = [];
 
@@ -3868,7 +3870,12 @@ class Execution {
   // fallthrough and keep early returns as separate guarded outcomes.
   private block(body: Stmt[], parent: Env, path: Bool, exits: Exit[]): Bool {
     const env = new Map(parent);
+    // The path of the statements around the check of a default, which runs on a path of its own.
+    let resume: Bool | undefined;
     for (const stmt of body) {
+      if (resume) [path, resume] = [resume, undefined];
+      const early = this.early?.get(stmt);
+      if (early) [path, resume] = [early, path];
       if (stmt.kind === 'while') {
         path = this.loop(stmt, env, path, exits);
         continue;
@@ -4022,6 +4029,7 @@ class Execution {
         path = path.and(test);
       }
     }
+    if (resume) path = resume;
     for (const name of parent.keys()) parent.set(name, env.get(name)!);
     return path;
   }
@@ -4040,6 +4048,7 @@ class Execution {
     env: Env,
     path: Bool,
     call?: Location,
+    reached?: Map<Expr, Bool>,
   ) {
     for (const [i, e] of fn.requires.entries()) {
       const value = this.clause(e, env, path);
@@ -4055,6 +4064,7 @@ class Execution {
         this.stated(test);
       }
       path = path.and(test);
+      if (!reached?.has(e)) reached?.set(e, path);
     }
     return path;
   }
@@ -4235,7 +4245,8 @@ class Execution {
       const key = '.' + field.name;
       env.set(key, caller?.get(key) ?? this.heap!.entry.get(field.name)!);
     }
-    path = this.preconditions(fn, env, path, call);
+    const reached = new Map<Expr, Bool>();
+    path = this.preconditions(fn, env, path, call, reached);
     const feasible = path;
     const assumed = this.live.length;
     const satisfiable = () =>
@@ -4386,7 +4397,14 @@ class Execution {
         const array = this.arrays.get(name);
         if (array) inner.set(name, { sort: 'shared', array });
       }
+    // A call has proved every requirement for the values that it passes. Only the check of the function on its own
+    // has to hold for a value that a later requirement would exclude.
+    const { early } = this;
+    this.early = call
+      ? undefined
+      : new Map(fn.body.flatMap((s) => (s.early ? [[s, reached.get(s.early.after!) ?? entry]] : [])));
     const fallthrough = this.executingIn(fn, () => this.block(fn.body, inner, path, exits));
+    this.early = early;
     this.preserved = outer;
     const throws = this.throws.has(fn.name);
     const thrown = handler?.thrown.slice(thrownBefore) ?? [];

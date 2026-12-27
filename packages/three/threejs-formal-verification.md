@@ -199,7 +199,7 @@ The maintainer of the fork decides what is proposed upstream.
 
 ## Coverage and assumptions
 
-RattleScript verifies **882 of 3,909 eligible declarations (22.6%)** of the fork. This includes 376 of 541 math functions and methods (69.5%), 409 of 3,178 functions and methods outside math (12.9%) and 97 of 190 accessors. Constructors and static members are excluded from the 3,909.
+RattleScript verifies **881 of 3,909 eligible declarations (22.5%)** of the fork. This includes 376 of 541 math functions and methods (69.5%), 408 of 3,178 functions and methods outside math (12.8%) and 97 of 190 accessors. Constructors and static members are excluded from the 3,909.
 
 These numbers depend on the following:
 

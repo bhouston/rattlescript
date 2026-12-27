@@ -183,7 +183,6 @@ materials/nodes/MeshPhysicalNodeMaterial.js#MeshPhysicalNodeMaterial.get.useRetr
 materials/nodes/MeshPhysicalNodeMaterial.js#MeshPhysicalNodeMaterial.get.useSheen
 materials/nodes/MeshPhysicalNodeMaterial.js#MeshPhysicalNodeMaterial.get.useTransmission
 materials/nodes/MeshSSSNodeMaterial.js#MeshSSSNodeMaterial.get.useSSS
-materials/nodes/NodeMaterialInstance.js#NodeMaterialInstance.customProgramCacheKey
 materials/nodes/SpriteNodeMaterial.js#SpriteNodeMaterial.get.sizeAttenuation
 math/Box2.js#Box2.clampPoint
 math/Box2.js#Box2.containsBox
@@ -883,6 +882,7 @@ utils.js#arrayMax
 utils.js#arrayMin
 utils.js#arrayNeedsUint32
 rejected: core/Timer.js#Timer.update
+rejected: materials/nodes/NodeMaterialInstance.js#NodeMaterialInstance.customProgramCacheKey
 rejected: nodes/core/Node.js#Node.getHash
 rejected: nodes/tsl/TSLCore.js#FnNode.isCacheable
 rejected: nodes/tsl/TSLCore.js#ShaderNodeInternal.isCacheable
