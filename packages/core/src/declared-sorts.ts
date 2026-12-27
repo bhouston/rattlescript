@@ -1,7 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
-import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Sort } from './ir.js';
+import { arrayOf, collectionParts, isNullable, nullable, sortParts } from './ir.js';
+import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { packFile, platformFile } from './library.js';
@@ -895,41 +895,77 @@ export function collectionSort(
       name,
       `Annotate the ${map ? 'key and value types' : 'element type'}, for example ${map ? 'Map<string, number>' : 'Set<string>'}`,
     );
-  const [key, value] = args.map((a, i) => {
-    if (!i) refuseNil(a, checker, 'Map and Set keys');
-    else if (policy.method) refuseNil(a, checker, 'Map values in a method');
-    const type = checker.getTypeFromTypeNode(a);
-    const nil = nilIn(a, checker);
-    let base: Sort;
-    try {
-      base = primitive(checker.getNonNullableType(type), a);
-    } catch {
-      if (anything(type))
-        fail(a, `Map and Set keys and values of type ${a.getText()} are unsupported. Declare a scalar type`);
-      return fail(
-        a,
-        'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
-      );
-    }
-    const sort = declared(base, scalarAnnotation(a), checker, policy);
-    const range = numericAnnotationName(scalarAnnotation(a), checker);
-    if (range && numericRefinement(range, '', location(a), false))
-      fail(
-        a,
-        `The keys and values of a Map or Set cannot have the range of ${range}. Declare ${sort === 'number' ? 'int' : 'number'} and test the value where the range matters`,
-      );
-    return nullable(sort, nil);
-  });
+  const [key, value] = args.map((a, i) => collectionPart(a, i, checker, policy));
   return {
     sort: map ? `Map<${key as Scalar},${value!}>` : `Set<${key as Scalar}>`,
     readonly: text.startsWith('Readonly'),
   };
 }
 
+/** The sort of the keys, or of the values if `i` is 1. */
+function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, policy: Policy): Sort {
+  if (!i) refuseNil(a, checker, 'Map and Set keys');
+  else if (policy.method) refuseNil(a, checker, 'Map values in a method');
+  const type = checker.getTypeFromTypeNode(a);
+  const nil = nilIn(a, checker);
+  let base: Sort;
+  try {
+    base = primitive(checker.getNonNullableType(type), a);
+  } catch {
+    if (anything(type))
+      fail(a, `Map and Set keys and values of type ${a.getText()} are unsupported. Declare a scalar type`);
+    return fail(
+      a,
+      'Map and Set keys and values must be bigint, number, boolean or string. Object keys are unsupported',
+    );
+  }
+  const sort = declared(base, scalarAnnotation(a), checker, policy);
+  const range = numericAnnotationName(scalarAnnotation(a), checker);
+  if (range && numericRefinement(range, '', location(a), false))
+    fail(
+      a,
+      `The keys and values of a Map or Set cannot have the range of ${range}. Declare ${sort === 'number' ? 'int' : 'number'} and test the value where the range matters`,
+    );
+  return nullable(sort, nil);
+}
+
 export function annotatedCollection(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy) {
   return type && ts.isTypeReferenceNode(type)
     ? collectionSort(type.typeName, type.typeArguments, checker, policy)
     : undefined;
+}
+
+/** The type arguments of a parameter that is a Map or a Set, as in `Set<T>` or `ReadonlyMap<string, number>`. */
+function collectionTypes(param: ts.ParameterDeclaration, checker: ts.TypeChecker, name: 'Map' | 'Set') {
+  const type = param.type ?? ts.getJSDocType(param);
+  if (!type || !ts.isTypeReferenceNode(type)) return;
+  const text = type.typeName.getText();
+  if (text !== name && text !== 'Readonly' + name) return;
+  return builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ? type.typeArguments : undefined;
+}
+
+/** The element type of a parameter that is a Set. */
+export const setElement = (param: ts.ParameterDeclaration, checker: ts.TypeChecker) =>
+  collectionTypes(param, checker, 'Set')?.[0];
+
+/** The `Map` or `Set` that the type of a parameter lets a function whose body is not read change. */
+export const changedCollection = (param: ts.ParameterDeclaration, checker: ts.TypeChecker) =>
+  (['Map', 'Set'] as const).find(
+    (name) =>
+      collectionTypes(param, checker, name) &&
+      !(param.type ?? ts.getJSDocType(param))!.getText().startsWith('Readonly'),
+  );
+
+/** The entries of a parameter that is a Map. Without arrays it stays a collection. */
+export function mapShape(param: ts.ParameterDeclaration, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  if (policy.method || (policy.floating && !policy.mixed)) return;
+  const types = collectionTypes(param, checker, 'Map');
+  if (types?.length !== 2) return;
+  return types.map((type, i) => {
+    const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
+    if (generic && isNullable(generic)) fail(type, nullableElements);
+    return { name: ['key', 'value'][i]!, sort: generic ?? collectionPart(type, i, checker, policy) };
+  });
 }
 
 export function parameterSort(
@@ -940,7 +976,13 @@ export function parameterSort(
   nil = false,
 ): Param['sort'] {
   const annotation = param.type ?? ts.getJSDocType(param);
+  // Without arrays a Set stays a collection.
+  const element = policy.method || (policy.floating && !policy.mixed) ? undefined : setElement(param, checker);
+  const generic = element && parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
+  if (generic && isNullable(generic)) fail(element, nullableElements);
+  if (generic) return arrayOf(generic as Exclude<Sort, 'object' | 'unknown'>);
   const collection = annotatedCollection(annotation, checker, policy);
+  if (element && collection) return arrayOf(collectionParts(collection.sort).key as Scalar);
   if (collection) {
     if (!collection.readonly)
       fail(

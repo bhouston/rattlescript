@@ -372,7 +372,7 @@ describe('unsupported forms', () => {
     ['a.js', contract('@requires noNaN(xs)'), 'Unsupported precondition in checked export f' + hint],
     [
       'a.js',
-      contract('@ensures true', '/** @type {ReadonlyMap<string, int>} */ m'),
+      contract('@ensures true', '/** @type {Float32Array} */ m'),
       'Checked exports require scalar or readonly array parameters',
     ],
     ['a.js', contract('@ensures true', '/** @type {int} */ globalThis'), 'Checked exports cannot shadow globalThis'],
