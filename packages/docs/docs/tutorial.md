@@ -92,7 +92,18 @@ $ rts check pages.js
 1 verified, 0 diagnostics
 ```
 
-It verifies, and the regression test passes. It is still wrong: 20 items at 10 per page gives 3 pages, and the last one is empty. The checker proved what you wrote, and you did not write enough.
+It verifies. This is the whole report of a successful check:
+
+- `✓ pageCount` names a function that verified.
+- `2 preconditions, 1 postcondition` counts the `@requires` and `@ensures` clauses of the function.
+- `0 return refinements` counts result types with a range of their own, such as `uint8`. There are none here.
+- `built-in checks passed` means that no permitted input reaches a failure such as a division by zero or an array index out of bounds.
+- `number defaults to float64` says how a plain `number` is read: as in JavaScript, with fractions, infinities and NaN.
+- `1 verified, 0 diagnostics` is the total for the run.
+
+The function met the stated guarantees for permitted inputs in the [verifier's model](verification.md#what-you-still-have-to-trust). Try `--review` to see whether a simpler, wrong answer would also pass.
+
+Here one does. The regression test passes too, and the function is still wrong: 20 items at 10 per page gives 3 pages, and the last one is empty. The checker proved what you wrote, and you did not write enough.
 
 ## 6. Strengthen the contract
 
@@ -140,7 +151,9 @@ $ rts check --review pages.js
 
 Both promises hold for every permitted `items` and `perPage`, and none of the simple replacements pass. The review tries only a few replacements, so a clean review does not prove a contract complete.
 
-While you edit, `rts check --watch pages.js` checks again after each save. Press Ctrl-C to stop it.
+While you edit, `rts check --watch pages.js` checks again after each save. Press Ctrl-C to stop it. To see a failure under the line that causes it as you type, [set up your editor](editor.md).
+
+**You can stop here.** You have written a contract, read a counterexample, saved it as a test and verified a fix. The next two steps are for a project you already have: checking a file that holds other code, and running the check in CI.
 
 ## 7. Check an existing file
 
@@ -214,6 +227,8 @@ The action needs Node.js 22.12 or later from `actions/setup-node`. `files` accep
 
 ## Next
 
+- [Check a TypeScript project](tsconfig.md#which-files-are-checked) with `rts check`, and see which functions it covers
+- [See failures in your editor](editor.md)
 - [Common functions](common-functions.md) to copy, such as totals, paging and clamping
 - [Will it work on my code?](supported.md)
 - [Write JSDoc contracts](jsdoc.md) for arrays, strings, loops and helpers

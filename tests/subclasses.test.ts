@@ -111,7 +111,7 @@ export class Square extends Shape {
 }
 `);
     expect(report.verified).toEqual(['Square.area']);
-    expect(report.messages).toEqual(['Expected a unique synchronous instance method Shape.area']);
+    expect(report.messages).toEqual(['Expected a unique instance method Shape.area']);
   });
 
   test.each([
