@@ -291,7 +291,8 @@ export type Expr = { loc: Location } & (
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
-  | { kind: 'keys'; checks: Expr[] }
+  // With `values`, it is `Object.values(o)` with elements of that sort. One with `of` has the length of that array.
+  | { kind: 'keys'; checks: Expr[]; values?: ArraySort; of?: string }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.

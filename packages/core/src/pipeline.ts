@@ -993,7 +993,8 @@ function emitOutputs(
     if (taken)
       diagnostics.push(parsed.original({ ...location(taken), message: 'Checked exports cannot shadow ' + taken.text }));
     const functions = functionsOf(resolve(source.fileName));
-    const result = guardExports(output.javascript, functions, parsed, postconditions);
+    const all = groups.flatMap((group) => group.functions);
+    const result = guardExports(output.javascript, functions, parsed, postconditions, all);
     output.javascript = result.javascript;
     output.arrayScans = result.scans;
     diagnostics.push(...result.diagnostics);

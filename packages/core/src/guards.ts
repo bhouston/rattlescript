@@ -8,6 +8,7 @@ import {
   elementName,
   elementSort,
   excluded,
+  expressions,
   isArray,
   isCollection,
   isConversion,
@@ -15,6 +16,7 @@ import {
   isNullable,
   sortParts,
   sourceNames,
+  statements,
   type Diagnostic,
   type Expr,
   type Fn,
@@ -303,6 +305,17 @@ function exportedFunctions(source: ts.SourceFile) {
     });
 }
 
+/** Whether a function, or one that it calls, reads the values of all the keys of an object, which no guard checks. */
+function readsValues(fn: Fn, all: Fn[], seen = new Set<Fn>()): boolean {
+  if (seen.has(fn)) return false;
+  seen.add(fn);
+  const reads = (e: Expr): boolean => {
+    const called = e.kind === 'call' && all.find((f) => f.name === e.name);
+    return (e.kind === 'keys' && !!e.values) || (!!called && readsValues(called, all, seen)) || children(e).some(reads);
+  };
+  return [...statements(fn.body)].flatMap(expressions).some(reads);
+}
+
 // Insert guards only in the JavaScript output. Leave the proof AST and
 // declaration emitter untouched, and preserve names and default exports.
 export function guardExports(
@@ -310,6 +323,7 @@ export function guardExports(
   functions: Fn[],
   parsed: Pick<Parsed, 'original'>,
   postconditions = false,
+  all = functions,
 ) {
   const source = ts.createSourceFile('output.js', javascript, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   const diagnostics: Diagnostic[] = [];
@@ -342,6 +356,15 @@ export function guardExports(
         error(
           fn.loc,
           'Checked exports cannot check the fields of a value of a type parameter. Declare the parameter with the object type itself',
+        ),
+      );
+      continue;
+    }
+    if (readsValues(fn, all)) {
+      diagnostics.push(
+        error(
+          fn.loc,
+          'Checked exports cannot check the values of all the keys of an object, which Object.values, Object.entries and a read with a key of Object.keys give. Check it without --checked-exports, or read the fields by name',
         ),
       );
       continue;

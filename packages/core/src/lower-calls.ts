@@ -30,6 +30,7 @@ import { aliasCall } from './lower-math.js';
 import {
   armOf,
   checkFields,
+  checkValues,
   dataFields,
   elementsArgument,
   hasObject,
@@ -40,7 +41,7 @@ import {
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
-import { isCallable, pickedLocals, unreadParameter } from './read-keys.js';
+import { isCallable, pickedLocals, readKeys, unreadParameter } from './read-keys.js';
 import type { CheckedFunction } from './module-scope.js';
 import {
   convert,
@@ -605,6 +606,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     }
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
+    if (arg && parameters[i]) checkValues(checker, arg, readKeys(parameters[i].name, checker));
     const shape = target.fn.records?.find((r) => r.name === input);
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) {

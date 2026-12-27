@@ -8,8 +8,12 @@ import { hasNoGetter } from './property-origin.js';
 import { namesOf } from './scopes.js';
 import { topLevel } from './untrusted.js';
 
-/** The names that code reads from an object by a literal key, and those that it reads from the value of each. */
+/**
+ * The names that code reads from an object by a literal key, and those that it reads from the value of each. `*` stands
+ * for the values of all the keys, which `Object.values(o)`, `Object.entries(o)` and `o[key]` read.
+ */
 export interface Keys extends Map<string, Keys> {}
+export const allValues = '*';
 
 /** The literal key of `p.x` or `p['x']`. */
 export function literalKey(node: ts.AccessExpression): string | undefined {
@@ -242,12 +246,20 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
   const ofValue = (node: ts.Expression): Keys => {
     const { parent } = node;
     if (passedOn(node, checker)) return new Map();
-    if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return ofValue(parent);
+    // An object is never the value of `o && x`.
+    const and = chooses(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+    if (wrapped(parent) || (chooses(parent) && !(and && parent.left === node))) return ofValue(parent);
+    if (ts.isConditionalExpression(parent) && parent.condition !== node) return ofValue(parent);
     if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
       if (passedOn(parent, checker)) return new Map();
       const key = literalKey(parent);
-      return new Map(key === undefined ? [] : [[key, ofValue(parent)]]);
+      if (key !== undefined) return new Map([[key, ofValue(parent)]]);
+      // An array has no index signature for strings.
+      const dictionary = checker.getNonNullableType(checker.getTypeAtLocation(node)).getStringIndexType();
+      return new Map(dictionary ? [[allValues, new Map()]] : []);
     }
+    if (ts.isCallExpression(parent) && /^Object\s*\.\s*(?:values|entries)$/.test(parent.expression.getText()))
+      return new Map([[allValues, new Map()]]);
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) return ofName(parent.name);
     if ((ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent))
       return (ts.isIdentifier(parent.name) && ofValue(parent.parent).get(parent.name.text)) || new Map();

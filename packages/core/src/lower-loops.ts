@@ -4,7 +4,7 @@ import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { bindPath, firstField, isObjectKeys, mapUses, recordPath } from './lower-records.js';
+import { bindPath, firstField, isObjectKeys, mapUses, recordPath, valuesSort } from './lower-records.js';
 import { unnamed } from './record-results.js';
 import { splitArray } from './lower-strings.js';
 import { contract, executable, generated, loopTest, marker, type Lowering } from './lowering.js';
@@ -209,13 +209,24 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     list.declarations.length !== 1
   )
     fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-  // Names what is wrong with `Object.entries(o)`, before the pattern does.
-  isObjectKeys(node.expression, lowering.checker);
+  const { checker } = lowering;
   const binding = list.declarations[0]!.name;
   let source = node.expression;
   let index: ts.Identifier | undefined;
   let element: ts.BindingName;
-  if (ts.isArrayBindingPattern(binding) && !lowering.entriesOf(source)) {
+  const listed = isObjectKeys(source, checker) ? source : undefined;
+  // The object whose keys the loop visits, and the name of `value` in `[key, value]`.
+  const object = listed && listed.expression.name.text !== 'values' ? listed.arguments[0] : undefined;
+  let value: ts.Identifier | undefined;
+  if (listed?.expression.name.text === 'entries') {
+    const [k, v] = ts.isArrayBindingPattern(binding) ? binding.elements : [];
+    const plain = (e?: ts.ArrayBindingElement): e is ts.BindingElement & { name: ts.Identifier } =>
+      !!e && ts.isBindingElement(e) && !e.dotDotDotToken && !e.initializer && ts.isIdentifier(e.name);
+    if (!ts.isArrayBindingPattern(binding) || binding.elements.length !== 2 || !plain(k) || !plain(v))
+      return fail(binding, 'Expected for (const [key, value] of Object.entries(o))');
+    element = k.name;
+    value = v.name;
+  } else if (ts.isArrayBindingPattern(binding) && !lowering.entriesOf(source)) {
     const [i, x] = binding.elements;
     if (
       binding.elements.length !== 2 ||
@@ -265,10 +276,31 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
       node.expression,
       'for...of is only supported over a readonly array parameter, a Map or Set parameter of a function or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
     );
+  // The values of the object in the order of its keys. Nothing changes the object, so `o[key]` is the one at the counter.
+  const symbol = (at: ts.Node) => checker.getSymbolAtLocation(at);
+  const reads: ts.ElementAccessExpression[] = [];
+  const find = (at: ts.Node): void => {
+    if (ts.isFunctionLike(at)) return;
+    if (
+      ts.isElementAccessExpression(at) &&
+      !at.questionDotToken &&
+      ts.isIdentifier(at.expression) &&
+      ts.isIdentifier(at.argumentExpression) &&
+      symbol(at.argumentExpression) === symbol(element) &&
+      symbol(at.expression) === symbol(object!)
+    )
+      reads.push(at);
+    ts.forEachChild(at, find);
+  };
+  if (object && ts.isIdentifier(object) && !value) find(node.statement);
+  const values = object && (value || reads.length) ? valuesSort(object, checker) : undefined;
+  const valuesName = '#values' + node.pos;
+  if (values) scope.set(valuesName, values);
   const inner = new Map(scope);
   const first = index && lowering.introduce(index, inner);
   // An object has no value, so the names in the loop stand for its fields at the counter.
   const item = records ? `#${node.pos}${source.getText()}` : lowering.introduce(element as ts.Identifier, inner);
+  const valueItem = value && lowering.introduce(value, inner);
   const k = first ?? item + '#index';
   const kLoc = index ? location(index) : loc;
   const at = location(element);
@@ -299,11 +331,29 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
       return [];
     }
     body.set(item, elementSort(array));
-    return [read];
+    if (!valueItem) return [read];
+    body.set(valueItem, elementSort(values!));
+    return [read, { ...read, name: valueItem, expr: { ...read.expr, name: valuesName } }];
   };
+  if (values)
+    for (const keyed of reads)
+      lowering.updates.set(keyed, {
+        sort: elementSort(values),
+        expr: { loc: location(keyed), kind: 'index', name: valuesName, index: counter },
+      });
   return [
     ...before,
     ...(split ? [{ loc, kind: 'const', name, expr: split.expr } as const] : []),
+    ...(values
+      ? [
+          {
+            loc,
+            kind: 'const' as const,
+            name: valuesName,
+            expr: { loc, kind: 'keys' as const, checks: [], values, of: name },
+          },
+        ]
+      : []),
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
     ...loop(lowering, node, inner, test, head, [next], true),
   ];

@@ -291,7 +291,7 @@ export function home(): string {
 - Every object has members such as `toString` and `constructor`, which a read gives if the key is missing. Reading one of these names is an error. Declare it as a field if you need it.
 - `T` is a scalar or a [union of scalar types](supported.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](supported.md#values-of-any-type), so test its type first. If `T` is a record type, only `Record<'a' | 'b', T>` works, because a nested record cannot be missing.
 - Fields that the type declares beside the index signature are read as in any record.
-- A key that is missing and one that holds `undefined` are the same in a proof. `'a' in r`, `Object.hasOwn(r, 'a')` and `for...in`, which tell them apart, are rejected. [`Object.keys(r)`](#visit-the-keys-of-an-object) gives the names, about which a proof knows nothing.
+- A key that is missing and one that holds `undefined` are the same in a proof. `'a' in r`, `Object.hasOwn(r, 'a')` and `for...in`, which tell them apart, are rejected. [`Object.keys(r)`](#visit-the-keys-of-an-object) gives the names, about which a proof knows nothing, and [`Object.values(r)`](#visit-the-values-of-an-object) the values.
 - A call can pass a fresh literal, where a key that is left out is missing, or an object whose type also has the key. The type `{ text: string }` does not say whether there is a key `rel`, so such an object is rejected for a function that reads it.
 - Arrays of such objects, tagged unions with an index signature and the parameters of package functions are rejected.
 - With `--checked-exports`, an exported function checks the keys that a checked function reads. Each has to be an own data property of type `T`, or be absent.
@@ -316,7 +316,40 @@ export function size<T extends object>(o: T): number {
 - The proof knows only that there are 0 or more strings. An object can have more keys than its type lists, and an object that fits the type can lack one of them: `Object.keys` of an array has no `length`, although the array fits `{ length: number }`. So `Object.keys(p).length >= 2` is not proved for `p: { x: number; y: number }`, and neither are the order of the keys and that they differ.
 - `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first. The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
 - The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
-- `Object.values(o)` and `Object.entries(o)` are rejected, because a field that the type does not list can have a value of any type. A read with a calculated key, such as `o[key]`, is rejected too.
+
+### Visit the values of an object
+
+`Object.values(o)` gives a new array of the values, and `Object.entries(o)` gives each key with its value. In a loop over `Object.keys(o)`, `o[key]` is the value of that key:
+
+```ts
+/** @ensures result >= 0 */
+export function largest(sizes: Record<string, number>): number {
+  let most = 0;
+  /** @invariant most >= 0 */
+  for (const size of Object.values(sizes)) if (size > most) most = size;
+  return most;
+}
+
+/** @ensures result.length > 0 */
+export function firstSet(flags: Record<string, boolean>): string {
+  for (const [name, set] of Object.entries(flags)) if (set && name.length > 0) return name;
+  return 'none';
+}
+
+/** @ensures result >= 0 */
+export function firstPositive(sizes: Record<string, number>): number {
+  for (const key of Object.keys(sizes)) if (sizes[key] > 0) return sizes[key];
+  return 0;
+}
+```
+
+- The type of `o` is only an index signature for strings with values of one scalar type, such as `Record<string, number>` or `{ [key: string]: string | undefined }`. An object of any other type can have more fields than its type lists, with values of any type, so its values are rejected. That goes for `{ x: number; y: number }`, `Record<'a' | 'b', number>`, a type with a named field beside the index signature, and values that are objects, `unknown`, `any` or a union of scalar types.
+- The proof trusts the index signature: each value of an own enumerable key has its type. So a `number` can be `NaN` or `-0`, but not `undefined`.
+- The proof knows nothing else. The number of values, their order, which key has which value, and how they relate to a field that the function reads by name, as `o.a`, are all unknown. Each of `Object.keys(o)`, `Object.values(o)` and `Object.entries(o)` gives an array of its own, and nothing says that two of them have the same length.
+- `Object.values(o)` works like `Object.keys(o)`: visit it, read its length or an element, return it or give it a name. `Object.entries(o)` works only as `for (const [key, value] of Object.entries(o))`.
+- `o[key]` works only in the body of `for (const key of Object.keys(o))`, outside a callback, where `o` is the same name in both. A key from anywhere else can be missing, or name a member that every object has, such as `toString`. Such a read is rejected.
+- A call can pass a function that reads the values an object whose type is such an index signature, or a new object. An object of a type such as `{ a: number }` is rejected there, although TypeScript accepts it, because it can have other fields.
+- `--checked-exports` rejects a function that reads the values this way, also through a function that it calls, because a guard checks only the keys that a function reads by name.
 
 ### Pass a tagged union
 
@@ -784,7 +817,7 @@ for (const [i, x] of xs.entries())
 }
 ```
 
-Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. The array can also be [`Object.keys(o)`](#visit-the-keys-of-an-object). `for...of` over strings, a local `Map` or `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. The array can also be [`Object.keys(o)`](#visit-the-keys-of-an-object) or [`Object.values(o)`](#visit-the-values-of-an-object), and `for (const [key, value] of Object.entries(o))` visits both. `for...of` over strings, a local `Map` or `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
 
 ### Build an array with push
 

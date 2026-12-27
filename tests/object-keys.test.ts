@@ -88,9 +88,6 @@ test.each([
   ['(o: any)', count(), kind],
   ['<T extends object>(o: T | null)', count('o!'), kind],
   [point, 'for (const k of Object.keys(o)) o.x = 1; return 1;', kind],
-  [dictionary, 'let n = 0; for (const v of Object.values(o)) n++; return n;', 'Object.values is unsupported'],
-  [dictionary, 'let n = 0; for (const [k, v] of Object.entries(o)) n++; return n;', 'Object.entries is unsupported'],
-  [dictionary, 'return Object.values(o).length;', 'Object.values is unsupported'],
   [dictionary, 'let i = 0; while (i < Object.keys(o).length) i++; return i;', 'Give this array a name'],
   ['(o: { x: number }, xs: readonly number[])', 'return xs.findIndex((x) => x < Object.keys(o).length);', 'a callback'],
 ])('%s refuses %s', async (param, body, message) => {
@@ -134,4 +131,277 @@ test('what is proved holds in Node for objects that have other keys than their t
   expect(objects.map((o) => size(o))).toEqual([3, 1, 4, 1, 1, 1]);
   expect(objects.map((o) => long(o))).toEqual(['none', 'length', '10', 'length', 'length', 'length']);
   expect(objects.map((o) => others(o))).toEqual([['0', '1', '2'], [], ['2', '10', 'b'], [], [], []]);
+});
+
+// `Object.values(o)`, `Object.entries(o)` and `o[key]` for a key of `Object.keys(o)` give values of the type of an index
+// signature. Nothing is known about their order, their number or which key has which value. Node decides each claim: the
+// true one holds for every object below, and the false one fails for the last object of its row.
+const inherits = Object.assign(Object.create({ inherited: 1 }), { own: 2 });
+const hidden = Object.defineProperty({ shown: 1, [Symbol('s')]: 2 }, 'hidden', { value: 3 });
+const numbers: unknown[] = [
+  { a: 1 },
+  { b: 2, a: -1, 10: 5, 2: 0 },
+  { '': 1 },
+  inherits,
+  hidden,
+  JSON.parse('{"__proto__": 3, "constructor": 4}'),
+  { a: 1, b: 1 },
+  {
+    get a() {
+      return 1;
+    },
+  },
+];
+const run = (body: string, post: string, o: unknown): boolean =>
+  // oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-call -- the body is a constant of this file
+  new Function('o', `const result = (() => { ${body} })(); return ${post};`)(o) as boolean;
+
+const values = (then: string, after: string) => `for (const v of Object.values(o)) ${then} ${after}`;
+const entries = (then: string, after: string) => `for (const [k, v] of Object.entries(o)) ${then} ${after}`;
+const reads = (then: string, after: string) => `for (const k of Object.keys(o)) ${then} ${after}`;
+const texts = '(o: Record<string, string>)';
+test.each([
+  [dictionary, 'number', values('if (v > 0) return v;', 'return 0;'), 'result >= 0', 'result > 0', [{}]],
+  [dictionary, 'number', values('return v;', 'return 0;'), 'true', 'result >= 0', [{ a: -1 }]],
+  [dictionary, 'number', values('return v;', 'return 0;'), 'true', 'result === result', [{ a: NaN }]],
+  [dictionary, 'number', values('if (v === 0) return 1 / v;', 'return 1;'), 'true', 'result > 0', [{ a: -0 }]],
+  [dictionary, 'number', 'return Object.values(o).length;', 'result >= 0', 'result > 0', [hidden, {}]],
+  [dictionary, 'number', 'return Object.values(o).length;', 'result >= 0', 'result < 2', [{ a: 1, b: 1 }]],
+  [dictionary, 'number[]', 'return Object.values(o);', 'result.length >= 0', 'result.length > 0', [{}]],
+  // Keys that are whole numbers come first, whatever the order in which the object got them.
+  [
+    dictionary,
+    'boolean',
+    'const v = Object.values(o); return v.length < 2 || v[0] <= v[1];',
+    'true',
+    'result',
+    [{ b: 1, 1: 2 }],
+  ],
+  // The value of a key that the function reads by name is one of the values, but the proof does not know which.
+  [
+    dictionary,
+    'boolean',
+    `const a = o.a; ${values('if (a !== undefined && v !== a) return false;', 'return true;')}`,
+    'true',
+    'result',
+    [{ a: 1, b: 2 }],
+  ],
+  [
+    dictionary,
+    'string',
+    entries('if (v > 0 && k.length > 0) return k;', "return 'none';"),
+    'result.length > 0',
+    "result === 'none'",
+    [{ a: 1 }],
+  ],
+  [
+    dictionary,
+    'number',
+    entries('if (!(v <= 0)) return v;', 'return 1;'),
+    '!(result <= 0)',
+    'result > 0',
+    [{ a: NaN }],
+  ],
+  [dictionary, 'boolean', entries("if (k === 'a') return v > 0;", 'return true;'), 'true', 'result', [{ a: 0 }]],
+  [dictionary, 'number', reads('if (o[k] > 0) return o[k];', 'return 0;'), 'result >= 0', 'result === 0', [{ a: 1 }]],
+  [dictionary, 'boolean', reads('if (o[k] !== o[k]) return false;', 'return true;'), 'true', 'result', [{ a: NaN }]],
+  [
+    dictionary,
+    'number',
+    reads('{ const v = o[k]; if (v < 0) return v; }', 'return -1;'),
+    'result < 0',
+    'result === -1',
+    [{ a: -2 }],
+  ],
+  [
+    texts,
+    'string',
+    values('if (v.length > 2) return v;', "return 'none';"),
+    'result.length > 2',
+    "result === 'none'",
+    [{ a: 'long' }],
+  ],
+  [
+    '(o: Record<string, number | undefined>)',
+    'number',
+    values('return v === undefined ? 1 : 0;', 'return 0;'),
+    'result >= 0',
+    'result === 0',
+    [{ a: undefined }],
+  ],
+  [
+    '(o: Record<string, number> | null)',
+    'number',
+    `if (o === null) return -1; ${values('if (v > 0) return v;', 'return 0;')}`,
+    'result >= -1',
+    'result >= 0',
+    [null],
+  ],
+  [
+    '(o: Record<string, bigint>)',
+    'bigint',
+    values('if (v > 0n) return v;', 'return 0n;'),
+    'result >= 0n',
+    'result > 0n',
+    [{}],
+  ],
+  [
+    '<T extends Record<string, number>>(o: T)',
+    'number',
+    values('if (v > 0) return v;', 'return 0;'),
+    'result >= 0',
+    'result > 0',
+    [{}],
+  ],
+] as const)('%s returns %s from %s', async (param, result, body, holds, wrong, others) => {
+  expect(await one(param, result, body, holds)).toEqual({ verified: ['f'], messages: [] });
+  const { verified, messages } = await one(param, result, body, wrong);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining('Postcondition failed')]);
+  const fits = param === dictionary || param.startsWith('<T') ? numbers : [];
+  for (const o of [...fits, ...others]) expect(run(body, holds, o)).toBe(true);
+  expect(run(body, wrong, others.at(-1))).toBe(false);
+});
+
+const scalars = 'needs an object whose type is only an index signature with values of one scalar type';
+test.each([
+  [point, values('return v;', 'return 0;'), `Object.values ${scalars}`],
+  [point, entries('return v;', 'return 0;'), `Object.entries ${scalars}`],
+  ['(o: Record<string, number | string>)', 'return Object.values(o).length;', scalars],
+  ["(o: Record<'a' | 'b', number>)", 'return Object.values(o).length;', scalars],
+  ['(o: { [k: string]: number; total: number })', 'return Object.values(o).length;', scalars],
+  ['(o: Record<string, { x: number }>)', 'return Object.values(o).length;', scalars],
+  ['(o: Record<string, any>)', 'return Object.values(o).length;', scalars],
+  ['<T extends object>(o: T)', 'return Object.values(o).length;', scalars],
+  ['(o: readonly number[])', 'return Object.values(o).length;', scalars],
+  [dictionary, 'return Object.entries(o).length;', 'Object.entries is supported only in for (const [key, value] of'],
+  [dictionary, 'let n = 0; for (const e of Object.entries(o)) n++; return n;', 'Expected for (const [key, value] of'],
+  [
+    dictionary,
+    'let n = 0; for (const [, v] of Object.entries(o)) n++; return n;',
+    'Expected for (const [key, value] of',
+  ],
+  [dictionary, 'return Object.values(o)[0];', 'Array index out of bounds'],
+  ['(o: Record<string, number> | null)', 'return Object.values(o!).length;', 'o can be null'],
+  [
+    '(o: Record<string, number>, xs: readonly number[])',
+    'return xs.findIndex((x) => x < Object.values(o).length);',
+    'a callback',
+  ],
+  // A key of another object can be missing, or name a member that every object has.
+  [
+    '(o: Record<string, number>, p: Record<string, number>)',
+    reads('return p[k];', 'return 0;'),
+    'Read record fields by name',
+  ],
+  ['(o: Record<string, number>, k: string)', 'return o[k];', 'Read record fields by name'],
+  [
+    '(o: Record<string, number>, xs: readonly number[])',
+    reads('return xs.findIndex((x) => x < o[k]);', 'return 0;'),
+    'Read record fields by name',
+  ],
+  [point, reads("return o[k as 'x'];", 'return 0;'), 'Read record fields by name'],
+  [dictionary, reads('o[k] = 1;', 'return 0;'), 'Object parameter o[k] is changed here'],
+  [
+    '(o: Record<string, number>, p: Record<string, number>)',
+    reads('{ o = p; return o[k]; }', 'return 0;'),
+    'changed here',
+  ],
+])('%s refuses %s', async (param, body, message) => {
+  const { verified, messages } = await one(param, 'number', body);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+// TypeScript accepts `{ b: 'x', a: 1 }` for a parameter of type `{ a: number }`, and `byValue` gives 0 for it in Node.
+test('a value of another type breaks what a function proves about the values', () => {
+  expect(run(values('return v === v + 0 || v !== v ? 1 : 0;', 'return 1;'), 'result === 1', { b: 'x', a: 1 })).toBe(
+    false,
+  );
+});
+const readers = `
+  /** @ensures result === 1 */
+  function byValue(o: Record<string, number>): number { ${values('return v === v + 0 || v !== v ? 1 : 0;', 'return 1;')} }
+  /** @ensures result === 1 */
+  function byEntry(o: Record<string, number>): number { ${entries('return v === v + 0 || v !== v ? 1 : 0;', 'return 1;')} }
+  /** @ensures result === 1 */
+  function byKey(o: Record<string, number>): number { ${reads('return o[k] === o[k] + 0 || o[k] !== o[k] ? 1 : 0;', 'return 1;')} }
+  /** @ensures result === 1 */
+  function inside(o: { d: Record<string, number> }): number { return byValue(o.d); }
+  /** @ensures result === 1 */
+  function passes(o: Record<string, number>): number { return byValue(o); }
+  /** @ensures result === 1 */
+  function either(o: Record<string, number>, q: Record<string, number>, c: boolean): number { return byValue(c ? o : q); }
+  /** @ensures result === 1 */
+  function other(o: Record<string, number> | null, q: Record<string, number>): number { return byValue(o ?? q); }
+  /** @ensures result === 0 || result === 1 */
+  function named(o: Record<string, number>): number { return o.a === undefined ? 0 : 1; }
+`;
+const call = (param: string, value: string, post = 'result === 1') =>
+  check(`${readers}/** @ensures ${post} */\nexport function first(${param}): number { return ${value}; }`);
+const local = ['byValue', 'byEntry', 'byKey', 'inside', 'passes', 'either', 'other', 'named'];
+test.each([
+  ['p: { a: number }', 'byValue(p)'],
+  ['p: { a: number }', 'byEntry(p)'],
+  ['p: { a: number }', 'byKey(p)'],
+  ['p: { a: number }', 'passes(p)'],
+  ['p: { a: number }, q: Record<string, number>', 'either(p, q, true)'],
+  ['p: { a: number }, q: Record<string, number>', 'other(p, q)'],
+  ['p: { a: number }', 'inside({ d: p })'],
+  ['p: { d: { a: number } }', 'inside(p)'],
+  ['p: { a: number }, q: Record<string, number>, c: boolean', 'byValue(c ? p : q)'],
+  ['p: readonly { a: number }[]', 'p.length > 0 ? byValue(p[0]) : 1'],
+])('a call cannot pass %s as %s to a function that reads all the values', async (param, value) => {
+  const { verified, messages } = await call(param, value);
+  expect(verified).toEqual(local);
+  expect(messages).toEqual([expect.stringContaining('The called function reads the values of all the keys')]);
+});
+
+test.each([
+  ['p: Record<string, number>', 'byValue(p) + byEntry(p) + byKey(p) + passes(p) - 3', undefined],
+  ['p: { d: Record<string, number> }', 'inside(p) + byValue(p.d) + inside({ d: p.d }) - 2', undefined],
+  ['x: number', 'byValue({ a: x, b: 2 }) + inside({ d: { a: x } }) - 1', undefined],
+  ['p: { a: number }', 'named(p)', 'result >= 0'],
+])('a call can pass %s as %s', async (param, value, post) => {
+  expect(await call(param, value, post)).toEqual({ verified: [...local, 'first'], messages: [] });
+});
+
+test('checked exports refuse a function that reads all the values, also through a call', async () => {
+  const source = `
+    /** @ensures result >= 0 */
+    function inner(o: Record<string, number>): number { ${values('if (v > 0) return v;', 'return 0;')} }
+    /** @ensures result >= 0 */
+    export function outer(o: Record<string, number>): number { return inner(o); }
+    /** @ensures result >= 0 */
+    export function keyed(o: Record<string, number>): number { ${reads('if (o[k] > 0) return o[k];', 'return 0;')} }
+    /** @ensures result >= 0 */
+    export function size(o: Record<string, number>): number { return Object.keys(o).length; }`;
+  expect(await check(source)).toEqual({ verified: ['inner', 'outer', 'keyed', 'size'], messages: [] });
+  const { diagnostics, outputs } = await compile([save(source)], { checkedExports: true });
+  expect(diagnostics.map((d) => [d.line, d.message.slice(0, 68)])).toEqual([
+    [5, 'Checked exports cannot check the values of all the keys of an object'],
+    [7, 'Checked exports cannot check the values of all the keys of an object'],
+  ]);
+  expect(outputs).toEqual([]);
+});
+
+test('what is proved about the values holds in Node', async () => {
+  const source = `
+    export function positive(o: Record<string, number>): number
+      ensures result >= 0;
+    { ${values('if (v > 0) return v;', 'return 0;')} }
+    export function named(o: Record<string, number>): string
+      ensures result.length > 0;
+    { ${entries('if (v > 0 && k.length > 0) return k;', "return 'none';")} }
+    export function negative(o: Record<string, number>): number
+      ensures result < 0;
+    { ${reads('if (o[k] < 0) return o[k];', 'return -1;')} }`;
+  const { diagnostics, outputs } = await compile([save(source, 'rts')]);
+  expect(diagnostics).toEqual([]);
+  const { positive, named, negative } = await import(
+    'data:text/javascript,' + encodeURIComponent(outputs![0]!.javascript)
+  );
+  expect(numbers.map((o) => positive(o))).toEqual([1, 5, 1, 2, 1, 3, 1, 1]);
+  expect(numbers.map((o) => named(o))).toEqual(['a', '10', 'none', 'own', 'shown', '__proto__', 'a', 'a']);
+  expect(numbers.map((o) => negative(o))).toEqual([-1, -1, -1, -1, -1, -1, -1, -1]);
 });

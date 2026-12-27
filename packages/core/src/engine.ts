@@ -1919,9 +1919,10 @@ class Execution {
         for (const check of e.checks) this.expr(check, env, path);
         // An object can have other keys than those in its type, and a field in its type can be missing or not enumerable.
         const name = 'keys' + this.fresh++;
+        if (e.of) return freshArray(this.ctx, e.values!, name, this.array(e.of, env)!.length);
         const length = this.ctx.Int.const('length ' + name);
         this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
-        return freshArray(this.ctx, 'string[]', name, length);
+        return freshArray(this.ctx, e.values ?? 'string[]', name, length);
       }
       case 'parts': {
         const { z } = this.expr(e.operand, env, path) as StringTerm;

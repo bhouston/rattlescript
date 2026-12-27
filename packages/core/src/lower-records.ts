@@ -1,7 +1,8 @@
 import ts from 'typescript';
-import { isAny, onlyNil, scalarUnion } from './declared-sorts.js';
+import { isAny, knownSort, onlyNil, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
+  type ArraySort,
   collectionParts,
   elementSort,
   excluded,
@@ -37,7 +38,7 @@ import { platformFile } from './library.js';
 import { platformGlobal } from './lower-unknown.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
-import { literalKey, valueSymbol } from './read-keys.js';
+import { allValues, literalKey, valueSymbol, type Keys } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -106,6 +107,8 @@ export function optionalPath(
   const { checker, recordParams } = lowering;
   const part = lowering.parts.get(node);
   if (part) return part.records;
+  // `o[key]` for a key of `Object.keys(o)` is a scalar. See `forOf`.
+  if (lowering.updates.has(node)) return;
   // Nothing takes a Map as an array of its entries, whatever methods a program declares. `[...map]` gives them.
   if (lowering.mapOf(node)) return fail(node, mapUses);
   // Neither changes the value. A read of a field still has to prove that the index is inside.
@@ -672,32 +675,98 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   return [lowering.expression(value, scope, mode).expr];
 }
 
-/** Whether an expression is `Object.keys(o)`. It refuses the values and entries, which can have any type. */
-export function isObjectKeys(node: ts.Expression, checker: ts.TypeChecker): boolean {
+/** Whether an expression is `Object.keys(o)`, `Object.values(o)` or `Object.entries(o)`. */
+export function isObjectKeys(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+): node is ts.CallExpression & { expression: ts.PropertyAccessExpression } {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
   const { expression: object, name } = node.expression;
-  if (!['keys', 'values', 'entries'].includes(name.text) || !ts.isIdentifier(object) || object.text !== 'Object')
-    return false;
-  if (!platformGlobal(object, checker)) return false;
-  if (name.text !== 'keys')
-    fail(
-      node,
-      `Object.${name.text} is unsupported, because an object can have more fields than its type lists, with values of any type. Use Object.keys, and read the fields by name`,
-    );
-  return true;
+  return (
+    ['keys', 'values', 'entries'].includes(name.text) &&
+    ts.isIdentifier(object) &&
+    object.text === 'Object' &&
+    !!platformGlobal(object, checker)
+  );
 }
 
-/** The array of `Object.keys(o)` for an object that a parameter leads to. */
+/**
+ * The sort of the array of the values of an object whose type is only an index signature with values of one scalar
+ * type. An object of any other type can have more fields than its type lists, with values of any type.
+ */
+export function valuesSort(
+  object: ts.Expression,
+  checker: ts.TypeChecker,
+  given = checker.getTypeAtLocation(object),
+): ArraySort | undefined {
+  const type = checker.getNonNullableType(given);
+  if (type.isUnionOrIntersection() || type.getProperties().length) return;
+  const value = type.getStringIndexType();
+  const sort = value && knownSort(value);
+  return sort && arrayOf(sort);
+}
+
+/**
+ * Refuse an argument that can have more fields than its type lists, with values of any type, for a parameter from which
+ * the called function reads the values of all the keys. A new object has only the fields that it names.
+ */
+export function checkValues(checker: ts.TypeChecker, arg: ts.Expression, keys: Keys): void {
+  const refuse = () =>
+    fail(
+      arg,
+      'The called function reads the values of all the keys of this object, and an object of this type can have more fields than its type lists, with values of any type. Pass an object whose type is only an index signature, such as Record<string, number>, or a new object',
+    );
+  const compare = (type: ts.Type, read: Keys, depth = 0): void => {
+    if (read.has(allValues) && !valuesSort(arg, checker, type)) refuse();
+    for (const [key, inner] of read) {
+      if (!inner.size) continue;
+      if (depth > 50) refuse();
+      for (const part of type.isUnion() ? type.types : [type]) {
+        const field = checker.getPropertyOfType(checker.getApparentType(part), key);
+        if (field) compare(checker.getTypeOfSymbol(field), inner, depth + 1);
+      }
+    }
+  };
+  const visit = (node: ts.Expression, read: Keys): void => {
+    if (ts.isParenthesizedExpression(node)) return visit(node.expression, read);
+    if (!ts.isObjectLiteralExpression(node)) return compare(checker.getTypeAtLocation(node), read);
+    for (const p of node.properties) {
+      // TypeScript gives the fields of a spread the type that the other object declares.
+      if (read.has(allValues) && !ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) refuse();
+      const inner = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) && read.get(p.name.text);
+      if (inner) visit(ts.isPropertyAssignment(p) ? p.initializer : (p.name as ts.Identifier), inner);
+    }
+  };
+  visit(arg, keys);
+}
+
+/**
+ * The array of `Object.keys(o)` or `Object.values(o)` for an object that a parameter leads to. For `Object.entries(o)`
+ * in the head of a `for...of`, it is the array of the keys, and the loop reads the values.
+ */
 export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) {
-  if (!ts.isCallExpression(node) || !isObjectKeys(node, lowering.checker)) return;
+  if (!isObjectKeys(node, lowering.checker)) return;
+  const method = 'Object.' + node.expression.name.text;
   if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
     fail(
       node,
-      'Object.keys is unsupported in a contract, a loop condition or a callback. Store the keys in a const first',
+      `${method} is unsupported in a contract, a loop condition or a callback. Store the ${method.slice(7)} in a const first`,
     );
   const loc = location(node);
   const object = node.arguments.length === 1 && !ts.isOptionalChain(node) && node.arguments[0];
-  const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
+  const values = (method !== 'Object.keys' && object && valuesSort(object, lowering.checker)) || undefined;
+  if (method !== 'Object.keys' && !values)
+    fail(
+      node,
+      `${method} needs an object whose type is only an index signature with values of one scalar type, such as Record<string, number>. An object of another type can have more fields than its type lists, with values of any type. Use Object.keys, and read the fields by name`,
+    );
+  if (method === 'Object.entries' && !(ts.isForOfStatement(node.parent) && node.parent.expression === node))
+    fail(node, 'Object.entries is supported only in for (const [key, value] of Object.entries(o))');
+  const sorted = method === 'Object.values' ? values : undefined;
+  const keys = (checks: Expr[]) => ({
+    sort: sorted ?? ('string[]' as const),
+    expr: { kind: 'keys', checks, ...(sorted && { values: sorted }), loc } satisfies Expr,
+  });
   const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
   // Every value but null and undefined has an array of keys.
   if (isGeneric(sort) && ['null', 'undefined'].every((nil) => excluded(sort).includes(nil))) return keys([]);
@@ -705,7 +774,7 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
   if (!path || path.array || typeof path.sort === 'string')
     return fail(
       node,
-      'Object.keys needs an object whose type lists its fields or has an index signature: a parameter, a field of one, an element of an array or a value of a type parameter that extends object. The keys of an array and of a value of any other type are unsupported',
+      `${method} needs an object whose type lists its fields or has an index signature: a parameter, a field of one, an element of an array or a value of a type parameter that extends object. The keys of an array and of a value of any other type are unsupported`,
     );
   return keys(path.index ? [existing(path, loc)] : reached(lowering, path, loc));
 }

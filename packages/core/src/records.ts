@@ -31,7 +31,7 @@ import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
-import { readKeys, type Keys } from './read-keys.js';
+import { allValues, readKeys, type Keys } from './read-keys.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -498,7 +498,7 @@ function shapeOf(
   for (const member of list) {
     const index = !!keys && !!indexType(member.node);
     if (index) indexed = true;
-    const read = index ? [...(keys()?.keys() ?? [])].filter((key) => !named(key)) : [undefined];
+    const read = index ? [...(keys()?.keys() ?? [])].filter((key) => key !== allValues && !named(key)) : [undefined];
     for (const key of read) {
       const name = key ?? keyName(member.node)?.getText();
       try {

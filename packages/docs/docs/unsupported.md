@@ -301,6 +301,8 @@ export function longKey(settings: Record<string, number>): string {
 }
 ```
 
+For an object whose type is only an index signature, such as `Record<string, number>`, [`Object.values` and `Object.entries`](rts.md#visit-the-values-of-an-object) give the values too.
+
 For any number of values, use an array and `for...of`:
 
 ```ts
