@@ -214,6 +214,12 @@ test.each([
     self,
   ],
   [
+    'this in a top-level arrow function',
+    'ts',
+    '/** @ensures result */\nexport const f = (): boolean => this === undefined;',
+    self,
+  ],
+  [
     'this with a comment',
     'js',
     '/** @this {{x: number}}\n * @returns {number}\n * @ensures true */\nexport function f() { return this.x; }',

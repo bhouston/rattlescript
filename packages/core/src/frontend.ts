@@ -249,6 +249,7 @@ import {
   checkAsync,
   checkNarrow,
   checkPostcondition,
+  fulfilled,
   isAsync,
   promiseAll,
   promiseType,
@@ -310,7 +311,6 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
               : 'Expected its implementation')
         : 'a function without a name. Expected a named function';
     }
-    if (ts.isArrowFunction(node)) return 'an async arrow function. Declare it as async function with a name';
     if (ts.isModuleDeclaration(node)) return 'a namespace. Declare its functions at the top level of a file';
     if (ts.isEnumDeclaration(node)) return 'an enum. Declare a constant for each value';
     if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
@@ -866,6 +866,20 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
 
+/** `return e` in a function that returns nothing. Only a promise can be `e`, and the function waits for it like `await e;`. */
+function returnedNothing(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
+  const { checker, declaration } = lowering;
+  const waited = ts.isAwaitExpression(unwrap(value)) || fulfilled(checker.getTypeAtLocation(value), checker);
+  if (!isAsync(declaration) || !waited) fail(value, 'Return value does not match the function return type');
+  return [awaitedStatement(lowering, value, scope, loc), complete(loc)];
+}
+
+/** Lower an `await` or a returned promise whose value nothing reads. */
+function awaitedStatement(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt {
+  const { expr } = lowering.expression(value, scope, executable, { statement: true });
+  return { loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr };
+}
+
 /** Whether a return without a value is one of the results that the type of the function admits. */
 const omits = ({ fn, nullable: allowed }: Lowering) =>
   fn.recordResult
@@ -1001,7 +1015,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
-    if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
+    if (returnsVoid && node.expression) return returnedNothing(lowering, node.expression, scope, loc);
+    if (!node.expression) fail(node, 'Return value does not match the function return type');
     const value = node.expression;
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
@@ -1035,10 +1050,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);
-  if (update && ts.isAwaitExpression(update)) {
-    const { expr } = lowering.expression(update, scope, executable, { statement: true });
-    return [{ loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr }];
-  }
+  if (update && ts.isAwaitExpression(update)) return [awaitedStatement(lowering, update, scope, loc)];
   let assigned: Stmt[] | undefined;
   const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
   const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
@@ -1300,7 +1312,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const resultName = '#return';
   const annotation = resultAnnotation(declaration, checker);
   // The type of a constant can stand in another file.
-  const at = annotation === constantType(declaration, checker)?.result ? declaration : annotation!;
+  const inConstant = resultType(declaration, checker) === constantType(declaration, checker)?.result;
+  const at = inConstant ? declaration : annotation!;
   const guarantee = lowering.obligation(annotation, resultName, at, fn.arrayResult ?? fn.sort);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
   for (const { name, sort, refinement: type } of fn.fields ?? []) {
@@ -1398,9 +1411,12 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
-    if (returnsVoid) fail(implementation, 'Return value does not match the function return type');
     const value = implementation;
-    fn.body.push(...unnamed(lowering, value, locals, () => returned(lowering, value, locals, location(value))));
+    fn.body.push(
+      ...(returnsVoid
+        ? returnedNothing(lowering, value, locals, location(value))
+        : unnamed(lowering, value, locals, () => returned(lowering, value, locals, location(value)))),
+    );
     return;
   }
   let inPrologue = true;
@@ -1980,7 +1996,7 @@ export function lower(
               (m) =>
                 m.kind !== ts.SyntaxKind.ExportKeyword &&
                 m.kind !== ts.SyntaxKind.DefaultKeyword &&
-                !(m.kind === ts.SyntaxKind.AsyncKeyword && ts.isFunctionDeclaration(node) && !isNative(file)),
+                !(m.kind === ts.SyntaxKind.AsyncKeyword && !isNative(file)),
             ))
         ) {
           return fail(node, unsupportedStatement(node, isNative(file)));

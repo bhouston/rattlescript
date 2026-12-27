@@ -67,7 +67,6 @@ describe('declarations that no checked function uses', () => {
     ['namespace N { export const x = 1; }', 'a namespace'],
     ['export default { a: 1 };', 'the export of an expression'],
     ['if (Date.now() > 1) {}', 'IfStatement'],
-    ['export const later = async () => {};', 'an async arrow function'],
     ['export function* many() {}', 'a generator function'],
   ])('%s is reported', async (statement, message) => {
     const report = await check(statement + '\n' + good);
