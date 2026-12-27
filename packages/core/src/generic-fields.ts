@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { scalarSort, type Policy } from './declared-sorts.js';
 import { recordFields, recordSort, type TypeArguments } from './generics.js';
 import {
+  declaredName,
   excluded,
   identities,
   isGeneric,
@@ -302,9 +303,11 @@ const isObject = (type: ts.Type): boolean =>
 export function resultField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
   let call: ts.Expression = node.expression;
-  while (ts.isParenthesizedExpression(call)) call = call.expression;
+  // `first(xs)!.x` and `identity(xs)[0].x` lead to the call too, which says why its result has no field to read.
+  while (ts.isParenthesizedExpression(call) || ts.isNonNullExpression(call) || ts.isElementAccessExpression(call))
+    call = call.expression;
   const { checker } = lowering;
-  const type = checker.getTypeAtLocation(call);
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(call));
   // `pick(a, b).at.x` reads `pick(a, b).at` first, which says why it cannot be read.
   if (ts.isPropertyAccessExpression(call) && isObject(type)) return void resultField(lowering, call, scope, mode);
   const target = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
@@ -315,10 +318,12 @@ export function resultField(lowering: Lowering, node: ts.Expression, scope: Scop
   if (!elements && (checker.isArrayType(type) || !property || !(property.flags & ts.SymbolFlags.Property))) return;
   const value = lowering.expression(call, scope, mode);
   const field = recordFields(value.sort)?.find(({ name }) => name === node.name.text);
-  if (!field)
+  let object: ts.Expression = node.expression;
+  while (ts.isParenthesizedExpression(object)) object = object.expression;
+  if (!field || object !== call)
     return fail(
       node,
-      `Cannot read ${node.name.text} of the result of this call, which is a value of a type parameter. Only a required field of type number, int, bigint, boolean or string of a result that is always one object can be read`,
+      `Cannot read ${node.name.text} of the result of ${declaredName(target.fn.name)}, which is a value of its type parameter ${parameterName(sortParts(target.fn.sort).base!)}. Only a required field of type number, int, bigint, boolean or string of a result that is always one object can be read`,
     );
   return {
     sort: field.sort,

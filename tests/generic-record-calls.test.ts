@@ -310,6 +310,16 @@ test.each([
     'The result of this call is an object that a type parameter stands for, and it can be undefined. Only a result that is always an object is supported there',
   ],
   [
+    'a field of a result that can be undefined',
+    'f(ps: readonly P[]): number { return first(ps)!.x; }',
+    'Cannot read x of the result of first, which is a value of its type parameter T. Only a required field of type number, int, bigint, boolean or string of a result that is always one object can be read',
+  ],
+  [
+    'an element of an array of objects as one value',
+    'f(ps: readonly P[]): number { return identity(ps)[0]!.x; }',
+    one$('ps', 'identity', 'it is an array of objects'),
+  ],
+  [
     'a result that is an array',
     'f(ps: readonly P[]): number { return copy(ps).length; }',
     'copy returns an array of a type parameter that this call gives an object. Only a result that is one object, or no object, is supported there',
