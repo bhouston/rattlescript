@@ -16,7 +16,7 @@ It takes about a minute and ends with `104 verified, 11 trusted, 0 diagnostics`.
 
 [lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. We added contracts, as JSDoc comments, to a [fork of its ES module build](https://github.com/bhouston/lodash/pull/1) to see how much of it can be checked. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
 
-**Writing the contracts showed one bug in lodash:** `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array. The right result is -1. [More about it below](#a-bug-in-lastindexof).
+**Writing the contracts showed one bug in lodash:** `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array. The right result is -1. It is reported as [lodash issue 6320](https://github.com/lodash/lodash/issues/6320), and a fix is pending. [More about it below](#a-bug-in-lastindexof).
 
 ## One function, its guarantee and what stays open
 
@@ -65,7 +65,7 @@ _.lastIndexOf([1, undefined, 2], undefined); // 3, but the right index is 1
 _.lastIndexOf([1, 2], undefined, 1); // -1, which is right
 ```
 
-This is the original code of lodash-es 4.18.1, and the fork does not correct it. The contract in the fork requires a start position.
+This is the original code of lodash-es 4.18.1. The bug is reported as [lodash issue 6320](https://github.com/lodash/lodash/issues/6320), and [pull request 6326](https://github.com/lodash/lodash/pull/6326) with a fix is open. The fork does not correct it: the contract there requires a start position.
 
 ## Results
 

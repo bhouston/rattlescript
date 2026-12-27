@@ -344,6 +344,13 @@ async f(): Promise<number> { await null; return this.xs.length; } }`,
     'An array, a Map or a Set in a field',
   ],
   [
+    'a field with the name length',
+    `export class A { length: number = 1;
+/** @ensures result === 1 */
+async f(): Promise<number> { await null; return this.length === 1 ? 1 : 1; } }`,
+    'a field with the name length',
+  ],
+  [
     'a write that can break the invariant of another object',
     `/** @invariant this.w >= 0 */
 export class B { w: number = 0; }

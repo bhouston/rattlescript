@@ -48,7 +48,7 @@ No. A `Counterexample` gives inputs you can run yourself. With loops, arrays, `M
 
 On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Most async code and most object mutation are outside it. In a TypeScript project, `rts check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
 
-As one data point, 881 of 3,909 eligible declarations in Three.js verify (22.5%), including 376 of 541 functions and methods in its math code (69.5%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
+As one data point, 881 of 3,909 eligible declarations in Three.js verify (22.5%), including 376 of 541 functions and methods in its math code (69.5%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. One correction that this work led to, of parameters wrongly documented as optional, is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 
 In [five other open-source TypeScript projects](case-studies/open-source.md), 530 of 5,500 functions verify with a contract (10%), from 3% in PixiJS to 33% in date-fns. For 396 of them, the original code was not changed.
 

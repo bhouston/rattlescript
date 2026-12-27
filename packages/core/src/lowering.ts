@@ -115,23 +115,6 @@ export function once(lowering: Lowering, value: Typed, body: (value: Typed) => T
   return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
 }
 
-// Recognize the local binding (including import aliases), never the spelling
-// of a call. A shadowing parameter called "requires" is not a contract.
-export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
-  if (!ts.isIdentifier(call.expression)) return;
-  const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.[0];
-  if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
-  const clause = binding.parent.parent;
-  const source = clause.parent.moduleSpecifier;
-  if (
-    clause.phaseModifier === ts.SyntaxKind.TypeKeyword ||
-    !ts.isStringLiteral(source) ||
-    source.text !== '@rattlescript/core'
-  )
-    return;
-  return (binding.propertyName ?? binding.name).text;
-}
-
 /** Whether a name is the global undefined, which has no declaration. */
 export const isUndefined = (lowering: Lowering, node: ts.Expression, scope: Scope): boolean =>
   ts.isParenthesizedExpression(node)
@@ -275,7 +258,11 @@ export interface RecordPath {
   indexed?: true;
   /** For a field behind `?.`, the object that can be missing. */
   optional?: RecordPath;
+  /** For the result of a function without arrays in its model: whether a claim about one would let callers read them. */
+  claimable?: () => boolean;
 }
+
+export { marker } from './contract-expression.js';
 
 export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
 
@@ -583,12 +570,22 @@ export class Lowering {
     this.newArrays.delete(name);
     this.collections.delete(name);
     this.dates.delete(name);
+    for (const array of this.optionalArrays.keys())
+      if ((array === name || array.startsWith(name + '.')) && !scope.has(presenceOf(array)))
+        this.optionalArrays.delete(array);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
     return name;
   }
 
   /** The array that a field of an object holds, as in `order.items`. */
-  fieldArray(given: ts.Expression): RecordPath | undefined {
+  fieldArray(node: ts.Expression): RecordPath | undefined {
+    const path = this.fieldPath(node);
+    if (path?.when) fail(node, unprovedArray(node));
+    return path;
+  }
+
+  /** The same for a look at what the field is. */
+  fieldPath(given: ts.Expression): RecordPath | undefined {
     const node = plainName(given);
     if (!ts.isPropertyAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
@@ -613,7 +610,6 @@ export class Lowering {
       );
     };
     const path = pathOf(node);
-    if (path?.array && path.when) fail(node, unprovedArray(node));
     return path?.array && path;
   }
 
@@ -702,8 +698,9 @@ export class Lowering {
     if (!this.optionalArrays.size) return;
     const id = plainName(node);
     const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
-    const path = symbol ? this.recordParams.get(symbol) : this.fieldArray(id);
-    const name = path?.array ? path.name : symbol && this.names.get(symbol);
+    const part = this.parts.get(node);
+    const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
+    const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 
@@ -982,8 +979,10 @@ export class Lowering {
     const lower = () => this.withCalls(node, () => this.lowerStatement(this, node, scope));
     if (!this.optionalArrays.size) return lower();
     const before = this.there;
-    // Other code can change a field while an async function waits, so there each read has its own proof.
-    const arrays = [...this.optionalArrays.keys()].filter((name) => !name.includes('.') || !isAsync(this.declaration));
+    // Other code can change a field of a parameter while an async function waits, so there each read has its own proof.
+    const changes = (name: string) =>
+      name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name));
+    const arrays = [...this.optionalArrays.keys()].filter((name) => !changes(name));
     // A name in the scope says that an earlier statement of the block or of one around it has the proof.
     const known = (name: string) => '#there:' + name;
     const there = new Set(arrays.filter((name) => scope.has(known(name))));

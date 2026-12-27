@@ -2955,7 +2955,7 @@ function lowerWith(
     )
       fail(
         waiting,
-        'An async method can use fields with numbers, bigints, booleans, strings or objects of classes. An array, a Map or a Set in a field, and a field without a type that a precondition says is null, are unsupported there',
+        'An async method can use fields with numbers, bigints, booleans, strings or objects of classes. An array, a Map or a Set in a field, a field with the name length, and a field without a type that a precondition says is null, are unsupported there',
       );
   }
   if (found.loop || waiting) {
