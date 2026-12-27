@@ -22,6 +22,7 @@ import {
   hasElement,
   inside,
   isElement,
+  isObjectKeys,
   optionalPath,
   read,
   recordPath,
@@ -258,6 +259,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const made = lowering.signatureOf(node.expression)?.fn;
   if (made) return !!made.arrayResult || !!made.recordResult?.array;
   const { checker } = lowering;
+  if (isObjectKeys(node, checker)) return true;
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (

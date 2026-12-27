@@ -4,7 +4,7 @@ import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { bindPath, firstField, mapUses, recordPath } from './lower-records.js';
+import { bindPath, firstField, isObjectKeys, mapUses, recordPath } from './lower-records.js';
 import { unnamed } from './record-results.js';
 import { splitArray } from './lower-strings.js';
 import { contract, executable, generated, loopTest, marker, type Lowering } from './lowering.js';
@@ -209,6 +209,8 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     list.declarations.length !== 1
   )
     fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
+  // Names what is wrong with `Object.entries(o)`, before the pattern does.
+  isObjectKeys(node.expression, lowering.checker);
   const binding = list.declarations[0]!.name;
   let source = node.expression;
   let index: ts.Identifier | undefined;

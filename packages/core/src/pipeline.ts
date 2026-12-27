@@ -934,11 +934,22 @@ function classInputs(
   }
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
+  // A method can break an invariant in a file that this run does not check. The errors of that file are not of this run.
+  for (const [file, source] of classFiles) {
+    if (!typescriptFile.test(file) || generated.has(file + '.js')) continue;
+    if (!source.statements.some((s) => ts.isClassDeclaration(s) && classInvariants(s).length)) continue;
+    const reported = diagnostics.length;
+    rewrite(file, source);
+    for (const other of imported) if (!generated.has(other + '.js')) rewrite(other, classFiles.get(other)!);
+    diagnostics.length = reported;
+  }
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
   const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
-  const wrongStore = wrongStores(program, sources, written, original, generated, others);
+  const wrongStore = wrongStores(program, sources, written, original, generated, others, (...field) =>
+    unsetField?.(...field),
+  );
   return {
     diagnostics,
     classes: {

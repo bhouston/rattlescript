@@ -130,6 +130,14 @@ function wordsOf(file: ts.SourceFile) {
   return words;
 }
 
+/** The type of the objects of a class, with `any` for each type argument, which is that of its `prototype`. */
+export function anyArguments(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
+  const type = checker.getTypeAtLocation(cls);
+  const constructor = ts.isClassExpression(cls) ? type : checker.getTypeOfSymbolAtLocation(type.symbol, cls);
+  const prototype = checker.getPropertyOfType(constructor, 'prototype');
+  return prototype ? checker.getTypeOfSymbolAtLocation(prototype, cls) : type;
+}
+
 const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isSourceFile(n));
 
 /**
@@ -204,14 +212,6 @@ export function outsideStores(
   const typeOf = (node: ts.Node) => constraint(checker.getTypeAtLocation(node));
   const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
 
-  /** The type of the objects of a class, with `any` for each type argument, which is that of its `prototype`. */
-  const anyArguments = (cls: ts.ClassLikeDeclaration) => {
-    const type = checker.getTypeAtLocation(cls);
-    const constructor = ts.isClassExpression(cls) ? type : checker.getTypeOfSymbolAtLocation(type.symbol, cls);
-    const prototype = checker.getPropertyOfType(constructor, 'prototype');
-    return prototype ? checker.getTypeOfSymbolAtLocation(prototype, cls) : type;
-  };
-
   // The type of a type parameter is not known, and neither is that of a member which a mapped type makes.
   const generic = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && !!((checker.getSymbolAtLocation(node)?.flags ?? 0) & ts.SymbolFlags.TypeParameter)) ||
@@ -222,11 +222,11 @@ export function outsideStores(
   const families = new Map<ts.ClassLikeDeclaration, ts.Type[]>();
   /** Whether an object of a class, or of a subclass, can have a type that names no class. */
   function fitsClass(cls: ts.ClassLikeDeclaration, other: ts.Type) {
-    const own = anyArguments(cls);
+    const own = anyArguments(cls, checker);
     let family = families.get(cls);
     if (!family) {
       const derived = subclasses().filter((sub) => sub !== cls && mayDerive(sub, cls, checker));
-      family = [own, ...derived.map(anyArguments)];
+      family = [own, ...derived.map((sub) => anyArguments(sub, checker))];
       families.set(cls, family);
     }
     const members = other.getProperties();
