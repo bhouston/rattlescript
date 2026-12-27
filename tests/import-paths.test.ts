@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -205,4 +205,103 @@ test('an alias that only a suffix leads to is rejected', async () => {
   const report = await check(files, { ...alias, moduleSuffixes: ['.ios', ''] });
   expect(report.verified).not.toContain('f');
   expect(report.messages.join()).toContain("'@/b' means src/b.ios.ts only through package.json or moduleSuffixes");
+});
+
+// Files that are not code, which a bundler loads. Only declarations know what they export.
+const anyModule = "declare module '*' {\n  const value: string;\n  export default value;\n}\n";
+const replaces = 'export default 1;\nMath.abs = () => -1;\n';
+const useAsset = (path: string, more = '') => `import value from '${path}';
+export const kept = value;
+/** @ensures result >= 0 */
+export function f(x: number): number { return Math.abs(x > 0 ? x : 0); }
+${more}`;
+
+test.each<[string, Files, object?]>([
+  [
+    './a.frag',
+    {
+      'src/a.frag': 'void main() {}',
+      'src/m.d.ts': anyModule.replace('*', '*.frag'),
+    },
+  ],
+  ['./a.css?raw', { 'src/a.css': '', 'src/m.d.ts': anyModule.replace('*', '*?raw') }],
+  [
+    './a.css',
+    {
+      'src/a.css': '',
+      'src/a.d.css.ts': 'declare const value: string;\nexport default value;\n',
+    },
+    { allowArbitraryExtensions: true, noEmit: true },
+  ],
+])('%s is a file that is not code', async (path, files, options) => {
+  expect(await check({ 'src/a.ts': useAsset(path), ...files }, options)).toMatchObject({
+    verified: ['f'],
+    messages: [],
+  });
+  // Only the type of the value is known.
+  const claims = `/** @ensures result === 'void main() {}' */
+export function text(): string { return value; }
+/** @ensures result > 0 */
+export function size(): number { return value.length; }`;
+  const report = await check({ 'src/a.ts': useAsset(path, claims), ...files }, options);
+  expect(report.verified).toEqual(['f']);
+  expect(report.messages).toHaveLength(2);
+});
+
+test.each<[string, Files]>([
+  ['./b.mjs', { 'src/b.mjs': replaces }],
+  ['./b.mjs?raw', { 'src/b.mjs': replaces }],
+  ['./b.mjs#raw', { 'src/b.mjs': replaces }],
+  ['./b%2Emjs', { 'src/b.mjs': replaces }],
+  ['./b', { 'src/b.mjs': replaces }],
+  ['./b', { 'src/b': replaces }],
+  ['./b.frag', { 'src/b.frag': '', 'src/b.frag.js': replaces }],
+  ['./b.frag', { 'src/b.frag': '', 'src/b.frag.ts': replaces }],
+  ['./b.frag/', { 'src/b.frag': '' }],
+  ['./b.frag', { 'src/b.frag': '', 'src/b.frag.es6': replaces }],
+  [
+    './b.frag',
+    { 'src/b.frag': '', 'src/package.json': '{}', 'package.json': '{ "browser": { "./src/b.frag": "./b.mjs" } }' },
+  ],
+  ['./b.frag', { 'src/b.frag': '', 'package.json': '{ "alias": { "./src/b.frag": "./b.mjs" } }' }],
+  ['./b.vue', { 'src/b.vue': `<script>${replaces}</script>` }],
+  ['./b.frag', {}],
+  ['./b.d.frag', { 'src/b.d.frag.ts': replaces }],
+])('%s with %o gets no type from a declared module', async (path, files) => {
+  const report = await check({
+    'src/a.ts': useAsset(path),
+    'src/m.d.ts': anyModule,
+    ...files,
+  });
+  expect(report.verified).not.toContain('f');
+  expect(report.messages).not.toEqual([]);
+});
+
+test('a link to code is not a file of another kind', async () => {
+  mkdirSync(join(root, 'links'));
+  writeFileSync(join(root, 'links/b.mjs'), replaces);
+  const link = join(root, 'links/b.frag');
+  symlinkSync(join(root, 'links/b.mjs'), link);
+  const report = await check({
+    'src/a.ts': useAsset('../../links/b.frag'),
+    'src/m.d.ts': anyModule,
+  });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('Ambiguous relative import');
+});
+
+test.each(['es6', 'es', 'vue', 'wasm', 'html', 'svg', 'unknown'])(
+  'names the extension of ./b.%s',
+  async (extension) => {
+    const files = { 'src/m.d.ts': anyModule, [`src/b.${extension}`]: replaces };
+    const report = await check({ 'src/a.ts': useAsset('./b.' + extension), ...files });
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join()).toContain(`A bundler can load a .${extension} file as code`);
+  },
+);
+
+test('a script with its own declaration under another extension', async () => {
+  const files = { 'src/b.es6': replaces, 'src/b.d.es6.ts': 'declare const value: string;\nexport default value;\n' };
+  const options = { allowArbitraryExtensions: true, noEmit: true };
+  expect((await check({ 'src/a.ts': useAsset('./b.es6'), ...files }, options)).verified).toEqual([]);
 });

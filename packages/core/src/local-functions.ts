@@ -99,6 +99,25 @@ function active(lowering: Lowering): Set<Inner> {
   return set;
 }
 
+const calls = new WeakMap<Lowering, Set<Inner>>();
+/**
+ * A comment in a function with a name is checked where a call lowers the body. In a function that nothing calls,
+ * nothing would read it, and a false assertion would look checked. So it is an error there.
+ */
+export function unreadComments(lowering: Lowering) {
+  const called = calls.get(lowering);
+  const visit = (node: ts.Node, unread: boolean): void => {
+    if (unread && ts.isCallExpression(node) && node.expression.getText().startsWith('__rattlescript_js_'))
+      fail(
+        node,
+        'Nothing calls the function that this comment is in, so nothing checks it. Remove it or call the function',
+      );
+    const fn = node === lowering.declaration ? undefined : declares(node);
+    ts.forEachChild(node, (child) => visit(child, unread || (!!fn && !called?.has(fn))));
+  };
+  visit(lowering.declaration, false);
+}
+
 const constant = (e: Expr): boolean =>
   e.kind === 'literal' || ((e.kind === 'convert' || e.kind === 'unary') && e.operand.kind === 'literal');
 
@@ -135,6 +154,8 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
     node.arguments.some(ts.isSpreadElement)
   )
     fail(node, `Pass exactly the ${count} arguments that the function declares`);
+  const root = lowering.outer ?? lowering;
+  calls.set(root, (calls.get(root) ?? new Set()).add(fn));
   const running = active(lowering);
   if (running.has(fn))
     fail(
@@ -307,7 +328,7 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   const result = checker.getReturnTypeOfSignature(signature);
   const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
   if (returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
-  const sort = returnsVoid ? 'boolean' : scalarSort(result, fn, resultAnnotation(fn), checker, policy);
+  const sort = returnsVoid ? 'boolean' : scalarSort(result, fn, resultAnnotation(fn, checker), checker, policy);
   if (!isScalar(sort))
     fail(
       fn,

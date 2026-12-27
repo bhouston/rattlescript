@@ -11,6 +11,7 @@ import {
   scalarAnnotation,
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
+import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
 import { instantiateSort } from './generics.js';
 import {
   arrayOf,
@@ -31,6 +32,7 @@ import { resolveSymbol } from './module-scope.js';
 import {
   convert,
   executable,
+  generated,
   marker,
   once,
   parameterName,
@@ -162,7 +164,9 @@ function callbackBody(
       }
       return bind(0, locals);
     }
-    if (ts.isExpressionStatement(first))
+    if (ts.isExpressionStatement(first)) {
+      const call = ts.isCallExpression(first.expression) && generated(first.expression) && first.expression;
+      if (call) fail(first, `@${marker(checker, call)} in a comment is unsupported in the callback of an array method`);
       return fail(
         first,
         'Unsupported statement or write in array callback: ' +
@@ -171,6 +175,7 @@ function callbackBody(
             ? '. ' + invariantFirst
             : ''),
       );
+    }
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
@@ -369,7 +374,16 @@ export function iterate(
   let value = callbackBody(lowering, body, enter(), { ...mode, quantified: true, inCallback: true }, method !== 'map');
   value = typedResult(lowering, arrow, value);
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
-  const result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
+  // The array of the results is a constant, so nothing writes other values to it.
+  const { sort: made } = value;
+  const awaited = lowering.started.has(body) && made !== 'object' && made !== 'unknown';
+  const result = awaited
+    ? arrayOf(made)
+    : method === 'map'
+      ? newArrayOf(made, body)
+      : method === 'filter'
+        ? sort
+        : undefined;
   const expr: Expr = {
     kind: 'iterate',
     loc,
@@ -652,6 +666,16 @@ export function arrayValue(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   const loc = location(node);
   let result: { sort: ArraySort; expr: Expr } | undefined;
+  const all = promiseAll(lowering, node);
+  if (all) {
+    const map = startedMap(lowering, node, all, mode, returning);
+    const { sort, expr } = arrayValue(lowering, map, scope, mode, target, false, naming) ?? {};
+    const body = expr?.kind === 'iterate' ? expr.body : undefined;
+    // The declared element type can be another one than that of the results.
+    if (expr?.kind !== 'iterate' || (body!.kind === 'convert' ? body!.operand : body!).kind !== 'call')
+      return refuseStarted(map);
+    return { sort: sort!, expr: { ...expr, waits: true } };
+  }
   const call = ts.isAwaitExpression(node) ? node.expression : node;
   const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
   if (callee) {
