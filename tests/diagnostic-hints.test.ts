@@ -50,7 +50,7 @@ test.each([
       'export function',
       'export async function',
     ),
-    'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of a checked async function, or a value that is not an object',
+    'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of an async function with a contract, or a value that is not an object',
   ],
   [fn('number', 'number', 'result === x', 'do { return x; } while (true);'), 'Unsupported statement: DoStatement'],
 ])('explains unsupported input %#', async (code, message) => {
