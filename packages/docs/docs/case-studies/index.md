@@ -28,11 +28,11 @@ Each page has the call to run.
 
 These studies add contracts to code that was never written for a verifier, and count how much of it verifies.
 
-| Study                                       | Code                                                                                        | Result                                                                                                                                |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| [Five open-source projects](open-source.md) | Annotated forks of date-fns, es-toolkit, PixiJS, Hono and Recharts, each checked as a whole | 530 of 5,500 functions verified, 396 of them with the original code                                                                   |
-| [lodash](lodash.md)                         | An annotated fork of a real library                                                         | 104 of 478 functions verified, 53 of them resting on 11 trusted helpers, 20 changed lines of code, and one bug found in `lastIndexOf` |
-| [Three.js](threejs.md)                      | An annotated fork of a real library                                                         | 881 of 3,909 eligible declarations (22.5%) verified                                                                                   |
+| Study                                       | Code                                                                                        | Result                                                                                                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Five open-source projects](open-source.md) | Annotated forks of date-fns, es-toolkit, PixiJS, Hono and Recharts, each checked as a whole | 530 of 5,500 functions verified, 396 of them with the original code                                                                                                                                   |
+| [lodash](lodash.md)                         | An annotated fork of a real library                                                         | 104 of 478 functions verified, 53 of them resting on 11 trusted helpers, 20 changed lines of code, and one bug found in `lastIndexOf`, with a [fix pending](lodash.md#a-bug-in-lastindexof) in lodash |
+| [Three.js](threejs.md)                      | An annotated fork of a real library                                                         | 881 of 3,909 eligible declarations (22.5%) verified                                                                                                                                                   |
 
 These numbers describe these projects. [Will it work on my code?](../supported.md) helps with yours.
 
