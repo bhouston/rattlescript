@@ -369,6 +369,48 @@ describe('a string that is too long', () => {
     expect(verified).toEqual(['f']);
     expect(steps).toBeLessThan(500_000);
   });
+  test('is known for the text of a number', async () => {
+    const asked: string[] = [];
+    const { verified } = await check(
+      `import type { int } from '@rattlescript/core';
+      /** @requires Number.isSafeInteger(n) && n >= 10
+       * @ensures result >= 0 */
+      export function plain(n: number): number { const k = n + ''; return k.length; }
+      /** @ensures result >= 3 && result <= 35 */
+      export function two(a: int, b: int): int { const k = \`\${a}-\${b}\`; return k.length; }
+      /** @requires typeof x === 'number' && Number.isSafeInteger(x) && x >= 10
+       * @ensures result >= 0 */
+      export function mixed(x: string | number): number { const k = x + ''; return k.length; }
+      /** @ensures result === 1 */
+      export function use(a: int, b: int): int {
+        /** @assert two(a, b) >= 3 */
+        return 1;
+      }`,
+      'ts',
+      { onQuery: ({ message }: { message: string }) => asked.push(message) },
+    );
+    expect(verified).toEqual(['plain', 'two', 'mixed', 'use']);
+    expect(asked).not.toContain(never);
+  });
+  test('is not known for the text of a bigint, also where a number has the same value', async () => {
+    const { verified } = await check(`import type { int } from '@rattlescript/core';
+      /** @requires n > 0n
+       * @ensures \`\${n * n}\`.length <= 9007199254740989 */
+      export function f(n: bigint): int {
+        /** @assert (n * n < 10n ? \`\${Number(n * n)}\`.length : 0) >= 0 && \`\${n * n}-\`.length >= 0 */
+        return 1;
+      }
+      /** @requires n >= 0
+       * @ensures result >= 0 */
+      export function digits(n: int): int { let s = ''; for (let i = 0; i < n; i++) s += i; return s.length; }
+      /** @requires n >= 0
+       * @ensures n <= 9007199254740990 */
+      export function g(n: int): int {
+        /** @assert digits(n) >= 0 */
+        return 1;
+      }`);
+    expect(verified).toEqual(['digits']);
+  });
   test('is not needed for what holds without the limit', async () => {
     const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
       /** @requires n >= 0\n * @ensures result.length === n */

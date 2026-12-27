@@ -445,7 +445,16 @@ export class Answering {
           let found = false;
           // An empty string says at once what its parts are, but a precondition can exclude it.
           const attempts: [[Z3Expr, Z3Expr][], Bool[]][] = [[values, texts.map(({ z }) => z.length().le(1))]];
-          if (texts.length) attempts.unshift([values, texts.map(({ z }) => z.eq(this.ctx.String.val('')))]);
+          if (texts.length) {
+            const empty = texts.map(({ z }) => z.eq(this.ctx.String.val('')));
+            attempts.unshift([values, empty]);
+            // The text of any number is hard to find, so a value of more types is the string or the number 1.
+            const mixed = args.flatMap((arg) => (arg.sort === 'unknown' ? arg : []));
+            const ones = mixed.flatMap(({ views: { number } }): [Z3Expr, Z3Expr][] =>
+              number?.sort === 'float64' ? [[number.z, one]] : [],
+            );
+            if (mixed.length) attempts.unshift([[...values, ...ones], empty]);
+          }
           if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
           for (const [chosen, extra] of attempts) {
             const sample = new this.ctx.Solver();

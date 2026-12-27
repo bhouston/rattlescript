@@ -373,7 +373,10 @@ function floatingLiteral(expr: Expr) {
 
 // Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4). With one less, the number of its parts is a safe
 // integer too, and no engine makes one of either length.
-const lengthBound = (term: StringTerm) => term.z.length().le(Number.MAX_SAFE_INTEGER - 1);
+const maxText = Number.MAX_SAFE_INTEGER - 1;
+const lengthBound = (term: StringTerm) => term.z.length().le(maxText);
+/** The length of the text of a safe integer, with its sign. */
+const maxDigits = 17;
 // Every engine throws a RangeError from 2^31 on. The limit is the one of arrays, so that the code units of a string fit
 // in one. Z3 can take a hundred times as long if it sees a limit of 32 bits, so only a proof that reads the length gets
 // it, as a limit of the quotient. A smaller divisor would make counterexamples of its size.
@@ -685,8 +688,11 @@ class Execution {
   private imagined = false;
   /** Whether the function makes an array that can be too long for JavaScript, which its own code can still read. */
   private long = false;
-  /** The strings of the parameters, which exist. A clause that calls the function proves {@link lengthBound} first. */
-  private readonly parameters = new Set<number>();
+  /**
+   * The greatest length of the strings of the parameters, which exist, and of the text of a number. A clause that calls
+   * the function proves {@link lengthBound} first.
+   */
+  private readonly longest = new Map<number, number>();
   /** Whether each fact that a proof uses has to be named. */
   private evidence = false;
   /** The strings of {@link stored}. */
@@ -1561,27 +1567,38 @@ class Execution {
 
   /** What is known about the length of a string. Z3 needs a fact about it to find a counterexample. */
   private sized(term: StringTerm): Bool {
-    return this.usesLimit ? lengthBound(term) : term.z.length().ge(0);
+    return this.usesLimit || this.short(term.z) ? lengthBound(term) : term.z.length().ge(0);
   }
 
   private give(term: StringTerm): Bool {
-    this.parameters.add(term.z.id());
+    this.longest.set(term.z.id(), maxText);
     return lengthBound(term);
   }
 
-  /**
-   * Whether the length of a string is a safe integer in every proof. This is so for a given string and for a literal.
-   * A part of a string is not longer than the string, wherever it starts and ends, and an `if` is one of its two arms.
-   */
+  /** Whether the length of a string is a safe integer in every proof. */
   private short(z: Seq): boolean {
-    if (this.parameters.has(z.id())) return true;
-    if (!this.ctx.isApp(z)) return false;
+    return this.most(z) <= maxText;
+  }
+
+  /**
+   * An upper bound for the length of a string in every proof, for one made of given strings, literals and the text of
+   * numbers. A part of a string is not longer than the string, wherever it starts and ends, and an `if` is one of its
+   * two arms.
+   */
+  private most(z: Seq, seen = new Map<number, number>()): number {
+    const known = this.longest.get(z.id()) ?? seen.get(z.id());
+    if (known !== undefined) return known;
+    if (!this.ctx.isApp(z)) return Infinity;
     const kind = z.decl().kind();
-    // Z3 has no kind for a literal.
-    if (kind === Op.Z3_OP_INTERNAL) return z.children().length === 0;
-    if (kind !== Op.Z3_OP_SEQ_EXTRACT && kind !== Op.Z3_OP_SEQ_AT && kind !== Op.Z3_OP_ITE) return false;
+    // Z3 has no kind for a literal. It writes some characters as longer escapes.
+    if (kind === Op.Z3_OP_INTERNAL) return z.children().length ? Infinity : z.sexpr().length;
+    const joined = kind === Op.Z3_OP_SEQ_CONCAT;
+    if (!joined && kind !== Op.Z3_OP_SEQ_EXTRACT && kind !== Op.Z3_OP_SEQ_AT && kind !== Op.Z3_OP_ITE) return Infinity;
     // The others are positions, or the condition.
-    return z.children().every((part) => !this.ctx.isString(part) || this.short(part));
+    const parts = z.children().flatMap((part) => (this.ctx.isString(part) ? this.most(part, seen) : []));
+    const most = joined ? parts.reduce((sum, part) => sum + part) : Math.max(...parts);
+    seen.set(z.id(), most);
+    return most;
   }
 
   /**
@@ -3329,6 +3346,14 @@ class Execution {
           // Nothing is read on the path of a clause that is only assumed.
           if (!this.quantifierDepth && !this.ctx.isFalse(path))
             for (const assume of [...this.limits(z, path), ...replacedLengths(z)]) this.queries.push({ assume });
+        }
+        const [only] = args;
+        if (e.method === 'String') {
+          const text = result.z as Seq;
+          // A bigint can have any number of digits, and so its text is not short, also where a number has the same term.
+          const digits = only!.sort === 'number' && this.longest.get(text.id()) !== Infinity;
+          this.longest.set(text.id(), digits ? maxDigits : Infinity);
+          if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
         const grows = /^(?:replace|pad|repeat)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
