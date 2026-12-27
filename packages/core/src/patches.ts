@@ -1,5 +1,6 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
+import { hasContractTag } from './contract-expression.js';
 import { memberKey, wrapper } from './module-writes.js';
 import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
 import { location, Unsupported } from './unsupported.js';
@@ -187,6 +188,15 @@ export function mayDerive(
     if (d.getSourceFile().isDeclarationFile) return false;
     return !ts.isClassLike(d) || d === from || mayDerive(d, from, checker);
   });
+}
+
+/** Whether a class and its base class both have a contract for a method, so that one can be compared with the other. */
+export function comparable(cls: ts.ClassLikeDeclaration, { cls: base, key }: MemberUse) {
+  const method = (of: ts.ClassLikeDeclaration) => {
+    const [found, ...more] = of.members.filter((m) => m.name && (memberKey(m.name) ?? key) === key);
+    return !more.length && !!found && ts.isMethodDeclaration(found) && !!found.body && hasContractTag(found);
+  };
+  return !!cls.name && ts.isClassDeclaration(cls) && ts.isSourceFile(cls.parent) && method(cls) && method(base);
 }
 
 /** Whether a derived class declares another member in place of one that a checked class uses. */
