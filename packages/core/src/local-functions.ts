@@ -141,21 +141,36 @@ function checkBody(fn: Inner, body: ts.Node, writes: (target: ts.Expression) => 
   check(body);
 }
 
-/** The one expression that a body is, if it is one: the body of an arrow function, or the only `return`. */
-function single({ body }: Inner): ts.Expression | undefined {
-  if (body && !ts.isBlock(body)) return body;
-  const only = body?.statements.length === 1 ? body.statements[0]! : undefined;
-  return only && ts.isReturnStatement(only) ? only.expression : undefined;
+/** The clause of the contract of a function that a statement stands for, if it does. */
+function clauseOf(checker: ts.TypeChecker, statement: ts.Statement) {
+  const call = ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression);
+  const clause = call && marker(checker, statement.expression as ts.CallExpression);
+  return clause && ['requires', 'ensures', 'decreases'].includes(clause) ? clause : undefined;
 }
 
-/** The one expression that is the body. It is lowered where the function is called, so it can only read. */
-function bodyOf(fn: Inner): ts.Expression {
+/**
+ * The one expression that a body is, if it is one: the body of an arrow function, or the only `return`. With a checker,
+ * the contract of the function does not count.
+ */
+function single({ body }: Inner, checker?: ts.TypeChecker): ts.Expression | undefined {
+  if (body && !ts.isBlock(body)) return body;
+  const [only, ...more] = body?.statements.filter((s) => !checker || !clauseOf(checker, s)) ?? [];
+  return only && !more.length && ts.isReturnStatement(only) ? only.expression : undefined;
+}
+
+/**
+ * The one expression that is the body. It is lowered where the function is called, so it can only read. A function of
+ * the module comes with a checker. Its body says all that its guarantees do.
+ */
+function bodyOf(fn: Inner, checker?: ts.TypeChecker): ts.Expression {
   checkHead(fn);
-  const value = single(fn);
+  const value = single(fn, checker);
   if (!value)
     return fail(
       fn.body ?? fn,
-      'The body of a function inside a function has to be one expression, or one return of an expression. Move a function with statements to the top level of the module',
+      checker
+        ? 'This function is passed to a checked function, so its body has to be one expression, or one return of an expression'
+        : 'The body of a function inside a function has to be one expression, or one return of an expression. Move a function with statements to the top level of the module',
     );
   checkBody(fn, value, () => true);
   return value;
@@ -325,9 +340,7 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   const { body } = fn;
   if (!body || !ts.isBlock(body)) return fail(fn, 'Expected a function with a body');
   for (const statement of body.statements) {
-    const call = ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression);
-    const clause = call && marker(checker, statement.expression as ts.CallExpression);
-    if (clause && ['requires', 'ensures', 'decreases'].includes(clause))
+    if (clauseOf(checker, statement))
       fail(
         statement,
         'A function inside a function cannot have a contract. Its calls are checked with its body. Move it to the top level of the module to give it one',
@@ -589,6 +602,11 @@ function passed(lowering: Lowering, arg: ts.Expression, scope: Scope): { fn: Inn
     !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn))
   )
     return fail(arg, unknownFunction);
+  if (fn.body && ts.isBlock(fn.body) && fn.body.statements.some((s) => clauseOf(lowering.checker, s) === 'requires'))
+    fail(
+      arg,
+      `${value.text} has a @requires, and nothing proves it for the calls in the function that gets ${value.text}. Pass a function without @requires`,
+    );
   // A function of the module reads nothing of the function that passes it.
   return { fn, scope: new Map() };
 }
@@ -622,7 +640,7 @@ export function functionArgument(
   }
   if (lowering.projected) fail(arg, 'A function is passed only by a function at the top level of a module');
   const { fn, scope: outer } = passed(lowering, arg, scope);
-  const body = bodyOf(fn);
+  const body = bodyOf(fn, outer === scope ? undefined : checker);
   if (fn.parameters.length > type.params.length)
     fail(arg, `The type of ${parameter} gives a function ${type.params.length} arguments, and this one takes more`);
   const inner = new Map(outer);

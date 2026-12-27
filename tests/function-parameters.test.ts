@@ -191,3 +191,46 @@ test('words can follow the name of a pure function', async () => {
 export function f(g: (x: bigint) => bigint, x: bigint): bigint { return g(x); }`;
   expect(await check(code)).toEqual({ verified: ['f'], messages: '' });
 });
+
+test('a function with its own contract is passed by its body', async () => {
+  const code = `/** @ensures Object.is(result, value) */
+export function identity(value: number): number { return value; }
+/** @ensures result > k */
+export const weak = (k: bigint): bigint => { return k + 1n; };
+/** @ensures result === k + 1n */
+export function wrong(k: bigint): bigint { return k; }
+/** @ensures result > k && result < k */
+export function never(k: bigint): bigint { return k; }
+/** @requires k > 0n */
+export function positive(k: bigint): bigint { return k; }
+/** @ensures result >= k */
+export function steps(k: bigint): bigint { if (k > 3n) return k + 1n; return k; }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function apply(f: (x: number) => number, x: number): number { return f(x); }
+/** @pure f
+ * @ensures result === f(x) */
+export function big(f: (x: bigint) => bigint, x: bigint): bigint { return f(x); }
+/** @ensures Object.is(result, x) */
+export function user(x: number): number { return apply(identity, x); }
+`;
+  const calls: [string, string, string][] = [
+    // The body says more than the contract, and a contract that does not hold says nothing.
+    ['weak', 'result === x + 1n', ''],
+    ['wrong', 'result === x', ''],
+    ['wrong', 'result === x + 1n', 'Postcondition failed'],
+    ['never', 'false', 'Postcondition failed'],
+    ['positive', 'result === x', 'positive has a @requires, and nothing proves it for the calls in the function'],
+    ['steps', 'result >= x', 'so its body has to be one expression, or one return of an expression'],
+  ];
+  const uses = calls.map(
+    ([name, claim], i) =>
+      `/** @ensures ${claim} */\nexport function f${i}(x: bigint): bigint { return big(${name}, x); }\n`,
+  );
+  const { verified, messages } = await check(code + uses.join(''));
+  expect(verified).toContain('user');
+  for (const [i, [name, claim, problem]] of calls.entries()) {
+    expect(verified.includes(`f${i}`), `${name}: ${claim}`).toBe(!problem);
+    expect(messages).toContain(problem);
+  }
+});
