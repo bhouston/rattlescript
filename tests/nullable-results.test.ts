@@ -104,8 +104,17 @@ describe('an object or null as a result', () => {
 describe('a parameter on one path and a new object on another', () => {
   const both = 'if (k === 0n) return null; if (k === 1n) return p; return { id: p.id };';
   const whole = 'Pass a record directly to a verified function or read its fields by name';
+  const identity = 'Objects in an array are compared by identity';
   holds([
     ['p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'result.id === (b ? p.id : 1n)'],
+    ['xs: readonly P[], p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'result.id === (b ? p.id : 1n)'],
+    [
+      'xs: readonly P[]',
+      'P',
+      'return xs.length > 0 ? xs[0] : { id: 1n };',
+      'xs.length > 0 ? result === xs[0] : result.id === 1n',
+    ],
+    ['xs: readonly P[]', 'P', 'const found = xs.find((x) => x.id > 3n); return found ?? { id: 4n };', 'result.id > 3n'],
     ['p: P, k: bigint', 'P | null', both, 'k === 0n ? result === null : result?.id === p.id'],
     [
       'p: P, q: P | null, b: boolean',
@@ -118,8 +127,8 @@ describe('a parameter on one path and a new object on another', () => {
     // The new object has no `s`.
     ['p: P, k: bigint', 'P | null', both, 'result === null || result.s === p.s', wrong],
     // Which object it is has no model, so no contract says it.
-    ['p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'result === p', whole],
-    ['p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'b || result !== p', whole],
+    ['p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'result === p', identity],
+    ['p: P, b: boolean', 'P', 'return b ? p : { id: 1n };', 'b || result !== p', identity],
     ['p: P, q: P | null, b: boolean', 'P | null', 'return b ? p : q;', 'result === p', whole],
   ]);
   test('an element of an array on the other path', async () => {

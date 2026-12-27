@@ -168,6 +168,38 @@ export const f: ${type} = (x: readonly ${own}[]) => x.length;`;
   expect((await check(code('(x: number, y: int) => number', '(x, ...rest: number[]) => x'))).verified).toEqual([]);
 });
 
+// The range holds for the values that are there.
+test.each([
+  ['x: readonly uint8[] | null', 'x !== null && x.length > 0 ? x[0]! : 0', 'x!.length', 'null', 'x can be null'],
+  ['x?: readonly uint8[]', 'x?.length ? x[0]! : 0', 'x!.length', 'undefined', 'x can be undefined'],
+  [
+    'x: readonly (uint8 | null)[]',
+    'x.length > 0 ? (x[0] ?? 0) : 0',
+    'x.length > 0 ? x[0]! : 0',
+    '[null]',
+    'can be null',
+  ],
+])('a range in an array with missing values: (%s) => number', async (param, body, unsafe, none, message) => {
+  const code = (post: string, own = `(x) => (${body})`, more = '') =>
+    `${names}/** @ensures ${post} */\nexport const f: (${param}) => number = ${own};\n${more}`;
+  const inside = 'result >= 0 && result <= 255 && Number.isInteger(result)';
+  const type = param.slice(param.indexOf(':') + 2);
+  const call = (arg: string) =>
+    code(inside, undefined, `export function g(n: int): number { const k: ${type} = ${arg}; return f(k); }`);
+  expect(await check(call(none === '[null]' ? none : '[7]'))).toEqual(ok('f', 'g'));
+  expect(await check(call('[n]'))).toMatchObject({ verified: ['f'], messages: ['Precondition failed calling f'] });
+  if (none !== '[null]') expect(await check(call('[7]').replace('f(k)', `f(${none})`))).toEqual(ok('f', 'g'));
+  expect(await check(code('result <= 254'))).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect(await check(code('true', `(x) => (${unsafe})`))).toEqual({
+    verified: [],
+    messages: [expect.stringContaining(message)],
+  });
+  // The function takes any number, so nothing would check the type.
+  expect((await check(code('true', `(x?: readonly (number | null)[] | null): number => 0`))).messages).toEqual([
+    'The function does not state this type, so uint8 has no effect here. Write it on the function',
+  ]);
+});
+
 const numeric = "import type { uint8 } from '@rattlescript/core';\n";
 const makers = `${numeric}type F<T> = (x: number) => T;\ninterface B<T> { (x: number): T }\n`;
 test.each([

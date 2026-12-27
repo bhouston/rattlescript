@@ -148,10 +148,10 @@ test(
       cases({
         Filter: [
           XS,
-          'I[]',
-          'return [...xs.filter((x): x is I => x !== null && x.id > 0), { id: 4 }];',
-          'r.every((x) => x.id > 0)',
-          'r.every((x) => x.id > 4)',
+          '(I | null)[]',
+          'return [...xs.filter((x) => x !== null && x.id > 0), { id: 4 }];',
+          'r.every((x) => x !== null && x.id > 0)',
+          'r.every((x) => x !== null && x.id > 4)',
           '[[]]',
         ],
         FilterNew: [
@@ -165,7 +165,7 @@ test(
         Slice: [
           XS,
           '(I | null)[]',
-          'return [null, ...xs].slice(0, 1);',
+          'const k: (I | null)[] = [null, ...xs]; return k.slice(0, 1);',
           'r.length === 1 && r[0] === null',
           'r.length === 1 && r[0] !== null',
           '[[]]',
@@ -237,6 +237,29 @@ test(
         ensures: 'r !== null',
         body: 'let best: I | null = xs[0]!; best = { id: 3 }; best = null; return best;',
         breaks: `[[${a}]]`,
+      },
+      {
+        name: 'rightMoveFromNull',
+        params: 'xs: readonly I[]',
+        result: 'I | null',
+        ensures: 'r === null || r.id > 0',
+        body: 'let best: I | null = null; for (const x of xs) { invariant(best !== undefined && (best === null || best.id > 0)); if (x.id > 0) best = x; } return best;',
+      },
+      {
+        name: 'wrongMoveFromNull',
+        params: 'xs: readonly I[]',
+        result: 'I | null',
+        ensures: 'r === null || r.id > 1',
+        body: 'let best: I | null = null; for (const x of xs) { invariant(best !== undefined && (best === null || best.id > 0)); if (x.id > 0) best = x; } return best;',
+        breaks: `[[${a}]]`,
+      },
+      {
+        name: 'wrongReadFromNull',
+        params: 'xs: readonly I[]',
+        result: 'int',
+        ensures: 'true',
+        body: 'let best: I | null = null; for (const x of xs) best = x; return best!.id;',
+        breaks: '[[]]',
       },
     ]),
   400_000,
@@ -397,6 +420,26 @@ test.each([
   const { ok, messages } = await later(params, type, body);
   expect(ok).toBe(false);
   expect(messages.join('\n')).toContain(message);
+});
+
+// Other code can put null in an array or change an object of it while an async function waits.
+test.each([
+  ['const k = [...xs, null]; const t = k[0] === null; await later(1n); return (k[0] === null) === t;', 'so k is'],
+  ['const a = xs[0]; const t = a === null; await later(1n); return (a === null) === t;', 'so a is'],
+  ['let b: M | null = null; b = xs[0]!; const t = b.v; await later(1n); return b.v === t;', 'so b is'],
+  ['const t = xs[0] === null; await later(1n); return xs.length === 0 || (xs[0] === null) === t;', 'Postcondition'],
+  [
+    'const n = xs.slice().some((x) => x === null); await later(1n); return xs.slice().some((x) => x === null) === n;',
+    'Postcondition',
+  ],
+])('an await forgets which elements are missing: %s', async (body, message) => {
+  const source = `type M = { v: bigint };
+/** @requires xs.length > 0 && xs[0] !== null
+ * @ensures result */
+export async function f(xs: (M | null)[]): Promise<boolean> { ${body} }`;
+  const { verified, diagnostics } = await verify([save(source)]);
+  expect(verified).not.toContain('f');
+  expect(diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
 test('checked exports give new arrays with missing elements', async () => {

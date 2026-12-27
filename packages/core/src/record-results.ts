@@ -119,8 +119,8 @@ export function recordResult(
 type ObjectResult = NonNullable<Fn['object']>;
 
 /**
- * The type of a result that is one object, for a type that admits null, or where a return makes a new object. Other
- * results are elements of an array, which keep their identity. See `recordResult`.
+ * The type of a result that is one object, for a type that admits null. Other results are elements of an array, which
+ * keep their identity. See `recordResult`.
  */
 export function objectResult(
   node: ts.SignatureDeclaration,
@@ -132,29 +132,9 @@ export function objectResult(
   const nil = nilOf(checker.getTypeFromTypeNode(type));
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
-  if (
-    !own ||
-    (!missing && ts.isTypeLiteralNode(own)) ||
-    !(nil.null || makesObject((node as ts.FunctionDeclaration).body))
-  )
-    return;
+  if (!own || !nil.null) return;
   const sort = recordShape(own, checker, policy);
   return sort && { sort, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
-}
-
-/** Whether a return of a function gives an object literal. */
-function makesObject(body: ts.Node | undefined): boolean {
-  const value = (node: ts.Expression): boolean => {
-    const inner = strip(node);
-    if (ts.isConditionalExpression(inner)) return value(inner.whenTrue) || value(inner.whenFalse);
-    if (ts.isBinaryExpression(inner)) return value(inner.right);
-    return ts.isObjectLiteralExpression(inner);
-  };
-  const visit = (node: ts.Node): boolean =>
-    ts.isReturnStatement(node)
-      ? !!node.expression && value(node.expression)
-      : !ts.isFunctionLike(node) && !!ts.forEachChild(node, visit);
-  return !!body && (ts.isBlock(body) ? visit(body) : value(body as ts.Expression));
 }
 
 /** The scalars of such a result, by the paths to them. */
@@ -814,7 +794,16 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
     const own = path?.index ? undefined : declaredObjects(lowering, d);
     if (own && maybeOf(own.sort)) {
       const before = value?.made ?? [];
-      const first = listed(lowering, [init], init, name + 'first', scope, chained(lowering, scope, before), before, own);
+      const first = listed(
+        lowering,
+        [init],
+        init,
+        name + 'first',
+        scope,
+        chained(lowering, scope, before),
+        before,
+        own,
+      );
       const at = elementPath(first, { kind: 'literal', value: 0, loc: location(d) });
       return movingLocal(lowering, d as typeof d & { name: ts.Identifier }, symbol, at, before, scope);
     }
@@ -989,8 +978,9 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
   const node = strip(given);
   const loc = location(node);
   const lower = (value: ts.Expression, inner: Scope) => returnedRecords(lowering, value, inner, result);
+  const before = leftCall(lowering, node, scope);
   const arms = returnedArms(lowering, node, scope, lower);
-  if (arms) return arms;
+  if (arms) return [...before, ...arms];
   if (ts.isAsExpression(node)) fail(node, 'Return an object of an array, or an array of them, without as');
   const tag = !lowering.declaration.type && ts.getJSDocReturnTag(lowering.declaration);
   if (tag && ts.isObjectLiteralExpression(node)) fail(tag, literalResult);
@@ -1000,9 +990,24 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
   const name = `#returned${node.pos}`;
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
   const element = result.array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
-  const value = created(lowering, node, name, scope, { sort: result.sort, ...(element && { type: element }) });
+  const declared = { sort: result.sort, ...(element && { type: element }) };
+  const value = lowering.parts.has(node) ? undefined : created(lowering, node, name, scope, declared);
   const made = value?.made ?? [];
   let path = value?.path ?? recordPath(lowering, node, scope, executable);
+  // A parameter, or an object inside another one, becomes an element of an array of its own.
+  if (!value && !result.array && path && !path.array && !path.index) {
+    const { array: _, ...own } = listed(
+      lowering,
+      [node],
+      node,
+      name,
+      scope,
+      chained(lowering, scope, made),
+      made,
+      declared,
+    );
+    path = elementPath(own, { kind: 'literal', value: 0, loc });
+  }
   if (!path || !!path.array !== !!result.array || !(path.array || (path.index && isElement(path))))
     return fail(
       node,
