@@ -6,17 +6,17 @@ import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
-import { classPlace, misfitOf } from './methods.js';
+import { classPlace, misfitOf, type ClassRef } from './methods.js';
 import { changes, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
 
 /**
- * The problem of a field that some code gives a value of another type, for a class of the second pass. Without a field,
- * that of the invariants of the class.
+ * The problem of a field that some code gives a value of another type, for a class of the second pass or the name of an
+ * interface. Without a field, that of the invariants of the class.
  */
-export type WrongStore = (cls: ts.ClassDeclaration, key?: string) => string | undefined;
+export type WrongStore = (type: ts.ClassDeclaration | ClassRef, key?: string) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
@@ -43,6 +43,18 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   };
   const type = checker.getTypeAtLocation(object);
   return holds(checker.getBaseConstraintOfType(type) ?? type);
+}
+
+/** Whether the object of a store may be one that the code uses as `shape`, which is no class. */
+function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker): boolean {
+  const fits = (type: ts.Type): boolean => {
+    if (type.isUnion()) return type.types.some(fits);
+    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return true;
+    if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return false;
+    return checker.isTypeAssignableTo(type, shape) || checker.isTypeAssignableTo(shape, type);
+  };
+  const type = checker.getTypeAtLocation(object);
+  return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
 }
 
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
@@ -91,6 +103,20 @@ export function wrongStores(
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
   };
   const move = 'Move the change to a method of a class with contracts';
+  const shapes = new Map<string, ((object: FieldChange['object']) => boolean) | undefined>();
+  /** Whether an object may be one that the code uses as the interface or the alias of that name. */
+  const shapeOf = (source: ts.SourceFile, name: string) => {
+    const id = `${source.fileName} ${name}`;
+    if (!shapes.has(id)) {
+      const symbol = checker
+        .getSymbolsInScope(source, ts.SymbolFlags.Type | ts.SymbolFlags.Alias)
+        .find((found) => found.name === name);
+      const type = symbol && checker.getDeclaredTypeOfSymbol(checker.getExportSymbolOfSymbol(symbol));
+      const generic = type && (type.aliasTypeArguments ?? (type as ts.InterfaceType).typeParameters);
+      shapes.set(id, type && ((object) => !!generic || mayFit(object, type, checker)));
+    }
+    return shapes.get(id);
+  };
   const numeric = (cls: ts.ClassDeclaration, key: string) =>
     checker
       .getTypeAtLocation(cls)
@@ -101,20 +127,24 @@ export function wrongStores(
         ),
       );
   return (given, key) => {
-    const file = resolve(written(resolve(given.getSourceFile().fileName)));
-    const cls = program
-      .getSourceFile(file)
-      ?.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === given.name?.text);
-    if (!cls) return;
+    const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
+    const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
+    if (!source) return;
+    const cls = source.statements.find(
+      (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
+    );
+    const shape = cls || !name ? undefined : shapeOf(source, name);
+    if (!cls && !shape) return;
+    const mayBe = ({ object }: FieldChange) => (cls ? mayHold(object, cls, checker) : shape!(object));
     if (key === undefined) {
-      const broken = outside?.breaks(cls);
+      const broken = cls && outside?.breaks(cls);
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
-      return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. ${move}`;
+      return `Cannot use the invariant of ${name}, because ${what} is changed ${at(broken.node)}. ${move}`;
     }
     for (const { source, misfits, stores } of (wrong ??= find()))
       for (const store of stores) {
-        if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
+        if (!changes(store, key, checker) || !mayBe(store)) continue;
         const misfit =
           misfitOf(store.node, misfits) ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
@@ -122,7 +152,7 @@ export function wrongStores(
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
-    const store = outside && numeric(cls, key) && outside.storeFrom(cls, key, small);
+    const store = cls && outside && numeric(cls, key) && outside.storeFrom(cls, key, small);
     if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
   };
 }

@@ -1433,6 +1433,8 @@ export class Methods {
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
         throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
+      const wrong = type && this.checked?.wrongStore?.(type, key);
+      if (wrong) throw new Error(wrong);
       return;
     }
     if (ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
@@ -1475,6 +1477,7 @@ export class Methods {
           : namedType(declared);
       const problem = type && this.unset(type, key);
       if (problem) throw new Error(problem);
+      if (type) this.checkStores(type, key);
       const plain = ts.isObjectLiteralExpression(node)
         ? // A spread copies values. A computed key or a prototype may add an accessor.
           node.properties.every(
@@ -1628,6 +1631,21 @@ export class Methods {
   field(type: ClassRef, key: string) {
     const declared = fieldType(this.fieldTypeNode(type, key));
     return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
+  }
+
+  /** The class of the objects in a field without a declared type, if the code makes all of them with `new`. */
+  made(type: ClassRef, key: string): ClassRef | undefined {
+    if (this.fieldTypeNode(type, key)) return;
+    const classes = this.stored(type, key)
+      .flatMap((value) => (value === 'unseen' ? [undefined] : results(value).filter((node) => !isAbsent(node))))
+      .map((node) => (node && ts.isNewExpression(node) ? this.newClass(node) : undefined));
+    const [first] = classes;
+    return first && classes.every((other) => other && this.sameType(first, other)) ? first : undefined;
+  }
+
+  private newClass({ expression }: ts.NewExpression) {
+    const type = ts.isIdentifier(expression) && { file: expression.getSourceFile(), name: expression.text };
+    return type && this.classDeclaration(type) ? type : undefined;
   }
 
   /** Refuse a field of a generic class if some code gives it a value of another type. */

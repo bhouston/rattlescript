@@ -620,9 +620,9 @@ function lowerWith(
     if (problem) fail(node, problem);
   }
 
-  /** The type of an object with type arguments, of which only the size or the class is known. */
+  /** The type of an object with type arguments or without a declared type, of which only the size or the class is known. */
   function container({ owner, key }: { owner?: ClassRef; key: string }) {
-    const type = owner && methods.field(owner, key);
+    const type = owner && (methods.field(owner, key) ?? methods.made(owner, key));
     return typeof type === 'object' ? type : undefined;
   }
 
@@ -655,9 +655,12 @@ function lowerWith(
         fail(node, `Accessor ${known!.name}.${key} cannot be read from the field ${from.key}`);
       if (known) methods.checkStores(known, key);
       if (key === 'length' && from.owner && methods.arrayField(from.owner, from.key)) return lengthField;
-      const inner = stated === 'owner' && known && methods.field(known, key);
-      if (typeof inner === 'object' && methods.classDeclaration(inner))
-        return { sort: 'object', field: { owner: known, key } };
+      if (stated === 'owner')
+        return {
+          sort: 'object',
+          field: { owner: known, key },
+          ...(known && methods.nullable(known, key) && { nullable: true }),
+        };
       return (stated && layouts[stated]) ?? number;
     }
     if (!cls) return fail(node, 'Expected an object');
