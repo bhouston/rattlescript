@@ -7,6 +7,7 @@ import type { ProofPass } from './incremental.js';
 import { aliasProblem } from './project.js';
 import { libraryImports, type LibraryImports } from './library-imports.js';
 import {
+  assetDeclaration,
   declarationFile,
   implementationFile,
   javascriptFile,
@@ -96,6 +97,8 @@ function connectedFiles(
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
+      // It describes a file that is not code, which `checkModule` tests.
+      if (assetDeclaration(target.fileName)) continue;
       yield {
         dependency: resolve(target.fileName),
         typesOnly: loadsNothing(node, verbatim),
