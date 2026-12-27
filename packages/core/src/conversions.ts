@@ -21,6 +21,11 @@ const fixed = new Set<Expr['kind']>([
 ]);
 const steady = (e: Expr): boolean =>
   fixed.has(e.kind) && !(e.kind === 'test' && ['defined', 'instanceof'].includes(e.test)) && children(e).every(steady);
+const calls = (e: Expr): string[] => [...(e.kind === 'call' ? [e.name] : []), ...children(e).flatMap(calls)];
+const steadyContract = ({ requires, ensures, decreases }: Fn) =>
+  [...requires, ...ensures.map(({ expr }) => expr), ...(decreases ? [decreases] : [])].every(
+    (e) => steady(e) && !calls(e).length,
+  );
 
 /**
  * The functions that can run the code of an object in a conversion, such as its `valueOf`, with the parameters that can
@@ -28,7 +33,6 @@ const steady = (e: Expr): boolean =>
  * does a function that it calls. Elsewhere, the value of a conversion has to be proved to be no object.
  */
 export function conversions(functions: Fn[]): Map<string, Set<string>> {
-  const calls = (e: Expr): string[] => [...(e.kind === 'call' ? [e.name] : []), ...children(e).flatMap(calls)];
   const found = new Map<string, { objects: Set<string>; called: string[]; runs: boolean }>();
   for (const fn of functions) {
     if (fn.trusted || fn.spec || fn.lemma || fn.heap || fn.globals || fn.records || fn.functions || fn.callback)
@@ -36,9 +40,8 @@ export function conversions(functions: Fn[]): Map<string, Set<string>> {
     if (fn.arrayResult || fn.recordResult || fn.fields) continue;
     if (fn.params.some(({ sort }) => !isMixed(sort) && !scalars.has(sort))) continue;
     const body = [...statements(fn.body)];
-    const clauses = [...fn.requires, ...fn.ensures.map(({ expr }) => expr), ...(fn.decreases ? [fn.decreases] : [])];
     if (
-      !clauses.every(steady) ||
+      !steadyContract(fn) ||
       !body.every((s) => s.kind !== 'write' && s.kind !== 'external' && expressions(s).every(steady))
     )
       continue;
@@ -47,7 +50,7 @@ export function conversions(functions: Fn[]): Map<string, Set<string>> {
     const called = body.flatMap((s) => expressions(s).flatMap(calls));
     found.set(fn.name, { objects, called, runs: body.some(converts) });
   }
-  const trusted = new Set(functions.flatMap((fn) => (fn.trusted ? fn.name : [])));
+  const trusted = new Set(functions.flatMap((fn) => (fn.trusted && steadyContract(fn) ? fn.name : [])));
   for (let size = -1; size !== found.size;) {
     ({ size } = found);
     for (const [name, { called }] of found)
