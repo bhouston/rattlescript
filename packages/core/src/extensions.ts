@@ -2,8 +2,10 @@ import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
 // Every test of a file extension. A file of another kind is not a source file.
-export const declarationFile = /\.d\.[cm]?ts$/;
-export const typescriptFile = /(?<!\.d)\.(?:[cm]?ts|tsx)$/;
+// `a.d.css.ts` declares the types of `a.css`.
+export const declarationFile = /\.d\.(?:[cm]?ts|[^\\/]+\.ts)$/;
+export const assetDeclaration = (path: string) => declarationFile.test(path) && !/\.d\.[cm]?ts$/.test(path);
+export const typescriptFile = /(?<!\.d)\.(?:[cm]ts|tsx)$|(?<!\.d|\.d\.[^\\/]+)\.ts$/;
 export const javascriptFile = /\.(?:[cm]?js|jsx)$/;
 export const implementationFile = (path: string) => typescriptFile.test(path) || javascriptFile.test(path);
 
@@ -67,6 +69,21 @@ export function importedScript(from: string, name: string): string | undefined {
     .flatMap((stem) => ['.js', '.jsx', '.mjs', '.cjs'].map((extension) => stem + extension))
     .find((file) => ts.sys.fileExists(file));
   return target && !pathCandidates(path).rival(target, (file) => ts.sys.fileExists(file)) ? target : undefined;
+}
+
+// Files that can hold a script, beside those that TypeScript reads. A file without an extension is a script for Node.
+const scriptFile = /(?:^|[\\/])[^.\\/]*$|\.(?:[cm]?[jt]sx?|rts|node|wasm|vue|svelte|astro|mdx?|marko|coffee|civet)$/i;
+
+/**
+ * The file that is not code and that a relative import in the file `from` loads through a bundler, such as `./a.frag` or
+ * `./a.css?raw`. A path that can also lead to code, or to a file that does not exist, has none.
+ */
+export function assetFile(from: string, name: string): string | undefined {
+  if (!relativePath(name) || /[%#\\]/.test(name)) return;
+  const path = resolve(dirname(from), name.replace(/\?.*$/s, ''));
+  const exists = (file: string) => ts.sys.fileExists(file);
+  if (!exists(path) || sourceCandidates(path).some(exists)) return;
+  return [path, ts.sys.realpath?.(path) ?? path].some((file) => scriptFile.test(file)) ? undefined : path;
 }
 
 const methodMark = '#methods';

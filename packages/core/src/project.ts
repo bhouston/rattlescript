@@ -53,6 +53,7 @@ const honoured = [
   'jsxFragmentFactory',
   'jsxImportSource',
   'reactNamespace',
+  'allowArbitraryExtensions',
   'allowImportingTsExtensions',
   'rewriteRelativeImportExtensions',
   'exactOptionalPropertyTypes',

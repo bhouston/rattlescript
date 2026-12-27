@@ -57,7 +57,7 @@ Files that import each other are checked together. Names follow the scoping rule
 
 `--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `rts build` takes only the `.rts` files.
 
-**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts` and `.d.cts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
+**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 
 **Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 
@@ -77,6 +77,19 @@ If the options of the project allow it, as with `moduleResolution: bundler`, the
 - another `index` file, or a `package.json`, in the folder `math`
 
 `math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first.
+
+### Files that are not code
+
+A bundler can also load files such as `./shader.frag`, `./style.css` or `./text.txt?raw`. Such an import is accepted if the file exists, the path cannot lead to code, and a declaration gives its types, as TypeScript requires:
+
+```ts
+declare module '*.frag' {
+  const source: string;
+  export default source;
+}
+```
+
+A file such as `style.d.css.ts` next to `style.css` works too, with `allowArbitraryExtensions`. A checked function cannot read the imported value, because only its type is known. Pass it as a parameter instead. A path that leads to a script, to a file that can contain one, such as `.vue` or `.wasm`, or to a file without an extension is rejected, whatever `declare module` says.
 
 ## Path aliases
 
@@ -104,6 +117,7 @@ These options are used as written:
 | `module`, `moduleResolution`, `moduleSuffixes`, `customConditions`, `resolvePackageJsonExports`, `resolvePackageJsonImports`, `preserveSymlinks` | Resolve imports.                                                                                                                      |
 | `paths`, `baseUrl`, `rootDirs`                                                                                                                   | Resolve [path aliases](#path-aliases).                                                                                                |
 | `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`                                                                                  | Allow imports that end in `.ts`, `.mts` or `.cts`.                                                                                    |
+| `allowArbitraryExtensions`                                                                                                                       | Allow imports of [files that are not code](#files-that-are-not-code) with their own declaration file.                                 |
 | `jsx`, `jsxFactory`, `jsxFragmentFactory`, `jsxImportSource`, `reactNamespace`                                                                   | Check the types of JSX.                                                                                                               |
 | `exactOptionalPropertyTypes`                                                                                                                     | Keep `undefined` in types such as `Required<{ v?: number \| undefined }>`.                                                            |
 
