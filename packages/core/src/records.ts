@@ -31,9 +31,10 @@ import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
+import { valueSymbol } from './module-scope.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
-import { readKeys, valueSymbol, type Keys } from './read-keys.js';
+import { readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
