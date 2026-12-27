@@ -344,6 +344,12 @@ export function classify(method: string, term: FloatTerm): Bool {
   if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
   if (term.whole && term.whole.limit <= Number.MAX_SAFE_INTEGER)
     return method === 'isNaN' ? term.whole.valid.not() : term.whole.valid;
+  if (term.sum) {
+    // The rounded sum is a whole number, and a safe one exactly where the sum is.
+    const { z } = term.sum;
+    if (method !== 'isSafeInteger') return x.ctx.Bool.val(method !== 'isNaN');
+    return z.ge(Number.MIN_SAFE_INTEGER).and(z.le(Number.MAX_SAFE_INTEGER));
+  }
   if (term.scaled) {
     const { base, exponent } = term.scaled;
     if (method === 'isNaN' || method === 'isFinite') return x.ctx.Bool.val(method === 'isFinite');
