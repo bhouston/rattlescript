@@ -241,8 +241,101 @@ describe('a string that is too long', () => {
     const report = await check(limited, 'rts');
     expect(report.verified).toEqual(['dup', 'size', 'calls', 'a', 'e']);
     const refused = (name: string) =>
-      `Only code that runs can call ${name}, which throws if a string gets too long. An assertion can use a const with the result`;
+      `Only code that runs can call ${name}, which throws if a string or an array gets too long. An assertion can use a const with the result`;
     expect(report.messages).toEqual(['size', 'calls'].map(refused));
+  });
+  test('says nothing where a build erases what makes it', async () => {
+    // Each claim would hold for every `n` if JavaScript threw there for more than 2^53 - 1 characters.
+    const lemmas = `lemma function short(n: int): void
+        requires n >= 0;
+        ensures 'ab'.repeat(n).length <= 9007199254740991;
+      {}
+      lemma function known(s: string): void ensures s.length <= 9007199254740991; {}
+      lemma function twice(s: string): void ensures s.length <= 4503599627370495; { known(s + s); }`;
+    expect(await check(lemmas, 'rts', quick)).toMatchObject({
+      verified: ['known'],
+      messages: ['Postcondition failed', 'Postcondition failed'],
+    });
+    const functions = `function dup(s: string): string ensures result === s + s; { return s + s; }
+      function size(s: string): int ensures result === s.length; { return s.length; }`;
+    for (const body of [
+      "assert 'ab'.repeat(n).length >= 0;",
+      "ghost const s = 'ab'.repeat(n); assert s.length >= 0;",
+      "assert dup('a'.repeat(n)).length >= 0;",
+      "assert size('ab'.repeat(n)) === 2 * n;",
+    ]) {
+      const claim = (ensures: string) => `${functions}
+        export function f(n: int): int requires n >= 0; ensures ${ensures}; { ${body} return 1; }`;
+      expect((await check(claim('n <= 4503599627370495'), 'rts', quick)).verified).toEqual(['dup', 'size']);
+    }
+    const right = `${functions}
+      export function f(s: string): int { assert dup(s).length === 2 * size(s); return 1; }`;
+    expect((await check(right, 'rts')).verified).toEqual(['dup', 'size', 'f']);
+  });
+  test('says nothing where an assertion calls a function that throws for it', async () => {
+    // Each function is right, because it does not return for larger arguments.
+    const loop = `function f(n: int): int requires n >= 0; ensures n < 4294967296; ensures result >= 0;
+      { let s = ''; let i = 0;
+        while (i < n) invariant 0 <= i && i <= n; invariant s.length === i; decreases n - i; { s = s + 'a'; i = i + 1; }
+        return s.length; }`;
+    const split = `function f(s: string): int ensures s.length <= 4294967295; ensures result === s.length;
+      { return s.split('').length; }`;
+    const spread = `function f(a: readonly int[], b: readonly int[]): int
+      ensures result === a.length + b.length; ensures result <= 4294967295;
+      { const c = [...a, ...b]; return c.length; }`;
+    for (const [code, params, args, requires] of [
+      [loop, 'n: int', 'n', 'requires n >= 0;'],
+      [split, 's: string', 's', ''],
+      [spread, 'a: readonly int[], b: readonly int[]', 'a, b', ''],
+    ]) {
+      const { verified, messages } = await check(
+        `${code}
+        export function erased(${params}): int ${requires} { assert f(${args}) >= 0; return 1; }
+        export function runs(${params}): int ${requires} { const m = f(${args}); assert m >= 0; return 1; }`,
+        'rts',
+      );
+      expect(verified).toEqual(['f', 'runs']);
+      expect(messages).toEqual([expect.stringMatching(/^Only code that runs can call f, which throws/)]);
+    }
+  });
+  test('says nothing where an assertion calls a closure that makes it', async () => {
+    const { verified, messages } = await check(
+      `import type { int } from '@rattlescript/core';
+      /** @pure g
+       * @ensures result === g(s).length */
+      export function size(g: (s: string) => string, s: string): int { return g(s).length; }
+      /** @requires n >= 0
+       * @ensures n <= 4503599627370495 */
+      export function called(n: int): int {
+        const make = (k: int): string => 'ab'.repeat(k);
+        /** @assert make(n).length >= 0 */
+        return 1;
+      }
+      /** @requires n >= 0
+       * @ensures n <= 4503599627370495 */
+      export function runs(n: int): int {
+        const make = (k: int): string => 'ab'.repeat(k);
+        return make(n).length >= 0 ? 1 : 0;
+      }
+      /** @ensures s.length <= 4503599627370495 */
+      export function passed(s: string): int {
+        /** @assert size((t) => t + s, s) >= 0 */
+        return 1;
+      }
+      /** @ensures s.length <= 4503599627370495 */
+      export function kept(s: string): int {
+        const twice = (t: string): string => t + s;
+        const n = size(twice, s);
+        return n >= 0 ? 1 : 0;
+      }`,
+      'ts',
+      quick,
+    );
+    expect(verified).toEqual(['size', 'runs', 'kept']);
+    expect(messages).toEqual([
+      expect.stringMatching(/^Inconclusive solver result for Postcondition failed/),
+      expect.stringMatching(/^Only code that runs can call size, which throws/),
+    ]);
   });
   test('is not needed for what holds without the limit', async () => {
     const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
