@@ -1632,8 +1632,7 @@ export class Methods {
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
     for (const c of any && accessors.length ? [] : chain.slice(0, chain.indexOf(owner) + 1))
-      for (const other of this.overriders(c, key))
-        throw new Error(`${label} is overridden in ${other.name!.text}`);
+      for (const other of this.overriders(c, key)) throw new Error(`${label} is overridden in ${other.name!.text}`);
     if (!accessors.length) return;
     const first = accessors.filter((m) => m.parent === accessors[0]!.parent);
     const getters = first.filter(ts.isGetAccessorDeclaration);
