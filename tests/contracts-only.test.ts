@@ -27,6 +27,7 @@ async function check(files: Record<string, string>, contractsOnly = true) {
     verified: report.verified.toSorted(),
     problems: report.diagnostics.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.message}`),
     without: report.withoutContract,
+    errors: report.typeErrors?.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.contracts}`),
     calls: report.uncheckedCalls?.map((c) => `${c.file.slice(dir.length + 1)}:${c.line} ${c.name}`),
   };
 }
@@ -484,6 +485,11 @@ test.each<[string, string[]]>([
     'class Same { n = 0; }\nexport function f(h: { o: Leaf }): void { ((h.o as unknown as Same) ??= new Same()).n = 100; }',
     both,
   ],
+  // A comparison stores nothing.
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): void { const h = { s: new Same() }; if ((h.s as unknown as Leaf) === o) return; h.s.n = 100; }',
+    [],
+  ],
   [
     'class Same { n = 0; }\nexport function f(o: Leaf): void { const v = o as unknown as null; (v as unknown as Same).n = 100; }',
     both,
@@ -699,6 +705,36 @@ test('a class with a static field that has a value is checked', async () => {
     });
   }
 }, 60000);
+
+test('the report counts the contracts that depend on each type error', async () => {
+  const cls = (name: string, body: string) => `export class ${name} {\n  size(): number { ${body} }\n}\n`;
+  const files = {
+    'low.ts': cls('Low', "return 'a';"),
+    'high.ts': cls('High', 'return missing;'),
+    'unused.ts': cls('Unused', "return 'a';"),
+    'use.ts':
+      "import { Low } from './low';\nimport { High } from './high';\nimport { Unused } from './unused';\n" +
+      `${one}export const all = [Unused];\n` +
+      '/** @ensures result === 1 */\nexport function first(x: number): number { new Low().size(); return 1; }\n' +
+      '/** @ensures result === 1 */\nexport function second(x: number): number { new Low().size(); new High().size(); return 1; }\n',
+  };
+  // `second` depends on both errors.
+  expect(await check(files)).toMatchObject({ verified: ['one'], errors: ['low.ts:2 2', 'high.ts:2 1'] });
+  // Each error behind the global interface stops every contract.
+  const hook =
+    "import { Low } from './low';\nimport { High } from './high';\nexport const hook = 1;\n" +
+    "declare global { interface Array<T> { a: ReturnType<Low['size']>; b: ReturnType<High['size']> } }\n";
+  const use = "import { hook } from './hook';\nexport const h = hook;\n" + one;
+  const stopped = await check({
+    'low.ts': files['low.ts'],
+    'high.ts': files['high.ts'],
+    'hook.ts': hook,
+    'use.ts': use,
+  });
+  expect(stopped).toMatchObject({ verified: [], errors: ['low.ts:2 1', 'high.ts:2 1'] });
+  expect(stopped.problems).toHaveLength(1);
+  expect((await check({ 'use.ts': one })).errors).toBeUndefined();
+});
 
 test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });
