@@ -18,7 +18,8 @@ import {
 } from './library.js';
 import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { annotateDeclarations } from './library-imports.js';
-import { declarationFile, implementationFile, javascriptFile, sourceOfMethod } from './extensions.js';
+import { declarationFile, implementationFile, javascriptFile, sourceOfMethod, urlScripts } from './extensions.js';
+import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
@@ -33,6 +34,7 @@ import {
   uncheckedFile,
   untrustedNames,
   untrustedStatements,
+  visitAll,
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
@@ -163,6 +165,26 @@ function selectPacks(ambient: string[], config: Settings) {
   return { approved, trusted, bundled, projectPacks, projectDeclarations, definitions, globals, diagnostics };
 }
 type Packs = ReturnType<typeof selectPacks>;
+
+/** The scripts behind imports such as `./c.js?x`, which are not in the program. They can change what the files rely on. */
+function missingScripts(program: ts.Program, known: readonly string[]) {
+  const found = new Set<string>();
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || !/['"`][^'"`\n]+[?#%]/.test(file.text)) continue;
+    visitAll(file, (node) => {
+      const [called] =
+        ts.isCallExpression(node) && /^(import|require)$/.test(node.expression.getText()) ? node.arguments : [];
+      const name = moduleSpecifier(node) ?? called;
+      if (!name) return;
+      // In `./c.js?v=${v}`, the path is complete before the first value.
+      const { text } = ts.isTemplateExpression(name) ? name.head : ts.isStringLiteralLike(name) ? name : { text: '' };
+      if (ts.isTemplateExpression(name) && !/[?#]/.test(text)) return;
+      for (const path of urlScripts(text, file.fileName, program.getCompilerOptions()))
+        if (!known.includes(path)) found.add(path);
+    });
+  }
+  return [...found];
+}
 
 // Create the program from rewritten sources. TypeScript asks the host for files
 // while it creates the program, so the maps are complete only on return.
@@ -396,16 +418,31 @@ function rewriteProgram(
     parsed.bind(source);
     return source;
   };
-  const program = ts.createProgram(
-    // checkTypes reports a missing file.
-    [...inputs.files, ...definitions, ...(projected ? [] : [...inputs.others, ...inputs.ambient])].filter((path) =>
-      host.fileExists(path),
-    ),
-    options,
-    host,
-  );
+  const load = (others: string[], known?: ts.Program) =>
+    ts.createProgram(
+      // checkTypes reports a missing file.
+      [...inputs.files, ...definitions, ...(projected ? [] : [...others, ...inputs.ambient])].filter((path) =>
+        host.fileExists(path),
+      ),
+      options,
+      known
+        ? {
+            ...host,
+            getSourceFile: (path, ...format) => known.getSourceFile(path) ?? host.getSourceFile(path, ...format),
+          }
+        : host,
+    );
+  let { others } = inputs;
+  let program = load(others);
+  const missing = () => (projected ? [] : missingScripts(program, [...inputs.files, ...others]));
+  // The files that this adds can have such imports too.
+  for (let added = missing(); added.length; added = missing()) {
+    others = [...others, ...added];
+    program = load(others, program);
+  }
   return {
     program,
+    others,
     host,
     /** Reads every file as it was written. */
     sourceHost,
@@ -429,6 +466,7 @@ function rewriteProgram(
 function inspectProgram(
   program: ts.Program,
   options: ts.CompilerOptions,
+  files: string[],
   ambient: string[],
   { bundled, projectPacks }: Packs,
   taken: ts.Identifier[],
@@ -464,6 +502,7 @@ function inspectProgram(
   if (walked) registerMissing(program.getTypeChecker(), walked);
   const { untrusted, errorsBehind } = untrustedStatements(
     program,
+    [...files, ...ambient],
     walked ? overloads : new Set(),
     walked?.early ?? new Map(),
     indexed,
@@ -555,7 +594,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const inputs = [...new Set(paths.map((path) => resolve(path)))];
   const roots = inputs.filter((path) => !declarationFile.test(path));
   const ambient = inputs.filter((path) => declarationFile.test(path));
-  const others = (config.otherFiles ?? [])
+  const otherFiles = (config.otherFiles ?? [])
     .map((path) => resolve(path))
     // No .rts file can change what another file declares.
     .filter((path) => implementationFile(path) && !inputs.includes(path));
@@ -567,8 +606,8 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const options = checkerOptions(config.projected ? { exactOptionalPropertyTypes } : config.compilerOptions);
   const packs = selectPacks(ambient, config);
   diagnostics.push(...packs.diagnostics);
-  const { program, calls, packSources, annotations, ...rewritten } = rewriteProgram(
-    { files, others, ambient, proposed: roots[0], native },
+  const { program, others, calls, packSources, annotations, ...rewritten } = rewriteProgram(
+    { files, others: otherFiles, ambient, proposed: roots[0], native },
     options,
     packs,
     config,
@@ -611,6 +650,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
     options,
+    files,
     ambient,
     packs,
     taken,

@@ -1,0 +1,173 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-parameter-defaults-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let index = 0;
+async function check(code: string) {
+  const path = join(dir, `case${++index}.ts`);
+  writeFileSync(path, code);
+  const { verified, diagnostics } = await verify([path]);
+  return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
+}
+
+/** What `probe()` returns in Node. */
+function run(code: string): unknown {
+  const { outputText } = ts.transpileModule(code.replace(/^import .*$/gm, ''), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  });
+  return new Function(outputText.replace(/^export /gm, '') + '\nreturn probe();')();
+}
+const holds = (ensures: string, result: unknown) => new Function('result', `return ${ensures};`)(result) as boolean;
+
+const int = "import type { int, uint8 } from '@rattlescript/core';\n";
+const next =
+  '/** @ensures Object.is(result, b) */\nfunction next(a: number, b: number = a + 1): number { return b; }\n';
+const upTo = `/**
+ * @requires 0 <= end && end <= xs.length
+ * @ensures result === end
+ */
+function upTo(xs: readonly number[], end: int = xs.length): int { return end; }
+`;
+const chain =
+  '/** @ensures Object.is(result, c) */\nfunction chain(a: number = 1, b: number = a + 1, c: number = a + b): number { return c; }\n';
+const pick =
+  '/** @ensures Object.is(result, c) */\nfunction pick(a: number, b: boolean, c: number = b ? a : -a): number { return c; }\n';
+
+// Each row: the helpers, the body of `probe`, its result type, a true guarantee and a false one.
+const calls: [string, string, string, string, string, string][] = [
+  ['a parameter before it', next, 'return next(3);', 'number', 'result === 4', 'result === 3'],
+  ['undefined as the argument', next, 'return next(3, undefined);', 'number', 'result === 4', 'result === 3'],
+  ['an argument in its place', next, 'return next(3, 9);', 'number', 'result === 9', 'result === 4'],
+  [
+    'a local of the caller',
+    next,
+    'let x = 1;\n  x = x + 1;\n  return next(x);',
+    'number',
+    'result === 3',
+    'result === 2',
+  ],
+  [
+    'the length of an array that has changed',
+    upTo,
+    'const ys: number[] = [1, 2];\n  ys.push(3);\n  return upTo(ys);',
+    'int',
+    'result === 3',
+    'result === 2',
+  ],
+  ['defaults that read defaults', chain, 'return chain();', 'number', 'result === 3', 'result === 2'],
+  ['a default after a given value', chain, 'return chain(5);', 'number', 'result === 11', 'result === 3'],
+  ['a default between given values', chain, 'return chain(2, undefined, 7);', 'number', 'result === 7', 'result === 5'],
+  [
+    'a string',
+    '/** @ensures result === t */\nfunction same(s: string, t: string = s): string { return t; }\n',
+    "return same('x');",
+    'string',
+    "result === 'x'",
+    "result === 'y'",
+  ],
+  ['the sign of zero', pick, 'return pick(0, false);', 'number', 'Object.is(result, -0)', 'Object.is(result, 0)'],
+];
+
+test.each(calls)('a default that reads parameters gives %s', async (_, helpers, body, type, right, wrong) => {
+  const code = (ensures: string) =>
+    `${int}${helpers}/** @ensures ${ensures} */\nexport function probe(): ${type} {\n  ${body}\n}\n`;
+  const result = run(code(right));
+  expect(holds(right, result)).toBe(true);
+  expect(holds(wrong, result)).toBe(false);
+  expect((await check(code(right))).verified).toContain('probe');
+  const refused = await check(code(wrong));
+  expect(refused.verified).not.toContain('probe');
+  expect(refused.messages).toContain('Postcondition failed');
+});
+
+test('a call of the function itself gets the default for its own arguments', async () => {
+  const code = (ensures: string) => `${int}/**
+ * @requires 0 <= n && n < 10
+ * @requires 0 <= acc && acc < 1000
+ * @decreases n
+ * @ensures ${ensures}
+ */
+export function down(n: int, acc: int = n): int {
+  if (n === 0) return acc;
+  const m: int = n - 1;
+  return down(m);
+}
+export function probe(): int { return down(1, 5); }
+`;
+  // The inner call is down(0, 0), so the result is 0 and not the 5 of the caller.
+  expect(run(code('true'))).toBe(0);
+  expect((await check(code('result === (n === 0 ? acc : 0)'))).verified).toContain('down');
+  expect((await check(code('result === (n <= 1 ? acc : 0)'))).verified).not.toContain('down');
+});
+
+test('a requirement that names the parameter does not help the checks of its default', async () => {
+  const code = (requires: string) => `${int}/**
+${requires}
+ * @ensures result <= 255
+ */
+export function above(a: uint8, b: uint8 = a + 1): uint8 { return b; }
+export function probe(): number { return above(255); }
+`;
+  // Node gives 256 for the only argument 255, which meets b > a.
+  expect(run(code(' * @requires b > a'))).toBe(256);
+  const wrong = await check(code(' * @requires b > a'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toContain('Type invariant failed: uint8');
+  const late = await check(code(' * @requires b > a\n * @requires a < 255'));
+  expect(late.verified).toEqual([]);
+  const right = await check(code(' * @requires a < 255\n * @requires b > a'));
+  expect(right.verified).toEqual(['above']);
+  expect(right.messages).toContain('Precondition failed calling above');
+  const safe = await check(
+    `${int}/** @ensures Number.isSafeInteger(result) */\nexport function f(a: int, b: int = a + 1): int { return b; }\n`,
+  );
+  expect(safe.verified).toEqual([]);
+  expect(safe.messages).toContain('Unsafe integer arithmetic');
+});
+
+const constant = 'Parameter defaults must be closed constant expressions without calls';
+test.each([
+  [
+    'a call',
+    'function g(a: number): number { return a; }\nexport function probe(a: number, b: number = g(a)): number { return b; }',
+    constant,
+  ],
+  ['an element', 'export function probe(xs: readonly number[], b: number = xs[0]!): number { return b; }', constant],
+  ['the length of a string', 'export function probe(s: string, b: number = s.length): number { return b; }', constant],
+  ['strings that it joins', 'export function probe(s: string, t: string = s + s): string { return t; }', constant],
+  ['a Date', 'export function probe(d: Date, b: boolean = !d): boolean { return b; }', constant],
+  ['an object', 'export function probe(p: { x: number }, b: boolean = !p): boolean { return b; }', constant],
+  [
+    'a value of a type parameter',
+    'export function probe<T>(a: T, b: boolean = a === a): boolean { return b; }',
+    constant,
+  ],
+  [
+    'an argument that is no name',
+    `${next}export function probe(x: number): number { return next(x + 1); }`,
+    'The default of b reads a. Pass b, or pass a name or a literal for a',
+  ],
+])('refuses a default that reads %s', async (_, code, message) => {
+  const { verified, messages } = await check(int + code + '\n');
+  expect(verified).not.toContain('probe');
+  expect(messages).toContain(message);
+});
+
+// The type of the parameter is on the constant, so the check of the default has to read it from there.
+const typed = int + 'type F = (a: uint8, b?: uint8) => number;\n';
+test.each([
+  ['', false],
+  ['@requires b > a\n * ', false],
+  ['@requires a < 255\n * ', true],
+])('a default of a function whose type is on the constant has to fit that type (%j)', async (requires, right) => {
+  const code = `${typed}/** ${requires}@ensures result <= 255 */\nexport const f: F = (a, b = a + 1) => b;\n`;
+  expect(run(code + 'function probe() { return f(255 as uint8); }')).toBe(256);
+  const { verified, messages } = await check(code);
+  expect(verified).toEqual(right ? ['f'] : []);
+  if (!right) expect(messages).toContain('Type invariant failed: uint8');
+});

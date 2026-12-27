@@ -38,6 +38,7 @@ import {
   mapSorts,
   nullableArgument,
   recordArgument,
+  recordPath,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
@@ -498,12 +499,17 @@ export function functionCall(
   // Omitted trailing arguments take their constant defaults or are undefined.
   const defaults = parameters.map((p) => p.initializer);
   const unreadInputs = parameters.map((p) => unreadParameter(p, checker));
+  // The arguments from a rest parameter on are the elements of its array, which can be empty.
+  const rest = parameters.at(-1)?.dotDotDotToken ? inputs.length - 1 : -1;
   const optional = inputs.map((input, i) => {
-    if (unreadInputs[i]) return true;
+    if (unreadInputs[i] || i === rest) return true;
     const sort = target.fn.params.find((p) => p.name === input)?.sort;
     return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
   });
-  const given = node.arguments.length - offset - Number(generic);
+  if (rest >= 0 && node.arguments.some(ts.isSpreadElement))
+    fail(node, 'A spread argument is unsupported in a call of a function with a rest parameter. Pass each value');
+  const given =
+    node.arguments.length > rest && rest >= 0 ? inputs.length : node.arguments.length - offset - Number(generic);
   if (
     given > inputs.length ||
     (given < inputs.length && (offset || generic || defaults.slice(given).some((d, i) => !d && !optional[given + i])))
@@ -608,6 +614,61 @@ export function functionCall(
     const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
     return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
   });
+  const names = (e: Expr): string[] => [...('name' in e ? [e.name] : []), ...children(e).flatMap(names)];
+  // The default of a parameter that the call leaves out. It can read the parameters before it. Each of them gets a
+  // name or a literal of the caller, or its own default, so that nothing is evaluated twice.
+  const defaultOf = (i: number): Expr => {
+    const sort = sortOf(target.fn.params.find((p) => p.name === inputs[i])!.sort) as Sort;
+    const reads: [ts.Expression, Typed][] = [];
+    const valueOf = (j: number, length: boolean, at: ts.Expression): Typed => {
+      const input = inputs[j]!;
+      const param = target.fn.params.find((p) => p.name === input);
+      const passed = passedTo(j);
+      const arg = passed && !(defaults[j] && isUndefined(lowering, passed, scope)) ? passed : undefined;
+      const refuse = () =>
+        fail(
+          arg ?? node,
+          `The default of ${inputs[i]} reads ${input}. Pass ${inputs[i]}, or pass a name or a literal for ${input}`,
+        );
+      if (!param || isCollection(param.sort) || target.fn.records?.some((r) => r.name === input)) return refuse();
+      if (isArray(param.sort)) {
+        const name = arg && ts.isIdentifier(arg) ? lowering.irName(arg) : '';
+        if (!length || !isArray(scope.get(name))) return refuse();
+        return { sort: 'number', expr: { kind: 'length', name, loc: location(at) } };
+      }
+      const own = sortOf(param.sort);
+      if (!arg && defaults[j]) return { sort: own, expr: defaultOf(j) };
+      if (!arg)
+        return {
+          sort: own,
+          expr: convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, own, node),
+        };
+      const given = lowered.get(arg) ?? lowering.expression(arg, scope, mode);
+      if (given.expr.kind !== 'literal' && (given.expr.kind !== 'var' || given.expr.guard)) return refuse();
+      return { sort: own, expr: convert(given, own, arg) };
+    };
+    const visit = (part: ts.Node): void => {
+      const id = ts.isPropertyAccessExpression(part) ? part.expression : part;
+      const declared = ts.isIdentifier(id) && checker.getSymbolAtLocation(id)?.valueDeclaration;
+      const j = declared ? parameters.indexOf(declared as ts.ParameterDeclaration) : -1;
+      if (j < 0) ts.forEachChild(part, visit);
+      else reads.push([part as ts.Expression, valueOf(j, part !== id, part as ts.Expression)]);
+    };
+    visit(defaults[i]!);
+    if (!reads.length) return lowering.expected(defaults[i]!, new Map(), mode, sort);
+    for (const [part, value] of reads) lowering.updates.set(part, value);
+    try {
+      const value = lowering.expected(defaults[i]!, new Map(), mode, sort);
+      const bound = (e: Expr): string[] => [...(e.kind === 'binding' ? [e.name] : []), ...children(e).flatMap(bound)];
+      const known = new Set([...reads.flatMap(([, read]) => names(read.expr)), ...bound(value)]);
+      // A read that was lowered in another way would mean a name of the caller.
+      if (names(value).some((name) => !known.has(name)))
+        fail(node, `Pass ${inputs[i]}, whose default cannot be evaluated here`);
+      return value;
+    } finally {
+      for (const [part] of reads) lowering.updates.delete(part);
+    }
+  };
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
     if (functionTypes[input]) return [];
@@ -627,12 +688,22 @@ export function functionCall(
       }
       return [];
     }
+    if (i === rest) {
+      const sort = target.fn.params.find((p) => p.name === input)!.sort as ArraySort;
+      const values = node.arguments.slice(rest).map((arg) => lowering.expected(arg, scope, mode, elementSort(sort)));
+      return [{ kind: 'elements', loc: location(node.arguments[rest] ?? node), sort, values }];
+    }
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) {
       const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
+      if (mutable.has(recordPath(lowering, arg!, scope, mode)!.name) && target.fn.recordResult?.array)
+        fail(
+          arg!,
+          'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
+        );
       checkFields(checker, arg!, checker.getTypeAtLocation(parameters[i]!), true);
       return values;
     }
@@ -662,7 +733,7 @@ export function functionCall(
     }
     if (!arg && !defaults[i])
       return [convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, sort as Sort, node)];
-    if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];
+    if (!arg) return [defaultOf(i)];
     if (isCollection(sort)) {
       if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
