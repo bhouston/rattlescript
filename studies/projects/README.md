@@ -1,6 +1,6 @@
 # Contracts one function at a time in five projects
 
-This study adds one contract at a time to code that was not written for a verifier, and runs `rts check` with the project's own `tsconfig.json`. The [results](../../packages/docs/docs/case-studies/open-source.md) are in the docs.
+This study adds one contract at a time to code that was not written for a verifier, and runs `rts check` with the project's own `tsconfig.json`. [date-fns.json](date-fns.json) and [es-toolkit.json](es-toolkit.json) cover whole projects. The [results for all five projects](../../packages/docs/docs/case-studies/open-source.md) are in the docs.
 
 ## Projects
 
@@ -117,3 +117,26 @@ npx --package @rattlescript/cli@0.0.14 rts check --json --project tsconfig.json
 ```
 
 `verified` in the output has the 154 functions and `diagnostics` is empty. To repeat a rejection, replace the `@ensures` lines of the function by `wrong` and run the same command.
+
+## All of date-fns
+
+[date-fns.json](date-fns.json) covers 360 functions: every top-level function and every method of a class in `pkgs/core/src`, except the `locale` and `fp` folders. The contracts are in the [`rattlescript-contracts` branch](https://github.com/bhouston/date-fns/tree/rattlescript-contracts) of a fork of v4.4.0. Only comments and number types differ from v4.4.0.
+
+- `verified` lists the functions with a contract that verifies. `wrong` is a postcondition that is false, and `rejected` says how the check rejects it when it replaces the postconditions of the function. `change` is a text in the function or in a constant that it uses, and the text that replaces it, so that the code breaks the contract. `changeRejected` says how the check rejects that: with a counterexample, by a built-in check for arithmetic beyond the safe integers, or as inconclusive.
+- `trusted` lists the two functions whose contracts are assumed. The proofs of the functions that use them depend on this.
+- `noUsefulContract` lists the functions that verify with `@ensures true`, but not with a contract that says something useful.
+- `blocked` lists the other functions with the first message that the check gives for their own code when their only postcondition is `@ensures true`. If there is none, `helper` has the first message for the code that they use.
+
+The methods of the parser classes were checked in a run of their own, because their messages hide those of other functions.
+
+To repeat the check of all contracts:
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns ../study/date-fns-contracts
+cd ../study/date-fns-contracts
+git checkout bda1da52bdcd23aa36d8020660d1cf196dd60464
+pnpm install --frozen-lockfile --ignore-scripts
+npx --package @rattlescript/cli@0.0.14 rts check --json --project pkgs/core/tsconfig.json
+```
+
+`verified` in the output has the 120 functions and `trusted` the two others.
