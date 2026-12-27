@@ -207,23 +207,35 @@ function assignable({ name }: { name?: ts.Node }) {
 }
 
 /** The argument that a call of a mixin extends, as in `mix(One)` with `const mix = (Base) => class extends Base {}`. */
-function mixedIn(call: ts.CallExpression, checker: ts.TypeChecker) {
-  const all = resolveSymbol(call.expression, checker)?.declarations ?? [];
+function mixedIn({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
+  // The type of another object says nothing about the function that it holds.
+  if (ts.isPropertyAccessExpression(callee) ? !namesModule(callee.expression, checker) : !ts.isIdentifier(callee))
+    return;
+  const all = resolveSymbol(callee, checker)?.declarations ?? [];
   const d = all.length === 1 ? all[0]! : undefined;
   const constant = d && ts.isVariableDeclaration(d) && ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const;
   const fn = constant ? d.initializer && unwrap(d.initializer) : d;
   if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn)) || !fn.body) return;
   if (ts.isFunctionDeclaration(fn) && assignable(fn)) return;
-  const [only, ...more] = ts.isBlock(fn.body) ? fn.body.statements : [];
-  const result = !ts.isBlock(fn.body) ? fn.body : only && !more.length && ts.isReturnStatement(only) && only.expression;
-  const cls = result && unwrap(result);
-  if (!cls || !ts.isClassExpression(cls) || replaced(cls)) return;
+  const statements = ts.isBlock(fn.body) ? fn.body.statements : [];
+  const last = statements.at(-1);
+  const value = ts.isBlock(fn.body) ? last && ts.isReturnStatement(last) && last.expression : fn.body;
+  const result = value && unwrap(value);
+  // The class can have a name first, as in `class Mixed extends Base {} return Mixed;`.
+  const named = statements.length === 2 ? statements[0]! : undefined;
+  const cls =
+    named && ts.isClassDeclaration(named) && result && ts.isIdentifier(result) && result.text === named.name?.text
+      ? named
+      : statements.length < 2 && result && ts.isClassExpression(result) && result;
+  if (!cls || replaced(cls)) return;
   const base = baseOf(cls)?.expression;
   const from = base && resolveSymbol(unwrap(base), checker)?.valueDeclaration;
   const at = fn.parameters.findIndex((param) => param === from);
   const param = fn.parameters[at];
-  if (!param || param.dotDotDotToken || param.initializer || assignable(param)) return;
-  return call.arguments.some(ts.isSpreadElement) ? undefined : call.arguments[at];
+  // No argument belongs to a parameter `this`.
+  if (!param || fn.parameters.some(({ name }) => name.getText() === 'this')) return;
+  if (param.dotDotDotToken || param.initializer || assignable(param) || args.some(ts.isSpreadElement)) return;
+  return args[at];
 }
 
 /** Whether a declaration file gives the objects of a constructor a type of its own, as for `Error`. */
@@ -247,24 +259,23 @@ function namesModule(node: ts.Expression, checker: ts.TypeChecker): boolean {
 }
 
 /**
- * The classes that an expression can give, or undefined if the code does not show them. Classes of the language and of
- * packages are left out, since they do not derive from those of the program. A type does not count, because it can be
+ * The classes that an expression can give, or undefined if the code does not show them. A class of the language or of a
+ * package is `other`, since it does not derive from those of the program. A type does not count, because it can be
  * wider than the value, as in `const X: typeof A = B`.
  */
 function classesIn(
   node: ts.Expression,
   checker: ts.TypeChecker,
   seen: readonly ts.Node[] = [],
-): ts.ClassLikeDeclaration[] | undefined {
+): (ts.ClassLikeDeclaration | 'other')[] | undefined {
   const all = (nodes: readonly ts.Expression[]) => {
     const found = nodes.map((part) => classesIn(part, checker, seen));
-    // An arm without a class of the program would be lost in the list.
-    return found.every((part) => part?.length) ? found.flatMap((part) => part!) : undefined;
+    return found.every((part) => !!part) ? found.flat() : undefined;
   };
   if (ts.isClassExpression(node)) return replaced(node) ? undefined : [node];
   if (wrapper(node)) return classesIn(node.expression, checker, seen);
   if (ts.isConditionalExpression(node)) return all([node.whenTrue, node.whenFalse]);
-  if (node.kind === ts.SyntaxKind.NullKeyword) return [];
+  if (node.kind === ts.SyntaxKind.NullKeyword) return ['other'];
   if (ts.isCallExpression(node)) {
     const base = mixedIn(node, checker);
     return base && classesIn(base, checker, seen);
@@ -274,7 +285,7 @@ function classesIn(
   const d = symbol?.valueDeclaration ?? symbol?.declarations?.find(ts.isExportAssignment);
   if (!d || seen.includes(d)) return;
   if (d.getSourceFile().isDeclarationFile)
-    return ts.isClassDeclaration(d) || makesPackageObjects(node, checker) ? [] : undefined;
+    return ts.isClassDeclaration(d) || makesPackageObjects(node, checker) ? ['other'] : undefined;
   if (ts.isClassDeclaration(d)) return replaced(d) || assignable(d) ? undefined : [d];
   if (ts.isExportAssignment(d)) return classesIn(d.expression, checker, [...seen, d]);
   const fixed = ts.isVariableDeclaration(d) && ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const;
@@ -294,7 +305,7 @@ export function mayDerive(
   const classes = base ? classesIn(base.expression, checker) : [];
   // A class that derives from itself is an error, which TypeScript reports.
   if (!classes || above.includes(cls)) return true;
-  return classes.some((c) => c === from || mayDerive(c, from, checker, [...above, cls]));
+  return classes.some((c) => c !== 'other' && (c === from || mayDerive(c, from, checker, [...above, cls])));
 }
 
 /** Whether every object of a class is one of another class, which the values of the base classes show. */
@@ -306,9 +317,7 @@ export function derives(
 ): boolean {
   const base = baseOf(cls);
   const classes = base && !replaced(cls) && !above.includes(cls) && classesIn(base.expression, checker);
-  return (
-    !!classes && !!classes.length && classes.every((c) => c === from || derives(c, from, checker, [...above, cls]))
-  );
+  return !!classes && classes.every((c) => c !== 'other' && (c === from || derives(c, from, checker, [...above, cls])));
 }
 
 /** Why a class may derive from any class, as the end of a message. */
@@ -320,7 +329,8 @@ export function unseenBase(
   const base = baseOf(cls);
   if (!base || above.includes(cls)) return '';
   const classes = classesIn(base.expression, checker);
-  if (classes) return classes.map((c) => unseenBase(c, checker, [...above, cls])).find(Boolean) ?? '';
+  if (classes)
+    return classes.map((c) => c !== 'other' && unseenBase(c, checker, [...above, cls])).find((text) => !!text) || '';
   return `. The code does not show which class ${base.expression.getText()} is, the base of ${cls.name?.text ?? 'a class expression'}`;
 }
 

@@ -335,6 +335,7 @@ test('the names of a pattern need the tag where they are used', async () => {
 const whole = 'A union of object types is supported only as the whole type of a named parameter';
 const tag = 'A union of object types needs a tag';
 const same = 'In a union, give this field the same scalar type in each member that has it';
+const object = 'An object in a field of a tagged union is unsupported';
 const reads = 'a checked function can only read it';
 test.each([
   ['(s: { a: bigint } | { b: bigint }): bigint { return 0n; }', tag],
@@ -349,7 +350,11 @@ test.each([
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(p: { s: Shape }): boolean { return p.s === p.s; }', whole],
   ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],
-  ["(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b' }): bigint { return s.kind === 'a' ? s.v.x : 0n; }", same],
+  ["(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b' }): bigint { return s.kind === 'a' ? s.v.x : 0n; }", object],
+  [
+    "(s: { kind: 'a'; v: { x: bigint } | null } | { kind: 'b' }): bigint { if (s.kind !== 'a') return 0n; const v = s.v; return v ? v.x : 0n; }",
+    object,
+  ],
   ['(c: Coded): number { return c.code === 2 ? c.list.length : 0; }', 'Record fields must be'],
   ["(s: Shape): bigint { return 'side' in s ? s.side : 0n; }", 'The operator in is supported only for a lookup table'],
   // The tag cannot change after a test.
