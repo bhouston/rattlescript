@@ -2242,7 +2242,10 @@ class Execution {
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
           : x.kind === 'var'
             ? this.array(x.name, env)
-            : undefined;
+            : // The arguments for a rest parameter.
+              x.kind === 'elements'
+              ? this.arrayValue(x, env, path)
+              : undefined;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
