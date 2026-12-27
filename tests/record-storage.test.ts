@@ -1254,6 +1254,9 @@ const held = [
   `let ok = true; for (let i = 0; i < 1; i++) { let a = xs[0]; a = { v: '' }; a = xs[0]; const t = a.v; await 0; ok = a.v === t; } return ok;`,
   `const t = xs[0].v; try { const k = [xs[0]]; await 0; return k[0].v === t; } finally { }`,
   `let a = xs[0]; a = { v: '' }; a = xs[0]; const f = (): string => a.v; const t = f(); await 0; return f() === t;`,
+  "const k: V[] = []; k.push(xs[0]); const [t] = await Promise.all([load(k[0].v), load('')]); return k[0].v === t;",
+  'const k = ns.toSorted((a, b) => a.n - b.n); const t = await Promise.all(k.map((x) => load(x.v))); return k[0].v === t[0];',
+  "let a: V = { v: '' }; a = xs[0]; const [t] = await Promise.all([load(a.v), load('')]); return a.v === t;",
 ];
 const again = [
   `let t = ''; { let a: V = { v: '' }; a = xs[0]; t = a.v; } await 0; if (xs.length === 0) return true; let b: V = { v: '' }; b = xs[0]; return b.v === t;`,
@@ -1261,15 +1264,19 @@ const again = [
   `const t = xs.map((x) => x)[0].v; await 0; if (xs.length === 0) return true; return xs.map((x) => x)[0].v === t;`,
   `const t = xs.at(-1)?.v; await 0; return xs.at(-1)?.v === t;`,
   `const t = xs[0].v; let ok = true; for (let i = 0; i < 2; i++) { if (xs.length > 0) { const k: V[] = []; k.push(xs[0]); ok = ok && k[0].v === t; } await 0; } return ok;`,
+  'const [t] = await Promise.all([load(xs[0].v)]); if (xs.length === 0) return true; const k = [xs[0]]; return k[0].v === t;',
+  'const t = await Promise.all(xs.map((x) => ({ v: x.v })).map((x) => load(x.v))); if (xs.length === 0) return true; let a = xs[0]; a = xs.slice()[0]; return a.v === t[0];',
 ];
 const fresh = [
   `await 0; if (xs.length === 0) return true; let a: V = { v: '' }; const k: V[] = []; k.push(xs[0]); a = xs[0]; return a.v === k[0].v;`,
+  'const t = xs[0].v; const [a] = await Promise.all([load(xs.map((x) => ({ w: x.v }))[0].w)]); return a === t;',
 ];
 
 /** What an async function with the body promises while other code changes the objects, and what the check says. */
 async function whileWaiting(body: string) {
   const code = `type V = { v: string };
 type N = { v: string; n: number; at: V | null };
+async function load(s: string): Promise<string> { ensures((r: string) => r === s); return s; }
 export async function f(xs: readonly V[], ns: readonly N[]): Promise<boolean> { requires(xs.length > 0 && ns.length > 0); ensures((r: boolean) => r); ${body} }`;
   const path = join(dir, 'waiting.ts');
   writeFileSync(
@@ -1290,14 +1297,14 @@ export async function f(xs: readonly V[], ns: readonly N[]): Promise<boolean> { 
 test.each(held)('an async function cannot hold it while it waits: %s', async (body) => {
   const { report, result } = await whileWaiting(body);
   expect(result).toBe(false);
-  expect(report.verified).toEqual([]);
+  expect(report.verified).not.toContain('f');
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Other code can run while');
 });
 
 test.each(again)('an await forgets the fields: %s', async (body) => {
   const { report, result } = await whileWaiting(body);
   expect(result).toBe(false);
-  expect(report.verified).toEqual([]);
+  expect(report.verified).not.toContain('f');
   expect(report.diagnostics[0]).toHaveProperty('counterexample');
 });
 
@@ -1305,7 +1312,7 @@ test.each(fresh)('after the last await they are values again: %s', async (body) 
   const { report, result } = await whileWaiting(body);
   expect(result).toBe(true);
   expect(report.diagnostics).toEqual([]);
-  expect(report.verified).toEqual(['f']);
+  expect(report.verified).toContain('f');
 });
 
 test('the emitted JavaScript gives what the contract says', async () => {
