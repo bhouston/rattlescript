@@ -142,7 +142,9 @@ export class P {
       for (const text of [source, source.replaceAll('#x', 'x')]) {
         expect(await check(text)).toMatchObject({
           verified: ['P.constructor', 'P.holds', 'P.link', 'P.own'],
-          messages: ['A write that can break the invariant of another object is unsupported in a method with a loop'],
+          messages: [
+            'A write that can break the invariant of another object is unsupported in a method with a loop or an await',
+          ],
         });
         const { P } = run(text, 'P');
         const [a, b, c] = [new P(), new P(), new P()];

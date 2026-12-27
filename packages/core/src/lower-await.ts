@@ -159,7 +159,13 @@ const startsOrWaits = (node: ts.Node) =>
   (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
 /** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
-export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
+export function checkAsync(
+  node: ts.SignatureDeclaration,
+  checker: ts.TypeChecker,
+  trusted: boolean,
+  /** The function is lowered with objects of classes: a method, or a function that one calls. */
+  method = false,
+) {
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
@@ -186,9 +192,15 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
       node.type ?? node,
       'An async function can only return a number, a bigint, a boolean, a string, null, undefined, nothing, or a new array of such values, as in Promise<number[]>',
     );
+  if (method) resultAnnotation(node, checker);
   for (const param of node.parameters)
     for (const id of boundNames(param.name)) {
       const type = checker.getTypeAtLocation(id);
+      if (method && !immutable(type) && !fulfilled(type, checker))
+        fail(
+          param,
+          `${id.text} is unsupported in an async method, and in an async function that a method calls. A parameter can be a number, a bigint, a boolean or a string there, or a promise of one`,
+        );
       const unknown = !!(type.flags & ts.TypeFlags.Unknown);
       if (!immutable(type) && !(id === param.name && (unknown || fulfilled(type, checker) || isPlain(type))))
         fail(
@@ -196,7 +208,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
           `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string, an object with fields, an array, a Map or a Set, which can be null or undefined, or a promise of a number, a bigint, a boolean or a string`,
         );
     }
-  const held = shared(node, checker).map((p) => p.name.getText());
+  const held = method ? ['the fields of any object'] : shared(node, checker).map((p) => p.name.getText());
   const visit = (n: ts.Node): void => {
     if (ts.isForOfStatement(n) && n.awaitModifier)
       fail(n, 'for await is unsupported. Write a loop that reads each value with await');
@@ -267,7 +279,7 @@ function fromParse(node: ts.Expression, checker: ts.TypeChecker): boolean {
  * too. A new array, Map or Set has no other name.
  */
 export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
-  const { checker, declaration, mutable, newArrays, collections: made } = lowering;
+  const { checker, declaration, mutable, newArrays, collections: made, methods } = lowering;
   if (!isAsync(declaration)) return;
   const scope = ts.findAncestor(
     d.parent,
@@ -280,6 +292,8 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
     if (!path && immutable(type)) continue;
     const name = lowering.nameOf(id);
+    // A reference to an object of a class. Each read of a field gets the value that it has then.
+    if (methods?.known.has(name)) continue;
     const own = !path && (mutable.has(name) || newArrays.has(name) || made.has(name));
     if (!own || !checker.getTypeArguments(type as ts.TypeReference).every(immutable))
       fail(
@@ -321,6 +335,7 @@ function isNarrow({ sort, refinement, cases }: Param): boolean {
 
 /** After a wait, each object that other code can change has any values. Nothing for a function that has none. */
 export function afterWait(lowering: Lowering, loc: Location): Stmt[] {
+  if (lowering.methods) return [{ kind: 'wait', names: [], kept: [], facts: [], heap: true, loc }];
   const inputs = sharedInputs(lowering);
   if (!inputs.length) return [];
   const facts = lowering.requirements(inputs.filter((input) => !isNarrow(input)));
@@ -334,9 +349,17 @@ export function afterWait(lowering: Lowering, loc: Location): Stmt[] {
 
 /** The same after a statement that has an `await` and no statement inside it. */
 export const afterStatement = (lowering: Lowering, node: ts.Statement): Stmt[] =>
-  isAsync(lowering.declaration) && (ts.isVariableStatement(node) || ts.isExpressionStatement(node)) && waits(node)
+  isAsync(lowering.declaration) &&
+  (ts.isVariableStatement(node) || ts.isExpressionStatement(node)) &&
+  waits(node) &&
+  // The method has lowered the wait before the write.
+  !(lowering.methods && ts.isExpressionStatement(node) && waitsToStore(node.expression))
     ? afterWait(lowering, location(node))
     : [];
+
+/** Whether an expression is `a.b = await e`, which writes the field after the wait. */
+export const waitsToStore = (e: ts.Expression): e is ts.BinaryExpression =>
+  ts.isBinaryExpression(e) && ts.isPropertyAccessExpression(e.left) && ts.isAwaitExpression(unwrap(e.right));
 
 /** The same at the start of a `catch` or `finally`, where one of these blocks can stop at an `await`. */
 export const afterBlocks = (lowering: Lowering, start: ts.Node, before: ts.Node[]): Stmt[] =>
@@ -391,6 +414,18 @@ export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
   const { checker, declaration } = lowering;
   // `old` has no declaration in a package. Its contract reads the arguments as they are at the call.
   if (!givesPromise(declaration) || inPackage(declaration) || isEntryCall(node, checker)) return;
+  if (lowering.methods) {
+    // Nothing declares `old` for a method.
+    const isOld = (e: ts.Node) => ts.isCallExpression(e) && e.expression.getText() === 'old';
+    if (isOld(node)) return;
+    if (ts.isPropertyAccessExpression(node) && waits(node.expression, 0, isOld))
+      fail(node, 'Write old(...) around the whole path in the contract of an async method, as in old(this.a.b)');
+    if (node.kind === ts.SyntaxKind.ThisKeyword)
+      fail(
+        node,
+        'Other code can change the object before the caller of an async method goes on. Write old(...) around what the postcondition reads of this, which gives the values at the call, or state an @invariant of the class',
+      );
+  }
   if (ts.isIdentifier(node)) {
     const named = valueSymbol(node, checker)?.valueDeclaration;
     if (shared(declaration, checker).some((p) => p === named))
@@ -457,6 +492,11 @@ export function awaited(
     if (lowering.parts.has(node)) return;
     fail(node, unnamedParse);
   }
+  if (lowering.methods && ts.isCallExpression(value)) {
+    const result = lowering.expression(value, scope, mode, use);
+    if (result.sort === 'object') fail(value, 'Unsupported await of an object');
+    return result;
+  }
   const called = ts.isCallExpression(value) && !value.questionDotToken && lowering.signatureOf(value.expression);
   if (!(called && givesPromise(called.declaration)) && !immutable(checker.getTypeAtLocation(value)))
     fail(
@@ -497,6 +537,8 @@ export function promiseAll(lowering: Lowering, node: ts.Expression): ts.Expressi
       call,
       `Promise.${name.text} is unsupported, because its result depends on which promise settles first or on a rejection. Await each value, or use Promise.all`,
     );
+  if (lowering.methods)
+    fail(call, 'Promise.all is unsupported in a method of a class. Await each call in a statement of its own');
   if (name.text !== 'all' || call.arguments.length !== 1 || ts.isOptionalChain(call) || call.typeArguments) return;
   if (outer === call && !returnsPromise(lowering.declaration, node))
     fail(
