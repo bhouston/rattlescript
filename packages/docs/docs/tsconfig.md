@@ -156,7 +156,7 @@ All other options have no effect. They fall into three groups:
 - **Output,** such as `outDir`, `declaration`, `sourceMap`, `useDefineForClassFields` and `composite`.
 - **Editor and build speed,** such as `incremental`, `plugins` and `watchOptions`.
 
-`--isolated` and class checks look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types, `exactOptionalPropertyTypes` and no other project option.
+`--isolated` and class checks look at one function or method at a time. They use the contracts that `lib` and `types` select, with ES2022 types, `exactOptionalPropertyTypes` and no other project option. With `--isolated`, import a class of the checked files by its relative path. A name from `paths` counts as a package there, and so does a package that is not installed, so an override in a subclass that uses such a name is not found.
 
 As in `tsc`, `bigint` literals such as `1n` in code or contracts need `target` ES2020 or later.
 
