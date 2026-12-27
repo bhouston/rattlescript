@@ -797,6 +797,8 @@ export function f(x: unknown): number {
   const k = x + '';
   return k.length;
 }`;
-  expect(await asked(text(''))).toBe(false);
+  expect(await asked(text(`if (typeof x === 'bigint') return 0;`))).toBe(false);
+  // The text of a bigint can be too long.
+  expect(await asked(text(''))).toBe(true);
   expect(await asked(text(`if (typeof x === 'boolean') throw new Error('a');`))).toBe(true);
 }, 120_000);

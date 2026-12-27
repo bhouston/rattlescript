@@ -61,6 +61,8 @@ export interface Query {
   optional?: boolean;
   /** Most inputs satisfy it if their strings are short. */
   short?: boolean;
+  /** Another proof follows if this one has no quick answer. */
+  brief?: boolean;
   /** The formula says that a value is null or undefined where an expression needs another one. */
   missing?: true;
   // The path to a library call, whose contract must not contradict itself there.
@@ -424,7 +426,7 @@ export class Answering {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const premises = this.ctx.And(...solver.assertions());
           const values: [Z3Expr, Z3Expr][] = [];
-          const extra: Bool[] = problem.sets ? [problem.sets] : [];
+          const texts = q.short ? args.flatMap((arg) => stringIn(arg) ?? []) : [];
           for (const arg of args) {
             if (arg.sort === 'float64') values.push([arg.z, one]);
             if (mistake && arg.sort === 'unknown') {
@@ -436,19 +438,33 @@ export class Answering {
               if (number?.sort === 'float64')
                 values.push([number.z, whole ? this.ctx.Float.NaN(this.ctx.Float.sort64()) : one]);
             }
-            const text = q.short && stringIn(arg);
-            if (text) extra.push(text.z.length().le(1));
           }
           // First with 1 for every float64 that the solver can choose, such as a result of Math.pow.
           const steps = mistake ? resourceLimits.mistake : resourceLimits.sample;
           const others = mistake ? unknownFloats(premises).filter((z) => !values.some(([x]) => x.eqIdentity(z))) : [];
           let found = false;
-          for (const all of others.length ? [true, false] : [false]) {
-            const chosen = all ? [...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])] : values;
+          // An empty string says at once what its parts are, but a precondition can exclude it.
+          const attempts: [[Z3Expr, Z3Expr][], Bool[]][] = [[values, texts.map(({ z }) => z.length().le(1))]];
+          if (texts.length) {
+            const empty = texts.map(({ z }) => z.eq(this.ctx.String.val('')));
+            attempts.unshift([values, empty]);
+            // The text of any number is hard to find, so a value of more types is the string or the number 1.
+            const mixed = args.flatMap((arg) => (arg.sort === 'unknown' ? arg : []));
+            const ones = mixed.flatMap(({ views: { number } }): [Z3Expr, Z3Expr][] =>
+              number?.sort === 'float64' ? [[number.z, one]] : [],
+            );
+            if (mixed.length) attempts.unshift([[...values, ...ones], empty]);
+          }
+          if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
+          for (const [chosen, extra] of attempts) {
             const sample = new this.ctx.Solver();
             try {
               limitSolver(sample, steps, timeoutMs);
-              sample.add(this.ctx.substitute(premises, ...chosen) as Bool, ...extra);
+              sample.add(
+                this.ctx.substitute(premises, ...chosen) as Bool,
+                ...extra,
+                ...(problem.sets ? [problem.sets] : []),
+              );
               for (const [term, value] of chosen) sample.add(term.eq(value));
               if ((await attempt('sample', steps, () => sample.check(), sample)) !== 'sat') continue;
               // As below, the answer alone is enough where only a mistake counts.
@@ -470,8 +486,10 @@ export class Answering {
         }
         const guessed = this.houdini && !!q.candidate;
         const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
-        const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
-        if (filled) limitSolver(solver, allowed, timeoutMs);
+        // If a length is not known to be short enough, another proof uses the limit, and no counterexample is needed.
+        const brief = q.brief || q.kind === 'too-long';
+        const allowed = Math.min(budget, filled ? resourceLimits.filled : brief ? resourceLimits.fresh : budget);
+        if (allowed < budget) limitSolver(solver, allowed, timeoutMs);
         const search = async (facts: Bool[], resources: number, seed = 0) => {
           const other = new this.ctx.Solver();
           limitSolver(other, resources, timeoutMs);
@@ -488,7 +506,7 @@ export class Answering {
         );
         // The length of such a string is a constant, so nothing is hard about it.
         const short =
-          problem.relaxed.length && texts.length && !tape && !q.expectSat
+          problem.relaxed.length && texts.length && !tape && !q.expectSat && !brief
             ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
         let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
@@ -510,7 +528,7 @@ export class Answering {
                   : await attempt('solver', allowed, () => solver.check());
           }
         }
-        if (filled) limitSolver(solver, budget, timeoutMs);
+        if (allowed < budget) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {
@@ -540,7 +558,7 @@ export class Answering {
         // nothing. These small ones come first: a main solver that took all its
         // steps can hold 700 MB of the 1000 MB for Z3, and a larger retry that
         // needs the rest can crash it.
-        if (status === 'unknown' && !q.expectSat) {
+        if (status === 'unknown' && !q.expectSat && !brief) {
           const all = [...solver.assertions()];
           const restrictions: Bool[][] = [];
           const floating = args.some((arg) => arg.sort === 'float64');
@@ -586,6 +604,11 @@ export class Answering {
           // bit-blasting the query once. Only this retry and the one with fewer facts can prove the goal.
           if (status === 'unknown')
             status = await search(all, floating ? Math.min(budget, resourceLimits.retry) : fresh);
+          // An empty string says at once what each operation on it gives. This is last, as its terms could change the
+          // retries above. It can only find a violation.
+          const empty = args.flatMap((arg) => stringIn(arg)?.z.eq(this.ctx.String.val('')) ?? []);
+          if (status === 'unknown' && empty.length && (await search([...all, ...empty], fresh)) === 'sat')
+            status = 'sat';
         }
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
