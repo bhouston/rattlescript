@@ -143,8 +143,7 @@ describe('strings that can be null or undefined', () => {
 });
 
 test('a field that only an index signature declares can be missing', async () => {
-  const source = (body: string) => `interface P { readonly x: bigint }
-/** @ensures r.a === undefined ? result === 0n : result === r.a.x */
+  const source = (body: string) => `/** @ensures r.a === undefined ? result === 0n : result === r.a.x */
 export function f(r: Record<string, P>): bigint { ${body} }`;
   for (const body of [
     'return r.a === undefined ? 0n : r.a.x;',

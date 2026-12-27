@@ -379,7 +379,10 @@ test('an array of objects still has its other fields', async () => {
 });
 
 test('an optional read of an object needs a name for it', async () => {
-  const text = (body: string, ensures: string) => `interface Item { readonly id: number; readonly box: { readonly size: number } }
+  const text = (
+    body: string,
+    ensures: string,
+  ) => `interface Item { readonly id: number; readonly box: { readonly size: number } }
 /** @ensures ${ensures} */
 export function f(items: readonly Item[], id: number): boolean { ${body} }`;
   const box = 'const box = items.find((it) => it.id === id)?.box; return box === undefined;';

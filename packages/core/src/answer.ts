@@ -606,7 +606,7 @@ export class Answering {
             );
             // A field that the object does not have.
             for (const { name, when } of fn.params)
-              if (when && (counterexample[when.tag] === undefined || !shows(when, counterexample[when.tag]!)))
+              if (when && (!(when.tag in counterexample) || !shows(when, counterexample[when.tag]!)))
                 delete counterexample[name];
             for (const { name, object } of fn.params)
               if (object && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
