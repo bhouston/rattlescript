@@ -52,7 +52,6 @@ import {
   hasCall,
   isUndefined,
   marker,
-  narrowTo,
   once,
   parameterName,
   type Lowering,

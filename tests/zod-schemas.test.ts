@@ -778,7 +778,7 @@ export async function loop(o: List): Promise<number> { if (!o.items) return 1; l
   const o: { tags?: number[] } = { tags: [1] };
   const after = async () => {
     if (!o.tags) return 1;
-    await null;
+    await Promise.resolve();
     return o.tags.length;
   };
   const running = after();
