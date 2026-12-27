@@ -418,9 +418,14 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 }
 
 // A field map has the key '.' + its name, which no binding has.
-type Env = Map<string, AnyTerm | Cells | Coll | FieldMap>;
+type Env = Map<string, AnyTerm | Cells | Coll | FieldMap | Shared>;
+/** An array parameter that other code can change while the function waits. Branches merge it like a local. */
+type Shared = { sort: 'shared'; array: ArrayValue };
 /** What a function parameter of a callee is in a call: a function parameter of the checked function, or what the caller wrote. */
-type Given = { name: string } | { params: { name: string; sort: Sort }[]; body: Expr; env: Env };
+type Given =
+  | { name: string }
+  // The arrays are those of the caller, which the names in the body mean.
+  | { params: { name: string; sort: Sort }[]; body: Expr; env: Env; arrays: Map<string, ArrayValue> };
 /** A path that leaves a list of statements before its end, with the locals and fields as they are there. */
 interface Leave {
   path: Bool;
@@ -518,14 +523,14 @@ function given(path: Bool, test: Bool): Bool {
   return test.ctx.substitute(test, ...facts) as Bool;
 }
 
-function select<T extends AnyTerm | Cells | Coll>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
+function select<T extends AnyTerm | Cells | Coll | Shared>(ctx: Context, test: Bool, a: T, b: T, loc: Location): T;
 function select(
   ctx: Context,
   test: Bool,
-  a: AnyTerm | Cells | Coll,
-  b: AnyTerm | Cells | Coll,
+  a: AnyTerm | Cells | Coll | Shared,
+  b: AnyTerm | Cells | Coll | Shared,
   loc: Location,
-): AnyTerm | Cells | Coll {
+): AnyTerm | Cells | Coll | Shared {
   if (a.sort === 'nullable' && b.sort === 'nullable' && a.type === b.type)
     return {
       ...a,
@@ -565,6 +570,11 @@ function select(
   }
   if (a.sort === 'boolean' && b.sort === 'boolean') return bool(ctx.If(test, a.z, b.z));
   if (a.sort === 'string' && b.sort === 'string') return { sort: 'string', z: ctx.If(test, a.z, b.z) };
+  if (a.sort === 'shared' && b.sort === 'shared') {
+    const [yes, no] = [a.array, b.array];
+    const read: ArrayValue['read'] = (index) => select(ctx, test, yes.read(index), no.read(index), loc);
+    return { sort: 'shared', array: { length: ctx.If(test, yes.length, no.length), sort: yes.sort, read } };
+  }
   if (a.sort === 'cells' && b.sort === 'cells' && a.elem === b.elem)
     return {
       ...a,
@@ -865,7 +875,7 @@ class Execution {
           throw new Unsupported(e.loc, `Expected the function that the call passes for ${value.parameter}`);
         continue;
       }
-      const own = { ...value, env: new Map(env) };
+      const own = { ...value, env: new Map(env), arrays: this.arrays };
       // It has to give a value of its type for every argument, because the callee was proved for such a function.
       let domain = path;
       const args = value.params.map(({ sort }) => {
@@ -889,7 +899,8 @@ class Execution {
   }
 
   /** The value of a function that a call passed. It is an expression that assumes nothing, like an array callback. */
-  private computed({ params, body, env }: Extract<Given, { body: Expr }>, args: AnyTerm[], path: Bool, loc: Location) {
+  private computed(given: Extract<Given, { body: Expr }>, args: AnyTerm[], path: Bool, loc: Location) {
+    const { params, body, env } = given;
     if (args.length !== params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const scope = new Map(env);
     params.forEach(({ name, sort }, i) => {
@@ -898,6 +909,8 @@ class Execution {
       scope.set(name, args[i]!);
     });
     const first = this.queries.length;
+    const { arrays } = this;
+    this.arrays = given.arrays;
     this.quantifierDepth++;
     try {
       const result = this.anyExpr(body, scope, path);
@@ -906,6 +919,7 @@ class Execution {
       return result;
     } finally {
       this.quantifierDepth--;
+      this.arrays = arrays;
     }
   }
 
@@ -1811,6 +1825,7 @@ class Execution {
   // A readonly array binding or the current state of a local array.
   private array(name: string, env: Env): ArrayValue | undefined {
     const local = env.get(name);
+    if (local?.sort === 'shared') return local.array;
     return local?.sort === 'cells' ? view(this.ctx, local) : this.arrays.get(name);
   }
 
@@ -2190,13 +2205,11 @@ class Execution {
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       const value =
-        local?.sort === 'cells'
-          ? view(this.ctx, local)
-          : local?.sort === 'collection'
-            ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
-            : x.kind === 'var'
-              ? caller.get(x.name)
-              : undefined;
+        local?.sort === 'collection'
+          ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
+          : x.kind === 'var'
+            ? this.array(x.name, env)
+            : undefined;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -2678,7 +2691,13 @@ class Execution {
       case 'var': {
         this.guard(e, env, path);
         const value = env.get(e.name);
-        if (!value || value.sort === 'cells' || value.sort === 'collection' || value.sort === 'field')
+        if (
+          !value ||
+          value.sort === 'cells' ||
+          value.sort === 'collection' ||
+          value.sort === 'field' ||
+          value.sort === 'shared'
+        )
           throw new Unsupported(loc, 'Unknown variable ' + e.name);
         return value;
       }
@@ -3573,7 +3592,10 @@ class Execution {
     // Forget exactly the outer locals that could change during any iteration.
     // Preserve the entry path, which constrains inputs and unchanged locals.
     const modified = new Set<string>();
-    for (const item of statements(body)) if (item.kind === 'assign') modified.add(item.name);
+    for (const item of statements(body)) {
+      if (item.kind === 'assign') modified.add(item.name);
+      if (item.kind === 'wait') for (const name of item.names) modified.add(name);
+    }
     // What an iteration starts with, for counterexamples.
     const start: [string, AnyTerm][] = [];
     // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
@@ -3584,49 +3606,11 @@ class Execution {
       this.fresh++;
       env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
     }
-    for (const name of modified) {
-      const old = env.get(name);
-      if (!old || old.sort === 'field') continue;
-      const symbol = 'loop' + this.fresh++;
-      if (old.sort === 'nullable' || old.sort === 'generic' || old.sort === 'unknown') {
-        const { term, domain } = this.arbitrary(old.sort === 'unknown' ? old.sort : (old.type as Mixed), symbol);
-        path = path.and(domain);
-        env.set(name, term);
-        continue;
-      }
-      if (old.sort === 'collection') {
-        const { coll, facts } = freshCollection(this.ctx, old.type, symbol, 'key' + this.fresh++);
-        path = path.and(facts);
-        env.set(name, coll);
-        continue;
-      }
-      if (old.sort === 'cells') {
-        const cells = freshCells(this.ctx, old.elem, symbol, this.ctx.Int.const(symbol));
-        path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
-        env.set(name, cells);
-        continue;
-      }
-      // The time value of a Date that the function makes is one after each iteration too.
-      const isTime = (s: Stmt) =>
-        s.kind !== 'assign' || s.name !== name || (s.expr.kind === 'date' && s.expr.of !== 'get');
-      const time =
-        old.sort === 'float64' &&
-        old.whole &&
-        !old.whole.minusZero &&
-        old.whole.limit <= maxTime &&
-        [...statements(body)].every(isTime);
-      const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
-      if (fresh.sort === 'number') path = path.and(safe(fresh.z));
-      // A step such as `i + 1` never gives -0, so only the value before the loop can be one.
-      if (fresh.sort === 'number' && old.sort === 'number' && [...statements(body)].every((s) => steps(s, name)))
-        fresh.negativeZero = old.negativeZero && fresh.negativeZero?.and(old.negativeZero);
-      if (fresh.sort === 'string') path = path.and(this.sized(fresh));
-      env.set(name, fresh);
-    }
+    path = this.forget(modified, env, path, body);
     for (const name of modified) {
       const value = env.get(name);
       // ponytail: mutable local arrays are not printed. The identity of an object has no text.
-      if (value && value.sort !== 'cells' && value.sort !== 'object')
+      if (value && value.sort !== 'cells' && value.sort !== 'shared' && value.sort !== 'object')
         start.push([name + ' (iteration start)', value as AnyTerm]);
     }
     const first = this.queries.length;
@@ -3695,6 +3679,70 @@ class Execution {
     return this.meet(env, [{ path: path.and(condition.not()), env, loc: stmt.loc }, ...jumps.break]);
   }
 
+  /**
+   * Give each of these names any value of its type, for what the statements of `body` can do to them. Returns the path
+   * with what is known about the values.
+   */
+  private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    const lengths = new Map<string, Arith>();
+    for (const name of names) {
+      const old = env.get(name);
+      if (!old || old.sort === 'field') continue;
+      if (old.sort === 'shared') {
+        // The arrays of an array of records have one length.
+        const all = arrayName(name);
+        const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.fresh++);
+        lengths.set(all, length);
+        path = path.and(length.ge(0)).and(length.le(maxLength));
+        const { sort } = old.array;
+        const array = freshArray(this.ctx, arrayOf(sort as Scalar), 'other' + this.fresh++, length);
+        env.set(name, { sort: 'shared', array });
+        continue;
+      }
+      const symbol = 'loop' + this.fresh++;
+      if (old.sort === 'nullable' || old.sort === 'generic' || old.sort === 'unknown') {
+        const { term, domain } = this.arbitrary(old.sort === 'unknown' ? old.sort : (old.type as Mixed), symbol);
+        path = path.and(domain);
+        env.set(name, term);
+        continue;
+      }
+      if (old.sort === 'collection') {
+        const { coll, facts } = freshCollection(this.ctx, old.type, symbol, 'key' + this.fresh++);
+        path = path.and(facts);
+        env.set(name, coll);
+        continue;
+      }
+      if (old.sort === 'cells') {
+        const cells = freshCells(this.ctx, old.elem, symbol, this.ctx.Int.const(symbol));
+        path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
+        env.set(name, cells);
+        continue;
+      }
+      // The time value of a Date that the function makes is one after each iteration too.
+      const isTime = (s: Stmt) =>
+        s.kind === 'wait'
+          ? !s.names.includes(name)
+          : s.kind !== 'assign' || s.name !== name || (s.expr.kind === 'date' && s.expr.of !== 'get');
+      const time =
+        old.sort === 'float64' &&
+        old.whole &&
+        !old.whole.minusZero &&
+        old.whole.limit <= maxTime &&
+        [...statements(body)].every(isTime);
+      const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
+      if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      // A step such as `i + 1` never gives -0, so only the value before the loop can be one.
+      if (fresh.sort === 'number' && old.sort === 'number' && [...statements(body)].every((s) => steps(s, name)))
+        fresh.negativeZero = old.negativeZero && fresh.negativeZero?.and(old.negativeZero);
+      if (fresh.sort === 'string') path = path.and(this.sized(fresh));
+      env.set(name, fresh);
+    }
+    for (const s of statements(body))
+      for (const fact of s.kind === 'wait' ? s.facts : [])
+        path = path.and(predicate(this.clause(fact, env, this.ctx.Bool.val(false)), fact.loc));
+    return path;
+  }
+
   /** Merge what the two arms of a branch or of an expression left. An operand can call a method that writes fields. */
   private join(env: Env, test: Bool, left: Env, right: Env, sides: Apart, loc: Location) {
     for (const name of env.keys()) {
@@ -3744,6 +3792,10 @@ class Execution {
         const no = this.within(sides.no, () => this.block(stmt.else, right, path.and(test.not()), exits));
         this.join(env, test, left, right, sides, stmt.loc);
         path = yes.or(no);
+        continue;
+      }
+      if (stmt.kind === 'wait') {
+        path = this.forget(stmt.names, env, path, [stmt]);
         continue;
       }
       if (stmt.kind === 'write') {
@@ -4141,7 +4193,14 @@ class Execution {
     const outer = this.preserved;
     const kept = fn.preserves?.map((slot) => ({ ...slot, object: this.object(slot.object, env, path) }));
     if (kept) this.preserved = [...outer, ...kept];
-    const fallthrough = this.executingIn(fn, () => this.block(fn.body, new Map(env), path, exits));
+    // The postconditions read the parameters at entry, so only the body sees what other code changes.
+    const inner = new Map(env);
+    for (const s of statements(fn.body))
+      for (const name of s.kind === 'wait' ? s.names : []) {
+        const array = this.arrays.get(name);
+        if (array) inner.set(name, { sort: 'shared', array });
+      }
+    const fallthrough = this.executingIn(fn, () => this.block(fn.body, inner, path, exits));
     this.preserved = outer;
     const throws = this.throws.has(fn.name);
     const thrown = handler?.thrown.slice(thrownBefore) ?? [];
@@ -4555,6 +4614,7 @@ const calledIn = (body: Stmt[]) => dependencies({ requires: [], ensures: [], bod
 
 /** Whether a statement leaves an integer alone or adds a literal other than 0 to it, or subtracts one. */
 function steps(s: Stmt, name: string): boolean {
+  if (s.kind === 'wait') return !s.names.includes(name);
   if (s.kind !== 'assign' || s.name !== name) return true;
   const { expr } = s;
   if (expr.kind !== 'binary' || (expr.op !== '+' && expr.op !== '-')) return false;

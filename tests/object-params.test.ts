@@ -105,7 +105,6 @@ test.each([
   ['a getter', 'return s.live;', 'Expected a data field, not a method or signature'],
   ['an array field', 'return s.xs.length === 1 ? 1n : 2n;', 'Record fields must be'],
   ['an array field by index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Record fields must be'],
-  ['an optional nested object', 'return s.o === undefined ? 1n : 2n;', 'A nested record cannot be optional'],
   ['a field by a calculated key', "return s[s.v > 0n ? 'v' : 'v'];", 'Read record fields by name'],
   ['identity', 'return s === t ? 1n : 2n;', 'Pass a record directly'],
 ])('rejects %s', async (_, body, message) => {
@@ -352,7 +351,6 @@ export function f(${params}): bigint { return 1n; }`),
 });
 
 test.each([
-  ['an optional nested object', 'o === undefined ? a : 2n', 'A nested record cannot be optional'],
   ['an array', 'xs[0] === 1n ? a : 2n', 'Record fields must be'],
   ['a function', 'on()', 'Only direct calls to verified functions'],
 ])('a binding of %s is an error only where it is used', async (_, value, message) => {
@@ -552,7 +550,7 @@ test.each([
   ['o.log()', 'is a function of an object parameter'],
   ['o.names.size', 'Record fields must be'],
   ['o.tags[0]', 'Record fields must be'],
-  ['o.maybe?.tags', 'A nested record cannot be optional'],
+  ['o.maybe?.tags', 'Record fields must be'],
   ['o.index[o.total.toString()]', 'Read record fields by name'],
   ['total', "Unknown or unsupported variable 'total'"],
   ['new Map()', 'Unsupported expression'],
@@ -695,6 +693,11 @@ export function u(h: { a: bigint; s: C }): bigint { return inner(h); }`),
 test.each([
   ['a cast', '{ get big(): string[] }', '{ a: 1n, s: /** @type {{ big: string[] }} */ (o.s) }'],
   ['a class', 'C', 'o'],
+  [
+    'a cast in a chain',
+    '{ get big(): string[] }',
+    '{ a: 1n, s: /** @type {{ a: bigint, s: { big: string[] } }} */ (o).s }',
+  ],
 ])('%s in JavaScript does not hide a getter', async (_, type, argument) => {
   const source = `class C { get big() { return ['a']; }
 /** @returns {number}
@@ -710,7 +713,7 @@ export function g(o) { return o.a; }
 export function u(o) { return g(${argument}); }`;
   const report = await verify([save(source, 'js')]);
   expect(report.verified).toEqual(['g', 'C.one']);
-  expect(messages(report).join()).toContain(noField('s.big'));
+  expect(messages(report).join()).toMatch(/does not declare (s\.)?big as a plain field/);
 });
 test.each([
   ['{ a, big }: H', 'Expected a data field'],
@@ -724,14 +727,13 @@ test.each([
   expect(messages(report).join()).toContain(message);
 });
 test.each([
-  ['const s: Data = h; return copy(s);', 'Pass a record directly'],
-  ['const s: Big = h.s; return inner({ a: 1n, s });', 'Pass a record directly'],
-  ['return copy(h.s satisfies Data);', 'Expected a record parameter'],
-])('no other place gives an object a new type: %s', async (body, message) => {
+  ['H', 'const s: Data = h; return copy(s);', noField('big')],
+  ['N', 'const s: Big = h.s; return inner({ a: 1n, s });', noField('big')],
+  ['N', 'const { s }: { s: Big } = h; return inner({ a: 1n, s });', noField('s.big')],
+  ['N', 'return copy(h.s satisfies Data);', 'Expected a record parameter'],
+])('no other place gives an object of type %s a new type: %s', async (type, body, message) => {
   const report = await verify([
-    save(
-      `${getters}/** @ensures true */\nexport function u(h: ${body.includes(' = h;') ? 'H' : 'N'}): bigint { ${body} }`,
-    ),
+    save(`${getters}/** @ensures true */\nexport function u(h: ${type}): bigint { ${body} }`),
   ]);
   expect(report.verified).toEqual(checker);
   expect(messages(report).join()).toContain(message);

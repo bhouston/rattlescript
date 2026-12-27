@@ -216,7 +216,7 @@ test('inlines float calls and rejects unsupported linear certificates', async ()
   expect((await compile([file], config)).diagnostics).toEqual([]);
   const checked = await compile([file], { ...config, requireCertificates: true });
   expect(checked.outputs).toEqual([]);
-  expect(checked.diagnostics[0].message).toContain('No checked linear certificate');
+  expect(checked.diagnostics[0].message).toContain('no certificate that the independent checker can check');
 });
 
 test('preserves fractional counterexamples in generated tests', async () => {

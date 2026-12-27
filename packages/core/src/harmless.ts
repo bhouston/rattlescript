@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { isClause } from './contract-expression.js';
 import { platformFile } from './library.js';
 import { marker, type Lowering, type Signature } from './lowering.js';
-import { overloaded } from './module-scope.js';
+import { functionBinding, type CheckedFunction } from './module-scope.js';
 import { isCallable } from './read-keys.js';
 
 const same = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken];
@@ -29,11 +29,18 @@ export function harmless(lowering: Lowering, given: ts.Expression): string[] | u
     // What a trusted function allows is a question for each call.
     return !!target && ((!target.trusted && reached.has(target.fn.name)) || runs(target, call));
   };
+  const onlySignature = (declaration: Signature['declaration']) => {
+    const { name } = functionBinding(declaration as CheckedFunction);
+    const signatures = name ? checker.getTypeAtLocation(name).getCallSignatures() : [];
+    return signatures.length === 1 && signatures[0]!.declaration === declaration;
+  };
+  const readsArguments = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === 'arguments') || !!ts.forEachChild(node, readsArguments);
   // The contract of a trusted function states that it changes nothing, but only for the arguments that it allows.
   const states = (declaration: Signature['declaration'], given?: ts.CallExpression) =>
     // Its callers see the parameters of an overload, and `arguments` has more than the parameters.
-    !overloaded(declaration) &&
-    !/\barguments\b/.test(declaration.getText()) &&
+    onlySignature(declaration) &&
+    !readsArguments(declaration) &&
     !(declaration.body && ts.isBlock(declaration.body) && declaration.body.statements.some(isRequires)) &&
     declaration.parameters.every((p, i) => {
       const type = checker.getTypeAtLocation(p);

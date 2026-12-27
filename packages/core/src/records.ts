@@ -513,7 +513,10 @@ function shapeOf(
           key,
         );
         // An object without an input is there only for the code that names it.
-        if (typeof field.sort === 'string' || field.sort.length || inner?.()) shape.push(field);
+        // One that can be missing is there only for a function that asks. A call could not give it from another type.
+        if (field.nil && keys && !inner?.())
+          reasons.set(field.name, `Read ${field.name} by name, as in p.${field.name}`);
+        else if (typeof field.sort === 'string' || field.sort.length || inner?.()) shape.push(field);
         else indexed = true;
       } catch (e) {
         // Only a function that uses the field has to know why it is missing. See `refuseKey`.
@@ -656,8 +659,12 @@ function recordField(
     policy,
     reading,
   );
-  if (nested && names)
-    unsupported(prop, 'A nested record cannot be optional, null or undefined. Only a field with a scalar can');
+  if (nested && names) {
+    const nil = admit('boolean');
+    if (!isNullable(nil) || defaulted)
+      unsupported(prop, 'A nested object that can be null or undefined is unsupported here');
+    return { name, sort: nested, nil, ...mark };
+  }
   if (nested) return { name, sort: nested };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const refuseHidden = () => {
@@ -719,11 +726,8 @@ export function missingField(
       : undefined;
   if (member)
     try {
-      recordField(member, checker, {
-        mixed: false,
-        floating: true,
-        defaultSort: 'float64',
-      });
+      const { nil } = recordField(member, checker, { mixed: false, floating: true, defaultSort: 'float64' });
+      if (nil) unsupported(node, 'This object can be null or undefined. Give it a name and test it first');
     } catch (e) {
       if (e instanceof Unsupported) unsupported(node, e.message);
       throw e;
@@ -921,7 +925,9 @@ export function patternInputs(
     if (name && ts.isObjectBindingPattern(name)) return patternInputs(name, field.sort as Shape, inner);
     const id = name ? name.getText() : inner;
     const { sort, refinement } = field;
-    return typeof sort === 'string' ? [{ name: id, sort, ...(refinement && { refinement }) }] : leaves(id, sort);
+    return typeof sort === 'string'
+      ? [{ name: id, sort, ...(refinement && { refinement }) }]
+      : objectLeaves(id, { ...field, sort });
   });
 }
 
@@ -933,7 +939,7 @@ export function elementFields(shape: Shape, element: ts.Node): Shape {
     fields.flatMap((field) => {
       if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
       const sort = known(field.sort);
-      return sort.length ? [{ ...field, sort }] : [];
+      return sort.length || field.nil ? [{ ...field, sort }] : [];
     });
   const left = known(shape);
   return left.length ? left : unsupported(element, mixedElement);
@@ -970,7 +976,7 @@ export function elementShape(
 /** The input for each scalar field of an object. `outer` says when there is an object. */
 export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { sort: Sort })[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
-  return shape.flatMap(({ name, sort, refinement, when: own, cases }) => {
+  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases }) => {
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [
@@ -982,9 +988,22 @@ export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { s
             ...(cases && { cases: cases.map((one) => ({ ...one, when: at(one.when) })) }),
           },
         ]
-      : leaves(prefix + '.' + name, sort, when);
+      : objectLeaves(prefix + '.' + name, { sort, ...(nil && { nil }) }, when);
   });
 }
+
+/** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
+export const objectLeaves = (
+  name: string,
+  { sort, nil }: { sort: Shape; nil?: Nullable },
+  outer?: When,
+): ReturnType<typeof leaves> =>
+  nil
+    ? [{ name, sort: nil, object: true, ...(outer && { when: outer }) }, ...leaves(name, sort, whenThere(name, nil))]
+    : leaves(name, sort, outer);
+
+/** The condition for the fields of an object that can be missing. */
+export const whenThere = (name: string, nil: Nullable): When => ({ tag: name, sort: nil, values: '' });
 
 /**
  * The arrays of an array of records: one for each leaf field, and one with a number for each object, which says where

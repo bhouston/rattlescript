@@ -903,6 +903,42 @@ test('the names of inserted calls are reserved in a file without a contract', as
   expect(problems.join()).toContain('Reserved JSDoc helper identifier');
 });
 
+test('a trusted function is passed only if its callers see its own parameters', async () => {
+  const js = (g: string) => `/** @trusted
+ * @param {Function} cb
+ * @returns {number}
+ * @ensures result === 1 */
+function run(cb) { cb({}); return 1; }
+${g}
+/** @returns {number}
+ * @ensures result === 1 */
+export function f() { return run(g); }
+`;
+  const g = `/** @trusted
+ * @param {any} v
+ * @returns {string}
+ * @ensures typeof result === 'string' */
+const g = (v) => 'a';`;
+  const overload = `/**
+ * @overload
+ * @param {string} v
+ * @returns {string}
+ */
+`;
+  const escaped = `/** @trusted
+ * @returns {string}
+ * @ensures typeof result === 'string' */
+function g() { return String(argument\\u0073[0]); }`;
+  const file = join(root, 'signature.js');
+  const verified = async (code: string) => {
+    writeFileSync(file, js(code));
+    return (await verify([file])).verified.includes('f');
+  };
+  expect(await verified(g)).toBe(true);
+  expect(await verified(overload + g)).toBe(false);
+  expect(await verified(escaped)).toBe(false);
+});
+
 test('an isolated check passes no function that reaches a trusted one', async () => {
   const code = (g: string) => `/** @trusted
  * @param {any} cb
@@ -929,4 +965,21 @@ function g(x) { return x; }`;
   };
   expect(await run(pure)).toContain('f');
   expect(await run(trusted)).not.toContain('f');
+});
+
+test('a function that is passed inside another function counts for the checked one', async () => {
+  const code = (more: string) => `/** @trusted
+ * @ensures result === 1 */
+export function run(cb: Function): number { cb({}); return 1; }
+function g(x: unknown): unknown { return x; }
+${more}
+/** @ensures result === 1 */
+export function f(x: number): number {
+  const inner = (y: number): number => { const r = run(g); return y > 1 ? r : 1; };
+  return inner(x);
+}
+`;
+  expect((await check(code(''))).verified).toContain('f');
+  const changed = await check(code('let n = 0;\n// @ts-ignore\ng = () => { n = 1; };'));
+  expect(changed.verified).not.toContain('f');
 });
