@@ -214,7 +214,6 @@ test.each([
   ["Schema.Number.pipe(Schema.brand('B'))", 'Schema.brand is unsupported in a schema'],
   ['Schema.Number.pipe(Schema.clamp(2, 3))', 'Schema.clamp is unsupported in a schema'],
   ['Schema.Number.pipe(Schema.filter((n) => n > 1, notes))', annotation],
-  [`Schema.Array(${above}).pipe(Schema.filter((l) => l.push(0) > 0))`, 'Schema.filter after a Struct is read only'],
   [`${above}.pipe(Schema.optional)`, written],
   [
     `Schema.transform(Schema.Number, ${above}, { strict: true, decode: (n) => n, encode: (n) => n })`,
@@ -240,11 +239,30 @@ export function other(s: typeof S.Type): number { return s.y; }`);
   expect(messages.join('\n')).toContain(message);
 });
 
+test('a mutation in an array filter has a message and gives no fact', async () => {
+  const { verified, messages } = await check(`${start}
+const S = Schema.Struct({
+  x: Schema.Array(${above}).pipe(Schema.filter((l) => (l as number[]).push(0) > 0)),
+  y: ${above},
+});
+/** @ensures result > 1 */
+export function wrong(s: typeof S.Type): number { return s.x.length > 0 ? s.x[0]! : 2; }
+/** @ensures result > 1 */
+export function parsed(input: unknown): number {
+  const { x } = Schema.decodeUnknownSync(S)(input);
+  return x.length > 0 ? x[0]! : 2;
+}
+/** @ensures result > 1 */
+export function other(s: typeof S.Type): number { return s.y; }`);
+  expect(verified).toEqual(['other']);
+  expect(messages.join('\n')).toContain('Schema.filter after a Struct is read only');
+});
+
 // A filter accepts true and undefined, and rejects each text. It gets the object itself.
 test.each([
   '(o) => (o.a > 1 ? undefined : false)',
   "(o) => (o.a > 1 ? 'not this' : true)",
-  '(o) => { o.a = 0; return true; }',
+  '(o) => { (o as { a: number }).a = 0; return true; }',
   '(o) => o.a > 1, notes',
 ])('a filter %s has a message and gives no fact', async (test) => {
   const { verified, messages } = await check(`import { Either, Schema } from 'effect';
