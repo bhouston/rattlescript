@@ -473,6 +473,10 @@ test.each<[string, string[]]>([
     both,
   ],
   [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { (h.s as unknown as Leaf) ??= o; h.s.n = 100; }',
+    both,
+  ],
+  [
     'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { [((h.s as unknown as Leaf)!)] = [o]; h.s.n = 100; }',
     both,
   ],
@@ -515,30 +519,6 @@ test.each<[string, string[]]>([
   expect(verified.filter((name) => all.includes(name))).toEqual(all.filter((name) => !lost.includes(name)));
   if (lost.length) expect(problems).toContainEqual(contains('Cannot use the invariant of Outer, because field '));
   else expect(problems).toEqual([]);
-});
-
-const box = `/** @invariant this.n >= 0 */
-export class Box<T> {
-  n: number = 0;
-  private items: T[] = [];
-  constructor() {}
-  /** @ensures result >= 0 */
-  read(): number { return this.n; }
-}
-`;
-const withZ = 'interface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = -1; }\n';
-
-test.each<[string, boolean]>([
-  ['interface N { n: number }\nexport function f(o: N): void { o.n = -1; }\n', false],
-  ['interface N<T> { n: T }\nexport function f(o: N<number>): void { o.n = -1; }\n', false],
-  ['export class Sub extends Box<string> { z = 1; }\n' + withZ, false],
-  ['export class Sub<T> extends Box<T> { z = 1; }\n' + withZ, false],
-  ['interface N<T> { n: number; read(o: T): number }\nexport function f<T>(o: N<T>): void { o.n = -1; }\n', false],
-  [withZ, true],
-  ["interface N { n: string }\nexport function f(o: N): void { o.n = 'a'; }\n", true],
-])('an interface can be a generic class only with its members: %s', async (code, kept) => {
-  const { verified } = await check({ 'a.ts': box + code });
-  expect(verified.includes('Box.read')).toBe(kept);
 });
 
 test('an invariant is not used if JavaScript that is not checked can break it through an object with any keys', async () => {

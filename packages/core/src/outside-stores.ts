@@ -141,7 +141,7 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
   const typeOf = (node: ts.Node) => constraint(checker.getTypeAtLocation(node));
   const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
 
-  /** The type of a class with `any` for each type argument, which is that of its `prototype`. */
+  /** The type of the objects of a class, with `any` for each type argument, which is that of its `prototype`. */
   const anyArguments = (cls: ts.ClassLikeDeclaration) => {
     const type = checker.getTypeAtLocation(cls);
     const constructor = ts.isClassExpression(cls) ? type : checker.getTypeOfSymbolAtLocation(type.symbol, cls);
@@ -156,10 +156,9 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
 
   let derived: ts.ClassLikeDeclaration[] | undefined;
   const families = new Map<ts.ClassLikeDeclaration, ts.Type[]>();
-  /** Whether an object of a class, or of a subclass, can have a type that names no class, for some type arguments. */
+  /** Whether an object of a class, or of a subclass, can have a type that names no class. */
   function fitsClass(cls: ts.ClassLikeDeclaration, other: ts.Type) {
     const own = anyArguments(cls);
-    if (cls.typeParameters && fits(own, other)) return true;
     let family = families.get(cls);
     if (!family) {
       derived ??= files.flatMap(derivedClasses);
@@ -197,10 +196,11 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     const [a, b] = [classOf(type), classOf(owner)];
     if (a && b) return related(a, b);
     if (fits(type, owner)) return true;
-    // No array or `Map` is an object of a class without a base class.
+    // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
     const [cls, other] = a ? [a, owner] : [b, type];
-    if (cls && (cls.heritageClauses || !(checker.isArrayLikeType(other) || isCollection(other))))
-      return fitsClass(cls, other);
+    const container = checker.isArrayLikeType(other) || isCollection(other);
+    if (cls?.typeParameters) return !!cls.heritageClauses || !container;
+    if (cls && !container) return fitsClass(cls, other);
     // `T[]` can be any array, and `Map<K, V>` any `Map`.
     const [from, to] = [type, owner] as ts.TypeReference[];
     if (!from!.target || from!.target !== to!.target) return false;
@@ -247,11 +247,13 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
         if (wrapper(node) && !wrapper(node.parent)) {
           const to = typeOf(node);
           // `(this.item as null) = null` gives the item no other type. It stores a value of the second type in it.
+          // `??=`, `||=` and `&&=` do both.
           const target = replacedBy(node);
+          const stored = target || (ts.isBinaryExpression(node.parent) && node.parent.left === node);
           for (let value: ts.Expression = node; wrapper(value);) {
             value = value.expression;
-            if (target) convert(to, typeOf(value), named);
-            else add(value, to);
+            if (stored) convert(to, typeOf(value), named);
+            if (!target) add(value, to);
           }
         }
         // TypeScript reports a wrong value at the value, or where the statement or the declaration of it starts.
@@ -260,7 +262,7 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
         const to = passes(node) && !literal(node) && checker.getContextualType(node);
         if (to && narrow(to) && shaped(typeOf(node))) add(node, to, shapes);
         // The object of `Object.assign(counter, { label })` can have a type that needs a label, which no class has.
-        if (to && typeOf(node).isIntersection()) add(node, to);
+        if (to && typeOf(node).isIntersection()) add(node, checker.getNonNullableType(to));
         if (to) callback(typeOf(node), to);
         ts.forEachChild(node, visit);
       };
