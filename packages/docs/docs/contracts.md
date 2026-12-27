@@ -60,6 +60,41 @@ An assertion cannot call acme.boxes, which may throw
 
 [Contract packs](#contract-packs) are different. Their methods must return for every permitted call, so calling them does not add `May throw`.
 
+### A function that gives a promise
+
+The contract of a function that returns `Promise<T>` describes the value. This works for a package and for [a function of your own](#trust-a-function-of-your-own), so a wrapper can give `fetch` or a database call a contract:
+
+```ts
+/**
+ * @trusted
+ * @ensures result >= 0n
+ */
+async function loadPrice(id: string): Promise<bigint> {
+  const response = await fetch('/prices/' + encodeURIComponent(id));
+  const cents = BigInt(await response.text());
+  if (cents < 0n) throw new RangeError('The price is negative');
+  return cents;
+}
+
+/** @ensures result >= 500n */
+export async function withShipping(id: string): Promise<bigint> {
+  const price = await loadPrice(id);
+  return price + 500n;
+}
+```
+
+```text
+✓ withShipping
+  May throw. Its postconditions hold whenever it returns
+? loadPrice is trusted, not checked
+```
+
+- **Only an [async function](supported.md#async-functions) can call it,** with `await`, `return` or [`Promise.all`](supported.md#promiseall). A rejection throws at the `await`.
+- **It can change the objects that its caller got from outside.** The caller forgets their contents at each `await`. You trust that it does not change an array that the caller made, such as `ids` after `const ids = [1n, 2n]`.
+- **In `Promise.all`, nothing after the call can read such an object,** because the call can change it at once. Read what you need into constants before. The same holds for `xs` and `o` in `Promise.all(xs.map((x) => load(x, o.id)))`.
+- **`@ensures` of a package function reads the arguments as they are at the call.** For a function with `@trusted`, write `old(o.x)` for a field or an element.
+- **The value** can be a number, a bigint, a boolean, a string, `null`, `undefined`, nothing, a `readonly` array of these, or an object whose type is written in place, as in `Promise<{ readonly status: number }>`. Other code can have the same array or object, so read it before the next `await`.
+
 ### Where contracts come from
 
 TypeScript finds the declarations, with the `moduleResolution`, `customConditions`, `moduleSuffixes`, `typeRoots` and other options of your [`tsconfig.json`](tsconfig.md). If a package has no contracts, describe the functions you use in a declaration file of your project.
@@ -92,18 +127,18 @@ In a declaration, `int` and the other [numeric types](numbers.md) can appear in 
 
 ### What is supported
 
-| Declaration                                                                      | Status                                                                                                                              |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                                             |
-| Parameters                                                                       | Scalars (also optional or nullable), readonly records, readonly arrays of scalars or of such records, `ReadonlyMap`, `ReadonlySet`. |
-| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`.                              |
-| Readonly record types                                                            | Supported, with `import type`.                                                                                                      |
-| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                                      |
-| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                                           |
-| Mutable array, `Set` and record parameters                                       | Rejected, because the function could change them.                                                                                   |
-| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`.                     |
-| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                                     |
-| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                                           |
+| Declaration                                                                      | Status                                                                                                                                                            |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                                                                           |
+| Parameters                                                                       | Scalars (also optional or nullable), readonly records, readonly arrays of scalars or of such records, `ReadonlyMap`, `ReadonlySet`.                               |
+| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`, and [promises](#a-function-that-gives-a-promise) of these. |
+| Readonly record types                                                            | Supported, with `import type`.                                                                                                                                    |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                                                                    |
+| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                                                                         |
+| Mutable array, `Set` and record parameters                                       | Rejected, because the function could change them.                                                                                                                 |
+| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`.                                                   |
+| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                                                                   |
+| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                                                                         |
 
 If a function needs nothing, and you know that it changes nothing and does not run forever, say so with `@requires true`.
 

@@ -810,7 +810,7 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 
 - **`await p` gives any value of the type of the promise.** Here `raw` is any bigint. Each `await` of a promise gives a value of its own, also two of the same parameter, because an object of a subclass of `Promise` can answer differently each time. Await once and keep the value in a `const`.
 - **A rejected promise throws at the `await`.** A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](#functions-that-throw).
-- **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`.
+- **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`. `f` can also be a function with `@trusted` or of a package that [gives a promise](contracts.md#a-function-that-gives-a-promise).
 - **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise. In a `try` statement they are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - **`await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.**
 - **A new array can be the result.** `Promise<bigint[]>` is a result type if the function makes the array itself, and `const ys = await f(n)` gives the caller an array that nothing else can change. An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
@@ -878,7 +878,7 @@ export async function before(o: { balance: bigint }): Promise<bigint> {
 
 A module variable declared with `let` is rejected in every checked function.
 
-These are not checked: async functions inside a function, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files and with `@trusted`, overloads of an async function, and functions of a package that return a promise. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
+These are not checked: async functions inside a function, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files, and overloads of an async function. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
 
 ### Calls as statements
 

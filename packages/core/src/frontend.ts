@@ -234,6 +234,7 @@ import {
   checkAsync,
   checkNarrow,
   checkPostcondition,
+  givesPromise,
   isAsync,
   promiseAll,
   promiseType,
@@ -1908,10 +1909,7 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (isAsync(node)) {
-          if (trusts) fail(node, '@trusted is unsupported on an async function');
-          checkAsync(node, checker);
-        }
+        if (givesPromise(node)) checkAsync(node, checker, trusts || !!external);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -2127,7 +2125,7 @@ export function lower(
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
         const declared = checker.getReturnTypeOfSignature(signature);
-        const result = (isAsync(node) && checker.getAwaitedType(declared)) || declared;
+        const result = (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (lemma && trusted) fail(node, 'A lemma cannot have @trusted. Only its proof makes it true');
@@ -2139,9 +2137,11 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const fields = uncallable ? undefined : recordFields(node.type, checker, numericPolicy.defaultSort, fail);
-        if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         const written = resultAnnotation(node);
+        const fields = uncallable
+          ? undefined
+          : recordFields(node.type && written, checker, numericPolicy.defaultSort, fail);
+        if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
@@ -2195,6 +2195,7 @@ export function lower(
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
             ...(trusted && { trusted: true }),
+            ...(givesPromise(node) && { promise: true as const }),
             ...(fresh && { fresh: true as const }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),

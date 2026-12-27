@@ -27,6 +27,7 @@ import { declaredNames, entryDeclaration } from './entry-value.js';
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
 import { boundNames } from './jsdoc-numeric.js';
+import { isAsync, promised } from './lower-await.js';
 import type { MethodSources } from './method-source.js';
 import { classInvariants } from './methods.js';
 import { errorChecks } from './error-budget.js';
@@ -312,8 +313,9 @@ function insertClauses(file: string, input: string, functions: readonly Contract
             ? 'boolean'
             : declared.getText()
           : 'ReturnType<typeof ' + name + '>';
-        // The contract of an async function describes the value that its promise is fulfilled with.
-        if (!method && fn && ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
+        // The contract of an async function describes the value that its promise is fulfilled with. Only a function that
+        // no check reads, with `@trusted` or in a package, can give one without `async`.
+        if (!method && fn && (isAsync(fn) || (written && promised(written))))
           resultType = 'Awaited<' + resultType + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '

@@ -889,9 +889,7 @@ export async function big(x: bigint): Promise<bigint> { await null; if (x <= 5n)
 export async function f(x: bigint): Promise<bigint> { big(x); return x; }`;
   const report = await check(source);
   expect(report.verified).toEqual(['big']);
-  expect(report.messages).toEqual([
-    'big is an async function, so this call gives a promise. Read its value with await big(x)',
-  ]);
+  expect(report.messages).toEqual(['big gives a promise. Read its value with await big(x)']);
   // Node agrees: the caller goes on although the callee is rejected.
   const { f } = run(source.replace('big(x); return', 'big(x).catch(() => 0n); return'), 'f');
   expect(await f(0n)).toBe(0n);
@@ -1222,7 +1220,7 @@ test.each([
   [
     'a call of an async function in a function that is not async',
     one + '\n/** @ensures result === 1 */\nexport function f(): number { one(); return 1; }',
-    'one is an async function, so this call gives a promise. Read its value with await one()',
+    'one gives a promise. Read its value with await one()',
   ],
   [
     'a call of a function that takes a promise',
@@ -1233,11 +1231,6 @@ test.each([
     'an async function that returns an object',
     '/** @ensures true */\nexport async function f(x: number): Promise<{ x: number }> { return { x }; }',
     'An async function can only return a number, a bigint, a boolean, a string, null, undefined, nothing, or a new array of such values, as in Promise<number[]>',
-  ],
-  [
-    '@trusted on an async function',
-    '/** @trusted\n * @ensures result > 0 */\nexport async function f(x: number): Promise<number> { return x; }',
-    'Cannot trust f: @trusted is unsupported on an async function',
   ],
   [
     'overloads of an async function',
@@ -1294,4 +1287,150 @@ test('an object that can be missing is forgotten at an await', async () => {
   expect(verified).toEqual(expect.arrayContaining(['after', 'before']));
   for (const name of ['same', 'still', 'deep']) expect(verified).not.toContain(name);
   expect(messages).toHaveLength(3);
+});
+
+const trusted = `
+/** @trusted
+ * @requires x > 0n
+ * @ensures result === x + 1n */
+async function next(x: bigint): Promise<bigint> { return BigInt(JSON.parse(String(x))) + 1n; }
+/** @trusted
+ * @ensures result === old(o.x) */
+export function read(o: { readonly x: bigint }): Promise<bigint> { return Promise.resolve(o.x); }
+/** @trusted
+ * @ensures result.length === 2 */
+const pair = async (x: bigint): Promise<readonly bigint[]> => [x, x];
+/** @trusted
+ * @ensures result.status >= 0 */
+async function get(url: string): Promise<{ readonly status: number }> { return { status: url.length }; }
+/** @trusted
+ * @requires true */
+export async function save(o: { readonly x: bigint }): Promise<void> { (o as { x: bigint }).x = 0n; }
+`;
+
+test.each([
+  ['x: bigint', 'bigint', 'const y = await next(x); return y;', ['result === x + 1n', 'result === x + 2n'], [1n]],
+  ['x: bigint', 'bigint', 'return next(x);', ['result === x + 1n', 'result === x + 2n'], [1n]],
+  ['x: bigint', 'bigint', 'try { return await next(x); } catch { return 0n; }', ['result >= 0n', 'result < 0n'], [1n]],
+  [
+    'x: bigint',
+    'bigint',
+    'const [a, b] = await Promise.all([next(x), next(1n)]); return b;',
+    ['result === 2n', 'result === 3n'],
+    [1n],
+  ],
+  [
+    'x: bigint',
+    'bigint[]',
+    'const ys = [x, 1n]; return await Promise.all(ys.map((y) => next(y)));',
+    ['result.length === 2', 'result.length === 3'],
+    [1n],
+  ],
+  ['x: bigint', 'number', 'const ys = await pair(x); return ys.length;', ['result === 2', 'result === 3'], [1n]],
+  ['x: bigint', 'number', "const r = await get('a'); return r.status;", ['result >= 0', 'result < 0'], [1n]],
+] as const)('a trusted async function has a contract, %#', async (params, result, body, [right, wrong], args) => {
+  const source = (ensures: string) =>
+    `${trusted}/** @requires x > 0n\n * @ensures ${ensures} */\nexport async function f(${params}): Promise<${result}> { ${body} }`;
+  expect(await check(source(right))).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(source(wrong))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const value = await run(source(right), 'f').f(...args);
+  const holds = (ensures: string) => new Function('x', 'result', `return ${ensures}`)(...args, value);
+  expect([holds(right), holds(wrong)]).toEqual([true, false]);
+});
+
+test('a call of a trusted async function can be rejected, needs its precondition and forgets the objects of the caller', async () => {
+  const { verified, mayThrow, messages } = await check(`${trusted}
+/** @ensures result */
+export async function before(o: { x: bigint }): Promise<boolean> { const x = o.x; const y = await read(o); return x === y; }
+/** @ensures result */
+export async function after(o: { x: bigint }): Promise<boolean> { const x = o.x; await save(o); return x === o.x; }
+export async function unmet(x: bigint): Promise<bigint> { return await next(x); }
+/** @ensures result */
+export async function twice(x: bigint): Promise<boolean> { const a = await get('a'); const b = a.status; return b === b; }`);
+  expect(verified).toEqual(['before', 'twice']);
+  expect(mayThrow).toEqual(['before', 'twice']);
+  expect(messages).toEqual(['Postcondition failed', 'Precondition failed calling next']);
+  const { after } = run(
+    `${trusted}\nexport async function after(o) { const x = o.x; await save(o); return x === o.x; }`,
+    'after',
+  );
+  expect(await after({ x: 1n })).toBe(false);
+});
+
+test('two calls of a trusted async function can give different values', async () => {
+  const source = `/** @trusted
+ * @ensures result >= 0 */
+async function random(): Promise<number> { return Math.random(); }
+/** @ensures result */
+export async function same(): Promise<boolean> { const a = await random(); const b = await random(); return a === b; }`;
+  expect(await check(source)).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  expect(await run(source, 'same').same()).toBe(false);
+});
+
+test('a trusted function can change an object while Promise.all starts the rest', async () => {
+  const source = (values: string) => `
+/** @trusted
+ * @requires true */
+async function touch(o: { readonly x: bigint }): Promise<void> { (o as { x: bigint }).x = 0n; }
+async function id(x: bigint): Promise<bigint> { return x; }
+/** @ensures result */
+export async function f(o: { x: bigint }): Promise<boolean> { const x = o.x; await Promise.all([${values}]); return true; }`;
+  const refused = 'touch is trusted, and it could change o before Promise.all reads it here';
+  for (const second of ['id(o.x)', 'o.x', 'touch(o)'])
+    expect((await check(source(`touch(o), ${second}`))).messages).toEqual([expect.stringContaining(refused)]);
+  expect(await check(source('id(o.x), touch(o)'))).toMatchObject({ verified: ['id', 'f'], messages: [] });
+  expect(await check(source('touch(o), id(x)'))).toMatchObject({ verified: ['id', 'f'], messages: [] });
+  const { f } = run(
+    source('touch(o), id(o.x)').replace('await Promise', 'const [, b] = await Promise').replace('true;', 'b === x;'),
+    'f',
+  );
+  expect(await f({ x: 1n })).toBe(false);
+  const all = `${trusted}/** @requires xs.every((x) => x > 0n) */
+export async function f(xs: readonly bigint[]): Promise<bigint[]> { return await Promise.all(xs.map((x) => next(x))); }`;
+  expect((await check(all)).messages).toEqual([
+    expect.stringContaining('next is trusted, and it could change xs before Promise.all reads it here'),
+  ]);
+});
+
+test.each([
+  [
+    'an array in use after another await',
+    'const ys = await pair(1n); await null; return ys.length;',
+    'ys is unsupported here',
+  ],
+  [
+    'an object in use after another await',
+    "const r = await get('a'); await null; return r.status;",
+    'r is unsupported here',
+  ],
+  [
+    'an array in Promise.all',
+    'const [ys, y] = await Promise.all([pair(1n), next(1n)]); return ys.length;',
+    'Other code can change the array that pair gives while Promise.all waits for the rest',
+  ],
+  ['a call without await', 'next(1n); return 1;', 'next gives a promise. Read its value with await next(1n)'],
+])('%s of a trusted async function is unsupported', async (_, body, message) => {
+  const report = await check(`${trusted}export async function f(): Promise<number> { ${body} }`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toEqual([expect.stringContaining(message)]);
+});
+
+test.each([
+  ['export async function f(): Promise<number[]> { return []; }', 'a readonly array of such values'],
+  ['export async function f(): Promise<Date> { return new Date(); }', 'an object whose type is written in place'],
+  ['export async function f(): Promise<{ a: number }> { return { a: 1 }; }', 'Expected a readonly data field'],
+  ['export function f(): Promise<number> | null { return null; }', 'found Promise'],
+])('the result of the trusted %s is unsupported', async (code, message) => {
+  const { verified, messages } = await check(`/** @trusted\n * @requires true */\n${code}`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('no export of a trusted function that gives a promise is guarded', async () => {
+  const code =
+    '/** @trusted\n * @ensures result === x */\nexport function f(x: bigint): Promise<bigint> { return Promise.resolve(x); }';
+  const { diagnostics } = await compile([fixture(code)], { checkedExports: true });
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    'Checked exports do not support async functions. Check it without --checked-exports',
+  ]);
 });
