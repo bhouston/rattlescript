@@ -30,7 +30,7 @@ test.each([
     'Expected bigint, number, boolean or string, found an array. Declare array results as readonly number[]',
   ],
   [
-    fn('Map<string, number>', 'number', 'result >= 0', 'return 0;'),
+    `export class A {\n${fn('Map<string, number>', 'number', 'result >= 0', 'return 0;').replace('export function f', 'f')}}\n`,
     'Declare Map and Set parameters as ReadonlyMap or ReadonlySet. The caller may hold another reference',
   ],
   [

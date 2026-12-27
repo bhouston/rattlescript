@@ -3,6 +3,7 @@ import { commaUnsupported } from './unsupported-styles.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
+import type { MapType } from './lower-maps.js';
 import { declareInt } from './number-types.js';
 import type { NullableDomain } from './null-guard.js';
 
@@ -56,6 +57,8 @@ export interface ObjectType {
   sequence?: true;
   /** A Float64Array. See lower-views.ts. */
   view?: true;
+  /** A Map, a Set, a WeakMap or a WeakSet in a field. See lower-maps.ts. */
+  map?: MapType;
   /** The field of an object without a declared class, which a contract uses as the owner of a view. */
   field?: { owner?: ClassRef; key: string };
   /** Set for a result that is null, undefined or an unknown value. Its value is the kind of a `Nullish`. */

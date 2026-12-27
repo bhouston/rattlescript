@@ -11,6 +11,7 @@ import {
   type Sort,
   type Stmt,
 } from './ir.js';
+import { linear } from './linear-invariants.js';
 
 export type Scope = Map<string, Param['sort']>;
 
@@ -31,10 +32,10 @@ export function inferLoop(
     e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
   const found = conjuncts(test).flatMap((guard) => inferGuard(guard, scope, body, start, startsAtZero) ?? []);
   const changes = new Set([...statements(body)].map((s) => s.kind === 'assign' && s.name));
-  return (
+  const chosen =
     found.find(({ index, limit }) => changes.has(index) || (limit.kind === 'var' && changes.has(limit.name))) ??
-    found[0]
-  );
+    found[0];
+  return linear(chosen, test, scope, body, start);
 }
 
 function inferGuard(guard: Expr, scope: Scope, body: Stmt[], start: string, startsAtZero: (index: string) => boolean) {
@@ -296,15 +297,22 @@ export function guess(
   const parts: { result: string; expr: Expr }[] = [];
   const quantified = (e: Expr): Expr[] =>
     e.kind === 'quantifier' || e.kind === 'iterate' ? [e] : children(e).flatMap(quantified);
+  let fresh = 0;
+  // An index with the name of a local would hide the local that replaces the result.
+  const unhidden = (e: Expr) => {
+    if (e.kind !== 'quantifier' || !scope.has(e.name)) return;
+    const name = '#candidate' + fresh++;
+    const body = rewrite(e.body, (x) => (x.kind === 'var' && x.name === e.name ? ref(name) : undefined));
+    return { ...e, name, body };
+  };
   for (const post of fn.ensures) {
     const conjuncts = (e: Expr): Expr[] =>
       e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
-    for (const c of conjuncts(post.expr))
+    for (const c of conjuncts(rewrite(post.expr, unhidden)))
       for (const e of [c, ...quantified(c)]) parts.push({ result: post.result, expr: e });
   }
   // The index itself is a common result, as in a search that returns it.
   const results = [...modified, index].filter((v) => scope.get(v) === (fn.arrayResult ?? fn.sort));
-  let fresh = 0;
   for (const { result, expr } of parts) {
     // A limit that the contract does not name can be a local with the length of an array.
     const local = limit.kind === 'var' && !mentions(expr, limit.name);
