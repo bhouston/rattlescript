@@ -1,4 +1,5 @@
 import type { MethodSources, Misfit } from './method-source.js';
+import { hasBase, superCall } from './subclasses.js';
 import {
   boundNames,
   constantClaim,
@@ -32,7 +33,6 @@ import {
   castType,
   changed,
   fieldChanges,
-  elementType,
   foreignName,
   placesOf,
   replaces,
@@ -125,20 +125,29 @@ function importsName(clause: ts.ImportClause | undefined, name: string) {
 /** The module of a class that the JavaScript form of a TypeScript file cannot show. */
 export const otherClass = 'class without a JavaScript form';
 export const supportedClass =
-  'In TypeScript, a method can only use a class without extends, decorators, computed names, ' +
+  'In TypeScript, a method can only use a class without decorators, computed names, ' +
   'static blocks, parameter properties and optional fields';
 
+/** The name of a type if it is a global one, such as that of a built-in object, and none that its file declares. */
+const globalName = ({ file, name, hidden }: ClassRef) =>
+  hidden ||
+  typedef({ file, name }) ||
+  file.statements.some((s) => declares(s, name) || (ts.isImportDeclaration(s) && importsName(s.importClause, name))) ||
+  importTags(file).some((tag) => importsName(tag.importClause, name))
+    ? undefined
+    : name;
+
+/** The type of the elements, if the type is an array. */
+function elementType(type: ts.TypeNode) {
+  if (ts.isArrayTypeNode(type)) return type.elementType;
+  if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array' || type.typeArguments?.length !== 1) return;
+  const ref = { file: type.getSourceFile(), name: 'Array' };
+  return hides(type, 'Array') || !globalName(ref) ? undefined : type.typeArguments[0];
+}
+
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
-  if (
-    type &&
-    ts.isTypeReferenceNode(type) &&
-    ts.isIdentifier(type.typeName) &&
-    type.typeName.text === 'Array' &&
-    type.typeArguments?.length === 1
-  ) {
-    const element = namedType(type.typeArguments[0]);
-    if (element) return { file: type.getSourceFile(), name: 'Array', element };
-  }
+  const element = type && ts.isTypeReferenceNode(type) && namedType(elementType(type));
+  if (element) return { file: type.getSourceFile(), name: 'Array', element };
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
   const file = type.getSourceFile();
   const { text } = type.typeName;
@@ -194,8 +203,6 @@ export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
 
 /** What the default check does not support in a class, in words that follow "because it". */
 export function uncheckedPart(cls: ts.ClassDeclaration) {
-  // `implements` has no effect at run time.
-  if (cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)) return 'extends another class';
   if (ts.getDecorators(cls)) return 'has a decorator';
   for (const m of cls.members) {
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
@@ -208,10 +215,9 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
 
 /** The type of the elements of `Array<number>` or of an array of a numeric type. */
 export function numberElement(type: ts.TypeNode | undefined): string | undefined {
-  if (!type || !ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array') return;
-  const [element, ...rest] = type.typeArguments ?? [];
-  if (rest.length) return;
-  return element?.kind === ts.SyntaxKind.NumberKeyword ? 'number' : jsdocNumericName(element);
+  const element = type && ts.isTypeReferenceNode(type) && elementType(type);
+  if (!element) return;
+  return element.kind === ts.SyntaxKind.NumberKeyword ? 'number' : jsdocNumericName(element);
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
@@ -357,8 +363,8 @@ function containerOf(node: ts.Expression): string | undefined {
 
 function containerType(type: ts.TypeNode | undefined) {
   if (type && ts.isArrayTypeNode(type)) return 'Array';
-  const name = namedType(type)?.name ?? '';
-  return container.test(name) ? name.replace('Readonly', '') : undefined;
+  const ref = namedType(type);
+  return ref && container.test(ref.name) ? globalName(ref)?.replace('Readonly', '') : undefined;
 }
 
 function enclosingParameter(name: ts.Identifier) {
@@ -587,11 +593,11 @@ const browserProperty = (name: string, key: string): boolean =>
 // Whether a type that is not imported and no class still says that `key` is data:
 // a list of properties in its file, or a built-in or browser type. JavaScript has
 // no global `TypedArray`, but its specification gives all typed arrays that name.
-const declaresData = (type: ClassRef, key: string) =>
-  ['Object', key === 'length' && 'TypedArray'].includes(type.name) ||
-  !!builtin(type.name) ||
-  !!typedef(type) ||
-  browserProperty(type.name, key);
+const declaresData = (type: ClassRef, key: string) => {
+  const name = globalName(type);
+  if (!name) return !!typedef(type);
+  return ['Object', key === 'length' && 'TypedArray'].includes(name) || !!builtin(name) || browserProperty(name, key);
+};
 
 /**
  * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
@@ -844,9 +850,50 @@ export class Methods {
     return cls;
   }
 
-  invariants(type: ClassRef) {
+  /**
+   * The invariants of a class and of its base classes, those of the base classes first. The methods of a base class
+   * assume its invariants for an object of a subclass too, so the subclass has to keep them.
+   */
+  invariants(type: ClassRef): ts.JSDocTag[] {
     const cls = this.classDeclaration(type);
-    return cls ? classInvariants(cls) : [];
+    if (!cls) return [];
+    const above = this.above(cls);
+    return [...(above ? this.invariants(above) : []), ...classInvariants(cls)];
+  }
+
+  /** The base class, if it can be found. Each member of a class with another base class is rejected. */
+  above(cls: ts.ClassDeclaration): ClassRef | undefined {
+    try {
+      const [, base] = this.chain(cls);
+      return base && { file: base.getSourceFile(), name: base.name!.text };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Why a class expression or a class in a function can break the invariants of a class: it may extend the class, and
+   * only a class that is declared at the top level of a file is checked member by member.
+   */
+  uncheckedSubclass(cls: ts.ClassDeclaration) {
+    const found = this.derived(cls, (other) => {
+      const checked = ts.isClassDeclaration(other) && ts.isSourceFile(other.parent);
+      if (checked || other.members.every(isStaticMember)) return false;
+      const base = other.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      const file = other.getSourceFile();
+      // A base class that is found says whether the class derives from this one. Any other may be an alias of it.
+      const above = base && ts.isIdentifier(base) && this.known(() => this.classDeclaration({ file, name: base.text }));
+      return !above || this.known(() => [...this.chain(above)].includes(cls)) !== false;
+    });
+    if (!found) return;
+    const name = cls.name?.text;
+    // `Anonymous$` stands for a class expression in the JavaScript form of a TypeScript file.
+    const label = found.name?.text.replace(/\$$/, '') ?? 'Anonymous';
+    const other = label === 'Anonymous' ? 'a class expression' : 'the class ' + label;
+    return (
+      `Cannot use the invariant of ${name}, because ${other} may extend ${name} and is not declared at the top level ` +
+      `of its file, so its members are not checked. Declare it there, as in \`class D extends ${name} { … }\``
+    );
   }
 
   /** Why code that is not checked can break the invariants of a class. */
@@ -914,7 +961,11 @@ export class Methods {
     const own = this.resolve(type);
     const find = (cls: ts.ClassDeclaration) =>
       cls.members.find(
-        (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
+        (member) =>
+          member.name &&
+          (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) &&
+          member.name.text === name &&
+          !isStaticMember(member),
       );
     const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
     if (user && !above) throw new Error('Expected a base class of ' + user.name?.text);
@@ -942,8 +993,13 @@ export class Methods {
   creator(type: ClassRef, inherited: boolean) {
     const cls = this.resolve(type, !inherited);
     const [found, ...more] = cls.members.filter(ts.isConstructorDeclaration);
-    if (cls.heritageClauses || !found?.body || more.length)
-      throw new Error('Expected a class with one constructor and no base class: ' + type.name);
+    if (!found?.body || more.length)
+      throw new Error(
+        hasBase(cls) && !found
+          ? `Expected a constructor in ${type.name}, which has a base class. Write it out, as in \`constructor() { super(); }\``
+          : 'Expected a class with one constructor and no base class: ' + type.name,
+      );
+    if (hasBase(cls)) superCall(found);
     const key = 'constructor';
     if (
       inherited &&
@@ -1067,6 +1123,26 @@ export class Methods {
       .slice(0, index)
       .map((c) => c.getSourceFile())
       .every((file) => this.roots.includes(file) || files.has(file));
+  }
+
+  /**
+   * A private name such as `#n` belongs to the class that declares it, so an object of a subclass can have two fields
+   * with this name. The heap has one field of each name, so only one class of an object may declare it, and the code
+   * that uses it must be in that class.
+   */
+  checkPrivate(type: ClassRef, key: string, node: ts.Node) {
+    if (!key.startsWith('#')) return;
+    const declares = (c: ts.ClassLikeDeclaration) =>
+      c.members.some((m) => m.name && ts.isPrivateIdentifier(m.name) && m.name.text === key);
+    const user = ts.findAncestor(node, ts.isClassLike);
+    const [owner, ...more] = [...this.chain(this.resolve(type))].filter(declares);
+    if (!owner || !user?.name || owner.name?.text !== user.name.text)
+      throw new Error(`Expected an object of the class that declares ${key}`);
+    const other = more[0] ?? this.derived(owner, declares);
+    if (other)
+      throw new Error(
+        `${key} is a private field of ${owner.name.text} and of ${other.name?.text ?? 'a class expression'}, and an object can have both. Give one of them another name`,
+      );
   }
 
   /** The classes with an invariant in the files of the run. */
@@ -1340,7 +1416,7 @@ export class Methods {
         if (value !== 'unseen') this.plainValue(value, key, false);
     if (type?.record) return;
     if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
-    if (type && holdsSize(type.name, key)) return;
+    if (type && holdsSize(globalName(type) ?? '', key)) return;
     const cls = type && this.classDeclaration(type);
     if (!cls) {
       const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
@@ -1702,7 +1778,8 @@ export class Methods {
   // declared type, a declaration that creates an array literal says the same.
   arrayField(type: ClassRef, key: string) {
     const declared = this.fieldTypeNode(type, key);
-    if (declared) return ts.isArrayTypeNode(declared) || namedType(declared)?.name === 'Array';
+    const ref = namedType(declared);
+    if (declared) return ts.isArrayTypeNode(declared) || (!!ref && globalName(ref) === 'Array');
     const cls = this.classDeclaration(type);
     const value = cls && this.fieldDeclaration(cls, key)?.value;
     return !!value && ts.isArrayLiteralExpression(value);
@@ -1858,7 +1935,10 @@ export class Methods {
   // The class that a type names, or the kind of value it holds, if it is known.
   private kindOf(type: Member): ts.ClassDeclaration | string | undefined {
     if (typeof type === 'string') return type;
-    if (jsdocNumericName(type)) return 'number';
+    // A type of TypeScript under a numeric name says nothing about the value, and is no error in a file that is not checked.
+    const own = (s: ts.Statement) =>
+      (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && s.name.text === type.getText();
+    if (!type.getSourceFile().statements.some(own) && jsdocNumericName(type)) return 'number';
     const kind = literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
     if (kind) return kind;
     if (elementType(type)) return 'Array';
@@ -1877,7 +1957,8 @@ export class Methods {
     }
     // Any object of its shape may stand for an interface.
     if (cls) return ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural') ? undefined : cls;
-    return this.imported(ref) ? undefined : builtin(ref.name);
+    const name = globalName(ref);
+    return name && builtin(name);
   }
 
   // The class or function that a name denotes, or undefined if its module
@@ -1950,8 +2031,7 @@ export class Methods {
   }
 
   private numericName(ref: ClassRef, members: 'every' | 'some' = 'every', seen: readonly ts.Node[] = []): boolean {
-    if ((ref.name === 'Object' && !this.bound(ref)) || ref.name === 'Function' || this.classDeclaration(ref))
-      return false;
+    if (['Object', 'Function'].includes(globalName(ref) ?? '') || this.classDeclaration(ref)) return false;
     const alias = typedef(ref);
     if (
       !alias ||
