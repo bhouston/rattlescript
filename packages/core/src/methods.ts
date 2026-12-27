@@ -1414,8 +1414,7 @@ export class Methods {
           (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
         )
           yield other;
-    // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those
-    // whose methods are checked.
+    // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those.
     const known = new Set([...this.filesOf(cls)].map((file) => resolve(file.fileName)));
     for (const path of this.checked?.generated ? [] : (this.checked?.inputs ?? []))
       if (!known.has(resolve(path)) && ts.sys.fileExists(path))
@@ -1435,9 +1434,9 @@ export class Methods {
     const all = [...this.subclasses(cls, ({ members }) => members.some(declares))];
     for (const { file, name } of this.checked?.overridden?.(member.parent as ts.ClassDeclaration, key) ?? []) {
       const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
-      const other = this.read(form).statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === name);
+      const other = name && this.read(form).statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === name);
       if (!other || !includesClass(this.lineage(other as ts.ClassDeclaration), member.parent as ts.ClassDeclaration))
-        throw new Error(`${label} is overridden in ${name}`);
+        throw new Error(`${label} is overridden in ${name ?? 'a class expression'}`);
       // It can derive from the class that has the method, but not from this one.
       if (!includesClass(all, other as ts.ClassDeclaration) && this.mayDerive(other as ts.ClassDeclaration, cls))
         all.push(other as ts.ClassDeclaration);

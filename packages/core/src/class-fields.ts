@@ -113,7 +113,7 @@ const constructorOf = (cls: ts.ClassLikeDeclaration) =>
   cls.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body);
 
 /** Why the objects that `new` makes can be other ones than the class describes. */
-function replaced(cls: ts.ClassLikeDeclaration): string | undefined {
+export function replaced(cls: ts.ClassLikeDeclaration): string | undefined {
   if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
   const body = constructorOf(cls)?.body;
   if (body && returns(body, true)) return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;

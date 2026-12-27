@@ -1542,8 +1542,8 @@ export function lower(
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
-  /** The classes in other files that override a method, by its `memberPlace`. Their check compares the contracts. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
+  /** The classes in other files that override a method, by its `memberPlace`. One in a statement has no name here. */
+  overriders: ReadonlyMap<string, readonly { file: string; name: string | undefined }[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
@@ -2408,7 +2408,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
-  const overriders = new Map<string, { file: string; name: string }[]>();
+  const overriders = new Map<string, { file: string; name: string | undefined }[]>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
   // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
@@ -2469,21 +2469,25 @@ export function lower(
         fail(at ?? node, message);
       };
       for (const member of members) {
-        const others = subclasses.filter(
+        const overriding = subclasses.filter(
           (c) =>
-            ![own, member.cls.getSourceFile()].includes(c.getSourceFile()) &&
+            c.getSourceFile() !== member.cls.getSourceFile() &&
             overrides(c, member) &&
             mayDerive(c, member.cls, checker),
         );
+        // Every class that uses the member reads this list, so it cannot leave out the classes in the file of `user`.
+        if (overriding.length)
+          overriders.set(
+            memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
+            overriding.map((c) => ({
+              file: resolve(c.getSourceFile().fileName),
+              name: ts.isSourceFile(c.parent) ? c.name?.text : undefined,
+            })),
+          );
         // The check of the classes compares the two contracts.
         const compared = (c: ts.ClassLikeDeclaration) =>
           !member.data && sources.includes(c.getSourceFile()) && comparable(c, member);
-        const other = others.find((c) => !compared(c));
-        if (!other && others.length)
-          overriders.set(
-            memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
-            others.map((c) => ({ file: resolve(c.getSourceFile().fileName), name: c.name!.text })),
-          );
+        const other = overriding.find((c) => c.getSourceFile() !== own && !compared(c));
         if (other)
           reject(
             cls,

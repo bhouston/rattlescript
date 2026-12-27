@@ -439,6 +439,51 @@ describe('an override in another file whose base class cannot be followed', () =
   });
 });
 
+describe('each class that uses a method sees the overrides in all files', () => {
+  const load = "import { B } from './b.js';\n";
+  const b = `export class B {
+  constructor() {}
+  /** @ensures result >= 0 */
+  v(): number { return 0; }
+}
+`;
+  const derived = (name: string, ensures: string, value: number) => `export class ${name} extends B {
+  constructor() { super(); }
+  /** @ensures ${ensures} */
+  v(): number { return ${value}; }
+}
+`;
+  const caller = (name: string) => `export class ${name} {
+  b: B = new B();
+  constructor() {}
+  /** @ensures result >= 0 */
+  f(): number { return this.b.v(); }
+}
+`;
+  const low = (right: boolean) => (right ? derived('D', 'result >= 0', 5) : derived('D', 'true', -5));
+  const fine = derived('E', 'result >= 0', 3);
+  // The order of the names is that of the files.
+  const orders = <T>(all: T[]): T[][] =>
+    all.length < 2 ? [all] : all.flatMap((one) => orders(all.filter((x) => x !== one)).map((rest) => [one, ...rest]));
+  test.each<[string, string[], (right: boolean) => string[]]>([
+    ['one user has no override in its file', ['Z.f', 'H.f'], (right) => [low(right) + caller('Z'), caller('H')]],
+    ['two users with an override each', ['Z.f', 'H.f'], (right) => [low(right) + caller('Z'), fine + caller('H')]],
+    ['an override without a user', ['Z.f', 'H.f'], (right) => [low(right) + caller('Z'), fine, caller('H')]],
+    ['three users', ['Z.f', 'H.f', 'K.f'], (right) => [low(right) + caller('Z'), fine + caller('H'), caller('K')]],
+  ])('%s', async (_, users, texts) => {
+    const wrong = [b, low(false), caller('H')].join('');
+    expect(run(wrong + 'export const h = new H();\nh.b = new D();\n', 'h')['h'].f()).toBe(-5);
+    for (const right of [false, true])
+      for (const order of orders(texts(right))) {
+        const { verified } = await check({
+          'b.ts': b,
+          ...Object.fromEntries(order.map((text, i) => [`c${i}.ts`, load + text])),
+        });
+        expect(verified.filter((name) => users.includes(name))).toEqual(right ? users.toSorted() : []);
+      }
+  });
+});
+
 test('a private method does not override another one', async () => {
   const source = classes(
     '/** @ensures result === 1 */\n  #m(): number { return 1; }\n  /** @ensures result === 1 */\n  t(): number { return this.#m(); }',

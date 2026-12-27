@@ -378,8 +378,8 @@ interface GroupResult {
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
-  /** The classes in other files that override a method and have a contract there, by its `memberPlace`. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
+  /** The classes in other files that override a method, by its `memberPlace`. One in a statement has no name here. */
+  overriders: ReadonlyMap<string, readonly { file: string; name: string | undefined }[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
   /** Successful queries by function, if requested. */
@@ -866,7 +866,7 @@ function classInputs(
   /** Why these can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>,
   /** The classes in other files that override a method, in the same way. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>,
+  overriders: ReadonlyMap<string, readonly { file: string; name: string | undefined }[]>,
   builtinWrites: BuiltinWrite[],
 ) {
   const diagnostics: Diagnostic[] = [];

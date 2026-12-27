@@ -1,7 +1,8 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
+import { replaced } from './class-fields.js';
 import { hasContractTag } from './contract-expression.js';
-import { memberKey, wrapper } from './module-writes.js';
+import { foreignWrites, memberKey, wrapper } from './module-writes.js';
 import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
 import { location, Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -168,26 +169,70 @@ export function derivedClasses(file: ts.SourceFile) {
   return found;
 }
 
-/** Whether a class derives from another one. A base class that cannot be told, such as a parameter, may be any class. */
+/** Whether code can assign another class to the name of a class. */
+function assignable({ name }: ts.ClassDeclaration) {
+  try {
+    return !!name && foreignWrites(name.getSourceFile()).bindings.has(name.text);
+  } catch {
+    // The file can run any text.
+    return true;
+  }
+}
+
+/** Whether a declaration file gives the objects of a constructor a type of its own, as for `Error`. */
+function makesPackageObjects(node: ts.Expression, checker: ts.TypeChecker) {
+  const made = checker.getTypeAtLocation(node).getConstructSignatures();
+  const own = (type: ts.Type) => {
+    const declared = (type.symbol as ts.Symbol | undefined)?.declarations;
+    return !!declared?.length && declared.every((d) => d.getSourceFile().isDeclarationFile);
+  };
+  return made.length > 0 && made.every((signature) => own(signature.getReturnType()));
+}
+
+/**
+ * The classes that an expression can give, or undefined if the code does not show them. Classes of the language and of
+ * packages are left out, since they do not derive from those of the program. A type does not count, because it can be
+ * wider than the value, as in `const X: typeof A = B`.
+ */
+function classesIn(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+  seen: readonly ts.Node[] = [],
+): ts.ClassLikeDeclaration[] | undefined {
+  const all = (nodes: readonly ts.Expression[]) => {
+    const found = nodes.map((part) => classesIn(part, checker, seen));
+    return found.every((part) => !!part) ? found.flat() : undefined;
+  };
+  if (ts.isClassExpression(node)) return replaced(node) ? undefined : [node];
+  if (wrapper(node)) return classesIn(node.expression, checker, seen);
+  if (ts.isConditionalExpression(node)) return all([node.whenTrue, node.whenFalse]);
+  if (node.kind === ts.SyntaxKind.NullKeyword) return [];
+  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return;
+  const symbol = resolveSymbol(node, checker);
+  const d = symbol?.valueDeclaration ?? symbol?.declarations?.find(ts.isExportAssignment);
+  if (!d || seen.includes(d)) return;
+  if (d.getSourceFile().isDeclarationFile)
+    return ts.isClassDeclaration(d) || makesPackageObjects(node, checker) ? [] : undefined;
+  if (ts.isClassDeclaration(d)) return replaced(d) || assignable(d) ? undefined : [d];
+  if (ts.isExportAssignment(d)) return classesIn(d.expression, checker, [...seen, d]);
+  const fixed = ts.isVariableDeclaration(d) && ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const;
+  return fixed && d.initializer && ts.isIdentifier(d.name)
+    ? classesIn(d.initializer, checker, [...seen, d])
+    : undefined;
+}
+
+/** Whether a class derives from another one. A base class that the code does not show may be any class. */
 export function mayDerive(
   cls: ts.ClassLikeDeclaration,
   from: ts.ClassLikeDeclaration,
   checker: ts.TypeChecker,
+  above: readonly ts.Node[] = [],
 ): boolean {
   const base = baseOf(cls);
-  if (!base) return false;
-  // `extends (Counter as any)` says nothing about the class.
-  let expression: ts.Expression = base.expression;
-  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
-  if (wrapper(expression)) return true;
-  const type = checker.getTypeAtLocation(base);
-  return (type.isIntersection() ? type.types : [type]).some(({ symbol }) => {
-    const d = (symbol as ts.Symbol | undefined)?.valueDeclaration;
-    if (!d) return true;
-    // The classes of the language and of packages do not derive from those of the program.
-    if (d.getSourceFile().isDeclarationFile) return false;
-    return !ts.isClassLike(d) || d === from || mayDerive(d, from, checker);
-  });
+  const classes = base ? classesIn(base.expression, checker) : [];
+  // A class that derives from itself is an error, which TypeScript reports.
+  if (!classes || above.includes(cls)) return true;
+  return classes.some((c) => c === from || mayDerive(c, from, checker, [...above, cls]));
 }
 
 /** Whether a class and its base class both have a contract for a method, so that one can be compared with the other. */
