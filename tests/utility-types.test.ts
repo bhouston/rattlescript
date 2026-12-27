@@ -86,12 +86,7 @@ export function f(s) { return s.n; }`;
 });
 
 test.each([
-  [
-    'an optional record',
-    't: Partial<{ at: { x: int } }>, u: { n: int }',
-    't.at === undefined ? 1 : 2',
-    'A nested record cannot be optional',
-  ],
+  ['an optional record', 't: Partial<{ at: { x: int } }>, u: { n: int }', 't.at!.x', 't.at can be undefined'],
   ['a recursive type', 't: Tree', 't.next.next.next.v', 'Recursive record types are unsupported'],
   ['no record', "t: Pick<{ x: int } & { y: int }, 'x'>", 't.x', 'found Pick'],
   ['a type parameter', 't: Partial<T>', '1', 'found Partial'],

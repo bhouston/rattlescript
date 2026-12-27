@@ -30,8 +30,8 @@ const functions: Record<string, [string, string, string]> = {
   odd: ['a: bigint', '@ensures result !== 1n', '@ensures result !== 2n'],
   joined: [
     'a: string, b: string',
-    '@ensures result.length === a.length + b.length',
-    '@ensures result.length === a.length + b.length + 1',
+    '@requires a.length < 1000 && b.length < 1000\n@ensures result.length === a.length + b.length',
+    '@requires a.length < 1000 && b.length < 1000\n@ensures result.length === a.length + b.length + 1',
   ],
   either: ['a: boolean, b: boolean', '@ensures result === (!a || !b)', '@ensures result === (!a && !b)'],
   rise: [
