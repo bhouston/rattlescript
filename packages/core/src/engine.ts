@@ -692,9 +692,9 @@ class Execution {
   private long = false;
   /**
    * The greatest length of the strings of the parameters, which exist, and of the text of a number. A clause that calls
-   * the function proves {@link lengthBound} first.
+   * the function proves {@link lengthBound} first. Z3 gives the id of a term that is gone to another one, so each is kept.
    */
-  private readonly longest = new Map<number, number>();
+  private readonly longest = new Map<number, { z: Seq; most: number }>();
   /** Whether each fact that a proof uses has to be named. */
   private evidence = false;
   /** The strings of {@link stored}. */
@@ -1573,7 +1573,7 @@ class Execution {
   }
 
   private give(term: StringTerm): Bool {
-    this.longest.set(term.z.id(), maxText);
+    this.longest.set(term.z.id(), { z: term.z, most: maxText });
     return lengthBound(term);
   }
 
@@ -1588,7 +1588,7 @@ class Execution {
    * two arms.
    */
   private most(z: Seq, seen = new Map<number, number>()): number {
-    const known = this.longest.get(z.id()) ?? seen.get(z.id());
+    const known = this.longest.get(z.id())?.most ?? seen.get(z.id());
     if (known !== undefined) return known;
     if (!this.ctx.isApp(z)) return Infinity;
     const kind = z.decl().kind();
@@ -3368,8 +3368,8 @@ class Execution {
         if (e.method === 'String') {
           const text = result.z as Seq;
           // A bigint can have any number of digits, and so its text is not short, also where a number has the same term.
-          const digits = only!.sort === 'number' && this.longest.get(text.id()) !== Infinity;
-          this.longest.set(text.id(), digits ? maxDigits : Infinity);
+          const digits = only!.sort === 'number' && this.longest.get(text.id())?.most !== Infinity;
+          this.longest.set(text.id(), { z: text, most: digits ? maxDigits : Infinity });
           if (digits) lemma(path.implies(text.length().le(maxDigits)));
         }
         const grows = /^(?:replace|pad|repeat)/.test(e.method);
