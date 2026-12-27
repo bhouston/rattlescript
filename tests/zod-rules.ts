@@ -511,7 +511,14 @@ export const holds = (claim: string, value: unknown) => new Function('$', `retur
 
 /** The part of Zod that a comparison uses. */
 export interface Library {
-  object(fields: object): { safeParse(input: unknown): { success: boolean; data?: unknown } };
+  object(fields: object): {
+    safeParse(input: unknown): Parsed;
+    safeParseAsync(input: unknown): Promise<Parsed>;
+  };
+}
+interface Parsed {
+  success: boolean;
+  data?: unknown;
 }
 
 /** Add to each array of a value something that no schema here accepts. */
@@ -543,14 +550,83 @@ export function outputs(z: Library, rule: string, given: readonly unknown[] = in
   });
 }
 
+/** Rules inside an object or an array, which wait there. */
+const waiting: typeof forms = [
+  {
+    rule: 'z.array(z.number().min(1).refine(async () => true)).max(1)',
+    type: 'number[]',
+    fact: '$.length <= 1 && $.every((v) => v >= 1)',
+  },
+  {
+    rule: 'z.array(z.object({ a: z.number().min(1).refine(async () => true).default(0) })).min(1)',
+    type: '{ a: number }[]',
+    fact: '$.length >= 1 && $.every((v) => v.a === 0 || v.a >= 1)',
+  },
+  {
+    rule: 'z.union([z.number().min(1).refine(async () => true), z.string().min(2)]).optional()',
+    type: 'number | string | undefined',
+    fact: '$ === undefined || (typeof $ === "number" ? $ >= 1 : $.length >= 2)',
+  },
+];
+
+/** What other code can do with an input while a parse waits: remove or replace everything in it. */
+const changes = ['nothing', 'remove', 'replace'] as const;
+function change(value: unknown, how: (typeof changes)[number]): void {
+  if (typeof value !== 'object' || value === null || how === 'nothing') return;
+  Object.values(value).forEach((part) => change(part, how));
+  const fields = value as { [key: string]: unknown };
+  for (const key of Object.keys(value))
+    if (how === 'remove') delete fields[key];
+    else fields[key] = Symbol('changed');
+  if (Array.isArray(value)) value.length = how === 'remove' ? 0 : value.length + 1;
+}
+
+/** The same as {@link outputs} for `safeParseAsync` and a rule that waits. Other code changes the input meanwhile. */
+export async function waitingOutputs(
+  z: Library,
+  rule: string,
+  how: (typeof changes)[number] = 'nothing',
+): Promise<unknown[] | undefined> {
+  let schema: ReturnType<Library['object']>;
+  try {
+    schema = new Function('z', `return z.object({ x: ${rule}.refine(async () => { await null; return true; }) })`)(
+      z,
+    ) as typeof schema;
+  } catch {
+    return;
+  }
+  const found: unknown[] = [];
+  for (const given of inputs) {
+    const input = how === 'nothing' ? given : structuredClone(given);
+    try {
+      const parsed = schema.safeParseAsync(input);
+      change(input, how);
+      const result = await parsed;
+      if (result.success) found.push((result.data as { x: unknown }).x);
+    } catch {
+      // As in `outputs`.
+    }
+  }
+  return found;
+}
+
+const against = (values: unknown[], { rule, type, fact }: (typeof forms)[number], verb = 'gives') =>
+  values
+    .filter((value) => !fits(value, type) || !holds(fact, value))
+    .map(
+      (value) =>
+        `${rule} ${verb} ${typeof value === 'bigint' ? `${value}n` : (JSON.stringify(value) ?? String(value))}`,
+    );
+
 /** What a version of Zod gives against the facts, or nothing. The checker refuses the rules in `refused`. */
-export function differences(z: Library, refused?: RegExp): string[] {
-  return [...rules, ...forms].flatMap(({ rule, type, fact }) =>
-    ((!refused?.test(rule) && outputs(z, rule)) || [])
-      .filter((value) => !fits(value, type) || !holds(fact, value))
-      .map(
-        (value) =>
-          `${rule} gives ${typeof value === 'bigint' ? `${value}n` : (JSON.stringify(value) ?? String(value))}`,
-      ),
-  );
+export const differences = (z: Library, refused?: RegExp): string[] =>
+  [...rules, ...forms].flatMap((one) => against((!refused?.test(one.rule) && outputs(z, one.rule)) || [], one));
+
+/** The same for `safeParseAsync`. */
+export async function waitingDifferences(z: Library, refused?: RegExp): Promise<string[]> {
+  const found: string[] = [];
+  for (const one of [...rules, ...forms, ...waiting])
+    for (const how of refused?.test(one.rule) ? [] : changes)
+      found.push(...against((await waitingOutputs(z, one.rule, how)) ?? [], one, 'gives after a wait'));
+  return found;
 }

@@ -30,7 +30,7 @@ import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
-import { isParse } from './zod-schemas.js';
+import { isParse, unnamedParse } from './zod-schemas.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
 // a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`
@@ -451,6 +451,11 @@ export function awaited(
       sort: promise.sort,
       expr: { kind: 'apply', loc: location(node), name: name!, sort: promise.sort, args: [], fresh: true },
     };
+  }
+  if (isParse(node, checker)) {
+    // The statement has given its value a name.
+    if (lowering.parts.has(node)) return;
+    fail(node, unnamedParse);
   }
   const called = ts.isCallExpression(value) && !value.questionDotToken && lowering.signatureOf(value.expression);
   if (!(called && givesPromise(called.declaration)) && !immutable(checker.getTypeAtLocation(value)))
