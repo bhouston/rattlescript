@@ -218,7 +218,11 @@ export function f(order: Order): number { drain(order); return order.items.lengt
 );
 
 test.each([
-  ['box: { orders: Order[] }', 'return box.orders[0]!.items.length;', 'An array in a field can be read only in a'],
+  [
+    'box: { orders: Order[] }',
+    'return box.orders[0]!.items.length;',
+    'only if the outer array is a parameter of a function',
+  ],
   ['order: Order | null', 'return order ? order.items.length : 0;', 'An array in a field can be read only in a'],
   [
     'm: { rows: number[][] }',
@@ -609,17 +613,47 @@ test('the length of an array inside an element', async () => {
 }, 60_000);
 
 test.each([
-  ['return o[0]!.items.length > 0 ? o[0]!.items[0]!.price : 0;', 'Only the length of an array inside an element'],
+  [
+    'return o[0]!.items.length > 0 ? o[0]!.items[0]!.price : 0;',
+    'Of an array inside an element, only the length can be read',
+  ],
   ['const n = o[0]!.items.length; for (const x of o[0]!.items) return n; return 0;', 'for...of is only supported'],
   ['const n = o[0]!.items.length; o[0]!.items.push({ price: 1 }); return n;', 'push is supported only on a local'],
   ['const n = o[0]!.items.length; o[0]!.items = []; return n;', 'is changed here'],
   [
     'const xs: Item[] = []; const q: Order[] = [{ id: 1, items: xs }]; xs.push({ price: 1 }); return first(q);',
-    'The elements of the argument need a field items.length',
+    'The called function reads items.length of an element',
   ],
 ])('an array inside an element: %s is rejected', async (body, message) => {
   const found = await messages(`import { ensures, requires } from '@rattlescript/core';
 ${orders}
 export function f(o: Order[]): number { requires(o.length > 0); ensures((r: number) => r >= 0); ${body} }`);
   expect(found).toContain(message);
+});
+
+// `cart.items.length` is no read of an element of `orders`, which has a field with the same name.
+test('a function that reads a length of one object takes any array with that field in its elements', async () => {
+  const { verified, diagnostics } = await verify([
+    save(`interface Item { id: number } interface Order { id: number; items: Item[] } interface Cart { items: Item[] } interface Shop { orders: Order[] }
+/** @ensures result === (cart.items.length > 0 && orders.length > 0) */
+function both(orders: readonly Order[], cart: Cart): boolean { return cart.items.length > 0 && orders.length > 0; }
+/** @ensures result === (items.length > 0 && orders.length > 0) */
+function pattern(orders: readonly Order[], { items }: Cart): boolean { return items.length > 0 && orders.length > 0; }
+/** @ensures result === (cart.items.length > 0 && orders.length > 0) */
+function alias(orders: readonly Order[], cart: Cart): boolean { const { items } = cart; const c = cart; return items.length > 0 && c.items.length > 0 && orders.length > 0; }
+/** @ensures result.length <= orders.length */
+function some(orders: readonly Order[]): readonly Order[] { return orders.filter((o) => o.id > 0); }
+/** @ensures result === (cart.items.length > 0 && shop.orders.length > 0) */
+export function field(shop: Shop, cart: Cart): boolean { return both(shop.orders, cart) && pattern(shop.orders, cart) && alias(shop.orders, cart); }
+/** @ensures !result || cart.items.length > 0 */
+export function called(orders: readonly Order[], cart: Cart): boolean { const p = some(orders); return both(p, cart); }
+/** @ensures !result || cart.items.length > 0 */
+export function pushed(orders: readonly Order[], cart: Cart): boolean { const p: Order[] = []; for (const o of orders) if (o.id > 0) p.push(o); return both(p, cart); }
+/** @ensures result === false */
+export function empty(cart: Cart): boolean { const p: Order[] = []; return both(p, cart); }
+/** @ensures result === true */
+export function wrong(shop: Shop, cart: Cart): boolean { return both(shop.orders, cart); }`),
+  ]);
+  expect(verified).toEqual(['both', 'pattern', 'alias', 'some', 'field', 'called', 'pushed', 'empty']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });

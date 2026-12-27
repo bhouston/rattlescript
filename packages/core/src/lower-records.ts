@@ -211,8 +211,8 @@ export function optionalPath(
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
   const key = lowering.isMap(parent) ? entryField(node) : literalKey(node);
-  if (key === undefined && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression)))
-    return fail(node, 'Only the length of an array inside an element can be read. Pass the array as a parameter');
+  if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
+    return fail(node, innerArray);
   if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
@@ -227,12 +227,18 @@ export function optionalPath(
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
   const type = symbol && checker.getTypeOfSymbol(symbol);
   if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
+  const tagged = parent.sort.some((f) => f.tag);
+  if (parent.index && type && !tagged && checker.isArrayType(checker.getNonNullableType(type)))
+    return fail(node, innerArray);
   const other =
     type && isObject(checker.getNonNullableType(type))
       ? 'An object in a field of a tagged union needs the same type in each member that has the field. Give the function the object as a parameter of its own'
       : 'In a union, give this field the same scalar type in each member that has it, or another name in each';
-  return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
+  return missing(node, symbol, checker, tagged ? other : undefined);
 }
+
+const innerArray =
+  'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, or a filter, slice or spread of one';
 
 /** The way to the element of an array of records at an index. */
 export function elementPath({ name, sort, map }: RecordPath, index: Expr): RecordPath {
@@ -1436,10 +1442,19 @@ function arrayArgument(
 }
 
 function arraysArgument(lowering: Lowering, source: RecordPath, wanted: Sort | Shape, arg: ts.Expression): Expr[] {
+  // See `lengthsRead`: such a length has an input only in a parameter. The field `items?` has another one before it.
+  const isLength = (name: string) =>
+    typeof wanted !== 'string' &&
+    fieldArrays('', wanted).some(
+      (w) =>
+        w.refinement === 'uint32' && [`[].${name}.length`, name.endsWith('.length') && `[].${name}`].includes(w.name),
+    );
   const refuse = (name: string, sort: ArraySort) =>
     fail(
       arg,
-      `The elements of the argument need ${name ? `a field ${name}` : 'values'} of type ${elementSort(sort)}. Declare it with the same type in both functions`,
+      isLength(name)
+        ? `The called function reads ${name.replace(/(\.length)?$/, '.length')} of an element. ${innerArray}`
+        : `The elements of the argument need ${name ? `a field ${name}` : 'values'} of type ${elementSort(sort)}. Declare it with the same type in both functions`,
     );
   if (typeof wanted === 'string') {
     if (source.sort !== wanted) refuse('', arraysOf('', wanted)[0]!.sort);
