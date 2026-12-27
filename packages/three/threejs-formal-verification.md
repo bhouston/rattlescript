@@ -6,7 +6,7 @@ RattleScript checks an [annotated fork](https://github.com/bhouston/three.js/tre
 
 **The findings that matter most take small numbers.** Moving the start of a line to its midpoint puts it in the wrong place. A ray can return the wrong hit point although its distance is right. A Bézier track can play a wrong value near a key, and `Object3D.add` can disconnect a whole subtree. None of these calls throws an error.
 
-Every finding in this summary happens in [upstream Three.js at 66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1) of 26 December 2026. The column **Fork** says whether the annotated fork repairs it, and **Patch** links a pull request on the fork that repairs the upstream code. No fix has been accepted upstream, and the maintainers may not consider each case a bug. A library can reasonably ask for a separate target.
+Every finding in this summary happens in [upstream Three.js at 66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1) of 26 December 2026. The column **Fork** says whether the annotated fork repairs it, and **Patch** links a pull request on the fork that repairs the upstream code. None of these fixes has been proposed upstream, and the maintainers may not consider each case a bug. A library can reasonably ask for a separate target.
 
 | Priority | What a user does                                                                                              | What happens                                        | Fork                                    | Patch                                                                                                        |
 | -------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -155,7 +155,7 @@ The JSDoc of these methods marks a parameter as optional, but the code needs it.
 | `StorageTextureNode.store`, `textureStore`                                                                                               | The documented default `null` is not in the code, so generating the shader fails.             | Open, repaired by [#431](https://github.com/bhouston/three.js/pull/431) |
 | Constructors of `ViewHelper`, `MorphBlendMesh` and `Volume` in the examples                                                              | The constructor, or a later call, needs `domElement`, `geometry` or `arrayBuffer` and throws. | Open                                                                    |
 
-The first two rows are [proposed upstream](https://github.com/mrdoob/three.js/pull/36146). [Required parameters documented as optional](#required-parameters-documented-as-optional) tells how a contract shows this. The fork also corrects types of results that can be `null`, such as that of `getMRT`.
+The corrections of the first two rows are [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). [Required parameters documented as optional](#required-parameters-documented-as-optional) tells how a contract shows this. The fork also corrects types of results that can be `null`, such as that of `getMRT`.
 
 ### Extreme numbers
 
@@ -249,7 +249,7 @@ The separate scalar `MathUtils.lerp` uses weighted terms and has a finite-input 
 
 ### Required parameters documented as optional
 
-The tags of `Matrix3.set` and `Matrix4.set` mark every argument as optional, as in `@param {number} [n11]`, but the methods store each argument in `elements` without a default or a test. `new Matrix3().set()` therefore holds nine `undefined` values, and its determinant is NaN. The contracts of both methods do not verify until the JSDoc is corrected, which is how this was found: RattleScript rejects the first store, because a value that may be `undefined` does not fit an array of numbers. The code is right for every caller in the library, so the correction only removes the brackets. It is proposed upstream in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), which also corrects `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors test their first argument, so theirs stay optional.
+The tags of `Matrix3.set` and `Matrix4.set` mark every argument as optional, as in `@param {number} [n11]`, but the methods store each argument in `elements` without a default or a test. `new Matrix3().set()` therefore holds nine `undefined` values, and its determinant is NaN. The contracts of both methods do not verify until the JSDoc is corrected, which is how this was found: RattleScript rejects the first store, because a value that may be `undefined` does not fit an array of numbers. The code is right for every caller in the library, so the correction only removes the brackets. It is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), which also corrects `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors test their first argument, so theirs stay optional.
 
 ## Independent property checks (#110)
 

@@ -10,7 +10,7 @@ Three.js methods usually write their result into a vector you pass in, which avo
 
 RattleScript found this while we wrote contracts for the Three.js math classes: the contract of the method does not verify with the original code. The same work found other methods with this problem, an [animation error on Bézier tracks with flat time handles](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md#animation-near-a-flat-time-handle), and that `Object3D.add` accepts an ancestor as a child, which can disconnect a subtree.
 
-We call 3 the expected result. That is our reading, not a guarantee that Three.js gives. We do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target. The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72), and no fix has been accepted upstream.
+We call 3 the expected result. That is our reading, not a guarantee that Three.js gives. We do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target. The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72). None of the fixes for shared vectors has been proposed upstream.
 
 The runtime results are from unmodified Three.js at [a691def](https://github.com/mrdoob/three.js/tree/a691def3a43c3a367765b47fba569a3f0a1097bb), from 21 December 2026, on Node 26.3. The solver results and counts on this page are from RattleScript 0.0.15. [Run it yourself](#run-it-yourself) has the commands, and the [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every finding.
 
@@ -156,7 +156,7 @@ Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null
 
 Seven other methods of `Matrix3` that call `set`, such as `invert` and `identity`, are then rejected too, because their proofs depend on it.
 
-Without the brackets, the contract verifies, and so do the seven methods. The code stays as it is. We proposed it in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. It is the one correction we proposed upstream, and it has not been accepted there. The matrix constructors keep their optional arguments, because they test whether the first one is there.
+Without the brackets, the contract verifies, and so do the seven methods. The code stays as it is. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. It is the one correction we proposed upstream. The matrix constructors keep their optional arguments, because they test whether the first one is there.
 
 ## Reversing a segment
 
