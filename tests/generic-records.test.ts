@@ -226,7 +226,7 @@ export function date(date: DateArg<Date>): boolean { return typeof date === 'num
 export function opt(x: Opt<bigint>): bigint { return x ?? 0n; }
 /** @ensures result === o.size */
 export function options(o: Options<string>): bigint { return o.size; }
-export function callback(f: Callback): bigint { return 1n; }
+export function callback(f: Callback): bigint { return f(1n); }
 export function wrong(w: Wrong<bigint>): number { return w; }
 export function child(c: Child): bigint { return c.v; }`,
     {
