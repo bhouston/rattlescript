@@ -73,15 +73,15 @@ export type StringMethod =
   | 'String';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
-export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
+export type ArraySort = `${Scalar | Generic | 'unknown'}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
 }
-export function arrayOf(element: Exclude<Sort, 'object' | 'unknown'>): ArraySort {
+export function arrayOf(element: Exclude<Sort, 'object'>): ArraySort {
   return isNullable(element) ? `(${element})[]` : `${element}[]`;
 }
-export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'> {
-  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object' | 'unknown'>;
+export function elementSort(sort: ArraySort): Exclude<Sort, 'object'> {
+  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object'>;
 }
 
 /**
@@ -203,8 +203,9 @@ export type Expr = { loc: Location } & (
   // `hint` names a type that makes the conversion unnecessary.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
   // `Number(x)` or `String(x)` of an unknown value that is none of the kinds whose result is known. For an object, it
-  // runs code of that object, and a symbol has no number.
-  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr }
+  // runs code of that object, and a symbol has no number. `text` marks an operand that is a string: no code runs and
+  // nothing throws.
+  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr; text?: true }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }

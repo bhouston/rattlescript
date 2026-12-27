@@ -71,11 +71,7 @@ export function aliasing(operation: string) {
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || sort === 'object' || sort === 'unknown')
-    return fail(
-      node,
-      `Array elements must be strings, bigint or numeric${sort === 'unknown' ? ', but this value has the type unknown or any' : ''}`,
-    );
+  if (base === 'boolean' || sort === 'object') return fail(node, 'Array elements must be strings, bigint or numeric');
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
 }
@@ -534,9 +530,11 @@ export function sameValueZero(
   // Only a value can be NaN, so null, undefined and any other literal need no other test than `===`.
   const literal = found.expr.kind === 'literal' && !Number.isNaN(found.expr.value);
   if (!sortParts(wanted.sort).base || literal) return expr;
-  const float = (value: Typed, at: ts.Node) => convert(value, nullable('float64', sortParts(value.sort)), at);
+  // Any value can be NaN.
+  const other = [found, wanted].some(({ sort }) => sort === 'unknown') && 'unknown';
+  const float = (value: Typed, at: ts.Node) => convert(value, other || nullable('float64', sortParts(value.sort)), at);
   const same: Expr | undefined =
-    base && numeric(base) && base !== 'number'
+    other || (base && numeric(base) && base !== 'number')
       ? { kind: 'binary', op: 'is', loc, left: float(found, foundNode), right: float(wanted, wantedNode) }
       : isGeneric(base)
         ? { kind: 'binary', op: 'is', loc, left: found.expr, right: wanted.expr }
@@ -865,7 +863,7 @@ export function arrayValue(
     result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
-  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
+  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
   if (!target || result.sort === target) return result;
   const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
   if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);
@@ -883,7 +881,8 @@ export function widened(
   wanted: ArraySort,
 ): Expr | undefined {
   const [own, other] = [sortParts(elementSort(given)), sortParts(elementSort(wanted))];
-  if (own.base !== other.base || (own.null && !other.null) || (own.undefined && !other.undefined)) return;
+  if (wanted !== 'unknown[]')
+    if (own.base !== other.base || (own.null && !other.null) || (own.undefined && !other.undefined)) return;
   if (lowering.isSet(node)) return;
   const loc = location(node);
   const element = lowering.freshCallbackBinding();
@@ -943,7 +942,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
-  if (annotation) refuseAny(d, checker);
+  if (annotation) refuseAny(d, checker, sort);
   if (!sort)
     return fail(
       d,

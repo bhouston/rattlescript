@@ -30,6 +30,7 @@ import {
   type Word,
 } from './int32.js';
 import {
+  anyValue,
   bool,
   hasTag,
   lifted,
@@ -592,6 +593,8 @@ function select(
       values: pick(a.values, b.values)!,
       signs: pick(a.signs, b.signs),
       nils: nils(a.nils, b.nils),
+      parts:
+        a.parts && Object.fromEntries(Object.entries(a.parts).map(([part, x]) => [part, pick(x, b.parts![part])!])),
     };
   if (a.sort === 'generic' && b.sort === 'generic' && a.type === b.type) return { ...a, z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'float64' && b.sort === 'float64') {
@@ -1119,8 +1122,8 @@ class Execution {
   /** A value as one that could be anything. */
   private untyped(source: AnyTerm, loc: Location): UnknownTerm {
     if (source.sort === 'unknown') return source;
-    if (source.sort === 'generic' || source.sort === 'object' || source.sort === 'number')
-      throw new Unsupported(loc, 'Expected a scalar');
+    if (source.sort === 'generic') return anyValue(source);
+    if (source.sort === 'object' || source.sort === 'number') throw new Unsupported(loc, 'Expected a scalar');
     const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, source);
     const [none, nothing] = [tags.indexOf('undefined'), tags.indexOf('null')].map((n) => this.ctx.Int.val(n));
     // Without a value, it is null or undefined.
@@ -2183,8 +2186,7 @@ class Execution {
         this.starting = starting;
         const { array, index, range, body } = this.callback(e, env, path);
         const sort = elementSort(e.sort);
-        if (body.sort === 'unknown' || !this.fits(body, sort))
-          throw new Unsupported(e.loc, 'Incorrect map element type');
+        if (!this.fits(body, sort)) throw new Unsupported(e.loc, 'Incorrect map element type');
         if (starting) {
           const { name, made, facts } = starting;
           const known = path.and(range).implies(this.ctx.And(...facts));
@@ -2214,6 +2216,13 @@ class Execution {
                 negativeZero: term.negativeZero && replace(term.negativeZero),
               };
             };
+            if (body.sort === 'unknown')
+              return {
+                ...body,
+                tag: replace(body.tag),
+                views: Object.fromEntries(Object.entries(body.views).map(([tag, view]) => [tag, moved(view)])),
+                ...(body.identity && { identity: replace(body.identity) }),
+              };
             if (body.sort !== 'nullable') return moved(body);
             return {
               ...body,
@@ -2398,7 +2407,7 @@ class Execution {
 
   /** Whether an expression can throw although its checks hold. Methods record their own throws. */
   private risky(e: Expr, env: Env): boolean {
-    if (e.kind === 'coerce') return true;
+    if (e.kind === 'coerce' && !e.text) return true;
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
     if (this.handler?.guarded) {

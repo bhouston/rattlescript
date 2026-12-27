@@ -58,6 +58,7 @@ import {
   classInvariants,
   type ClassRef,
   hasMethodCall,
+  isContainer,
   numberElement,
   type Overridable,
   isStaticMember,
@@ -1531,6 +1532,8 @@ function lowerWith(
       if (ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
         const type = object.object?.type;
+        if (kind === 'write' && key === 'length' && type && isContainer(type))
+          fail(node, 'A write to the length of an array parameter is unsupported');
         const own = type && classSequences(type);
         const states = (kind: 'arrays' | 'capacities') =>
           sequences[kind].has(path + '.' + key) || own?.[kind].has('this.' + key);
