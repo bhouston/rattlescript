@@ -55,7 +55,7 @@ Code that is not checked can still change what a proof relies on. RattleScript l
 - If a script, a file without imports and exports, declares a name such as `Math`, functions that use a built-in object are errors. The names that a module declares or imports, such as its own `isNaN`, change nothing in other files, and neither does an assignment to a local variable.
 - If it writes a property called `every`, functions that read or call a built-in member of that name are errors.
 - If it changes a class, as `Counter.prototype.next = f` and `Object.assign(Counter.prototype, methods)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of the changed class.
-- If it has a subclass that overrides a method without a contract, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. With a contract, the override is [checked against that of the base class](classes.md#override-a-method). A subclass that only adds other members is accepted.
+- If it has a subclass that overrides a method or a getter without a contract, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. With a contract, the override is [checked against that of the base class](classes.md#override-a-method). A subclass that only adds other members is accepted.
 - If it gives a checked function another value, as in `(clamp as any) = other`, that function is an error.
 
 ```text
@@ -922,15 +922,15 @@ A call is checked as the body, with each argument evaluated once and before it. 
 
 ## Classes
 
-| Feature                                    | Status      | Notes                                                                                                                                                   |
-| ------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                                                |
-| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                                              |
-| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).                              |
-| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. An [override](classes.md#override-a-method) has to keep the contract of the base method. |
-| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                                                   |
-| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                                            |
-| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                                                     |
+| Feature                                    | Status      | Notes                                                                                                                                                             |
+| ------------------------------------------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                                                          |
+| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods), also for an [override](classes.md#override-a-method).  |
+| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).                                        |
+| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. An [override](classes.md#override-a-method) has to keep the contract of the base method or getter. |
+| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                                                             |
+| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                                                      |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                                                               |
 
 ## Common rejections and what to do
 
