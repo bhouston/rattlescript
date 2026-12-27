@@ -252,20 +252,25 @@ export function optionalPath(
   return missing(node, symbol, checker, tagged ? other : undefined);
 }
 
+/** A claim that reads the first array in a value of this type, for which `read` stands. */
+export function claimAbout(read: string, type: ts.Type, checker: ts.TypeChecker): string | undefined {
+  if (checker.isArrayType(checker.getNonNullableType(type))) {
+    const nil = nilOf(type);
+    return `${nil.null || nil.undefined ? `${read} == null || ` : ''}${read}.length >= 0`;
+  }
+  const [key] = arrayKeys(type, checker).keys();
+  return key && claimAbout(`${read}.${key}`, checker.getTypeOfSymbol(type.getProperty(key)!), checker);
+}
+
 /**
  * Why an array in the result of a function cannot be read, or one in an object there. Undefined for any other value.
  * Without a type, the field is known to have an array.
  */
 function resultArray({ name, claimable }: RecordPath, key: string, type?: ts.Type, checker?: ts.TypeChecker) {
   if (!claimable) return;
-  let read = `result${name.slice(name.lastIndexOf('[]') + 2)}.${key}`;
-  if (type && !checker!.isArrayType(checker!.getNonNullableType(type))) {
-    let [first] = arrayKeys(type, checker!);
-    if (!first) return;
-    for (; first; [first] = first[1]) read += '.' + first[0];
-  }
-  const nil = type && nilOf(type);
-  const claim = `${nil?.null || nil?.undefined ? `${read} == null || ` : ''}${read}.length >= 0`;
+  const read = `result${name.slice(name.lastIndexOf('[]') + 2)}.${key}`;
+  const claim = type ? claimAbout(read, type, checker!) : `${read}.length >= 0`;
+  if (!claim) return;
   return claimable()
     ? `The arrays in this result can be read only if the contract of the function reads one of them. Add a claim to it, such as @ensures ${claim}`
     : 'The arrays in this result cannot be read. That needs a checked function that always returns one object, whose type has no type parameter, and that gives a new object or an object parameter, and not an element of an array';

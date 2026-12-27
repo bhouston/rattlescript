@@ -9,8 +9,8 @@ export interface Settings extends Omit<Options, 'isolated' | 'numericMode'> {
   classesOnly: boolean;
   /** Plain `number` is binary64 and not a safe integer. */
   float64: boolean;
-  /** Use binary64 with integer indices and lengths in every function, or only in those with an array in their signature. */
-  mixed: boolean | 'arrays';
+  /** Use binary64 with integer indices and lengths in every function, or only in those with an array in their signature. With `results`, a result that is an object with an array counts too. */
+  mixed: boolean | 'arrays' | 'results';
   /** A `$` in a function name joins a class and its method. Reports show a dot. */
   methodNames: boolean;
   /** Simplify each goal before the solver reads it. */
@@ -28,7 +28,7 @@ export function checkSettings({ isolated, numericMode, ...options }: Options, cl
     projected,
     classesOnly,
     float64: mode === 'float64',
-    mixed: mode === 'mixed' || (projected && mode === 'float64' && 'arrays'),
+    mixed: mode === 'mixed' || (projected && mode === 'float64' && (numericMode ? 'arrays' : 'results')),
     methodNames: projected,
     simplifyGoals: projected,
     queryResourceLimit: options.queryResourceLimit ?? resourceLimits[projected ? 'isolated' : 'query'],
