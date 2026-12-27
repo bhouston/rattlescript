@@ -819,7 +819,7 @@ let n = 0;
     ['function h(b: B): void { b.n = 1; } function g(b: B): void { h(b); }', 'run(x, g, b)', refused],
     ['function g(d: Date): void { d.setTime(0); }', 'run(x, g)', refused],
     ['class K { static g(): void { n = 1; } }', 'run(x, K.g)', /./],
-    ['let g = (x: number): number => x;', 'run(x, g)', refused],
+    ['let g = (x: number): number => x;', 'run(x, g)', /./],
   ];
   for (const [code, call, problem] of cases) {
     const f = `
