@@ -144,6 +144,14 @@ test.each<[...Case, message: string]>([
   expect(report.messages.join('\n')).toContain(message);
 });
 
+test('a shorthand field takes the parts of a split', async () => {
+  const code = (least: number) => `interface Line { readonly parts: readonly string[] }
+/** @ensures result.parts.length >= ${least} */
+export function line(s: string): Line { const parts = s.split(','); return { parts }; }`;
+  expect(await check(code(1))).toEqual({ verified: ['line'], messages: [] });
+  expect(await check(code(2))).toEqual({ verified: [], messages: [wrong] });
+});
+
 const separator = 'split needs a string literal or a regular expression as the separator, without a limit';
 test.each([
   ["const p = s.split(',', 2); return p[i];", separator],

@@ -765,6 +765,21 @@ ${forms
   expect(messages).toEqual(forms.map(() => 'Postcondition failed'));
 });
 
+test('a shorthand field takes an array of a schema that can be null or undefined', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const A = z.array(z.number().min(5)).nullable();
+const B = z.array(z.number().min(2)).optional();
+interface Both { readonly a: readonly number[] | null; readonly b?: readonly number[] }
+/** @ensures result.a === null || result.a.every((q) => q >= 5) */
+export function both(x: unknown, y: unknown): Both { const a = A.parse(x); const b = B.parse(y); return { a, b }; }
+/** @ensures result.b === undefined || result.b.every((q) => q >= 5) */
+export function mixed(x: unknown, y: unknown): Both { const a = A.parse(x); const b = B.parse(y); return { a, b }; }
+/** @ensures result.a !== null || result.b === undefined */
+export function there(x: unknown, y: unknown): Both { const a = A.parse(x); const b = B.parse(y); return { a, b }; }`);
+  expect(verified).toEqual(['both']);
+  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
 test('a call passes an array of a schema that can be null or undefined', async () => {
   const { verified, diagnostics } = await check(`${lists}
 const Small = z.object({ t: z.array(z.number().min(1)).min(1).nullish(), i: Items.optional() });
