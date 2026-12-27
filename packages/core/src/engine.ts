@@ -4153,6 +4153,15 @@ class Execution {
     // The proof of an override relies on fields that the constructor of the subclass has not set yet.
     if (this.unfinished.length)
       throw new Unsupported(loc, `A constructor cannot call ${name}, which a subclass overrides`);
+    // The proof of an override takes each object that it gets for one that is not private to the module.
+    for (const { name: param, sort } of fn.params)
+      if (sort === 'object')
+        this.refuse(
+          this.heap!.isGlobal(env.get(param) as ObjectTerm),
+          `Cannot pass a @scratch or @fixed object to ${name}, which a subclass overrides`,
+          loc,
+          path,
+        );
     this.maintainAll(env, path, loc, 'call');
     this.before = new Map(env);
     const exits: Exit[] = [];
