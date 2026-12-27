@@ -23,10 +23,19 @@ import { calledParameter, functionType } from './function-parameters.js';
 import { genericField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { contractClass, inert, uncheckedPart } from './methods.js';
+import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import { outsideStores } from './outside-stores.js';
-import { changes, foreignWrites, freshTag, replacesDeclarations, type ModuleWrites } from './module-writes.js';
+import {
+  changes,
+  foreignWrites,
+  freshTag,
+  memberKey,
+  namedWrites,
+  replacesDeclarations,
+  unwrap,
+  type ModuleWrites,
+} from './module-writes.js';
 import {
   assignments,
   builtinUse,
@@ -36,6 +45,7 @@ import {
   overrides,
   readable,
   usedClasses,
+  usesByName,
 } from './patches.js';
 import {
   either,
@@ -2168,8 +2178,8 @@ export function lower(
   const needed = (projected ? [] : checkedClasses).flatMap((user) => {
     const { found, members } = usedClasses(user, checker, near);
     return [
-      { cls: user, user, use: undefined, members },
-      ...[...found].map(([cls, use]) => ({ cls, user, use, members: [] })),
+      { cls: user, user, use: undefined, members, near: [user, ...found.keys()] },
+      ...[...found].map(([cls, use]) => ({ cls, user, use, members: [], near: [user, ...found.keys()] })),
     ];
   });
   const replaced = new Set<string>();
@@ -2202,7 +2212,7 @@ export function lower(
       const found = replacesDeclarations(file, script, trustedCode);
       if (found && elsewhere.has(file)) text ??= new Unsupported(found, replacesNames(found));
       else if (found) attempt(() => fail(found, replacesNames(found)));
-      const writes = foreignWrites(file);
+      const writes = elsewhere.has(file) ? namedWrites(file) : foreignWrites(file);
       // A name that an import gives is never a global, also not in a file that may run as a script.
       const global =
         !isModule(file, checker) && writes.shadowing.find(({ node }) => !ts.findAncestor(node, ts.isImportDeclaration));
@@ -2223,6 +2233,24 @@ export function lower(
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...all].flatMap((file) => classStandIns(file, checker)) : [];
   let stores: ReturnType<typeof outsideStores> | undefined;
+  // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
+  // that the code adds.
+  const mayGive = (source: ts.Expression, key: string) => {
+    const constantOf = (node: ts.Expression) => {
+      const declared = resolveSymbol(unwrap(node), checker)?.valueDeclaration;
+      const constant = declared && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
+      return constant && ts.isVariableDeclaration(declared) ? declared : undefined;
+    };
+    const constant = constantOf(source);
+    const object = unwrap(constant?.initializer ?? source);
+    return (
+      !ts.isObjectLiteralExpression(object) ||
+      object.properties.some((p) => !p.name || (memberKey(p.name) ?? key) === key) ||
+      [...written.values()].some(
+        (writes) => 'added' in writes && writes.added.get(key)?.some((to) => constantOf(to) === constant),
+      )
+    );
+  };
   // Whether what a file writes can replace a member of a class, or of one derived from it. In a file that no import
   // leads to, that takes an object which can be one of the class.
   const replaces = (
@@ -2233,11 +2261,11 @@ export function lower(
     kind: 'foreign' | 'redefined' | 'accessors',
   ) =>
     (writes[kind].has(key) &&
-      (kind !== 'foreign' ||
-        !elsewhere.has(file) ||
-        writes.foreign.get(key)!.some((object) => (stores ??= outsideStores([...all], checker)).mayBe(object, cls)))) ||
+      (!elsewhere.has(file) ||
+        writes[kind].get(key)!.some((object) => (stores ??= outsideStores([...all], checker)).mayBe(object, cls)))) ||
     writes.classes.some((change) => {
       if (!changes(change, key, kind)) return false;
+      if (change.source && elsewhere.has(file) && !mayGive(change.source, key)) return false;
       const named = resolveSymbol(change.name, checker)?.valueDeclaration;
       if (!named) return change.name.text === cls.name?.text;
       return named === cls || (ts.isClassLike(named) && mayDerive(named, cls, checker));
@@ -2250,7 +2278,7 @@ export function lower(
         if (at) assigned.set(fn.name, at);
       }
     }
-  for (const { cls, user, use, members } of needed)
+  for (const { cls, user, use, members, near } of needed)
     attempt(() => {
       owner = '';
       const own = user.getSourceFile();
@@ -2272,13 +2300,20 @@ export function lower(
             member.at,
           );
       }
+      let used: ReturnType<typeof usesByName> | undefined;
+      // A method that no proof needs can change, unless the change can break an invariant.
+      const matters = (member: ts.ClassElement) =>
+        classInvariants(cls).length > 0 ||
+        (!use && hasContractTag(member)) ||
+        (used ??= usesByName(near, checker))(member.name as ts.PropertyName);
       for (const [file, writes] of written) {
         if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
         const member = cls.members.find(
           (m) =>
             m.name &&
             !ts.isPropertyDeclaration(m) &&
-            replaces(file, writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign'),
+            replaces(file, writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign') &&
+            (!elsewhere.has(file) || matters(m)),
         );
         if (member)
           reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);

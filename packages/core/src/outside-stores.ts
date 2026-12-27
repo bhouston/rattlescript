@@ -68,6 +68,9 @@ const narrow = (type: ts.Type): boolean => {
   return !!value && !(value.flags & ts.TypeFlags.Any);
 };
 
+/** Whether a value of a type can be an object. */
+const mayBeObject = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.StructuredType | anyObject));
+
 const partsOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
 
 /** Whether a type has members but no index signature. Each object fits `{}`, so that type says nothing. */
@@ -141,6 +144,13 @@ export function outsideStores(
   const typeOf = (node: ts.Node) => constraint(checker.getTypeAtLocation(node));
   const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
 
+  /** The type of a generic class with `any` for each argument, which is that of its `prototype`. */
+  const anyArguments = (cls: ts.ClassLikeDeclaration) => {
+    const type = checker.getTypeAtLocation(cls);
+    const prototype = checker.getTypeOfSymbolAtLocation(type.symbol, cls).getProperty('prototype');
+    return prototype ? checker.getTypeOfSymbolAtLocation(prototype, cls) : type;
+  };
+
   /** Whether an object of one type may be the object of the other. TypeScript compares objects by shape. */
   function overlaps(type: ts.Type, owner: ts.Type, depth = 0): boolean {
     // A type can contain itself, as in `type Tree = Tree[]`.
@@ -154,7 +164,11 @@ export function outsideStores(
     if (fits(type, owner)) return true;
     // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
     const [cls, other] = a ? [a, owner] : [b, type];
-    if (cls?.typeParameters) return !!cls.heritageClauses || !(checker.isArrayLikeType(other) || isCollection(other));
+    if (cls?.typeParameters)
+      return (
+        fits(anyArguments(cls), other) &&
+        (!!cls.heritageClauses || !(checker.isArrayLikeType(other) || isCollection(other)))
+      );
     // `T[]` can be any array, and `Map<K, V>` any `Map`.
     const [from, to] = [type, owner] as ts.TypeReference[];
     if (!from!.target || from!.target !== to!.target) return false;
@@ -254,8 +268,9 @@ export function outsideStores(
       const found = (others = [owner]);
       const { named, shapes } = conversions();
       const [rest, open] = [new Set(named.keys()), new Set(shapes.keys())];
+      // No object has the type of a string or `null`, as in `(this.item as null) = null`.
       const add = (types: Set<ts.Type>) =>
-        found.push(...[...types].flatMap(partsOf).filter((to) => !overlaps(to, owner)));
+        found.push(...[...types].flatMap(partsOf).filter((to) => mayBeObject(to) && !overlaps(to, owner)));
       // An object can get a type in more than one step.
       for (const other of found) {
         const any = dictionary(other);

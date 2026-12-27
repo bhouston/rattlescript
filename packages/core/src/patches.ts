@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { memberKey, wrapper } from './module-writes.js';
+import { contractTag, memberKey, wrapper } from './module-writes.js';
 import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
 import { location, Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -147,6 +147,40 @@ export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, 
   }
   search(user);
   return { found, members };
+}
+
+// The language calls these without a name in the code.
+const implicit = new Set(['toString', 'valueOf', 'toJSON', 'then', 'next', 'return', 'throw']);
+
+/**
+ * Whether the code of some classes, or a contract in them, may use a member of a class. It goes by the names in the
+ * classes and in the functions and constants that they lead to.
+ */
+export function usesByName(classes: Iterable<ts.ClassDeclaration>, checker: ts.TypeChecker) {
+  const names = new Set<string>();
+  let any = false;
+  const code = new Set<ts.Node>(classes);
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node) || ts.isStringLiteralLike(node)) {
+      const { parent } = node;
+      if (!(ts.isClassElement(parent) && parent.name === node)) names.add(node.text);
+      const value = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
+      if (value && (ts.isFunctionDeclaration(value) || ts.isVariableDeclaration(value))) code.add(value);
+    }
+    if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression))
+      any ||= !(checker.getTypeAtLocation(node.argumentExpression).flags & ts.TypeFlags.NumberLike);
+    ts.forEachChild(node, visit);
+  };
+  // The loop also reaches the code that it adds.
+  for (const node of code) {
+    visit(node);
+    for (const [comment] of node.getFullText().matchAll(/\/\*\*[\s\S]*?\*\//g))
+      // The text before the first tag at the start of a line is a description.
+      for (const part of comment.split(/^(?=[\s*/]*@)/m))
+        if (contractTag.test(part)) for (const [name] of part.matchAll(/[\w$]+/g)) names.add(name);
+  }
+  return (name: ts.PropertyName) =>
+    any || !(ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) || implicit.has(name.text) || names.has(name.text);
 }
 
 const baseOf = (cls: ts.ClassLikeDeclaration) =>
