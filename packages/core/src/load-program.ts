@@ -53,6 +53,8 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
+  /** Why a file that no import connects can replace a method or an accessor of a class. */
+  replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
   /** The fields that `new` can leave without a value in that run. */
@@ -159,7 +161,13 @@ type Packs = ReturnType<typeof selectPacks>;
 // Create the program from rewritten sources. TypeScript asks the host for files
 // while it creates the program, so the maps are complete only on return.
 function rewriteProgram(
-  inputs: { files: string[]; ambient: string[]; proposed?: string; native: ReadonlyMap<string, Parsed> },
+  inputs: {
+    files: string[];
+    others: string[];
+    ambient: string[];
+    proposed?: string;
+    native: ReadonlyMap<string, Parsed>;
+  },
   options: ts.CompilerOptions,
   packs: Packs,
   config: Settings,
@@ -277,6 +285,7 @@ function rewriteProgram(
     classes?.seenAs,
     classes?.unsetField ?? unsetField,
     classes?.running ?? inputs.files,
+    classes?.replaced,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -381,7 +390,9 @@ function rewriteProgram(
   };
   const program = ts.createProgram(
     // checkTypes reports a missing file.
-    [...inputs.files, ...definitions, ...(projected ? [] : inputs.ambient)].filter((path) => host.fileExists(path)),
+    [...inputs.files, ...definitions, ...(projected ? [] : [...inputs.others, ...inputs.ambient])].filter((path) =>
+      host.fileExists(path),
+    ),
     options,
     host,
   );
@@ -536,6 +547,10 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const inputs = [...new Set(paths.map((path) => resolve(path)))];
   const roots = inputs.filter((path) => !declarationFile.test(path));
   const ambient = inputs.filter((path) => declarationFile.test(path));
+  const others = (config.otherFiles ?? [])
+    .map((path) => resolve(path))
+    // No .rts file can change what another file declares.
+    .filter((path) => implementationFile(path) && !inputs.includes(path));
   const diagnostics: Diagnostic[] = [];
   const { files, native } = nativeSources(roots, diagnostics);
   // A projection holds only checked functions, so project types must not stand
@@ -545,12 +560,20 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const packs = selectPacks(ambient, config);
   diagnostics.push(...packs.diagnostics);
   const { program, calls, packSources, annotations, ...rewritten } = rewriteProgram(
-    { files, ambient, proposed: roots[0], native },
+    { files, others, ambient, proposed: roots[0], native },
     options,
     packs,
     config,
     request,
   );
+  for (const file of classes ? [] : others)
+    if (!rewritten.sourceHost.getSourceFile(file, ts.ScriptTarget.ES2022))
+      diagnostics.push({
+        file,
+        line: 1,
+        column: 1,
+        message: 'Cannot read this file, so nothing shows what it changes',
+      });
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
   registerClasses(program);
@@ -597,6 +620,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     checker,
     options,
     files,
+    others,
     native,
     approved: packs.approved,
     /** Bundled packs that this run may not use. */

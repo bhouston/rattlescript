@@ -114,11 +114,18 @@ export interface Project {
   files: string[];
   /** Options for {@link Options.compilerOptions}. */
   compilerOptions: ts.CompilerOptions;
-  /** Project files that were left out because they have no contracts or another extension. */
+  /** Project files that were left out because they have no contracts or another extension, without the `tests`. */
   skipped: string[];
+  /**
+   * Files without contracts that are tests by their name: `.test.` or `.spec.` before the extension, or a folder `test`,
+   * `tests`, `__tests__` or `__mocks__` in the project. They are assumed not to run together with the program.
+   */
+  tests: string[];
   /** The tsconfig.json and every file it extends. Empty when no project applies. */
   configFiles: string[];
 }
+
+const testFile = /(?:^|[\\/])(?:tests?|__tests__|__mocks__)[\\/]|\.(?:test|spec)\.\w+$/;
 
 const describe = (errors: readonly ts.Diagnostic[]) =>
   ts
@@ -231,8 +238,8 @@ function locate(files: string[], project: string | undefined): string | undefine
  * ```ts
  * import { loadProject, verify } from '@rattlescript/core';
  *
- * const { files, compilerOptions } = loadProject();
- * const report = await verify(files, { compilerOptions });
+ * const { files, compilerOptions, skipped } = loadProject();
+ * const report = await verify(files, { compilerOptions, otherFiles: skipped });
  * ```
  */
 export function loadProject(files: string[] = [], settings: ProjectSettings = {}): Project {
@@ -242,7 +249,7 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
   const { options: overrides, errors } = ts.parseCommandLine(flags);
   if (errors.length) throw new Error(describe(errors));
   const config = locate(files, settings.project);
-  if (!config) return { files, compilerOptions: overrides, skipped: [], configFiles: [] };
+  if (!config) return { files, compilerOptions: overrides, skipped: [], tests: [], configFiles: [] };
   const parsed = read(config, overrides, files.length > 0);
   const others = references(parsed);
   if (others.length)
@@ -256,20 +263,24 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
   );
   const names = parsed.fileNames.map((name) => resolve(name));
   const declarations = names.filter((name) => declarationFile.test(name));
-  if (files.length) return { files: [...files, ...declarations], compilerOptions, skipped: [], configFiles };
+  if (files.length) return { files: [...files, ...declarations], compilerOptions, skipped: [], tests: [], configFiles };
   const checked: string[] = [];
   const skipped: string[] = [];
+  const tests: string[] = [];
   for (const name of names) {
     if (declarationFile.test(name)) continue;
     const wanted = settings.only === '.js' ? javascriptFile.test(name) : name.endsWith(settings.only ?? '');
-    (wanted && hasContract(name) ? checked : skipped).push(name);
+    const contract = hasContract(name);
+    const test = testFile.test(relative(dirname(config), name));
+    (contract && wanted ? checked : !contract && test ? tests : skipped).push(name);
   }
+  const left = skipped.length + tests.length;
   if (!checked.length)
     throw new Error(
       `No ${settings.only ? settings.only + ' ' : ''}file with contracts in ${relative(process.cwd(), config)}. ` +
-        `It includes ${skipped.length} source file${skipped.length === 1 ? '' : 's'}`,
+        `It includes ${left} source file${left === 1 ? '' : 's'}`,
     );
-  return { files: [...checked, ...declarations], compilerOptions, skipped, configFiles };
+  return { files: [...checked, ...declarations], compilerOptions, skipped, tests, configFiles };
 }
 
 const core = '@rattlescript/core';

@@ -187,6 +187,7 @@ export function standardCalls(
   node: ts.Node,
   written: ReadonlySet<string>,
   own?: { has(node: ts.PropertyAccessExpression): boolean },
+  where = 'in this file',
 ): void {
   if (
     ts.isCallExpression(node) &&
@@ -195,11 +196,11 @@ export function standardCalls(
     (written.has(node.expression.name.text) || (written.has('exec') && callsExec.has(node.expression.name.text))) &&
     !own?.has(node.expression)
   )
-    throw new Error('The method ' + node.expression.name.text + ' may be replaced in this file');
+    throw new Error('The method ' + node.expression.name.text + ' may be replaced ' + where);
   // Code can also reach the class under another name, so the name of the symbol is enough.
   if (node.kind === ts.SyntaxKind.InstanceOfKeyword && node.getSourceFile().text.includes('hasInstance'))
     throw new Error('Symbol.hasInstance may replace instanceof in this file');
-  ts.forEachChild(node, (child) => standardCalls(child, written, own));
+  ts.forEachChild(node, (child) => standardCalls(child, written, own, where));
 }
 
 // A shadowed numeric type is reported where a projection reads it, which
