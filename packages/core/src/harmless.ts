@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { platformFile } from './library.js';
-import { marker, type Lowering, type Signature } from './lowering.js';
+import { generated, marker, type Lowering, type Signature } from './lowering.js';
+import { isCallable } from './read-keys.js';
 
 const same = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken];
 const loose = [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken];
@@ -17,15 +18,30 @@ const tests = ['Object.is', 'Array.isArray'];
 export function harmless(lowering: Lowering, given: ts.Expression): string[] | undefined {
   const { checker } = lowering;
   const reached = new Set<string>();
-  const named = (id: ts.Node) => {
+  const isRequires = (node: ts.Statement) =>
+    ts.isExpressionStatement(node) &&
+    ts.isCallExpression(node.expression) &&
+    marker(checker, node.expression) === 'requires';
+  const named = (id: ts.Node, call?: ts.CallExpression) => {
     const target = lowering.signatureOf(id);
-    return !!target && (reached.has(target.fn.name) || runs(target));
+    // What a trusted function allows is a question for each call.
+    return !!target && ((!target.trusted && reached.has(target.fn.name)) || runs(target, call));
   };
-  function runs({ fn, declaration, methods, uncallable, trusted }: Signature): boolean {
+  // The contract of a trusted function states that it changes nothing, but only for the arguments that it allows.
+  const states = ({ parameters, body }: Signature['declaration'], given?: ts.CallExpression) =>
+    !(body && ts.isBlock(body) && body.statements.some(isRequires)) &&
+    parameters.every((p, i) => {
+      const type = checker.getTypeAtLocation(p);
+      const argument = given?.arguments[i];
+      return (
+        !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
+        (!!argument && isCallable(type) && !!lowering.signatureOf(argument))
+      );
+    });
+  function runs({ fn, declaration, methods, uncallable, trusted }: Signature, given?: ts.CallExpression): boolean {
     if (methods || uncallable || fn.spec || fn.lemma) return false;
     reached.add(fn.name);
-    // The contract states that it changes nothing.
-    if (trusted) return true;
+    if (trusted) return !trusted.package && states(declaration, given);
     if (!ts.isFunctionDeclaration(declaration) && !ts.isArrowFunction(declaration)) return false;
     const { asteriskToken, body, modifiers, parameters } = declaration;
     if (asteriskToken || !body || modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) return false;
@@ -68,16 +84,15 @@ export function harmless(lowering: Lowering, given: ts.Expression): string[] | u
         ts.isPropertyAccessExpression(expression) &&
         tests.includes(expression.getText()) &&
         checker.getSymbolAtLocation(expression.expression)?.declarations?.every((d) => platformFile(d.getSourceFile()));
-      return (test || (ts.isIdentifier(expression) && named(expression))) && node.arguments.every(value);
+      return (test || (ts.isIdentifier(expression) && named(expression, node))) && node.arguments.every(value);
     };
     const statement = (node: ts.Statement): boolean => {
       if (ts.isBlock(node)) return node.statements.every(statement);
       if (ts.isEmptyStatement(node)) return true;
       if (ts.isReturnStatement(node)) return !node.expression || value(node.expression);
       if (ts.isExpressionStatement(node)) {
-        // A clause of the contract does not run.
-        const clause = ts.isCallExpression(node.expression) && marker(checker, node.expression);
-        return !!clause || value(node.expression);
+        // A clause of the contract does not run, unless it calls a helper that the code imports.
+        return (ts.isCallExpression(node.expression) && generated(node.expression)) || value(node.expression);
       }
       if (ts.isIfStatement(node))
         return (
@@ -85,7 +100,9 @@ export function harmless(lowering: Lowering, given: ts.Expression): string[] | u
           statement(node.thenStatement) &&
           (!node.elseStatement || statement(node.elseStatement))
         );
-      return ts.isVariableStatement(node) && node.declarationList.declarations.every(binds);
+      // `using` runs a method of the value.
+      if (!ts.isVariableStatement(node) || node.declarationList.flags & ts.NodeFlags.Using) return false;
+      return node.declarationList.declarations.every(binds);
     };
     const binds = ({ name, initializer }: ts.VariableDeclaration | ts.ParameterDeclaration) =>
       ts.isIdentifier(name) && (!initializer || value(initializer));

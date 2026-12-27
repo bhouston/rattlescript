@@ -175,8 +175,6 @@ export function size(box: Box, other: unknown): number { return box.list.length;
     ['true', 'return +now(context) + +now(3) + +now("x");', []],
     ['true', 'return +same(d, { in: options?.in });', []],
     ['true', 'return size(box, box) + size(box, d) + size(box, x > 1);', []],
-    ['true', 'return size(box, next);', []],
-    ['result === 0', 'return size(box, use);', ['Postcondition failed']],
     // Nothing is known of the result.
     ['result === 0', 'return +from(options?.in || d, 0);', ['Postcondition failed']],
     ['result === 0', 'return size(box, 0);', ['Postcondition failed']],
@@ -209,6 +207,7 @@ export function use(d: Date, x: number, box: Box, options?: Options, context?: C
     ],
     ['let n = 0; const r = from(() => { n = 1; return d; }, 0); return n + +r;', closure],
     ['let n = 0; const r = size(box, () => { n = 1; }); return n + r;', closure],
+    ['return size(box, next);', /^size can call next with any arguments/],
   ];
   for (const [body, problem] of refused) {
     const use = `/** @ensures true */
@@ -789,7 +788,7 @@ export function up(x: number): number { return x > 5 ? x + 1 : x; }
 test('a call passes a function by its name only if the function changes nothing', async () => {
   const run = `/** @trusted
  * @ensures typeof result === 'number' */
-export function run(x: number, cb: Function, extra?: unknown): number { cb(x, extra); return 1; }
+export function run(x: unknown, cb: Function, extra?: unknown): number { cb(x, extra); return 1; }
 interface B { n: number }
 let n = 0;
 `;
@@ -823,6 +822,24 @@ let n = 0;
     ['function g(x: number): boolean { return x < 1; }', 'run(x, g)', refused],
     ['function g(x: string): number { return x.length; }', 'run(x, g)', refused],
     ['async function g(x: number): Promise<number> { return x; }', 'run(x, g)', refused],
+    [
+      "import { requires } from '@rattlescript/core'; function g(x: number): number { requires(x > 1); return 1; }",
+      'run(x, g)',
+      refused,
+    ],
+    [
+      "function g(x: number): number { if (typeof x === 'number') return x; x satisfies never; using y = x; return 0; }",
+      'run(x, g)',
+      /./,
+    ],
+    // The contract of a trusted function says nothing about arguments that it does not allow.
+    ['/** @trusted\n * @ensures true */ function g(x: number): string { return String(x); }', 'run(x, g)', refused],
+    [
+      "/** @trusted\n * @requires typeof v !== 'object'\n * @ensures true */ function h(v: unknown): string { return String(v); } function g(x: unknown): string { return h(x); }",
+      'run(x, g)',
+      refused,
+    ],
+    ['/** @trusted\n * @ensures true */ function g(v: unknown): number { return 1; }', 'run(x, g)'],
     // These change something, also through a function that they call or pass.
     ['function g(x: number): number { n = x; return n; }', 'run(x, g)', refused],
     [
