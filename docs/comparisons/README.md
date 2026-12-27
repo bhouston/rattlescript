@@ -31,7 +31,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Iterating `Map` and `Set`                                         | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
 | Linear loop invariants                                            | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
 | Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910) |
-| Lemmas outside `.rts` files                                       | LemmaScript, esverify                                                | [#504](https://github.com/bhouston/rattlescript/issues/504) |
+| Lemmas about specification functions outside `.rts` files         | LemmaScript                                                          | [#993](https://github.com/bhouston/rattlescript/issues/993) |
 | Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
 
 The home page also links [#932](https://github.com/bhouston/rattlescript/issues/932), for the annotations that cannot be a comment: an `assert` at the end of a block and the tolerance helpers.
