@@ -356,8 +356,6 @@ const engineBound = (z: Seq) =>
     .length()
     .div(2 ** 32)
     .le(0);
-// JavaScript throws a RangeError there.
-const tooLong = 'can get too long';
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
 
@@ -1440,10 +1438,18 @@ class Execution {
     return lengthBound(term);
   }
 
-  /** Whether the length of a string is a safe integer in every proof: a given one, a literal, or a part of these. */
+  /**
+   * Whether the length of a string is a safe integer in every proof. This is so for a given string and for a literal.
+   * A part of a string is not longer than the string, wherever it starts and ends, and an `if` is one of its two arms.
+   */
   private short(z: Seq): boolean {
     if (this.given.has(z.id())) return true;
-    if (!this.ctx.isApp(z) || !['String', 'str.substr', 'str.at', 'if'].includes(String(z.decl().name()))) return false;
+    if (!this.ctx.isApp(z)) return false;
+    const kind = z.decl().kind();
+    // Z3 has no kind for a literal.
+    if (kind === Op.Z3_OP_INTERNAL) return z.children().length === 0;
+    if (kind !== Op.Z3_OP_SEQ_EXTRACT && kind !== Op.Z3_OP_SEQ_AT && kind !== Op.Z3_OP_ITE) return false;
+    // The others are positions, or the condition.
     return z.children().every((part) => !this.ctx.isString(part) || this.short(part));
   }
 
@@ -1452,7 +1458,12 @@ class Execution {
     if (this.inClause || this.imagined) return;
     if (!this.limited) {
       this.readsLength = true;
-      this.queries.push({ loc, message: `The ${what} ${tooLong}`, formula: path.and(test.not()) });
+      this.queries.push({
+        loc,
+        kind: 'too-long',
+        message: `The ${what} can get too long`,
+        formula: path.and(test.not()),
+      });
     }
     if (!this.quantifierDepth) this.queries.push({ assume: path.implies(test) });
   }
@@ -1499,6 +1510,7 @@ class Execution {
 
   /** Where the guarantees of a function hold. They are proved for strings that exist, and a clause can pass others. */
   private proved(fn: Fn, args: (AnyTerm | Coll)[], path: Bool): Bool {
+    // The arguments of a call that runs exist, or the code before it threw. This is also so for a library.
     if (this.usesLimit) return path;
     const texts = args.flatMap((arg) => stringIn(arg)?.z ?? []);
     for (const z of fn.lemma ? [] : texts) for (const assume of this.limits(z, path)) this.queries.push({ assume });
@@ -4402,7 +4414,7 @@ async function solveAlone(
           for (const [name, items] of proved) goals.set(name, items);
           return;
         }
-        if (answer.message.includes(tooLong) || !second?.message.startsWith(inconclusive())) return second;
+        if (answer.kind === 'too-long' || !second?.message.startsWith(inconclusive())) return second;
         // The context of the first answer is gone.
         simplify = undefined;
         return answer;
