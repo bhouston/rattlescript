@@ -6,7 +6,7 @@ import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
-  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice or reduce`;
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice, join or reduce`;
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -28,12 +28,24 @@ const reads = new Set([
   'includes',
   'indexOf',
   'slice',
+  'join',
   'at',
   'toSorted',
   'entries',
   'reduceRight',
 ]);
-const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
+/** The methods that change an array in place. */
+export const arrayWrites = new Set([
+  'copyWithin',
+  'fill',
+  'pop',
+  'push',
+  'reverse',
+  'shift',
+  'sort',
+  'splice',
+  'unshift',
+]);
 
 // Whether an assignment, ++, -- or delete changes this expression.
 export function written(node: ts.Expression): boolean {
@@ -100,7 +112,7 @@ export function checkArrayReads(
         if (ts.isCallExpression(use.parent) && use.parent.expression === use) {
           const method = use.name.text;
           if (reads.has(method)) return;
-          if (writes.has(method)) changed(use.parent);
+          if (arrayWrites.has(method)) changed(use.parent);
           fail(use.parent, unsupportedMethod(method));
         }
       }

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { arrayWrites } from './array-reads.js';
 import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
@@ -94,6 +95,12 @@ export function changedArgument(
       // `m ??= {}` and `m = m ?? {}` keep an object that is there.
       else if (!ts.isBinaryExpression(node) || !(keeps.has(node.operatorToken.kind) || orParameter(node.right)))
         replaced.add(symbol(to));
+    }
+    const called = ts.isCallExpression(node) && unwrap(node.expression);
+    if (called && ts.isPropertyAccessExpression(called) && arrayWrites.has(called.name.text)) {
+      const { expression: array } = called;
+      const type = checker.getNonNullableType(checker.getTypeAtLocation(array));
+      if (checker.isArrayType(type) || checker.isTupleType(type)) found.push([symbol(root(array)), array]);
     }
     ts.forEachChild(node, visit);
   };
