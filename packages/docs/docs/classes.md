@@ -695,11 +695,11 @@ export class Cart {
 
 - Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface or an object type without `extends`, type parameters and tagged unions. In JavaScript, use `@typedef`. A field needs its type at its declaration in the class of the method. Objects of a class need `Array<Item>`, and a method reads those only at a constant index below a stated length.
 - The method, and every method that it calls, only reads the array and its elements. It also cannot change a field with the name of a field of the elements, such as `this.price` or `other.price`, because the array can hold that object. Move the change to a method without the array.
-- Elements are assumed to have plain data fields, as a [record parameter](rts.md#pass-a-record). A class in a checked file with a getter of such a name, as in `get price()`, stops the check of the method, because its objects can be elements.
-- Another method cannot call or override a method with such an array. A getter that another method reads can only use its length.
+- Elements are assumed to have plain data fields, as a [record parameter](rts.md#pass-a-record). A class declaration at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method, because its objects can be elements. RattleScript does not look for such a class in imported files, inside a function or in a class expression, nor for a getter in an object literal.
+- Another method cannot call or override a method that reads the elements or has such an array as a parameter. A method or getter that uses only the length of the field has no such limit.
 - A callback cannot read a field of `this`, as in `items.every((item) => item.price <= this.limit)`. Copy the field to a `const` before it.
 - Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`, because nothing checks what other code stores there. A parameter can have them.
-- A class invariant about `this.items.length` is not known for the elements that a method reads. State the length in `@requires`.
+- A method that uses only the length of an array in a field can set that length, as in `this.items.length = 0`, and change other fields. A method that reads the elements, or that has such an array as a parameter, cannot change the length of any array.
 
 ## State-preserving notifications
 

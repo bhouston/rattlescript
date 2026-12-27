@@ -179,11 +179,15 @@ export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker):
 export const structural = (cls: ts.ClassLikeDeclaration) =>
   ts.getJSDocTags(cls).some((tag) => tag.tagName.text === 'structural');
 
+/** The same where no program is registered, which is so only for the forms of single files. */
+export const interfaceForm = (cls: ts.Node | undefined, checker: ts.TypeChecker) =>
+  !!cls && ts.isClassLike(cls) && structural(cls) && !programs.has(checker);
+
 /** Why a function cannot read a field of a class. */
 export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeChecker): string | undefined {
   const cls = ts.findAncestor(field, ts.isClassLike);
-  // Only the forms of single files have no program here. `plainFields` of method-lowering.ts looks for accessors.
-  if (cls && structural(cls) && !programs.has(checker)) return;
+  // `plainFields` of method-lowering.ts looks for accessors.
+  if (interfaceForm(cls, checker)) return;
   const key = memberName(field)?.getText();
   if (!cls || !ts.isClassDeclaration(cls) || key === undefined) return 'Expected a field of a class declaration';
   const problem =

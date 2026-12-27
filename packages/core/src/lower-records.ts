@@ -881,7 +881,12 @@ export function checkFields(
   }
   if (!elements) return visit(arg, wanted, '');
   // An array of records can only be passed by name.
-  const element = (type: ts.Type) => checker.getIndexTypeOfType(type, ts.IndexKind.Number)!;
+  const element = (type: ts.Type) =>
+    checker.getIndexTypeOfType(type, ts.IndexKind.Number) ??
+    fail(
+      arg,
+      'The type of the elements of this array is not known here, as for toSorted in a class method. Use a function for it',
+    );
   compare(element(checker.getTypeAtLocation(arg)), elements === 'each' ? wanted : element(wanted), '');
 }
 

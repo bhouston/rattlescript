@@ -318,6 +318,20 @@ const arrayInputs = ({ name, sort }: NonNullable<Fn['records']>[number]): Param[
     ...(refinement && { refinement: refinement + '[]' }),
   }));
 
+/** The places that name a field of the receiver. Another function has its own `this`. */
+function ownFields(method: ts.Node): ts.PropertyAccessExpression[] {
+  const found: ts.PropertyAccessExpression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) found.push(node);
+    if (node === method || ts.isArrowFunction(node) || !(ts.isFunctionLike(node) || ts.isClassLike(node)))
+      ts.forEachChild(node, visit);
+  };
+  visit(method);
+  return found;
+}
+
+const isLength = (node: ts.Node) => ts.isPropertyAccessExpression(node) && node.name.text === 'length';
+
 /** The first value of a local. Undefined if two locals have the name. */
 function firstValue(body: ts.Node, name: string): ts.Expression | undefined {
   const declared: ts.VariableDeclaration[] = [];
@@ -603,16 +617,13 @@ function lowerWith(
     return shape;
   }
 
-  /** The array that stands for `this.items`, which joins `records`, or undefined if the field holds anything else. */
+  /** The array that stands for `this.items`, or undefined if the field holds anything else. */
   function storedArray(
     cls: ts.ClassDeclaration,
-    { name: { text: key } }: ts.PropertyAccessExpression,
-    records: NonNullable<Fn['records']>,
+    key: string,
     ...[checker, policy, file]: [ts.TypeChecker, Policy, ts.SourceFile]
-  ) {
+  ): NonNullable<Fn['records']>[number] | undefined {
     const name = 'this.' + key;
-    const known = records.find((record) => record.name === name);
-    if (known) return known;
     const field = cls.members.find(
       (member) => ts.isPropertyDeclaration(member) && !isStaticMember(member) && member.name.getText() === key,
     );
@@ -621,8 +632,7 @@ function lowerWith(
     const narrow = leaves(name, shape).find(({ refinement }) => refinement && refinement !== 'float64');
     if (narrow) fail(field, `Nothing checks that other code stores only ${narrow.refinement} in ${narrow.name}`);
     stableKeys.add(key);
-    records.push({ name, sort: shape, array: true });
-    return records.at(-1);
+    return { name, sort: shape, array: true };
   }
 
   /** Lower the invariants of a class. Returns its name in them, or undefined if it has none. */
@@ -1008,18 +1018,20 @@ function lowerWith(
       const shape = plainElements(ts.getJSDocType(declaration.parameters[i]!), checker, policy, file);
       if (shape) records.push({ name: param.name.getText(), sort: shape, array: true });
     }
-    // So is `this.items` with such objects. `stableKeys` has its name, so nothing that the method runs changes it.
+    // So is `this.items` with such objects, if the method uses more of it than the length.
     const storedArrays = new Map<ts.PropertyAccessExpression, NonNullable<Fn['records']>[number]>();
-    const findStored = (node: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword) {
-        const array = storedArray(declaration.parent as ts.ClassDeclaration, node, records, checker, policy, file);
-        if (array) storedArrays.set(node, array);
-      }
-      // Another function has its own `this`.
-      if (node === declaration || ts.isArrowFunction(node) || !(ts.isFunctionLike(node) || ts.isClassLike(node)))
-        ts.forEachChild(node, findStored);
-    };
-    if (isMethod && !constructs && !expanded && !part && !code) findStored(declaration);
+    const uses = isMethod && !constructs && !expanded && !part && !code ? ownFields(declaration) : [];
+    const declaredSequences = sequencePaths(declaration.body!, checker, storedIn(type)).arrays;
+    for (const key of new Set(uses.map(({ name }) => name.text))) {
+      const nodes = uses.filter(({ name }) => name.text === key);
+      if (declaredSequences.has('this.' + key) || nodes.every(({ parent }) => isLength(parent))) continue;
+      const array = storedArray(declaration.parent as ts.ClassDeclaration, key, checker, policy, file);
+      if (!array) continue;
+      records.push(array);
+      for (const node of nodes) storedArrays.set(node, array);
+    }
+    // Another array can be the same one, so nothing can change a length.
+    if (records.length) stableKeys.add('length');
     if (records.length && (expanded || part))
       fail(
         method,
@@ -2112,12 +2124,15 @@ function lowerWith(
       if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword) return { ...self, expr: { ...self.expr, loc } };
       const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
       if (shared) return shared;
-      const { parent } = node;
-      // `items[0].name === null` compares a value, as in a function.
-      const sides = records.length > 0 && ts.isBinaryExpression(parent) && [parent.left, parent.right];
-      if (node.kind === ts.SyntaxKind.NullKeyword && sides && !sides.some((n) => refers(lowering, n, scope, mode)))
-        return;
-      if (node.kind === ts.SyntaxKind.NullKeyword) return { sort: 'object', expr: { kind: 'null', loc } };
+      if (node.kind === ts.SyntaxKind.NullKeyword) {
+        // `items[0].name === null` compares a value, as in a function, and `{ name: null }` is a new element.
+        const { parent } = node;
+        const isValue = ts.isBinaryExpression(parent)
+          ? ![parent.left, parent.right].some((side) => refers(lowering, side, scope, mode))
+          : ts.isPropertyAssignment(parent);
+        if (records.length > 0 && isValue) return;
+        return { sort: 'object', expr: { kind: 'null', loc } };
+      }
       if (ts.isIdentifier(node) && objects.get(lowering.irName(node))?.missing) fail(node, unreadableResult);
       const count = counterValue(node);
       if (count !== undefined) return integer(count, loc);
@@ -2519,11 +2534,23 @@ function lowerWith(
     const constants = moduleConstants(declaration.getSourceFile(), checker);
     refuseFeatures(declaration, checker);
     const locals = { ...noNumbers(), floats: numbers.floats, whole: numbers.whole, folds: numbers.folds };
-    for (const node of storedArrays.keys()) {
+    const linked = new Set<string>();
+    for (const [node, stored] of storedArrays) {
       const { text: key } = node.name;
-      use(self, key, node, 'sequence');
+      const array = load(self, key, use(self, key, node, 'sequence'), self.expr.loc);
       needsValue(type, key, node);
       accesses.push({ root: 'this', key, kind: 'read', type });
+      if (linked.has(key)) continue;
+      linked.add(key);
+      // At entry, both are the length of the array. A getter or an invariant reads that of the field.
+      const { loc } = array.expr;
+      fn.requires.push({
+        kind: 'binary',
+        op: '===',
+        left: load(array, 'length', use(array, 'length', node), loc).expr,
+        right: { kind: 'length', name: arrayInputs(stored)[0]!.name, loc },
+        loc,
+      });
     }
     const captured = ({ parts }: Lowering) => {
       for (const [node, stored] of storedArrays)
@@ -2658,11 +2685,15 @@ function lowerWith(
     ({ root: path, key, kind, element }) =>
       kind === 'write' && !made.includes(path ?? '') && stableKeys.has(element ? 'size' : key),
   );
-  if (shared)
+  if (shared) {
+    const changed = `${labelOf(root)} changes ${shared.root ?? 'an object'}.${shared.key} and reads an array of objects`;
     fail(
       root,
-      `${labelOf(root)} changes ${shared.root ?? 'an object'}.${shared.key} and reads an array of objects with a field ${shared.element ? 'size' : shared.key}. The changed object can be in the array, so this is unsupported`,
+      shared.key === 'length'
+        ? `${changed}. The changed array can be the same one, so this is unsupported`
+        : `${changed} with a field ${shared.element ? 'size' : shared.key}. The changed object can be in the array, so this is unsupported`,
     );
+  }
   if (notified && stableKeys.size)
     fail(notified, 'A notification that the application can replace is unsupported with an array of objects');
   const getter = ts.isGetAccessorDeclaration(root);

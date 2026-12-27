@@ -162,16 +162,24 @@ test.each([
     'f(items: readonly Item[]): number { this.id = 7; return items.length > 0 ? items[0]!.id : 0; }',
     inArray,
   ],
-  ['a write to a parameter', 'f(one: Cart): number { one.id = 7; return this.items.length; }', inArray],
+  [
+    'a write to a parameter',
+    'f(one: Cart): number { one.id = 7; return this.items.some((i) => i.id > 3) ? 1 : 0; }',
+    inArray,
+  ],
   [
     'a write in another method',
-    'set(): void { this.id = 7; }\n  /** @ensures true */\n  f(): number { this.set(); return this.items.length; }',
+    'set(): void { this.id = 7; }\n  /** @ensures true */\n  f(): number { this.set(); return this.items.some((i) => i.id > 3) ? 1 : 0; }',
     inArray,
   ],
   ['a write to an element', 'f(): void { this.items[0]!.id = 7; }', 'Assignment only supported for let locals'],
   ['push to the field', `f(): void { this.items.push(${item}); }`, 'push is supported only on a local array'],
   ['a new array in the field', 'f(): number { this.items = []; return 1; }', 'Assignment only supported'],
-  ['a new length', 'f(): number { this.items.length = 0; return 1; }', 'Assignment only supported'],
+  [
+    'a new length',
+    'f(): number { this.items.length = 0; return this.items.some((i) => i.id > 3) ? 1 : 0; }',
+    'Assignment only supported',
+  ],
   ['another name of the field', 'f(): number { const all = this.items; all.pop(); return 1; }', ''],
   ['push to a parameter', `f(items: Item[]): void { items.push(${item}); }`, 'Array parameter items is changed here'],
   [
@@ -188,6 +196,137 @@ test.each([
   },
   200_000,
 );
+
+const keeps = `/** @ensures result === old(this.items.length) */`;
+const firstKept = `/** @requires this.items.length > 0
+   * @ensures Object.is(result, old(this.items[0].price)) */`;
+test.each([
+  ['length = 0', 'this.items.length = 0;'],
+  ['length--', 'this.items.length--;'],
+  ['push', `this.items.push(${item});`],
+  ['pop', 'this.items.pop();'],
+  ['splice', 'this.items.splice(0, 1);'],
+  ['sort', 'this.items.sort((a, b) => a.price - b.price);'],
+  ['reverse', 'this.items.reverse();'],
+  ['another array', 'this.items = this.more;'],
+])(
+  '%s in a callee, through an alias and through a parameter is no secret',
+  async (_, change) => {
+    const [alias, other] = ['me', 'c'].map((name) => change.replace('this.', name + '.'));
+    const { verified } = await check(`${head}  more: Item[] = [];
+  change(): void { ${change} }
+  ${keeps}
+  callee(): number { this.change(); return this.items.length; }
+  ${firstKept}
+  calleeElement(): number { this.change(); return this.items[0]!.price; }
+  ${keeps}
+  alias(): number { const me = this; ${alias} return this.items.length; }
+  ${firstKept}
+  aliasElement(): number { const me = this; ${alias} return this.items[0]!.price; }
+  ${keeps}
+  other(c: Cart): number { ${other} return this.items.length; }
+  ${firstKept}
+  otherElement(c: Cart): number { ${other} return this.items[0]!.price; }
+}
+`);
+    // Neither sort nor reverse changes the length, but methods do not know them.
+    expect(verified).toEqual([]);
+  },
+  200_000,
+);
+
+test('a second field or a parameter can be the same array', async () => {
+  const { verified, messages } = await check(`${head}  more: Item[] = [];
+  /** @requires this.items.length > 0
+   * @ensures result > 0 */
+  length(): number { this.more.length = 0; return this.items.length; }
+  ${firstKept}
+  element(): number { this.more.length = 0; return this.items[0]!.price; }
+  /** @requires items.length > 0
+   * @ensures result > 0 */
+  given(items: readonly Item[]): number { this.more.length = 0; return items.length; }
+}
+`);
+  expect(verified).toEqual([]);
+  expect(messages.filter((m) => m.includes('The changed array can be the same one'))).toHaveLength(2);
+}, 200_000);
+
+test('a method that needs only the length can change it, and an entry length is that of the field', async () => {
+  const { verified, messages } = await check(`${head}  /** @ensures this.items.length === 0 */
+  clear(): void { this.items.length = 0; }
+  /** @ensures this.items.length === 0 */
+  clearByCall(): void { this.drop(); }
+  drop(): void { this.items.length = 0; }
+  get count(): number { return this.items.length; }
+  /** @ensures result === this.items.length */
+  viaGetter(): number { return this.count; }
+  /** @ensures result === this.items.length */
+  viaMethod(): number { return this.size(); }
+  /** @ensures result === this.items.length */
+  size(): number { return this.items.length; }
+  /** @ensures result === this.items.length */
+  next(): number { this.id = 3; return this.items.length; }
+  /** @ensures Object.is(result, this.items.length > 0 ? this.items[0].price : 0) */
+  linked(): number { return this.count > 0 ? this.items[0]!.price : 0; }
+  /** @ensures result.length === items.length + 1 && result[items.length].price === 2 */
+  more(items: readonly Item[]): readonly Item[] { return [...items, ${item}]; }
+}
+`);
+  const few = await check(`export interface Item { id: number; price: number }
+/** @invariant this.list.length <= 5 */
+export class Few {
+  list: Item[];
+  constructor() { this.list = []; }
+  /** @ensures result <= 5 */
+  size(): number { return this.list.length; }
+  /** @ensures this.list.length === 0 */
+  clear(): void { this.list.length = 0; }
+  /** @requires this.list.length > 5
+   * @ensures false */
+  never(): number { return this.list[0]!.price; }
+}
+`);
+  const names = ['clear', 'clearByCall', 'viaGetter', 'viaMethod', 'size', 'next', 'linked', 'more'];
+  expect(verified.toSorted()).toEqual(names.map((n) => 'Cart.' + n).toSorted());
+  expect(messages).toEqual([]);
+  expect(few.verified.toSorted()).toEqual(['Few.clear', 'Few.size']);
+  expect(few.messages.join('\n')).toContain('Unsatisfiable preconditions');
+}, 200_000);
+
+test.each([
+  ['items', '() { return []; }', 'C.items is overridden in D'],
+  ['price', '() { return 1; }', 'price is an accessor of D'],
+])(
+  'a subclass with a getter for %s',
+  async (name, body, message) => {
+    const text = `/** @typedef {{ id: number, price: number }} Item */
+export class C {
+  /** @type {Item[]} */
+  items = [];
+  price = 1;
+  id = 1;
+  /** @returns {boolean}
+   * @requires this.items.length > 0
+   * @ensures result */
+  f() { return Object.is(this.items[0].price, this.items[0].price); }
+}
+export class D extends C { get ${name}${body} set ${name}(v) {} }
+`;
+    const { verified, messages } = await check(text, 'js', true);
+    expect(verified).toEqual([]);
+    expect(messages.join('\n')).toContain(message);
+  },
+  200_000,
+);
+
+test('toSorted says what is missing', async () => {
+  const { messages } = await check(`/// <reference lib="es2023" />
+${head}  /** @ensures result.length === items.length */
+  sorted(items: readonly Item[]): Item[] { return items.toSorted((a, b) => a.price - b.price); }
+}
+`);
+  expect(messages.join('\n')).toContain('The type of the elements of this array is not known here');
+}, 200_000);
 
 test('elements that can have a getter, and a field with a numeric type', async () => {
   const text = `${head}  /** @requires items.length > 0
