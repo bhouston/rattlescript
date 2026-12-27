@@ -218,6 +218,7 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 - The call is in a constructor, or can lead back to the method that contains it, as in a tree whose nodes call the method of their children.
 - The result is an object, unless the contract has the clause `@ensures result === this` or names a parameter in this way, or the result is an array or can be `null` or `undefined`.
 - `@writes` lists a field that holds an object or an array.
+- An argument, or the object of the call, is a private constant with `@scratch` or `@fixed`, directly or through another method or function. The proof of the override takes it for another object.
 
 The same rules hold for a getter. A read such as `this.shape.area` then knows only the `@ensures` of the getter in the class of `this.shape`. These are the differences:
 
