@@ -895,7 +895,9 @@ function classInputs(
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
   const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
-  const wrongStore = wrongStores(program, sources, written, original, generated, others);
+  const wrongStore = wrongStores(program, sources, written, original, generated, others, (...field) =>
+    unsetField?.(...field),
+  );
   return {
     diagnostics,
     classes: {
