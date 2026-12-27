@@ -1374,7 +1374,7 @@ const pair = async (x: bigint): Promise<readonly bigint[]> => [x, x];
 async function get(url: string): Promise<{ readonly status: number }> { return { status: url.length }; }
 /** @trusted
  * @requires true */
-export async function save(o: { readonly x: bigint }): Promise<void> { (o as { x: bigint }).x = 0n; }
+export async function save(o: { readonly x: bigint }): Promise<void> { Reflect.set(o, 'x', 0n); }
 `;
 
 test.each([
@@ -1440,7 +1440,7 @@ test('a trusted function can change an object while Promise.all starts the rest'
   const source = (values: string) => `
 /** @trusted
  * @requires true */
-async function touch(o: { readonly x: bigint }): Promise<void> { (o as { x: bigint }).x = 0n; }
+async function touch(o: { readonly x: bigint }): Promise<void> { Reflect.set(o, 'x', 0n); }
 async function id(x: bigint): Promise<bigint> { return x; }
 /** @ensures result */
 export async function f(o: { x: bigint }): Promise<boolean> { const x = o.x; await Promise.all([${values}]); return true; }`;
@@ -1485,7 +1485,7 @@ export const two = async (): Promise<number> => count(1n, 2n);`;
 test('a checked function that calls a trusted one can change an object while Promise.all starts the rest', async () => {
   const base = `/** @trusted
  * @requires true */
-async function touch(o: { readonly x: bigint }): Promise<void> { (o as { x: bigint }).x = 0n; }
+async function touch(o: { readonly x: bigint }): Promise<void> { Reflect.set(o, 'x', 0n); }
 async function id(x: bigint): Promise<bigint> { return x; }
 async function calm(o: { x: bigint }): Promise<void> { await id(o.x); }
 async function mid(o: { x: bigint }): Promise<void> { if (o.x > 0n) { await touch(o); } }
@@ -1510,7 +1510,7 @@ export async function f(o: { x: bigint }): Promise<boolean> { const x = o.x; con
 test('a function inside an async function reads an object where it is called', async () => {
   const source = (first: string, values: string, rest = 'return b === x;') => `/** @trusted
  * @requires true */
-async function touch(o: { readonly x: bigint }): Promise<void> { (o as { x: bigint }).x = 0n; }
+async function touch(o: { readonly x: bigint }): Promise<void> { Reflect.set(o, 'x', 0n); }
 /** @ensures result === x */
 async function id(x: bigint): Promise<bigint> { return x; }
 /** @ensures result */

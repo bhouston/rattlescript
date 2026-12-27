@@ -54,6 +54,7 @@ import {
 } from './terms.js';
 import {
   filtered,
+  sorted,
   firstMatch,
   freshArray,
   freshCells,
@@ -108,6 +109,7 @@ import {
   statements,
 } from './ir.js';
 import type {
+  ArraySort,
   Expr,
   ExternalCall,
   Fn,
@@ -669,6 +671,9 @@ class Execution {
   private readonly equalities: Equality[] = [];
   /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly universals: Problem['universals'] = [];
+  private readonly free: Problem['free'] = [];
+  private readonly parsed: Problem['parsed'] = [];
   private fresh = 0;
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
@@ -863,8 +868,8 @@ class Execution {
 
   /** What a call passed for the function parameter that an expression calls, if a call runs. */
   private passed({ name, loc }: Extract<Expr, { kind: 'apply' }>): Given | undefined {
-    // A field such as `.id` of a type parameter is no function parameter.
-    if (name.startsWith('.')) return;
+    // A field such as `.id` of a type parameter is no function parameter, and neither is the number of a new object.
+    if (/^[.#]/.test(name)) return;
     const given = this.given.get(name);
     if (!given && this.callDepth) throw new Unsupported(loc, `Expected the function that the call passes for ${name}`);
     return given;
@@ -2027,7 +2032,9 @@ class Execution {
       e.kind === 'join' ||
       e.kind === 'slice' ||
       e.kind === 'pick' ||
+      e.kind === 'sorted' ||
       e.kind === 'parts' ||
+      (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
       e.kind === 'keys' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
@@ -2042,9 +2049,21 @@ class Execution {
         if (!value) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
         return value;
       }
+      case 'external': {
+        const { z: length } = this.expr(e.args[0]!, env, path) as IntegerTerm;
+        const name = 'external' + this.fresh++;
+        this.free.push([name, e.spec.sort as ArraySort]);
+        return freshArray(this.ctx, e.spec.sort as ArraySort, name, length);
+      }
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
+      }
+      case 'sorted': {
+        const array = this.array(e.name, env)!;
+        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
+        this.queries.push({ assume: facts });
+        return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'keys': {
         for (const check of e.checks) this.expr(check, env, path);
@@ -2160,13 +2179,13 @@ class Execution {
           length: array.length,
           sort,
           read: (at) => {
-            const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
+            const replace = <T extends Bool | Arith | FP | Seq>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             const moved = (term: Term): Term => {
               if (term.sort === 'float64') return fp.floating(replace(term.z));
               if (term.sort === 'boolean') return bool(replace(term.z));
               if (term.sort === 'generic') return { ...term, z: replace(term.z) };
-              if (term.sort === 'string' || term.sort === 'object')
-                throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
+              if (term.sort === 'string') return { sort: 'string', z: replace(term.z) };
+              if (term.sort === 'object') throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
               return {
                 sort: term.sort,
                 z: replace(term.z),
@@ -2790,7 +2809,9 @@ class Execution {
           if (impure(this.queries[i]!)) throw new Unsupported(loc, 'Impure quantified expression');
         }
         return bool(
-          e.op === 'forall' ? this.ctx.ForAll([index], range.implies(body)) : this.ctx.Exists([index], range.and(body)),
+          e.op === 'forall'
+            ? this.forAll(index, range, upper.z.le(lower.z), body)
+            : this.ctx.Exists([index], range.and(body)),
         );
       }
       case 'unary': {
@@ -3501,11 +3522,12 @@ class Execution {
         if (at) return e.method === 'some' ? bool(at.ge(0)) : { sort: 'number', z: at };
         const { array, index, range, body } = this.callback(e, env, path);
         const test = predicate(body, e.body.loc);
-        if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
+        if (e.method === 'every') return bool(this.forAll(index, range, array.length.le(0), test));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
         const found = this.ctx.Int.const('found' + this.fresh++);
-        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
-        if (e.method === 'findIndex') return { sort: 'number', z: found };
+        const last = e.method.startsWith('findLast');
+        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
+        if (e.method.endsWith('Index')) return { sort: 'number', z: found };
         // Without a match, the element at -1 has no meaning, and the flag says so.
         return this.stored(unlessMissing(this.ctx, found.eq(-1), array.read(found), array.sort), path);
       }
@@ -3518,6 +3540,7 @@ class Execution {
       case 'join':
       case 'slice':
       case 'pick':
+      case 'sorted':
       case 'parts':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
@@ -3714,12 +3737,12 @@ class Execution {
    * with what is known about the values.
    */
   private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
     for (const name of names) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
-        // The arrays of an array of records have one length.
         const all = arrayName(name);
         const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.fresh++);
         lengths.set(all, length);
@@ -3743,7 +3766,9 @@ class Execution {
         continue;
       }
       if (old.sort === 'cells') {
-        const cells = freshCells(this.ctx, old.elem, symbol, this.ctx.Int.const(symbol));
+        const length = lengths.get(arrayName(name)) ?? this.ctx.Int.const(symbol);
+        if (name.includes('[]')) lengths.set(arrayName(name), length);
+        const cells = freshCells(this.ctx, old.elem, symbol, length);
         path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
         env.set(name, cells);
         continue;
@@ -3993,6 +4018,12 @@ class Execution {
     }
   }
 
+  private forAll(index: Arith, range: Bool, none: Bool, body: Bool): Bool {
+    const whole = this.ctx.ForAll([index], range.implies(body));
+    this.universals.push({ whole, index, body, none });
+    return whole;
+  }
+
   /** What a getter of a Date gives. Its contract says more. Only the offset can have a fraction. */
   private getter({ name }: ExternalCall['spec'], invalid: Bool): fp.FloatTerm {
     const id = 'getter' + this.fresh;
@@ -4000,7 +4031,15 @@ class Execution {
     return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: this.ctx.Int.const(id) });
   }
 
-  private external(call: ExternalCall, caller: Env, path: Bool): Term | undefined {
+  /** A value that a schema gives. Its string exists, like that of a parameter, so its length is a safe integer. */
+  private anything(sort: Mixed, name: string, path: Bool): AnyTerm {
+    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh, true);
+    this.parsed.push(term);
+    this.queries.push({ source: { kind: 'external', name }, assume: path.implies(domain) });
+    return term;
+  }
+
+  private external(call: ExternalCall, caller: Env, path: Bool): AnyTerm | undefined {
     const { spec, receiver, loc } = call;
     this.guard(call, caller, path);
     const env: Env = new Map();
@@ -4043,14 +4082,16 @@ class Execution {
           )
         : spec.name === 'DateConstructor.now'
           ? this.someTime()
-          : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
+          : isMixed(spec.sort as Sort)
+            ? this.anything(spec.sort as Mixed, spec.name, path)
+            : this.symbol(this.termSort(spec.sort as Sort), 'external' + this.fresh);
     this.fresh++;
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
     if (result.sort === 'string')
       this.queries.push({
         source: { kind: 'external', name: spec.name },
-        assume: path.implies(this.sized(result)),
+        assume: path.implies(spec.declaration ? this.give(result) : this.sized(result)),
       });
     if (spec.sort === 'float32' && result.sort === 'float64')
       this.queries.push({
@@ -4604,6 +4645,7 @@ class Execution {
         // The arrays of an array of records have one length.
         const length = lengths.get(arrayName(name)) ?? z;
         lengths.set(arrayName(name), length);
+        this.free.push([String(i), sort]);
         const { read, ...rest } = freshArray(this.ctx, sort, String(i), length);
         const array: ArrayValue = {
           ...rest,
@@ -4630,7 +4672,21 @@ class Execution {
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     if (rounding.length) this.omitRounding(rounding);
-    const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, touched, relaxed } = this;
+    const {
+      heap,
+      queries,
+      refuted,
+      arrays,
+      inputs,
+      reads,
+      folds,
+      hasExpensiveMath,
+      touched,
+      relaxed,
+      universals,
+      free,
+      parsed,
+    } = this;
     return {
       fn,
       args,
@@ -4645,6 +4701,9 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      universals,
+      free,
+      parsed,
       ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
@@ -4728,10 +4787,13 @@ function escaping(body: Stmt[]): Stmt[] {
   });
 }
 
+/** Whether an expression calls a method of a package that can throw. */
+const throwing = (e: Expr): boolean => (e.kind === 'external' && !!e.spec.throws) || children(e).some(throwing);
+
 /**
  * The functions with a throw statement, or with a call of such a function, where no `catch` guards it. A package
  * function is one of them, because its contract does not say that it returns. With `conversions`, one that can run the
- * code of an object is too.
+ * code of an object or of a schema is too.
  */
 export function mayThrow(functions: Fn[], conversions = true): Set<string> {
   const throws = new Set<string>();
@@ -4741,7 +4803,9 @@ export function mayThrow(functions: Fn[], conversions = true): Set<string> {
     if (
       trusted ||
       waits ||
-      [...statements(escaping(body))].some((s) => s.kind === 'throw' || (conversions && converts(s)))
+      [...statements(escaping(body))].some(
+        (s) => s.kind === 'throw' || (conversions && (converts(s) || expressions(s).some(throwing))),
+      )
     )
       throws.add(name);
   }

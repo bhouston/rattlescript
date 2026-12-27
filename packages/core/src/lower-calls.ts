@@ -38,6 +38,7 @@ import {
   mapSorts,
   nullableArgument,
   recordArgument,
+  recordPath,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
@@ -280,7 +281,7 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
 
 /** The array that a function gets for an argument. It gets the values of a local Set, as of a Set parameter. */
 function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
-  const sort = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
+  const sort = ts.isIdentifier(arg) || lowering.fieldArray(arg) ? scope.get(lowering.irName(arg)) : undefined;
   if (!isCollection(sort)) return sort;
   const { key, value } = collectionParts(sort);
   return value ? undefined : arrayOf(key as Scalar);
@@ -698,6 +699,11 @@ export function functionCall(
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) {
       const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
+      if (mutable.has(recordPath(lowering, arg!, scope, mode)!.name) && target.fn.recordResult?.array)
+        fail(
+          arg!,
+          'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
+        );
       checkFields(checker, arg!, checker.getTypeAtLocation(parameters[i]!), true);
       return values;
     }
@@ -736,7 +742,7 @@ export function functionCall(
       // An array of records for a type parameter. See `givenRecords`.
       const records = lowered.get(arg);
       if (records && `${records.sort}[]` === sort) return [records.expr];
-      if (!ts.isIdentifier(arg) || arrayArgument(lowering, arg, scope) !== sort)
+      if (!lowering.isName(arg) || arrayArgument(lowering, arg, scope) !== sort)
         fail(
           arg,
           target.fn.params.some((p) => p.name === input && p.set)

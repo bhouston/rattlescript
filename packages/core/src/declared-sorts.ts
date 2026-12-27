@@ -323,7 +323,7 @@ export function plain(type: ts.Type, opaque = false) {
 }
 
 /** The one value of a literal type as JavaScript writes it. */
-function literalText(t: ts.Type): string | undefined {
+export function literalText(t: ts.Type): string | undefined {
   if (t.flags & ts.TypeFlags.EnumLiteral) return;
   if (t.flags & ts.TypeFlags.BooleanLiteral) return (t as { intrinsicName?: string }).intrinsicName;
   if (t.isStringLiteral()) return JSON.stringify(t.value);
