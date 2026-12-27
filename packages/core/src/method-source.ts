@@ -8,7 +8,7 @@ import { libraryTypes, type Libraries } from './library.js';
 import { hiddenMisfits } from './undone-checks.js';
 import { locate } from './unsupported.js';
 import type { UnsetField } from './early-reads.js';
-import type { SeenAs, WrongStore } from './wrong-stores.js';
+import type { OtherMap, SeenAs, WrongStore } from './wrong-stores.js';
 
 const core = '@rattlescript/core';
 
@@ -142,6 +142,8 @@ export class MethodSources {
     readonly unsetField?: UnsetField,
     /** The paths of the files of the run, which can lead to more files by their imports. */
     readonly inputs: readonly string[] = [],
+    /** What can stand for a built-in collection, from the {@link otherMaps} of an ordinary run. */
+    readonly otherMap?: OtherMap,
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

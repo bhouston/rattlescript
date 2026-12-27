@@ -1711,6 +1711,11 @@ export class Methods {
     const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
     const other = values.map(containerOf).find((found) => found && found !== name);
     if (other) throw new Error(`Field ${key} holds ${other}, but its type is ${name}`);
+    if (this.checked?.otherMap) {
+      const found = this.checked.otherMap(name);
+      if (found) throw new Error(`${found}, so its methods can run instead of those of ${name} in the field ${key}`);
+      return;
+    }
     const named = new RegExp(`\\b${name}\\b`);
     // `const Base = Map; class Layers extends Base {}`
     const extendsIt = (node: ts.Node): ts.Node | undefined => {

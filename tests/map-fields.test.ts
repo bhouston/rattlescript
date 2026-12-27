@@ -472,6 +472,71 @@ export class C {
     expect((await check(text('this.count'))).messages).toEqual(['Undeclared write of this.m in add']);
   });
 
+  // Without --isolated, TypeScript knows what can be in the field.
+  const base = 'export const Base = Map<string, number>;';
+  const own = '{ override set(k: string, v: number): this { return this; } }';
+  test.each<[string, Record<string, string>, string, string?]>([
+    ['a map', { other: 'export class A extends Set<string> {}' }, 'new Map<string, number>()'],
+    [
+      'a class with some of the methods',
+      { other: 'export class A { has(k: string) { return !k; } set() {} }' },
+      'new Map<string, number>()',
+    ],
+    [
+      'a class that extends an import',
+      { base, other: `import { Base as B } from './base.js'; export class Own extends B ${own}` },
+      'new other.Own()',
+      'can stand for a Map',
+    ],
+    [
+      'a member',
+      { other: `const o = { b: Map<string, number> }; export class Own extends o.b ${own}` },
+      'new other.Own()',
+      'can stand for a Map',
+    ],
+    [
+      'a function',
+      { other: `const f = () => Map<string, number>; export class Own extends f() ${own}` },
+      'new other.Own()',
+      'can stand for a Map',
+    ],
+    [
+      'an object literal',
+      {
+        other:
+          'const m = new Map<string, number>(); export const own: Map<string, number> = { size: 0, clear() {}, delete: () => false, forEach() {}, get: () => 1, has: () => false, set() { return this; }, entries: () => m.entries(), keys: () => m.keys(), values: () => m.values(), [Symbol.iterator]: () => m.entries(), [Symbol.toStringTag]: "" };',
+      },
+      'other.own',
+      'can stand for a Map',
+    ],
+    [
+      'an unknown base class',
+      { other: 'const A: any = Map; export class Own extends A {}' },
+      'new Map<string, number>()',
+      'The class in line 1 of other.ts can extend a Map',
+    ],
+  ])('finds what another file can store: %s', async (_, files, value, message) => {
+    const folder = mkdtempSync(join(directory, 'run-'));
+    const all: Record<string, string> = {
+      ...files,
+      cache: `export class Cache {
+  ids: Map<string, number>;
+  constructor() { this.ids = new Map(); }
+  /** @ensures this.ids.has(k) */
+  add(k: string): void { this.ids.set(k, 1); }
+}`,
+      main: `import * as other from './other.js'; import { Cache } from './cache.js'; export { other }; new Cache().ids = ${value};`,
+    };
+    for (const [name, text] of Object.entries(all)) writeFileSync(join(folder, name + '.ts'), text);
+    const { verified, diagnostics } = await verify(
+      Object.keys(all).map((name) => join(folder, name + '.ts')),
+      { contractsOnly: true },
+    );
+    expect(verified).toEqual(message ? [] : ['Cache.add']);
+    if (message) expect(diagnostics.map((d) => d.message).join()).toContain(message);
+    else expect(diagnostics).toEqual([]);
+  });
+
   test('checks a method again when a class extends Map in another file', async () => {
     const [main, other] = ['main.js', 'other.js'].map((name) => join(directory, name)) as [string, string];
     writeFileSync(main, one(map));
@@ -481,5 +546,13 @@ export class C {
     expect((await session.verify([main, other], options)).verified).toContain('Cache.add');
     writeFileSync(other, 'export class Own extends Map { set() { return this; } }');
     expect((await session.verify([main, other], options)).verified).not.toContain('Cache.add');
+    // Without --isolated, also through a variable of a third file.
+    const base = join(directory, 'base.js');
+    writeFileSync(base, 'export const Base = Set;');
+    writeFileSync(other, "import { Base } from './base.js'; export class Own extends Base {}");
+    const files = [main, other, base];
+    expect((await session.verify(files)).verified).toContain('Cache.add');
+    writeFileSync(base, 'export const Base = Map;');
+    expect((await session.verify(files)).verified).not.toContain('Cache.add');
   });
 });

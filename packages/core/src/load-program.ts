@@ -40,7 +40,7 @@ import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
 import type { Settings } from './settings.js';
-import type { SeenAs, WrongStore } from './wrong-stores.js';
+import type { OtherMap, SeenAs, WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -55,6 +55,8 @@ export interface ClassInputs {
   wrongStore: WrongStore;
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
+  /** What the code of that run can store in place of a built-in collection. */
+  otherMap: OtherMap;
   /** The fields that `new` can leave without a value in that run. */
   unsetField: UnsetField;
   /** Every file that runs, and the generated ones. */
@@ -277,6 +279,7 @@ function rewriteProgram(
     classes?.seenAs,
     classes?.unsetField ?? unsetField,
     classes?.running ?? inputs.files,
+    classes?.otherMap,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

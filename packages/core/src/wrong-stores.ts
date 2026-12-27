@@ -1,6 +1,6 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
-import { javascriptFile } from './extensions.js';
+import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
@@ -45,6 +45,12 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+/** The line of a node in the file that the user wrote. */
+function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location) => Location) {
+  const { line, character } = source.getLineAndCharacterOfPosition(offset);
+  return original({ file: source.fileName, line: line + 1, column: character + 1 });
+}
+
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
@@ -61,10 +67,7 @@ export function wrongStores(
   contractsOnly = false,
 ): WrongStore {
   const checker = program.getTypeChecker();
-  const placeOf = (source: ts.SourceFile, offset: number) => {
-    const { line, character } = source.getLineAndCharacterOfPosition(offset);
-    return original({ file: source.fileName, line: line + 1, column: character + 1 });
-  };
+  const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
   const find = () =>
     files.flatMap((source) => {
       const line = (offset: number) => placeOf(source, offset).line;
@@ -178,5 +181,57 @@ export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs 
           for (const c of classes) if (step.to.some((to) => related(c, to))) places.add(classPlace(c));
         }
     return places;
+  };
+}
+
+/** What can be in a field for a built-in `Map`, or another collection with this name, although it is not one. */
+export type OtherMap = (name: string) => string | undefined;
+
+/**
+ * Finds the classes and values that TypeScript accepts as a collection of the platform although they have another type,
+ * whose methods can do something else, and the classes whose base class is unknown.
+ */
+export function otherMaps(
+  files: ts.SourceFile[],
+  checker: ts.TypeChecker,
+  original: (loc: Location) => Location,
+): OtherMap {
+  const library = (type: ts.Type) => !!type.getSymbol()?.declarations?.some(builtIn);
+  const namesOf = (type: ts.Type) => type.getProperties().map((p) => p.escapedName);
+  const accepted = (type: ts.Type, members: ts.__String[]): boolean => {
+    if (type.isUnion()) return type.types.some((t) => accepted(t, members));
+    if (library(type)) return false;
+    const own = new Set(namesOf(type));
+    return members.every((member) => own.has(member));
+  };
+  const find = (name: string) => {
+    const symbol = checker
+      .getSymbolsInScope(files[0]!, ts.SymbolFlags.Interface)
+      .find((s) => s.name === name && s.declarations?.some(builtIn));
+    if (!symbol) return `The type ${name} of TypeScript is not found`;
+    const members = namesOf(checker.getDeclaredTypeOfSymbol(symbol));
+    const visit = (node: ts.Node): string | undefined => {
+      const base =
+        ts.isClassLike(node) &&
+        node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      const open = ts.TypeFlags.Any | ts.TypeFlags.TypeParameter;
+      const unknown = base && !!(checker.getTypeAtLocation(base).flags & open);
+      const value = ts.isClassLike(node) || ts.isExpression(node);
+      if (unknown || (value && accepted(checker.getTypeAtLocation(node), members))) {
+        const { file, line } = lineOf(node.getSourceFile(), node.getStart(), original);
+        const what = ts.isClassLike(node) ? 'class' : 'value';
+        return `The ${what} in line ${line} of ${basename(file)} can ${unknown ? 'extend' : 'stand for'} a ${name}`;
+      }
+      return ts.forEachChild(node, visit);
+    };
+    for (const file of files) {
+      const found = visit(file);
+      if (found) return found;
+    }
+  };
+  const known = new Map<string, string | undefined>();
+  return (name) => {
+    if (!known.has(name)) known.set(name, find(name));
+    return known.get(name);
   };
 }

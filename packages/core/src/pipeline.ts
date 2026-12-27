@@ -34,7 +34,7 @@ import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
-import { seenAs, wrongStores } from './wrong-stores.js';
+import { otherMaps, seenAs, wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -834,13 +834,8 @@ function classInputs(
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
-  const wrongStore = wrongStores(
-    program,
-    sources,
-    written,
-    (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
-    contractsOnly,
-  );
+  const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+  const wrongStore = wrongStores(program, sources, written, original, contractsOnly);
   return {
     diagnostics,
     classes: {
@@ -850,6 +845,7 @@ function classInputs(
       distrusted,
       wrongStore,
       seenAs: seenAs(sources, checker),
+      otherMap: otherMaps(sources, checker, original),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       running: [...running, ...generated.keys()],
     } satisfies ClassInputs,
