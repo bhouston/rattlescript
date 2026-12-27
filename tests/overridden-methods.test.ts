@@ -1039,6 +1039,12 @@ const q = new X(new <<Other|||B>>());\nconst p: X<B> = q;`,
 const x = new X< <<Other|||B>> >();\nx.v.push(new <<Other|||B>>());`,
       'x.get()',
     ],
+    ['a spread argument', 'const mk = (b: B): B => b;', 'mk(...([new <<Other|||B>>()] as const))'],
+    [
+      'spread arguments',
+      `const mk = (n: number, b: B): B => b;\nconst args = [1, new <<Other|||B>>()] as const;`,
+      'mk(...args)',
+    ],
     ['a list of classes', 'const E = [B, <<Other|||B>>][1]!;', 'new E()'],
     ['a list of objects', 'const q = [{ b: new B() }, { b: new <<Other|||B>>() }];', 'q[1]!.b'],
     [
@@ -1090,8 +1096,40 @@ list[0]!.x = -9;
     expect((await check({ 'a.ts': classes, 'b.ts': "import './a.js';\n" + store })).verified).toContain('H.g');
   });
 
+  const bad = `class Bad {
+  /** @param {number} n */
+  v(n) { return -7; }
+}
+`;
+  const mixin = `const mix = (X) => class extends X {};\nclass E extends mix(<<Other|||B>>) {}`;
+  const field = (type: string) => `class R {
+  constructor() {
+    /** @type {${type}} */
+    this.b = new B();
+  }
+}
+const r = new R();
+r.b = new <<Other|||B>>();`;
   test.each([
     ['a constant', '/** @type {typeof B} */\nconst E = <<Other|||B>>;'],
+    ['a mixin and a union with null', `${mixin}\n/** @type {B | null} */\nconst b = new E();`, '/** @type {B} */ (b)'],
+    [
+      'a mixin and a union with a string',
+      `${mixin}\n/** @type {B | string} */\nconst b = new E();`,
+      '/** @type {B} */ (b)',
+    ],
+    ['a mixin and an array', `${mixin}\n/** @type {(B | null)[]} */\nconst b = [new E()];`, '/** @type {B} */ (b[0])'],
+    [
+      'an assignment in a cast',
+      `${bad}/** @type {typeof B} */\nlet E = B;\nconst any = /** @type {any} */ (E = <<Bad|||B>>);`,
+    ],
+    [
+      'an array of a class that fits nowhere',
+      `${bad}const all = [<<Bad|||B>>];\n/** @type {(typeof B)[]} */\nconst list = all;`,
+      'new list[0]()',
+    ],
+    ['a store in a field', field('B'), 'r.b'],
+    ['a store in a field that can be null', field('B | null'), '/** @type {B} */ (r.b)'],
     ['a constant without a type', 'const E = <<Other|||B>>;'],
     ['a mixin', 'const mix = (X) => class extends X {};\nclass E extends mix(<<Other|||B>>) {}'],
     [
@@ -1103,7 +1141,7 @@ const X = <<Other|||B>>;
 const mix = (Base) => class extends Base {};
 class E extends mix(X) {}`,
     ],
-  ])('%s in JavaScript', async (_, code) => {
+  ])('%s in JavaScript', async (_, code, made = 'new E()') => {
     const source = `export class B {
   /** @returns {number}
    * @ensures result === 1 */
@@ -1117,7 +1155,7 @@ export class H {
 }
 class Other { v() { return -7; } }
 ${code}
-export const f = () => new H().f(new E());
+export const f = () => new H().f(${made});
 `;
     const [wrong, right] = twins(source);
     expect(run(wrong, 'f')['f']()).toBe(-7);
@@ -1161,7 +1199,19 @@ export class K {
     expect((await check({ 'a.ts': counter, 'b.ts': load + right })).verified).toContain('K.get');
   });
 
-  test('a store through a value of one of two classes', async () => {
+  test.each([
+    ['a value', 'K | Q', '', 'const put = (z: Z) => { z.n = -9; };', 'u'],
+    ['an array', '(K | Q)[]', '[', 'const put = (z: Z[]) => { z[0]!.n = -9; };', 'u[0]!'],
+    ['a Set', 'Set<K | Q>', 'new Set([', 'const put = (z: Set<Z>) => { for (const x of z) x.n = -9; };', '[...u][0]!'],
+    [
+      'a Map',
+      'Map<number, K | Q>',
+      'new Map([[0,',
+      'const put = (z: Map<number, Z>) => { z.get(0)!.n = -9; };',
+      'u.get(0)!',
+    ],
+  ])('a store through %s of one of two classes', async (_, type, open, put, item) => {
+    const close = { '': '', '[': ']', 'new Set([': '])', 'new Map([[0,': ']])' }[open];
     const counter = (name: string) => `/** @invariant this.n >= 0 */
 export class ${name} {
   n = 0;
@@ -1171,10 +1221,10 @@ export class ${name} {
 }
 `;
     const code = `class Z { n = 0; m = 0; get(): number { return 1; } }
-const put = (z: Z) => { z.n = -9; };
-const both = (u: K | Q) => { put(u); return u.get(); };
-export const f = () => both(new K());
-export const g = () => both(new Q());
+${put}
+const both = (u: ${type}) => { put(u); return ${item}.get(); };
+export const f = () => both(${open}new K()${close});
+export const g = () => both(${open}new Q()${close});
 `;
     const classes = counter('K') + counter('Q');
     const node = run(classes + code, 'f', 'g');

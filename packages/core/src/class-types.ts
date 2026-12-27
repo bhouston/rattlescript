@@ -3,7 +3,7 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
-import { isPattern, memberKey } from './module-writes.js';
+import { isPattern, memberKey, storing } from './module-writes.js';
 import { baseOf, classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
 
 /**
@@ -40,9 +40,9 @@ function cast(node: ts.Expression) {
 const inCast = (node: ts.Expression) =>
   !!ts.findAncestor(node.parent, (n) => {
     if (ts.isAssertionExpression(n) || (ts.isParenthesizedExpression(n) && ts.getJSDocType(n))) return true;
-    return ts.isStatement(n) || ts.isFunctionLike(n) || ts.isCallExpression(n) || ts.isNewExpression(n)
-      ? 'quit'
-      : false;
+    // `/** @type {any} */ (shape = square)` says nothing about the value of the variable.
+    const stops = ts.isStatement(n) || ts.isFunctionLike(n) || ts.isCallExpression(n) || ts.isNewExpression(n);
+    return stops || (ts.isBinaryExpression(n) && storing.has(n.operatorToken.getText())) ? 'quit' : false;
   });
 
 const optional = (property: ts.Symbol) => !!(property.flags & ts.SymbolFlags.Optional);
@@ -92,6 +92,16 @@ const typeArguments = (type: ts.Type, checker: ts.TypeChecker): readonly ts.Type
   (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference
     ? checker.getTypeArguments(type as ts.TypeReference)
     : [];
+
+/** The types that hold no object. */
+const primitive =
+  ts.TypeFlags.StringLike |
+  ts.TypeFlags.NumberLike |
+  ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.BooleanLike |
+  ts.TypeFlags.ESSymbolLike |
+  ts.TypeFlags.VoidLike |
+  ts.TypeFlags.Null;
 
 type Misplaced = Set<Omit<ClassStandIn, 'node'>>;
 
@@ -152,11 +162,15 @@ export function misplaced(
     for (const part of partsOf(own, checker)) {
       // A value of type `any` is assumed to fit.
       if (!(part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) continue;
-      const named = partsOf(declared, checker);
+      const named = partsOf(declared, checker).filter(({ flags }) => !(flags & primitive));
       const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
       const open = () => classesOf(part, checker).some((c) => openBase(c, checker));
-      // An isolated run reports no type error.
-      const other = misfits === 'all' || open() ? named : madeBy(part) ? named.filter(madeBy) : [];
+      const target = (type: ts.Type) => (type as ts.TypeReference).target;
+      // An isolated run reports no type error. An array or a `Map` can hold a class that fits nowhere.
+      const other =
+        misfits === 'all' || open()
+          ? named
+          : named.filter((type) => (madeBy(part) ? madeBy(type) : target(part) && target(part) === target(type)));
       const near = fitting.length || misfits === 'none' ? fitting : other;
       const places = near.map((place): Misplaced[] => {
         if (part === place || ofLibrary(place)) return [];
@@ -267,6 +281,14 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     const given = signature ? checker.getTypeArgumentsForResolvedSignature(signature) : typeArguments(made, checker);
     for (const [i, parameter] of parameters.entries())
       if (given?.[i]) compare(node, given[i], checker.getBaseConstraintOfType(parameter));
+    // `make(...[square])`
+    const call = checker.getResolvedSignature(node);
+    for (const [i, arg] of (node.arguments ?? []).entries())
+      if (ts.isSpreadElement(arg))
+        for (const item of checker.getTypeAtLocation(arg.expression).getProperties()) {
+          const to = /^\d+$/.test(item.name) && call?.parameters[i + Number(item.name)];
+          if (to) compare(arg.expression, checker.getTypeOfSymbol(item), checker.getTypeOfSymbol(to));
+        }
   };
   /** `this` in a base class has the members that a subclass declares again. */
   const overrides = (cls: ts.ClassLikeDeclaration) => {
@@ -304,7 +326,13 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
       const own = checker.getTypeAtLocation(node);
       // `{ x: 3, ...rest }` gives only a part of the object.
       const partial = inCast(node) || ts.isSpreadAssignment(node.parent);
-      compare(node, own, checker.getContextualType(node), partial ? 'none' : 'classes');
+      const { parent } = node;
+      // TypeScript gives no such type for a field that the constructor of a JavaScript class declares.
+      const place =
+        ts.isBinaryExpression(parent) && parent.right === node && storing.has(parent.operatorToken.getText())
+          ? checker.getTypeAtLocation(parent.left)
+          : undefined;
+      compare(node, own, checker.getContextualType(node) ?? place, partial ? 'none' : 'classes');
       compare(node, own, joined(node, checker));
       return;
     }
