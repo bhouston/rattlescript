@@ -504,7 +504,7 @@ export class Answering {
             // A few values are often enough to show that a claim is wrong.
             if (status === 'unknown')
               status =
-                !q.expectSat && (await search(few, some)) === 'sat'
+                !q.expectSat && (await search([...solver.assertions(), ...few], some)) === 'sat'
                   ? 'sat'
                   : await attempt('solver', allowed, () => solver.check());
           }

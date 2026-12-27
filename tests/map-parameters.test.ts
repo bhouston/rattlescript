@@ -53,6 +53,8 @@ export function reads(map: ReadonlyMap<string, bigint>): number {
   return 0;
 }
 /** @ensures result === map.size */
+export function size(map: ReadonlyMap<string, number>): number { const n = map.size; return n; }
+/** @ensures result === map.size */
 export function counted(map: ReadonlyMap<string, number>): number {
   let n = 0;
   /** @invariant n === i */
@@ -71,7 +73,7 @@ export function wrongZero(map: ReadonlyMap<number, number>): boolean {
   for (const [, v] of map) if (Object.is(v, -0)) return false;
   return true;
 }`);
-  expect(report.verified).toEqual(['some', 'findKey', 'reads', 'counted', 'keys']);
+  expect(report.verified).toEqual(['some', 'findKey', 'reads', 'size', 'counted', 'keys']);
   expect(report.diagnostics.map((d) => d.counterexample?.map)).toEqual([
     '[{ key: "", value: "" }]',
     expect.stringContaining('value: -0'),

@@ -133,6 +133,8 @@ export function optionalPath(
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   if (counted(node)) return;
+  // No property of a Map is an object. See `mapRead`.
+  if (ts.isPropertyAccessExpression(node) && lowering.mapOf(node.expression)) return;
   const parent = optionalPath(lowering, node.expression, scope, mode);
   if (!parent) {
     const object = ts.isNonNullExpression(node.expression) ? node.expression.expression : node.expression;
