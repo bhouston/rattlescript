@@ -914,7 +914,8 @@ test('a function in a block of a script replaces the checked one', async () => {
   ])
     expect((await verify([save({ 'a.js': same + block })[0]!])).verified, block).toEqual([]);
   const local = 'if (1 < 2) { function other() {} }\nfunction outer() { { function same() {} } }';
-  expect((await verify([save({ 'a.js': same + local })[0]!])).verified).toEqual(['same']);
+  // The function in `outer` is its own, and `outer` does nothing.
+  expect((await verify([save({ 'a.js': same + local })[0]!])).verified).toEqual(['same', 'outer']);
 });
 
 test('isolated mode finds the members that a built-in method uses', async () => {

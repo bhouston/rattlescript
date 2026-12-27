@@ -26,11 +26,22 @@ const modifiers = new WeakMap<ts.SourceFile, Map<number, string>>();
 export function isNative(source: ts.SourceFile) {
   return modifiers.has(source);
 }
+/**
+ * The `@lemma` tag that makes a function of a TypeScript or JavaScript file a lemma. A use in a body has a call.
+ * A declaration file has no proof to check, so its functions are no lemmas.
+ */
+export const lemmaTag = (node: ts.Node): ts.JSDocTag | undefined =>
+  ts.isFunctionDeclaration(node) &&
+  ts.isSourceFile(node.parent) &&
+  !node.parent.isDeclarationFile &&
+  !isNative(node.parent)
+    ? ts.getJSDocTags(node).find(({ tagName }) => tagName.text === 'lemma')
+    : undefined;
 export function isLemma(node: ts.Node): boolean {
-  return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma';
+  return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma' || !!lemmaTag(node);
 }
 export function proofOnly(node: ts.Node): boolean {
-  return modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false;
+  return (modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false) || !!lemmaTag(node);
 }
 export interface Parsed {
   imports?: string[];
