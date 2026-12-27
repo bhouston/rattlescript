@@ -4,7 +4,7 @@ RattleScript checks an [annotated fork](https://github.com/bhouston/three.js/tre
 
 ## Summary
 
-**The findings that matter most take small numbers.** Moving the start of a line to its midpoint puts it in the wrong place. A ray can return the wrong hit point although its distance is right. A Bézier track can play a wrong value near a key, and `Object3D.add` can disconnect a whole subtree. None of these throws an error.
+**The findings that matter most take small numbers.** Moving the start of a line to its midpoint puts it in the wrong place. A ray can return the wrong hit point although its distance is right. A Bézier track can play a wrong value near a key, and `Object3D.add` can disconnect a whole subtree. None of these calls throws an error.
 
 Every finding in this summary happens in [upstream Three.js at 66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1) of 26 December 2026. The column **Fork** says whether the annotated fork repairs it, and **Patch** links a pull request on the fork that repairs the upstream code. No fix has been accepted upstream, and the maintainers may not consider each case a bug. A library can reasonably ask for a separate target.
 
@@ -27,7 +27,7 @@ The ratings combine the impact with how likely a typical caller is to trigger th
 
 Writing a result into an input changes that input, which is intended. The question is whether the result is the one that the original inputs give. No method can store two different results in one vector.
 
-We ran each case of the tables below with Node 26.3 on both revisions, except the internal helper `cubicBezierSlope`. **Fixed** means that the fork gives the expected result. To run an example, save it as an `.mjs` file in the root of an upstream Three.js checkout and run it with `node`.
+We ran each case of the tables below with Node 26.3 on both revisions, except the internal helper `cubicBezierSlope` and most of the missing arguments, which we checked in the source. **Fixed** means that the fork gives the expected result. To run an example, save it as an `.mjs` file in the root of an upstream Three.js checkout and run it with `node`.
 
 ### Line and ray queries that write into their input
 
@@ -90,7 +90,7 @@ b.add(a);
 console.log(root.children.length, a.parent === b, b.parent === a); // 0 true true
 ```
 
-The root has lost the subtree, and a traversal from `a` never ends. A repair has to refuse the ancestor before it removes it from its parent or fires an event. Walking up from the new parent costs time proportional to the depth, which matters for every `add`. An object without children needs no walk. See [the bounded traversal](#an-ancestor-can-become-its-own-descendant-121).
+The root has lost the subtree, and a traversal from `a` visits both objects again and again until the stack overflows. A repair has to refuse the ancestor before it removes it from its parent or fires an event. Walking up from the new parent costs time proportional to the depth, which matters for every `add`. An object without children needs no walk. See [the bounded traversal](#an-ancestor-can-become-its-own-descendant-121).
 
 ### Other shared inputs and outputs
 
