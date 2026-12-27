@@ -773,7 +773,10 @@ export class Answering {
           status === 'unsat' &&
           !certifyUnsat([...assumptions.map((a) => a.assume), q.formula])
         )
-          return failure(q, 'No checked linear certificate for ' + q.message);
+          return failure(
+            q,
+            `The solver rules out "${q.message}", but this proof has no certificate that the independent checker can check`,
+          );
         if (goals && !skipped) await record(q);
         solver.pop();
       }
