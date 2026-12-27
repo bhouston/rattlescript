@@ -97,7 +97,39 @@ export const loopMarkers = ['invariant', 'decreases'];
 /** The tags of a comment before a statement: a fact to prove there, and a lemma to use there. */
 const statementTags = ['assert', 'lemma'];
 
-const inBlock = (node: ts.Node) => !!node.parent && ts.isBlock(node.parent);
+/** Whether a node is a statement in a list of statements: in a block, or after a `case` of a `switch`. */
+const inBlock = (node: ts.Node) => !!node.parent && (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent));
+
+const ends = new WeakMap<ts.Block, ts.JSDocTag[]>();
+/**
+ * The tags of the last JSDoc comment between the last statement of a block and its closing brace. TypeScript attaches
+ * that comment to no node, so it is parsed here, in a text that has it at the same line and offset.
+ */
+function endTags(block: ts.Block): ts.JSDocTag[] {
+  let tags = ends.get(block);
+  if (tags) return tags;
+  const { text, fileName } = block.getSourceFile();
+  // Like the comment before a statement: one on the line of the token before it belongs to that token.
+  const range = ts
+    .getLeadingCommentRanges(text, block.statements.end)
+    ?.findLast(({ pos }) => text.startsWith('/**', pos));
+  tags = [];
+  if (range && text.slice(range.end).trimStart().startsWith('}')) {
+    const padded = text.slice(0, range.pos).replaceAll(/[^\r\n]/g, ' ') + text.slice(range.pos, range.end) + ';';
+    const [statement] = ts.createSourceFile(fileName, padded, ts.ScriptTarget.ES2022, true).statements;
+    if (statement) tags = [...ts.getJSDocTags(statement)];
+  }
+  ends.set(block, tags);
+  return tags;
+}
+const endAssertions = (node: ts.Node) =>
+  ts.isBlock(node) ? endTags(node).filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
+
+/** Whether the last statement of a block leaves it, so that nothing gets to its closing brace. */
+function leaves(node: ts.Node): boolean {
+  const last = ts.isBlock(node) && node.statements.at(-1);
+  return !!last && (ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isBreakOrContinueStatement(last));
+}
 
 /** Whether a node is the arrow function that a call of `reduce` gets first. The lowering reads its invariants. */
 const reduceCallback = (node: ts.Node): node is ts.ArrowFunction =>
@@ -117,6 +149,8 @@ export interface BodyComment {
   /** Absent for assertions and callbacks. */
   loop?: ts.IterationStatement;
   callback?: ts.ArrowFunction;
+  /** Set for assertions at the end of the block `node`, where no statement follows. */
+  end?: true;
 }
 
 /**
@@ -143,10 +177,14 @@ export function bodyComments(host: ts.Node): BodyComment[] {
       if (loop && clauses.length) found.push({ node, tags: clauses, loop });
     }
     ts.forEachChild(node, visit);
+    const last = endAssertions(node);
+    // The tags stay unbound after a statement that leaves the block. An assertion that nothing reaches proves nothing.
+    if (last.length && !leaves(node)) found.push({ node, tags: last, end: true });
   }
   if (body) visit(body);
   // The calls of a loop go into its body, after those of a callback in its head.
-  const place = ({ node, loop, callback }: BodyComment) => (loop?.statement ?? callback?.body ?? node).getStart();
+  const place = ({ node, loop, callback, end }: BodyComment) =>
+    end ? node.end - 1 : (loop?.statement ?? callback?.body ?? node).getStart();
   return found.sort((a, b) => place(a) - place(b));
 }
 
@@ -180,18 +218,25 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
   const loop = ts.isIterationStatement(node, false);
   const callback = reduceCallback(node);
   let measured = false;
-  for (const tag of loop || callback || inBlock(node) ? ts.getJSDocTags(node) : []) {
+  const before = loop || callback || inBlock(node) ? ts.getJSDocTags(node) : [];
+  for (const tag of [...before, ...endAssertions(node)]) {
     const name = tag.tagName.text;
     if (loop && (name === 'requires' || name === 'ensures'))
       return { tag, message: `@${name} belongs to a function. Use @invariant before a loop` };
     const read = statementTags.includes(name)
-      ? inBlock(node)
+      ? inBlock(node) || !before.includes(tag)
       : callback
         ? name === 'invariant'
         : loop && loopMarkers.includes(name);
     if (!read) continue;
+    if (!before.includes(tag) && leaves(node))
+      return {
+        tag,
+        message: `Nothing gets to this @${name}, because the statement before it leaves the block. Put the comment before that statement`,
+      };
     const clause = bodyClause(tag);
-    if (!/^\s/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))
+    // Only a space, a tab or a line break, which is blank here, ends the name of the tag for the rewrite.
+    if (!/^[ \t]/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))
       return { tag, message: name === 'lemma' ? lemmaUse : expressionExpected(name, '') };
     if (name === 'decreases' && measured) return { tag, message: 'Expected one @decreases before a loop' };
     measured ||= name === 'decreases';
@@ -199,10 +244,14 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
   return ts.forEachChild(node, bodyProblem);
 }
 
+/** For a call of `invariant` that is not read where it stands. */
+export const invariantFirst =
+  'Put invariant first in the body of a loop or of the callback of a reduce. Where a local of that body has a name that an @invariant comment uses, state every invariant in the comment';
+
 const lemmaUse = 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)';
 
 const lemmaPlace =
-  'Expected @lemma alone on its line in the comment of a top-level function declaration, or @lemma name(a, b) on its own line directly before a statement in a block of a checked function';
+  'Expected @lemma alone on its line in the comment of a top-level function declaration, or @lemma name(a, b) on its own line directly before a statement or the closing brace of a block of a checked function';
 
 const invariantPlace =
   'Expected @invariant on its own line directly before a loop of a checked function, or before the callback of a reduce in one';
@@ -227,7 +276,7 @@ export function inBody(source: ts.SourceFile, offset: number): boolean {
 export function strayTag(source: ts.SourceFile, offset: number, message: string): string {
   const [name] = /^\w+/.exec(source.text.slice(offset + 1))!;
   if (name === 'assert')
-    return 'Expected @assert on its own line directly before a statement in a block of a checked function';
+    return 'Expected @assert on its own line directly before a statement or the closing brace of a block of a checked function';
   if (name === 'lemma') return lemmaPlace;
   const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
   if (statement && addsToPrototype(statement)) return oldClassUnsupported;
@@ -334,6 +383,8 @@ export function readParts(fn: ts.FunctionLikeDeclaration): ts.Node[] {
   return [...(fn.typeParameters ?? []), ...fn.parameters, ...(fn.type ? [fn.type] : []), ...clauses];
 }
 
+/** A tag that makes the declaration with it one that is checked. */
+export const contractTag = /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/;
+
 /** Whether a declaration has a contract, also in a comment inside it. */
-export const hasContractTag = (node: ts.Node) =>
-  /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText());
+export const hasContractTag = (node: ts.Node) => contractTag.test(node.getFullText());

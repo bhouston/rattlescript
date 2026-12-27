@@ -94,6 +94,44 @@ ${marker}`,
   // newly supported Three.js method and exceeded 60 s on CI (#214).
 }, 180_000);
 
+// The contract of a top-level function reads the predicates like a method does: no import, so nothing of this
+// package runs. The wrong twin of each function is one rounding step or one quarter too far.
+const toplevel = (js: boolean) => {
+  const fn = (name: string, params: string[], clauses: string, value: string) =>
+    `/**${js ? [...params.map((p) => ` @param {number} ${p}\n *`), ' @returns {number}\n *'].join('') : ''} ${clauses} */\n` +
+    `export function ${name}(${params.map((p) => (js ? p : p + ': number')).join(', ')})${js ? '' : ': number'} {\n  return ${value};\n}\n`;
+  const midpoint =
+    '@requires -2 <= lo && lo <= hi && hi <= 2\n * @ensures withinMidpoint(result, lo, hi, 4.440892098500626e-16)';
+  return (
+    fn('center', ['lo', 'hi'], midpoint, '(lo + hi) * 0.5') +
+    fn('centerWrong', [], '@ensures withinMidpoint(result, 1, 3, 0.5)', '2.5000000000000004') +
+    fn('absolute', [], '@ensures withinAbsolute(result, 1, 0.25)', '1.25') +
+    fn('absoluteWrong', [], '@ensures withinAbsolute(result, 1, 0.25)', '1.2500000000000002') +
+    fn('relative', [], '@ensures withinRelative(result, -1, 0.25)', '-0.75') +
+    fn('relativeWrong', [], '@ensures withinRelative(result, -1, 0.25)', '-0.7499999999999999') +
+    fn('ulps', [], '@ensures withinUlps(result, 1, 2)', '1.0000000000000004') +
+    fn('ulpsWrong', [], '@ensures withinUlps(result, 1, 1)', '1.0000000000000004') +
+    // Code that runs has no such function without an import, so a call is refused.
+    fn('runs', [], '@ensures result === 1', 'withinAbsolute(1, 1, 0) ? 1 : 1')
+  );
+};
+test.each([
+  ['ts', {}],
+  ['js', {}],
+  ['js', { isolated: true }],
+] as const)('a top-level function of a .%s file uses the predicates without an import with %o', async (ext, mode) => {
+  const path = join(dir, 'toplevel.' + ext);
+  const text = toplevel(ext === 'js');
+  expect(text).not.toContain('import');
+  writeFileSync(path, text);
+  const { verified, diagnostics } = await verify([path], mode);
+  expect(verified).toEqual(['center', 'absolute', 'relative', 'ulps']);
+  expect(diagnostics.map((d) => d.message).toSorted()).toEqual([
+    'Expected a binary64 proof context',
+    ...Array.from({ length: 4 }, () => 'Postcondition failed'),
+  ]);
+});
+
 test('runtime budgets reject nonfinite inputs and invalid tolerances', () => {
   for (const invalid of [NaN, Infinity, -Infinity]) {
     for (const check of [withinAbsolute, withinRelative, withinUlps]) {

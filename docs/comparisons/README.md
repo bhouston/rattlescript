@@ -34,7 +34,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Lemmas about specification functions outside `.rts` files         | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993) |
 | Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
 
-The home page also links [#932](https://github.com/bhouston/rattlescript/issues/932), for the annotations that cannot be a comment: an `assert` at the end of a block and the tolerance helpers.
+The home page also links [#1027](https://github.com/bhouston/rattlescript/issues/1027), for the annotations that cannot be a comment: those inside a function with statements that is inside a checked function.
 
 ## Implementation progress
 
