@@ -33,10 +33,7 @@ import { elementFields, fieldArrays, leaves, recordShape } from './records.js';
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { elementsShape, taggedShape } from './tagged-unions.js';
-import { fail, location } from './unsupported.js';
-
-export const literalResult =
-  'JSDoc functions cannot return a new object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
+import { fail, literalResult, location } from './unsupported.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
 

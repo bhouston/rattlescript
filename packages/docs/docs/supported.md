@@ -118,7 +118,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | `string`                     | Partial     | `length`, indexing, `slice`, `indexOf`, `startsWith`, templates and [a few more](strings.md#supported-operations). [The parts of a `split`](strings.md#parts-of-a-split) are an array of strings. A string has [fewer than 2^32 characters](strings.md#the-longest-string). `match`, `join` and others are rejected.                                                                                                                                                                                                                                        |
 | Regular expressions          | Partial     | `/pattern/.test(s)`, `s.search(/pattern/)` and `s.match(/pattern/) !== null` with a [subset of patterns](strings.md#regular-expressions), and `replace` and `split` with [fewer](strings.md#replace-and-split-with-a-regular-expression).                                                                                                                                                                                                                                                                                                                   |
 | `null` and `undefined`       | Partial     | Beside a scalar, as in `int \| null` and `string \| undefined`, in the [parameters, results, locals, record fields, array elements and `Map` values](#values-that-can-be-null-or-undefined) of functions, and beside the type of a [record parameter](rts.md#pass-a-record-that-can-be-missing). Whole arrays, `Map` and `Set` keys, and class methods cannot have them. Fields of [platform objects](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md#add-a-local-pack), such as `element.parentElement`, can be null. |
-| Optional parameters          | Partial     | Scalars, as in `b?: number`, or with a constant default, such as `b = 1`, and [records](rts.md#pass-a-record-that-can-be-missing), as in `view?: View`.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Optional parameters          | Partial     | Scalars, as in `b?: number`, or with a [default](#parameter-defaults), such as `b = 1` or `b = a + 1`, and [records](rts.md#pass-a-record-that-can-be-missing), as in `view?: View`.                                                                                                                                                                                                                                                                                                                                                                        |
 | Records                      | Partial     | [Object parameters](rts.md#pass-a-record) with fields such as `int`, that can nest, and [instances of a class](classes.md#read-an-instance-in-a-function). A record can have an [index signature](rts.md#read-a-key-of-an-index-signature), as in `Record<string, string>`. A field with a scalar can be [optional or `null`](#values-that-can-be-null-or-undefined). TypeScript and `.rts` functions can [return one](rts.md#verify-a-record-result). JSDoc functions cannot.                                                                              |
 | Changing an object parameter | Partial     | A top-level function can [assign to fields](rts.md#change-a-record) that are scalars or objects, and `old(a.x)` in `@ensures` is the value at the call. Two parameters can be the same object unless `@requires a !== b`. Object literals, class instances, recursion and `--checked-exports` are rejected there. [Class methods](classes.md) change the fields of a class.                                                                                                                                                                                 |
 | Unions of object types       | Partial     | [Parameters with a tag](rts.md#pass-a-tagged-union) such as `kind`, of functions. Results, elements of arrays and fields with such a type are rejected.                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -548,7 +548,7 @@ export function escapeChar(char: string): string {
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result, or [on `f`](#arrow-functions-with-a-type-on-the-constant). It can be [`async`](#async-functions). Also [inside a function](#functions-inside-functions). |
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                                                                   |
 | Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                                                                     |
-| Rest parameters                     | Unsupported | Use an array parameter.                                                                                                                                                                                                                                  |
+| Rest parameters                     | Partial     | [Arrays of scalars](#rest-parameters) in top-level functions, as in `...xs: number[]`.                                                                                                                                                                   |
 | Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions. A call can [pass one](#pass-a-function).                                                                                                 |
 | Closures and nested functions       | Partial     | [With an expression or statements as the body](#functions-inside-functions), which can read the variables around it. No write to one of them, and not as a result or a stored value.                                                                     |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                                                                                                                                   |
@@ -889,7 +889,7 @@ export async function before(o: { balance: bigint }): Promise<bigint> {
 - **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/rattlescript/issues/1017)).
 - **Read what you need into constants.** A check such as `if (o.x === null) return 0n;` or `if (s.kind === 'circle')` says nothing about `o.x` or `s.kind` after an `await`. Read the field into a `const` first, or repeat the check.
 - **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`. A `@trusted` function or a function of a package that gets such an array is trusted not to keep it and change it later. The check relies on that in `const ys = [1n]; keep(ys); await null; return ys.length;`.
-- **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` follows in its scope. Write `const x = items[i].x`.
+- **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` or a `return Promise.all(...)` follows in its scope. Write `const x = items[i].x`.
 - **`await` is a statement of its own.** In a function that gets an object, write `await f(x);`, `const v = await f(x);`, `v = await f(x);` or `return await f(x);`. In another place of an expression, it is rejected.
 - **Numeric types.** After an `await`, a field or element of a type such as `int` or `uint8` cannot be read, because TypeScript lets other code store any number there. Read it into a `const` before the first `await`.
 - **`@ensures` needs `old`.** More code can run before the caller goes on. So a postcondition reads an object in `old(...)`, as in `old(o.balance)`, which gives the values at the call.
@@ -918,6 +918,54 @@ export function half(n: int): int {
 ```
 
 In a comment, write `@ensures n > 0`. A guarantee of a function without a result cannot mention `result`.
+
+### Rest parameters
+
+A top-level function can take a rest parameter whose elements are scalars. In the body it is an array that the function reads, of any length. A call passes each element, and the caller has to prove what the contract requires of the array:
+
+```ts
+/**
+ * @requires xs.length >= 1
+ * @ensures result === xs[0]
+ */
+export function first(...xs: bigint[]): bigint {
+  return xs[0]!;
+}
+
+/** @ensures result === a */
+export function pick(a: bigint, b: bigint): bigint {
+  return first(a, b);
+}
+```
+
+- **Elements** are `number`, `int`, `bigint`, `boolean`, `string` or a numeric type such as `uint8`, and can be `null` or `undefined` if the type says so. A call proves the type of each argument, as for any other parameter.
+- **A call** evaluates the arguments from left to right, and can pass none. Parameters before the rest parameter can have defaults.
+- **In a `.js` file**, declare the type as an array: `@param {number[]} xs`.
+- **Unsupported:** a spread argument in the call, as in `first(...ys)`, elements that are objects, arrays or values of a type parameter, a change of the array, as in `xs.push(1)`, and one in a method, in a function inside a function, in a function of a package, in a function that [changes an object](rts.md#change-a-record) or in the type of a [function parameter](#function-parameters). A function with a rest parameter cannot be [passed](#pass-a-function) to another one.
+
+### Parameter defaults
+
+A default is a constant expression, which can read the parameters before it:
+
+```ts
+/**
+ * @requires 0 <= end && end <= xs.length
+ * @ensures result === end
+ */
+export function upTo(xs: readonly number[], end: int = xs.length): int {
+  return end;
+}
+
+/** @ensures result === ys.length */
+export function all(ys: readonly number[]): int {
+  return upTo(ys);
+}
+```
+
+- **It reads** parameters that are numbers, bigints, booleans or strings, also ones that can be `null` or `undefined`, and the `length` of an array parameter. It combines them with literals, top-level constants, operators and the `Math` functions that a [constant](verification.md#what-is-checked) can use.
+- **A call that leaves the argument out**, or passes `undefined`, evaluates the default with its own arguments. Each argument that the default reads is a name or a literal there. Store any other expression in a `const` before the call. A parameter that the call also leaves out gives its own default.
+- **The checks of the default** hold for every value of the parameters before it, also in a call that passes the argument. Examples are that `a + 1` stays a safe integer for `b: int = a + 1`, and that it fits the type for `b: uint8 = a + 1`. A caller that leaves the argument out gives no value that a requirement could restrict. So a `@requires` clause helps to prove these checks only if it comes before each clause that names the parameter or a later one. Write `@requires a < 100` and `@requires b > a` as two clauses in this order.
+- **Unsupported:** a call, as in `b = g(a)`, an element or a field, as in `xs[0]`, the `length` of a string, strings joined with `+`, and a parameter that is an object, a `Date`, a function or a value of a type parameter.
 
 ### Function parameters
 
@@ -1012,7 +1060,7 @@ export function clamp(n: bigint): bigint {
 - **Array methods** take the name of a `const` with an arrow function where they take an [inline arrow callback](rts.md#check-array-callbacks), as in `xs.filter(isBig)`.
 - **A call needs every argument.** Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
 - **A body that is one expression** (or one `return` of one) reads an array, a `Map` or a `Set` of the function around it by its name. It cannot assign.
-- **A body with statements** reads only the numbers, bigints, booleans and strings of the function around it. It can assign to its own parameters and locals, but not to a variable of the function around it: return the new value and assign it at the call. Declare the types of its parameters, as for a checked function: a parameter of type `number` holds any number, and `int` keeps it whole. It returns a number, a bigint, a boolean, a string or nothing. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback. A loop in it states its invariant with calls of `invariant(...)` and `decreases(...)`, because a comment before a loop is read only in the checked function itself.
+- **A body with statements** reads only the numbers, bigints, booleans and strings of the function around it. It can assign to its own parameters and locals, but not to a variable of the function around it: return the new value and assign it at the call. Declare the types of its parameters, as for a checked function: a parameter of type `number` holds any number, and `int` keeps it whole. It returns a number, a bigint, a boolean, a string or nothing. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback. A comment with `@assert`, `@lemma name(a)`, or `@invariant` and `@decreases` before a loop [means in it what it means in a checked function](jsdoc.md#loop-invariants-and-assertions). It is checked at each call of the function, with the arguments of that call. In a function that nothing calls it is an error, because nothing would check it.
 - **Unsupported:** a function that calls itself or that calls another which calls it, a write to a variable of the function around it, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, two function declarations of one name in a function, a function with statements in a method, a call in a body of one expression that writes the fields of an object argument in another order than its type, and [isolated checks](classes.md#check-class-methods-in-isolation).
 - **Only calls and those arguments use the name.** A function cannot be returned, stored in a `let`, an array or a field, or get a second name.
 

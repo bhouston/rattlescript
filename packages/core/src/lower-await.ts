@@ -25,11 +25,10 @@ import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-num
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Signature, Use } from './lowering.js';
 import { overloaded } from './module-scope.js';
-import { literalResult } from './record-results.js';
 import type { Typed } from './scalar.js';
 import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
-import { fail, location } from './unsupported.js';
+import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and

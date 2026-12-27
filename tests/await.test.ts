@@ -1461,6 +1461,27 @@ export async function f(xs: readonly bigint[]): Promise<bigint[]> { return await
   ]);
 });
 
+test('an async arrow function can have rest parameters and a default that reads an earlier parameter', async () => {
+  const source = (wrong: boolean) => `import type { uint8 } from '@rattlescript/core';
+/** @requires a < 255
+ * @ensures result === a + b */
+export const add = async (a: uint8, b: uint8 = a + 1): Promise<number> => { await null; return a + b; };
+/** @ensures result === old(xs.length) */
+export const count = async (...xs: bigint[]): Promise<number> => { const n = xs.length; await null; return n; };
+/** @ensures result === ${wrong ? 14 : 15} */
+export const sum = async (): Promise<number> => { const [x, y] = await Promise.all([add(7), count(1n, 2n)]); return ${wrong ? 'x + y - 2' : 'x'}; };
+/** @ensures result === ${wrong ? 1 : 2} */
+export const two = async (): Promise<number> => count(1n, 2n);`;
+  expect(await check(source(false))).toMatchObject({ verified: ['add', 'count', 'sum', 'two'], messages: [] });
+  const { verified, messages } = await check(source(true));
+  expect(verified).toEqual(['add', 'count']);
+  expect(messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  const { sum, two } = run(source(false), 'sum', 'two');
+  expect([await sum(), await two()]).toEqual([15, 2]);
+  const unmet = source(false).replace('@requires a < 255\n * ', '');
+  expect((await check(unmet)).verified).not.toContain('add');
+});
+
 test('a checked function that calls a trusted one can change an object while Promise.all starts the rest', async () => {
   const base = `/** @trusted
  * @requires true */

@@ -91,7 +91,7 @@ export async function withShipping(id: string): Promise<bigint> {
 
 - **Only an [async function](supported.md#async-functions) can call it,** with `await`, `return` or [`Promise.all`](supported.md#promiseall). A rejection throws at the `await`.
 - **It can change the objects that its caller got from outside.** The caller forgets their contents at each `await`. You trust that it does not change an array that the caller made, such as `ids` after `const ids = [1n, 2n]`.
-- **In `Promise.all`, nothing after the call can read such an object,** because the call can change it at once. Read what you need into constants before. The same holds for `xs` and `o` in `Promise.all(xs.map((x) => load(x, o.id)))`.
+- **In `Promise.all`, nothing after the call can read such an object,** because the call can change it at once. Read what you need into constants before. This also holds after the call of a checked function that calls it, and for `xs` and `o` in `Promise.all(xs.map((x) => load(x, o.id)))`.
 - **`@ensures` of a package function reads the arguments as they are at the call.** For a function with `@trusted`, write `old(o.x)` for a field or an element.
 - **The value** can be a number, a bigint, a boolean, a string, `null`, `undefined`, nothing, a `readonly` array of these, or an object whose type is written in place, as in `Promise<{ readonly status: number }>`. Other code can have the same array or object, so read it before the next `await`.
 
