@@ -4,6 +4,91 @@ When an agent writes a function, someone has to decide whether it is right. A co
 
 This only works if the contract is honest. An agent that is told to make the check pass can weaken the promise instead of fixing the code. Review contract changes as carefully as code changes.
 
+The contracts on this page are JSDoc comments. [Common functions](common-functions.md) has whole functions for an agent to start from.
+
+## Do not weaken the contract to pass
+
+An agent wrote a page count that rounds down, so it loses the last page. The check failed with 4 items at 3 per page, as in the [tutorial](tutorial.md#3-read-the-counterexample). The agent was told to make the check pass, and it did:
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @requires items % perPage === 0
+ * @ensures everyItemFits: result * perPage >= items
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies, and the bug is still there. The body did not change. A reviewer who reads the contract sees the one line that did:
+
+```text
+  * @requires 1 <= perPage && perPage <= 100
++ * @requires items % perPage === 0
+  * @ensures everyItemFits: result * perPage >= items
+```
+
+The new `@requires` excludes the inputs that fail. No caller of a page count promises that the items fill every page, so the reviewer rejects the change and asks for a fix of the code.
+
+In the edit that makes a failing check pass, be suspicious of a change that:
+
+- adds a `@requires`,
+- removes or loosens an `@ensures`,
+- narrows a type.
+
+A new precondition is fine when callers really do guarantee it.
+
+## Do not repeat the implementation
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @ensures result === Math.floor(items / perPage)
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies too. The contract copies the mistake, so it cannot catch it. `--review` does not flag it either. Describe what a caller can rely on: every item fits, and no page is empty.
+
+## Review the contract
+
+```sh
+rts check --isolated --review pages.js
+```
+
+`--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string. It misses many weak contracts, including the restated formula above.
+
+For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
+
+## What to ask an agent to report
+
+- The contract, in plain words
+- New or changed `@requires` clauses, and who guarantees them
+- Functions that were unsupported, inconclusive or unchecked
+- Whether the check verified the final version of the code
+
+"Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust). It does not replace running the tests.
+
+## The workflow
+
+1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
+2. **Write the function** and run the check with JSON output.
+3. **Run a `Counterexample` by hand** when one is reported. Decide whether the code or the contract is wrong.
+4. **Fix the code.** Change the contract only when it misstates the intent, and say so.
+5. **Review the contract** once it verifies, with `--review`.
+6. **Report** what was promised, what callers must provide, and what was not checked.
+
 ## Install the skill
 
 The repository has a [skill file](https://github.com/bhouston/rattlescript/blob/main/skills/rattlescript/SKILL.md) that teaches an agent this workflow. For Claude Code, save it in your project:
@@ -14,15 +99,6 @@ curl -fsSL -o .claude/skills/rattlescript/SKILL.md https://raw.githubusercontent
 ```
 
 For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `rts` command [installed](tutorial.md#1-install).
-
-## The workflow
-
-1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
-2. **Write the function** and run the check with JSON output.
-3. **Run a `Counterexample` by hand** when one is reported. Decide whether the code or the contract is wrong.
-4. **Fix the code.** Change the contract only when it misstates the intent, and say so.
-5. **Review the contract** once it verifies, with `--review`.
-6. **Report** what was promised, what callers must provide, and what was not checked.
 
 ## Read the JSON report
 
@@ -70,48 +146,9 @@ The exit code is 0 when everything verifies, 1 when a check fails and 2 for a us
 | `typeErrors`                             | Type errors that contracts depend on, with the number of these contracts          | Fix the first ones first. Correct the type, without a cast or `!`                |
 | `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns            |
 
-## Do not weaken the contract to pass
-
-Here is a page count that rounds down, so it loses the last page. An agent could make the check pass by adding one line:
-
-```js
-/**
- * @param {int} items
- * @param {int} perPage
- * @returns {int}
- * @requires 0 <= items && items <= 1000000
- * @requires 1 <= perPage && perPage <= 100
- * @requires items % perPage === 0
- * @ensures everyItemFits: result * perPage >= items
- */
-export function pageCount(items, perPage) {
-  return Math.floor(items / perPage);
-}
-```
-
-This verifies, and the bug is still there. The third `@requires` excludes the inputs that fail. Be suspicious of a change that adds a `@requires`, removes or loosens an `@ensures`, or narrows a type in the same edit that makes a failing check pass. A new precondition is fine when callers really do guarantee it.
-
-## Do not repeat the implementation
-
-```js
-/**
- * @param {int} items
- * @param {int} perPage
- * @returns {int}
- * @requires 0 <= items && items <= 1000000
- * @requires 1 <= perPage && perPage <= 100
- * @ensures result === Math.floor(items / perPage)
- */
-export function pageCount(items, perPage) {
-  return Math.floor(items / perPage);
-}
-```
-
-This verifies too. The contract copies the mistake, so it cannot catch it. `--review` does not flag it either. Describe what a caller can rely on: every item fits, and no page is empty.
-
 ## Contract patterns
 
-Each function below verifies, and the change described after it makes the check fail.
+Each function below verifies, and the change described after it makes the check fail. [Common functions](common-functions.md) has more to copy: totals, paging, a clamp that accepts NaN, retry delays and masking.
 
 ### Stay in range, and leave good input alone
 
@@ -206,22 +243,3 @@ export function passing(scores) {
 ```
 
 Changing the filter to `s >= 49` breaks `allPassing`. This contract is still weak, because returning an empty array would satisfy it. Say so in a review, or add a test for what must be kept.
-
-## Review the contract
-
-```sh
-rts check --isolated --review pages.js
-```
-
-`--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string. It misses many weak contracts, including the restated formula above.
-
-For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
-
-## What to ask an agent to report
-
-- The contract, in plain words
-- New or changed `@requires` clauses, and who guarantees them
-- Functions that were unsupported, inconclusive or unchecked
-- Whether the check verified the final version of the code
-
-"Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust). It does not replace running the tests.

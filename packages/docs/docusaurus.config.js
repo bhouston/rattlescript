@@ -71,10 +71,14 @@ module.exports = {
           label: 'Docs',
           items: [
             { to: '/docs', label: 'Get started', activeBaseRegex: '/docs/?$' },
+            // The regex matches nothing, so this entry is not highlighted along with Get started.
+            { to: '/docs#find-the-command-you-need', label: 'Find a command', activeBaseRegex: '(?!)' },
+            { to: '/docs/common-functions', label: 'Common functions' },
             { to: '/docs/jsdoc', label: 'JSDoc' },
+            { to: '/docs/diagnostics', label: 'Diagnostics' },
             { to: '/docs/rts', label: '.rts modules' },
-            { to: '/docs/cli', label: 'CLI' },
-            { to: '/docs/api/core/', label: 'API' },
+            { to: '/docs/cli-guide', label: 'CLI' },
+            { to: '/docs/api', label: 'API' },
           ],
         },
         { href: 'https://github.com/bhouston/rattlescript', label: 'GitHub', position: 'right' },
@@ -82,6 +86,7 @@ module.exports = {
     },
     footer: {
       style: 'dark',
+      links: [{ label: 'Contributing', href: 'https://github.com/bhouston/rattlescript/blob/main/CONTRIBUTING.md' }],
       copyright: 'RattleScript · MIT · Ben Houston · Independent project, not affiliated with Anthropic',
     },
   },
