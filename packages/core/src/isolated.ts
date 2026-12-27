@@ -4,12 +4,11 @@ import { methodFile } from './extensions.js';
 import { lowerMethod, permittedPaths, refusedOverride, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import {
-  bindingName,
-  boundNames,
   checkNumericBindings,
   constantClaim,
   jsdocNumericName,
   lostSignature,
+  lostStatementType,
   lostType,
 } from './jsdoc-numeric.js';
 import { sequenceClause } from './lower-sequences.js';
@@ -24,7 +23,7 @@ import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractT
 import type { Diagnostic, ProofDiagnostic } from './ir.js';
 import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { bindingsOf } from './scopes.js';
+import { bindingsFrom, bindingsOf } from './scopes.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
@@ -36,6 +35,8 @@ type Piece = {
   text: string;
   /** An invariant checked against the field initializers of a new instance. */
   construction?: boolean;
+  /** A constant of the module, which every function sees. */
+  shared?: boolean;
 };
 type ErrorAt = (offset: number, message: string) => Diagnostic;
 
@@ -131,41 +132,46 @@ function tableUnknown(d: ts.VariableDeclaration): string | undefined {
   return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
 }
 
-// Copy only closed numeric initializers, including those of imported consts.
-// A parameter or a local with the same name takes precedence.
-function constants(fn: CheckedFunction, methods: Methods): Piece[] {
+/** A bigint literal with its sign. No numeric type describes one, so a constant with a declared type is not copied. */
+function bigintConstant(d: ts.VariableDeclaration): boolean {
+  const value = d.initializer;
+  const digits = value && ts.isPrefixUnaryExpression(value) && value.operator === minus ? value.operand : value;
+  return !!digits && ts.isBigIntLiteral(digits) && !ts.getJSDocType(d) && !ts.getJSDocSatisfiesTag(d);
+}
+const minus = ts.SyntaxKind.MinusToken;
+
+// Copy only closed numeric initializers and bigint literals, including the numbers of imported consts. The copies stand
+// outside the functions, as the constants do in the file, so a parameter or a local with the same name hides one in the
+// same places. `host` has the comment of the function.
+function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): Piece[] {
   const body = fn.body;
   if (!body) return [];
-  // Each name, and the node of this file that uses it.
+  // Each name that a use means outside the function, with the node of this file that uses it.
   const names = new Map<string, [id: ts.Identifier, at: ts.Node]>();
-  const own = new Set(fn.parameters.flatMap((p) => boundNames(p.name).map(({ text }) => text)));
-  // The block or function that each local of the body belongs to.
-  const scopes: [name: string, scope: ts.Node][] = [];
-  function visit(node: ts.Node, at?: ts.Node) {
-    if (ts.isIdentifier(node) && !at && bindingName(node)) {
-      let scope = node.parent;
-      while (scope !== body && !ts.isBlock(scope) && !(ts.isFunctionLike(scope) && scope.name !== node))
-        scope = scope.parent;
-      scopes.push([node.text, scope]);
+  const outside = (found: ts.Identifier[]) => found.every((name) => name.end <= fn.pos || fn.end <= name.pos);
+  // A clause is no code of the file. It is read in `from`, in or before `inside`, where its call goes.
+  function visit(node: ts.Node, at?: ts.Node, from = at, inside = at) {
+    if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
+      const found = at ? bindingsFrom(node.text, from!, inside!) : bindingsOf(node);
+      if (outside(found)) names.set(node.text, [node, at ?? node]);
     }
-    if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
-      names.set(node.text, [node, at ?? node]);
-    ts.forEachChild(node, (child) => visit(child, at));
+    ts.forEachChild(node, (child) => visit(child, at, from, inside));
   }
-  for (const { node, tags } of bodyComments(ts.isArrowFunction(fn) ? fn.parent.parent.parent : fn))
+  const clause = (text: string) => ts.createSourceFile('clause.js', '(' + text + ')', ts.ScriptTarget.ES2022, true);
+  // The clauses of the contract go to the start of the body, before its locals.
+  for (const tag of ts.getJSDocTags(host))
+    if (typeof tag.comment === 'string') visit(clause(tag.comment), fn, fn, body);
+  // An invariant goes to the start of the body of its loop or callback, before the locals of that body. An assertion
+  // goes before its statement, or to the end of its block.
+  for (const { node, tags, loop, callback, end } of bodyComments(ts.isArrowFunction(fn) ? fn.parent.parent.parent : fn))
     for (const tag of tags)
-      visit(ts.createSourceFile('clause.js', '(' + bodyClause(tag) + ')', ts.ScriptTarget.ES2022, true), node);
-  // A name of a clause means the module constant where no local is in scope at its comment, as in a comment before
-  // a loop or a callback whose body has a local of that name.
-  const clauses = [...names];
+      visit(
+        clause(bodyClause(tag)),
+        node,
+        loop ?? callback ?? (end ? node : node.parent),
+        loop?.statement ?? callback?.body ?? node,
+      );
   visit(body);
-  for (const [name] of scopes) names.delete(name);
-  for (const name of own) names.delete(name);
-  for (const [name, use] of clauses) {
-    const [, at] = use;
-    const hidden = scopes.some(([local, scope]) => local === name && scope.pos <= at.pos && at.end <= scope.end);
-    if (!own.has(name) && !hidden) names.set(name, use);
-  }
   const parts: Piece[] = [];
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
@@ -177,11 +183,11 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
         !ts.isIdentifier(d.name) ||
         !names.has(d.name.text) ||
         !d.initializer ||
-        !closedNumericExpression(d.initializer) ||
+        !(closedNumericExpression(d.initializer) || bigintConstant(d)) ||
         /[$\\]/.test(d.getText())
       )
         continue;
-      const claim = constantClaim(d, d.initializer.getText());
+      const claim = bigintConstant(d) ? lostStatementType(stmt) : constantClaim(d, d.initializer.getText());
       if (claim) throw new Error(claim);
       parts.push({ origin: d.getStart(), text: copied(d) });
     }
@@ -190,7 +196,7 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
     const value = methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
-  return parts;
+  return parts.map((part) => ({ ...part, shared: true }));
 }
 
 // What a regular expression matches is decided by its `exec`.
@@ -440,28 +446,9 @@ function project(
       throw new Error('Snapshots require an instance method');
     if (reserved(statement)) throw new Error(reservedNames);
     const origin = statement.getFullStart();
-    const bindings = constants(fn, methods);
+    const bindings = constants(statement, fn, methods);
     checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
-    if (!bindings.length) return [{ origin, text: statement.getFullText() + '\n' }];
-    if (arrow && !ts.isBlock(arrow.body)) {
-      const { body } = arrow;
-      const split = body.getStart();
-      return [
-        { origin, text: source.text.slice(origin, split) },
-        { origin: split, text: '{\n' },
-        ...bindings,
-        { origin: split, text: 'return ' },
-        { origin: split, text: source.text.slice(split, body.end) },
-        { origin: body.end, text: ';}\n' },
-        { origin: body.end, text: source.text.slice(body.end, statement.end) + '\n' },
-      ];
-    }
-    const split = fn.body!.getStart() + 1;
-    return [
-      { origin, text: source.text.slice(origin, split) + '\n' },
-      ...bindings,
-      { origin: split, text: source.text.slice(split, statement.end) + '\n' },
-    ];
+    return [...bindings, { origin, text: statement.getFullText() + '\n' }];
   }
   // Reporting counts the clauses of the source.
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
@@ -615,7 +602,10 @@ function project(
     isLeft,
     leaveOut,
   );
-  pieces.push(...functions.flatMap((fn) => (isLeft(fn.statement) ? [] : fn.pieces)));
+  const kept = functions.flatMap((fn) => (isLeft(fn.statement) ? [] : fn.pieces));
+  // One copy of each constant, before the functions that use it.
+  const shared = new Map(kept.flatMap((piece) => (piece.shared ? [[piece.text, piece] as const] : [])));
+  pieces.push(...shared.values(), ...kept.filter((piece) => !piece.shared));
   const reported = new Set<string>();
   // Two methods that call each other have no problem of their own.
   const names = new Set([...left.values()].flatMap(({ node, callee }) => (callee === calleeName(node) ? callee : [])));

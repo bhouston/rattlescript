@@ -976,3 +976,203 @@ test('a .rts file rejects an assertion in a comment', async () => {
   );
   expect(problems[0]).toContain('JSDoc contract tags are not checked in .rts files');
 });
+
+// With --isolated, a name of a comment or of a clause means the constant of the module wherever no local hides it, and
+// the local where one does. Each wrong program states a fact that holds for the other of the two.
+const isolatedCheck = async (text: string) => {
+  const { verified, problems } = await check(text, 'js', { isolated: true });
+  return [verified.join(' '), ...problems.map((problem) => problem.replace(/^\d+:\d+ /, ''))];
+};
+
+const beforeLoop = `const LIMIT = 10;
+/** @param {int} n
+ * @returns {void}
+ * @requires 0 < n && n <= 10 */
+export function f(n) {
+  let i = 0;
+  /** @invariant 0 <= i && i <= n && n <= LIMIT
+   * @decreases n - i */
+  while (i < n) {
+    const LIMIT = i;
+    i++;
+    /** @assert LIMIT === i - 1 */
+  }
+}`;
+test('an isolated invariant means the constant that a local of the loop body hides', async () => {
+  expect(await isolatedCheck(beforeLoop)).toEqual(['f']);
+  // The constant is 10, and n can be 11.
+  expect(await isolatedCheck(beforeLoop.replace('n <= 10 */', 'n <= 11 */'))).toEqual([
+    '',
+    'Loop invariant failed on entry',
+  ]);
+  // The local of the body is i - 1, and only the constant is 10.
+  expect(await isolatedCheck(beforeLoop.replace('@assert LIMIT === i - 1', '@assert LIMIT === 10'))).toEqual([
+    '',
+    'Assertion failed',
+  ]);
+});
+
+const beforeBlock = `const LIMIT = 10;
+/** @param {int} n
+ * @returns {void}
+ * @requires 0 < n && n <= 10 */
+export function f(n) {
+  /** @assert LIMIT === 10 */
+  {
+    const LIMIT = n + 1;
+    /** @assert LIMIT === n + 1 */
+  }
+}`;
+test('an isolated assertion before a block means the constant that a local of the block hides', async () => {
+  expect(await isolatedCheck(beforeBlock)).toEqual(['f']);
+  // Before the block the name is the constant, which is not n + 1 for n = 1.
+  expect(await isolatedCheck(beforeBlock.replace('@assert LIMIT === 10', '@assert LIMIT === n + 1'))).toEqual([
+    '',
+    'Assertion failed',
+  ]);
+  // In the block it is the local, which is not 10 for n = 1.
+  expect(await isolatedCheck(beforeBlock.replace('@assert LIMIT === n + 1', '@assert LIMIT === 10'))).toEqual([
+    '',
+    'Assertion failed',
+  ]);
+});
+
+const afterLoop = `const X = 10;
+/** @param {int} n
+ * @returns {int}
+ * @requires 0 < n && n < 10
+ * @ensures result === n */
+export function f(n) {
+  let s = 0;
+  /** @invariant 0 <= X && X <= n && s === X
+   * @decreases n - X */
+  for (let X = 0; X < n; X++) s++;
+  /** @assert X === 10 */
+  return s;
+}`;
+test('an isolated assertion after a loop means the constant that the variable of the loop hides', async () => {
+  expect(await isolatedCheck(afterLoop)).toEqual(['f']);
+  // The variable of the loop ends at n. After the loop the name is the constant, and n is less than 10.
+  expect(await isolatedCheck(afterLoop.replace('@assert X === 10', '@assert X === n'))).toEqual([
+    '',
+    'Assertion failed',
+  ]);
+  // In the invariant it is the variable of the loop, which starts at 0.
+  expect(await isolatedCheck(afterLoop.replace('s === X\n', 's === X && X === 10\n'))).toEqual([
+    '',
+    'Loop invariant failed on entry',
+  ]);
+});
+
+const nestedLocal = `const LIMIT = 10;
+/** @param {int} n
+ * @returns {int}
+ * @requires 0 <= n
+ * @ensures 0 <= result && result <= 10 */
+export function f(n) {
+  let i = 0;
+  /** @invariant 0 <= i && i <= 10
+   * @decreases 10 - i */
+  while (i < LIMIT && i < n) {
+    {
+      const LIMIT = i;
+      /** @assert LIMIT === i */
+    }
+    i++;
+  }
+  return i;
+}`;
+test('isolated code means the constant where a nested block has a local of that name', async () => {
+  expect(await isolatedCheck(nestedLocal)).toEqual(['f']);
+  // The test of the loop reads the constant: with 11, i reaches 11.
+  const wrong = nestedLocal.replace('const LIMIT = 10;', 'const LIMIT = 11;');
+  expect(await isolatedCheck(wrong)).toEqual(['', 'Loop invariant not preserved']);
+  expect(evaluate(wrong, 'f').f(20)).toBe(11);
+  // In the nested block the name is the local, which is 0 in the first round.
+  expect(await isolatedCheck(nestedLocal.replace('@assert LIMIT === i', '@assert LIMIT === 10'))).toEqual([
+    '',
+    'Assertion failed',
+  ]);
+});
+
+const inContract = `const LIMIT = 10;
+/** @param {int} n
+ * @returns {int}
+ * @requires n <= LIMIT
+ * @ensures result <= 10 */
+export function f(n) {
+  return n;
+}`;
+test('an isolated contract means the constant of the module', async () => {
+  expect(await isolatedCheck(inContract)).toEqual(['f']);
+  const wrong = inContract.replace('const LIMIT = 10;', 'const LIMIT = 11;');
+  expect(await isolatedCheck(wrong)).toEqual(['', 'Postcondition failed']);
+  expect(evaluate(wrong, 'f').f(11)).toBe(11);
+  // The clauses of the contract stand before the locals of the body, as without --isolated.
+  const local = hiding
+    .replace('/** @requires', '/** @param {bigint} n\n * @returns {void}\n * @requires')
+    .replace('f(n: bigint): void', 'f(n)');
+  expect(await isolatedCheck(local)).toEqual(['f']);
+  // The constant of the module is 10n, and n can be 10n.
+  expect(await isolatedCheck(local.replace('const LIMIT = n + 1n', 'const M = n + 1n'))).toEqual([
+    '',
+    'Assertion failed',
+  ]);
+  // A parameter hides the constant in the contract too: the name is the argument, which can be 11.
+  const parameter = inContract.replace(
+    '@requires n <= LIMIT',
+    '@requires n <= LIMIT && LIMIT <= 11\n * @param {int} LIMIT',
+  );
+  const hidden = parameter.replace('f(n)', 'f(n, LIMIT)');
+  expect(await isolatedCheck(hidden)).toEqual(['', 'Postcondition failed']);
+  expect(evaluate(hidden, 'f').f(11, 11)).toBe(11);
+});
+
+const bigintConstant = `const K = 3n;
+/**
+ * @param {bigint} x
+ * @returns {bigint}
+ * @requires x <= K
+ * @ensures result === 1n
+ */
+export function user(x) {
+  /** @assert x <= K */
+  return x <= 3n ? 1n : 0n;
+}`;
+test('an isolated function uses a bigint constant of the module', async () => {
+  expect(await isolatedCheck(bigintConstant)).toEqual(['user']);
+  // With 4n the function returns 0n for x = 4n.
+  const wrong = bigintConstant.replace('const K = 3n;', 'const K = 4n;');
+  expect(await isolatedCheck(wrong)).toEqual(['', 'Postcondition failed']);
+  expect(evaluate(wrong, 'user').user(4n)).toBe(0n);
+  // The comment alone names the constant: x can be 3n, which is more than 2n.
+  expect(
+    await isolatedCheck(
+      bigintConstant.replace('const K = 3n;', 'const K = 2n;').replace('@requires x <= K', '@requires x <= 3n'),
+    ),
+  ).toEqual(['', 'Assertion failed']);
+  // A local hides it: the assertion is about the local, which is x - 1n.
+  expect(
+    await isolatedCheck(
+      bigintConstant.replace('  /** @assert x <= K */', '  const K = x - 1n;\n  /** @assert x <= K */'),
+    ),
+  ).toEqual(['', 'Assertion failed']);
+  // A lemma used in a comment takes the constant as an argument.
+  const lemma = `/** @lemma
+ * @param {bigint} a
+ * @param {bigint} b
+ * @returns {void}
+ * @requires a <= b
+ * @ensures a < b + 1n */
+function atMost(a, b) {}
+`;
+  const used = lemma + bigintConstant.replace('@assert x <= K', '@lemma atMost(x, K)');
+  expect(await isolatedCheck(used)).toEqual(['atMost user']);
+  // The precondition of the lemma fails for the constant 2n and x = 3n.
+  const unmet = used.replace('const K = 3n;', 'const K = 2n;').replace('@requires x <= K', '@requires x <= 3n');
+  expect((await isolatedCheck(unmet))[0]).toBe('atMost');
+  // A negative constant keeps its sign.
+  const negative = bigintConstant.replace('const K = 3n;', 'const K = -3n;').replace('x <= 3n ?', 'x <= -3n ?');
+  expect(await isolatedCheck(negative)).toEqual(['user']);
+  expect(await isolatedCheck(negative.replace('x <= -3n ?', 'x < -3n ?'))).toEqual(['', 'Postcondition failed']);
+});
