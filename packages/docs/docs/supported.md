@@ -912,7 +912,7 @@ Prefer comments. A [`.rts` module](rts.md) has clauses for both, which are remov
 
 ### `Inconclusive solver result`
 
-The solver reached a limit, ran out of memory or stack space, crashed or gave up. This is neither a proof nor a bug, and it fails the check. The message says which. Rerun only if it ran out of time. Otherwise try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
+The solver reached a limit, ran out of memory or stack space, crashed or gave up. This is neither a proof nor a bug, and it fails the check. The message says which. A rerun gives the same answer, unless the solver used its processor time or crashed. Try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
 
 ## Something missing?
 
