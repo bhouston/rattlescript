@@ -67,7 +67,7 @@ export function unsupportedStyle(given: ts.Node, checker: ts.TypeChecker): strin
       (e) => ts.isSpreadElement(e) && /^(Readonly)?Set$/.test(checker.getTypeAtLocation(e.expression).symbol?.name),
     )
   )
-    return 'Only a Set parameter of a function can be spread, as in [...set]. Any other Set supports size and has';
+    return 'Only a Set parameter of a function can be spread, as in [...set], and a local Set in a statement, as in const values = [...set]';
   if (node.kind === ts.SyntaxKind.ThisKeyword && !ownThis(node)) return thisUnsupported;
   if (ts.isPropertyAccessExpression(node) && node.name.text === '__proto__') return protoUnsupported;
   if (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
