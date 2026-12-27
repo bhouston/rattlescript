@@ -155,9 +155,13 @@ function endTags(list: StatementList): ts.JSDocTag[] {
 const endAssertions = (node: ts.Node) =>
   isList(node) ? endTags(node).filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
 
-/** Whether the last statement of a list leaves it, so that nothing gets to its end. */
+/**
+ * Whether the last statement of a list leaves it, so that nothing gets to its end. A `case` often has braces of its
+ * own with the `break` inside them, and a comment after those braces would look like one for the next `case`.
+ */
 function leaves(node: ts.Node): boolean {
-  const last = isList(node) && node.statements.at(-1);
+  let last = isList(node) && node.statements.at(-1);
+  while (last && ts.isBlock(last) && ts.isCaseOrDefaultClause(node)) last = last.statements.at(-1);
   return !!last && (ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isBreakOrContinueStatement(last));
 }
 

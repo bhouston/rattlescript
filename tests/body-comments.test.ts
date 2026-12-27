@@ -954,12 +954,13 @@ test.each([
     'switch (n) {\n    case 1n:\n      n = 1n;\n    /** @assert n > 3n */\n    // Notes.\n    default:\n  }\n  return n;',
     '6:9 Expected @assert',
   ],
-  ...['break;', 'return n;', 'throw new RangeError();', 'continue;'].flatMap((last) =>
-    ['default:\n  ', ''].map((next): [string, string, string] => [
-      `after ${last} before ${next ? 'a default' : 'the brace of a switch'}`,
-      `while (n > 3n) {\n    switch (n) {\n      case 1n:\n        ${last}\n      /** @assert n > 3n */\n      ${next}  }\n    n -= 1n;\n  }\n  return n;`,
-      '7:11 Nothing gets to this @assert, because the statement before it leaves the block',
-    ]),
+  ...['break;', 'return n;', 'throw new RangeError();', 'continue;', '{ n = 0n; break; }', '{ { return n; } }'].flatMap(
+    (last) =>
+      ['default:\n  ', ''].map((next): [string, string, string] => [
+        `after ${last} before ${next ? 'a default' : 'the brace of a switch'}`,
+        `while (n > 3n) {\n    switch (n) {\n      case 1n:\n        ${last}\n      /** @assert n > 3n */\n      ${next}  }\n    n -= 1n;\n  }\n  return n;`,
+        '7:11 Nothing gets to this @assert, because the statement before it leaves the block',
+      ]),
   ),
 ])('a comment for a branch without braces or the end of a case is never ignored: %s', async (_name, body, message) => {
   const { verified, problems } = await check(identity(body));
