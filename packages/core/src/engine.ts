@@ -348,7 +348,7 @@ function floatingLiteral(expr: Expr) {
 
 // Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4). With one less, the number of its parts is a safe
 // integer too, and no engine makes one of either length.
-const lengthBound = (term: StringTerm) => term.z.length().lt(Number.MAX_SAFE_INTEGER);
+const lengthBound = (term: StringTerm) => term.z.length().le(Number.MAX_SAFE_INTEGER - 1);
 // Every engine throws a RangeError from 2^31 on. The limit is the one of arrays, so that the code units of a string fit
 // in one. Z3 can take a hundred times as long if it sees a limit of 32 bits, so only a proof that reads the length gets
 // it, as a limit of the quotient. A smaller divisor would make counterexamples of its size.
@@ -359,6 +359,8 @@ const engineBound = (z: Seq) =>
     .le(0);
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
+/** Whether a clause can say something about the length of a string. */
+const measures = (e: Expr): boolean => e.kind === 'string' || e.kind === 'call' || children(e).some(measures);
 
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
@@ -1473,7 +1475,7 @@ class Execution {
    */
   private locally(array: ArrayValue, path: Bool, loc: Location): ArrayValue {
     if (this.limited) this.reach('array', array.length.le(maxLength), path, loc);
-    else this.long = true;
+    else this.long = this.readsLength = true;
     return array;
   }
 
@@ -1549,13 +1551,13 @@ class Execution {
     if (this.usesLimit) return path;
     const texts = args.flatMap((arg) => stringIn(arg)?.z ?? []);
     for (const z of fn.lemma ? [] : texts) for (const assume of this.limits(z, path)) this.queries.push({ assume });
-    const open = fn.trusted ? texts : texts.filter((z) => !this.short(z));
+    // Nobody proved the contract of a library for strings that no engine can make, which matters if it is about them.
+    const engine = fn.trusted ? fn.ensures.some((post) => measures(post.expr)) : this.limited && !fn.lemma;
+    const open = fn.trusted && engine ? texts : texts.filter((z) => !this.short(z));
     const lengths = this.long
       ? fn.params.flatMap(({ sort }, i) => (isArray(sort) ? [(args[i] as IntegerTerm).z] : []))
       : [];
     if (open.length || lengths.length) this.readsLength = true;
-    // Nobody proved the contract of a library for strings that no engine can make.
-    const engine = fn.trusted || (this.limited && !fn.lemma);
     return this.ctx.And(
       path,
       ...open.map((z) => (engine ? engineBound(z) : lengthBound({ sort: 'string', z }))),

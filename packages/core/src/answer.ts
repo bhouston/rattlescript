@@ -422,7 +422,7 @@ export class Answering {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const premises = this.ctx.And(...solver.assertions());
           const values: [Z3Expr, Z3Expr][] = [];
-          const extra: Bool[] = [];
+          const texts = q.short ? args.flatMap((arg) => stringIn(arg) ?? []) : [];
           for (const arg of args) {
             if (arg.sort === 'float64') values.push([arg.z, one]);
             if (mistake && arg.sort === 'unknown') {
@@ -434,15 +434,16 @@ export class Answering {
               if (number?.sort === 'float64')
                 values.push([number.z, whole ? this.ctx.Float.NaN(this.ctx.Float.sort64()) : one]);
             }
-            const text = q.short && stringIn(arg);
-            if (text) extra.push(text.z.length().le(1));
           }
           // First with 1 for every float64 that the solver can choose, such as a result of Math.pow.
           const steps = mistake ? resourceLimits.mistake : resourceLimits.sample;
           const others = mistake ? unknownFloats(premises).filter((z) => !values.some(([x]) => x.eqIdentity(z))) : [];
           let found = false;
-          for (const all of others.length ? [true, false] : [false]) {
-            const chosen = all ? [...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])] : values;
+          // An empty string says at once what its parts are, but a precondition can exclude it.
+          const attempts: [[Z3Expr, Z3Expr][], Bool[]][] = [[values, texts.map(({ z }) => z.length().le(1))]];
+          if (texts.length) attempts.unshift([values, texts.map(({ z }) => z.eq(this.ctx.String.val('')))]);
+          if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
+          for (const [chosen, extra] of attempts) {
             const sample = new this.ctx.Solver();
             try {
               limitSolver(sample, steps, timeoutMs);
@@ -468,8 +469,10 @@ export class Answering {
         }
         const guessed = this.houdini && !!q.candidate;
         const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
-        const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
-        if (filled) limitSolver(solver, allowed, timeoutMs);
+        // If a length is not known to be short enough, another proof uses the limit, and no counterexample is needed.
+        const brief = q.kind === 'too-long';
+        const allowed = Math.min(budget, filled ? resourceLimits.filled : brief ? resourceLimits.fresh : budget);
+        if (allowed < budget) limitSolver(solver, allowed, timeoutMs);
         const search = async (facts: Bool[], resources: number, seed = 0) => {
           const other = new this.ctx.Solver();
           limitSolver(other, resources, timeoutMs);
@@ -483,11 +486,11 @@ export class Answering {
         const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
         // The length of such a string is a constant, so nothing is hard about it.
         const short =
-          problem.relaxed.length && texts.length && !tape && !q.expectSat
+          problem.relaxed.length && texts.length && !tape && !q.expectSat && !brief
             ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
         let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
-        if (filled) limitSolver(solver, budget, timeoutMs);
+        if (allowed < budget) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {
@@ -517,7 +520,7 @@ export class Answering {
         // nothing. These small ones come first: a main solver that took all its
         // steps can hold 700 MB of the 1000 MB for Z3, and a larger retry that
         // needs the rest can crash it.
-        if (status === 'unknown' && !q.expectSat) {
+        if (status === 'unknown' && !q.expectSat && !brief) {
           const all = [...solver.assertions()];
           const restrictions: Bool[][] = [];
           const floating = args.some((arg) => arg.sort === 'float64');
