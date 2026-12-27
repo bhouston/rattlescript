@@ -49,7 +49,7 @@ We expected `getDaysInMonth` to return 28 to 31, but that does not verify. In th
 
 **A verified function keeps its contract for every input that the contract allows.** It does not mean that the function is right in every respect, because many contracts state only a part of the result. The [inventories](inventories.md) say which ones.
 
-We also replaced each of the 506 contracts with a wrong one. RattleScript rejected 473 of them with a counterexample. It did not decide the other 33, and verified none. "Not decided" means that the solver reached a limit. This also fails the check, but it does not show that the contract is wrong.
+We also replaced each of the 530 contracts with a wrong one. RattleScript rejected 496 of them with a counterexample. It did not decide the other 34, and verified none. The tests of the 24 changed functions of Recharts are from 0.0.15 and the others from 0.0.14. With 0.0.15 we repeated the wrong contracts of all functions in Hono and of 20 random functions each in date-fns, es-toolkit and PixiJS, and again none verified. "Not decided" means that the solver reached a limit. This also fails the check, but it does not show that the contract is wrong.
 
 ## Run it yourself
 

@@ -199,10 +199,12 @@ Each function is counted once, under the first message that really stops it; mes
 
 We tested each contract in two ways, and nothing wrong was verified:
 
-| Test                                          | Rejected | Not decided |
-| --------------------------------------------- | -------: | ----------: |
-| A wrong contract for each function            |      108 |           2 |
-| 170 changes to the code that break a contract |      168 |           2 |
+| Test                                                                    | Rejected | Not decided |
+| ----------------------------------------------------------------------- | -------: | ----------: |
+| A wrong contract for each of the 110 functions with their original code |      108 |           2 |
+| 170 changes to their code that break a contract                         |      168 |           2 |
+| A wrong contract for each of the 24 changed functions                   |       23 |           1 |
+| 45 changes to their code that break a contract                          |       43 |           2 |
 
 The checker also found two contracts that looked right but were too strong: one missed that an index can be `undefined`, the other that an angle can be `NaN`.
 
