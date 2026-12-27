@@ -51,7 +51,7 @@ export function empty(array) {
 }
 ```
 
-As in TypeScript, only the last comment gives the function its parameter and result types, so it must have the type of every parameter. The `@param` and `@returns` types of an earlier comment can be generic types without type arguments, such as `{Array}`, or names that TypeScript does not know. TypeScript reports such a type in the last comment, and in an `@overload`, `@callback` or `@typedef` of any comment.
+As in TypeScript, only the last comment gives the function its parameter and result types, so it must have the type of every parameter. The `@param` and `@returns` types of an earlier comment can be generic types without type arguments, such as `{Array}`, or names that TypeScript does not know. TypeScript reports such a type in the last comment, and in an `@overload`, `@callback` or `@typedef` of any comment. Only `{Array}` is accepted there: it is an array of [values of any type](supported.md#arrays-of-any-values).
 
 ## State a conditional guarantee
 
@@ -338,7 +338,7 @@ The command verifies the file and writes `checked/discount.js` and `checked/disc
 
 An exported function in the copy checks each call in this order:
 
-1. Each argument has its declared type. A parameter of type `unknown` or `any` accepts everything. An `int` must be a safe integer, and a value of type `'up' | 'down'` must be one of the two. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](rts.md#pass-a-record), such as methods, are checked only if the function copies them into another object, as in `f({ x: o.tags })`. They must then be own data properties too. A parameter with a default is checked after the default applies.
+1. Each argument has its declared type. A parameter of type `unknown` or `any`, or an element of an array of them, accepts everything. An `int` must be a safe integer, and a value of type `'up' | 'down'` must be one of the two. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](rts.md#pass-a-record), such as methods, are checked only if the function copies them into another object, as in `f({ x: o.tags })`. They must then be own data properties too. A parameter with a default is checked after the default applies.
 2. Each `@requires` clause is true.
 3. The body runs. If it throws, the caller gets that error and nothing else is checked.
 4. The result has its declared type and each `@ensures` clause is true. The clauses read scalar parameters and the fields of records as they were at entry. An array is not copied, so they read its elements after the body. The two differ only if a library changes the array. This check applies to functions with an `@ensures` clause or a result type such as `uint8`.

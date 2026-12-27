@@ -319,11 +319,6 @@ function instantiation(
     const { base, ...nil } = sortParts(own);
     if (!isGeneric(base)) return;
     if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
-    if (given === 'unknown')
-      fail(
-        arg,
-        'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
-      );
     // What the parameter admits beside T is not part of T.
     const parts = sortParts(given);
     const value = nullable(parts.base, {
@@ -375,7 +370,8 @@ function instantiation(
         node,
         `The arguments do not say what the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} is. Pass a value that is not just null or undefined`,
       );
-    const has = isGeneric(parts.base) ? excluded(parts.base) : undefined;
+    // An unknown value can be anything, as a value of a type parameter without a constraint.
+    const has = parts.base === 'unknown' ? [] : isGeneric(parts.base) ? excluded(parts.base) : undefined;
     const number = has ? !has.includes('number') : numeric(parts.base);
     const admits = {
       null: parts.null || (has && !has.includes('null')),

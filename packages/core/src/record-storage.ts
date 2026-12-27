@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { nilOf } from './declared-sorts.js';
+import { anything, nilOf } from './declared-sorts.js';
 import {
   byPlace,
   elementSort,
@@ -82,8 +82,8 @@ export function holdsObjects({ checker, methods }: Lowering, node: ts.Expression
   if (methods) return false;
   const type = checker.getTypeAtLocation(node);
   const element = checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
-  if (!element || !isObject(checker.getNonNullableType(element), checker)) return false;
-  return true;
+  // TypeScript gives `unknown` without null the type `{}`.
+  return !!element && !anything(element) && isObject(checker.getNonNullableType(element), checker);
 }
 
 /** The fields of a new object without a declared type, or of an object that has a name. */

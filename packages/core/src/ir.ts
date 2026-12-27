@@ -73,15 +73,15 @@ export type StringMethod =
   | 'String';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
-export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
+export type ArraySort = `${Scalar | Generic | 'unknown'}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
 }
-export function arrayOf(element: Exclude<Sort, 'object' | 'unknown'>): ArraySort {
+export function arrayOf(element: Exclude<Sort, 'object'>): ArraySort {
   return isNullable(element) ? `(${element})[]` : `${element}[]`;
 }
-export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'> {
-  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object' | 'unknown'>;
+export function elementSort(sort: ArraySort): Exclude<Sort, 'object'> {
+  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object'>;
 }
 
 /**

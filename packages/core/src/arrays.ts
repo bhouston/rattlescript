@@ -14,12 +14,33 @@ import {
   type Scalar,
   type Sort,
 } from './ir.js';
-import { bool, lifted, minusZero, safe, type AnyTerm, type NullableTerm, type Term } from './terms.js';
+import {
+  bool,
+  lifted,
+  minusZero,
+  safe,
+  tags,
+  unknownOf,
+  type AnyTerm,
+  type NullableTerm,
+  type Term,
+  type UnknownTerm,
+} from './terms.js';
 
 // The current state of an unaliased local array: its length, the cell values
 // and, for safe-integer cells, the sign of zero. It lives in the environment,
-// so branches merge it and loops forget it like any other local.
-export type Cells = { sort: 'cells'; z: Arith; elem: ArraySort; values: SMTArray; signs?: SMTArray; nils?: Nils };
+// so branches merge it and loops forget it like any other local. Where a cell
+// can hold anything, `parts` has each part of an unknown term, and nothing reads `values`.
+export type Cells = {
+  sort: 'cells';
+  z: Arith;
+  elem: ArraySort;
+  values: SMTArray;
+  signs?: SMTArray;
+  nils?: Nils;
+  parts?: Parts;
+};
+export type Parts = { [part: string]: SMTArray };
 
 // A dense array value: its length and a pure read for any in-bounds index.
 export type ArrayValue = { length: Arith; sort: Sort; read: (index: Arith) => AnyTerm };
@@ -56,7 +77,14 @@ export function writeNils(nils: Nils | undefined, index: Arith, value: AnyTerm):
 }
 
 /** What a read of a cell that can be missing gives: undefined where it is missing, and its content elsewhere. */
-export function unlessMissing(ctx: Context, missing: Bool, content: AnyTerm, sort: Sort): NullableTerm | GenericTerm {
+export function unlessMissing(
+  ctx: Context,
+  missing: Bool,
+  content: AnyTerm,
+  sort: Sort,
+): NullableTerm | GenericTerm | UnknownTerm {
+  if (content.sort === 'unknown')
+    return { ...content, tag: ctx.If(missing, ctx.Int.val(tags.indexOf('undefined')), content.tag) };
   const { base, ...nil } = sortParts(sort);
   const type = nullable(base, { null: nil.null, undefined: true }) as Nullable;
   // A type parameter can stand for undefined, so an element can be undefined too.
@@ -96,12 +124,25 @@ export function freshCells(ctx: Context, elem: ArraySort, name: string, length: 
   const values = ctx.Array.const('cells' + name, intSort, valueSort);
   // oxlint-disable-next-line unicorn/no-array-sort
   const signs = base === 'number' ? ctx.Array.const('signs' + name, intSort, ctx.Bool.sort()) : undefined;
-  return { sort: 'cells', z: length, elem, values, signs, nils: freshNils(ctx, sort, name, intSort) };
+  const parts: Parts = {};
+  if (base === 'unknown')
+    unknownOf(ctx, (part, own) => {
+      parts[part] = ctx.Array.const(`${part} of cells${name}`, intSort, own) as unknown as SMTArray;
+      return parts[part].select(ctx.Int.val(0));
+    });
+  const nils = freshNils(ctx, sort, name, intSort);
+  return { sort: 'cells', z: length, elem, values, signs, nils, ...(base === 'unknown' && { parts }) };
 }
 
 export function view(ctx: Context, cells: Cells): ArrayValue {
-  const { z: length, elem, values, signs, nils } = cells;
+  const { z: length, elem, values, signs, nils, parts } = cells;
   const sort = elementSort(elem);
+  if (parts)
+    return {
+      length,
+      sort,
+      read: (index) => unknownOf(ctx, (part) => parts[part]!.select(index)),
+    };
   // Null and undefined are values of a type parameter, so they need no flags.
   if (isGeneric(sortParts(sort).base))
     return {
@@ -146,6 +187,13 @@ export function view(ctx: Context, cells: Cells): ArrayValue {
 // the element sort. Stored numbers are already safe integers, so the
 // projection in `view` returns them unchanged.
 export function write(cells: Cells, index: Arith, stored: AnyTerm): Cells {
+  if (stored.sort === 'unknown') {
+    // Nothing reads a part that the value does not have.
+    const parts = { ...cells.parts };
+    const own = { ...stored.views, tag: { z: stored.tag }, identity: { z: stored.identity } };
+    for (const [part, { z }] of Object.entries(own)) if (z) parts[part] = parts[part]!.store(index, z as Arith);
+    return { ...cells, parts };
+  }
   const value = lifted(index.ctx, stored).value!;
   return {
     ...cells,

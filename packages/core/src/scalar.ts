@@ -89,7 +89,7 @@ export function convert(
     // TypeScript only assumes the type of `x.length`, and nothing relies on it here.
     if (value.expr.kind === 'convert' && value.expr.operand.kind === 'lengthOf') return value.expr.operand;
     const { base, ...nil } = sortParts(value.sort);
-    if (base === 'object' || isGeneric(base)) fail(node, mismatch(sort, value.sort));
+    if (base === 'object') fail(node, mismatch(sort, value.sort));
     // Every number is a binary64 value there.
     const operand = base && numeric(base) ? convert(value, nullable('float64', nil), node, fail) : value.expr;
     return { kind: 'convert', target: sort, operand, loc: value.expr.loc };

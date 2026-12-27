@@ -327,11 +327,6 @@ test.each([
   ['number', 'const xs: number[] = [1]; xs[0] = x; return 1;', expected('float64')],
   ['{ readonly a: number }', 'return { a: x };', expected('float64')],
   ['readonly number[]', 'return [x];', expected('float64')],
-  [
-    'unknown',
-    'return same(x);',
-    'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter',
-  ],
   ['string', 'return typeof x;', typeofOnly],
   ['boolean', 'return typeof x === typeof y;', typeofOnly],
   ['0 | 1', 'return x as 0 | 1;', 'The checker cannot prove that the value has this type. Test the value instead'],
@@ -339,7 +334,6 @@ test.each([
 ])('rejects %s: %s', async (result, body, message) => {
   const { verified, messages } = await check(`
 function takes(n: number): number { return n; }
-function same<T>(x: T): T { return x; }
 ${body.includes('Own') ? 'class Own {}' : ''}
 export function f(x: any, y: any): ${result} { ${body} }`);
   expect(verified).not.toContain('f');
@@ -349,11 +343,7 @@ export function f(x: any, y: any): ${result} { ${body} }`);
 
 test.each([
   ['x: { readonly a: unknown }', 'x.a === 1', 'A field of type unknown is unsupported. Declare a scalar type'],
-  [
-    'x: readonly unknown[]',
-    'x.length > 0',
-    'found an array of unknown. Array parameters need elements that are scalars',
-  ],
+  ['x: readonly unknown[][]', 'x.length > 0', 'Array parameters need elements that are scalars'],
   ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
   ['x: object', 'x === null', 'Expected bigint, number, boolean or string'],

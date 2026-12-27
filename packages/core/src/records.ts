@@ -434,6 +434,8 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
     return utilities.has(symbol.name) ? utilityMembers(type, symbol.name, checker) : undefined;
   }
   const given = checker.getTypeFromTypeNode(type);
+  // `Array` alone in a comment.
+  if (checker.isArrayType(given)) return;
   if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, given, symbol, [type], checker);
   if (ts.isClassDeclaration(declaration))
     return type.typeArguments ? undefined : classMembers(type, declaration, checker);
