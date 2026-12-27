@@ -307,6 +307,18 @@ test.each([
     '(result === undefined) === (xs === undefined)',
   ],
   ['d?: Date', 'number', 'let e: Date | undefined; if (d) e = d; return e ? 1 : 0;', 'result === (d ? 1 : 0)'],
+  [
+    'd?: Date',
+    'number',
+    'let e: Date | undefined = undefined; if (d) e = d; return e ? 1 : 0;',
+    'result === (d ? 1 : 0)',
+  ],
+  [
+    'd?: Date',
+    'number',
+    'let e: Date | undefined = d; return e ? e.getTime() : 0;',
+    'Object.is(result, d ? d.getTime() : 0)',
+  ],
   [XS, 'boolean', 'return xs?.[0] === undefined;', 'result === (!xs || xs.length === 0)'],
   ['xs?: readonly (P | null)[]', 'boolean', 'return xs?.[0] === null;', 'xs !== undefined || !result'],
   [XS, 'bigint', 'return xs?.[0]?.id ?? 0n;', 'result === (xs && xs.length > 0 ? xs[0].id : 0n)'],

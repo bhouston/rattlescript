@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { aliased, allKinds, arraySort, arrayType, hasDate, nilOf, scalarSort, type Policy } from './declared-sorts.js';
+import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
 import {
   arrayOf,
@@ -907,7 +907,7 @@ export function undefinedLocal(lowering: Lowering, d: ts.VariableDeclaration, sc
   const type = d.type ?? ts.getJSDocType(d);
   if (!type || lowering.checker.isArrayType(lowering.checker.getNonNullableType(lowering.checker.getTypeAtLocation(d))))
     return;
-  if (hasDate(lowering.checker.getTypeAtLocation(d)) || !declaredObjects(lowering, d)) return;
+  if (!declaredObjects(lowering, d)) return;
   const symbol = lowering.checker.getSymbolAtLocation(d.name)!;
   return movingLocal(lowering, d as typeof d & { name: ts.Identifier }, symbol, undefined, [], scope);
 }

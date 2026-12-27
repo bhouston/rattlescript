@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { nilOf } from './declared-sorts.js';
+import { hasDate, nilOf } from './declared-sorts.js';
 import {
   byPlace,
   elementSort,
@@ -68,7 +68,7 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
     const sort = elementsShape(annotation, checker, policy);
     return sort && { sort, type: element };
   }
-  if (!isObject(checker.getNonNullableType(type), checker)) return;
+  if (hasDate(type) || !isObject(checker.getNonNullableType(type), checker)) return;
   const nil = nilOf(type);
   const own = presentType(annotation, checker);
   const shape = taggedShape(own, checker, policy) ?? recordShape(own, checker, policy);

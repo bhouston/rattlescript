@@ -279,7 +279,7 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
     const type = checker.getTypeAtLocation(id);
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
     if (!path && immutable(type)) continue;
-    const name = lowering.irName(id);
+    const name = lowering.nameOf(id);
     const own = !path && (mutable.has(name) || newArrays.has(name) || made.has(name));
     if (!own || !checker.getTypeArguments(type as ts.TypeReference).every(immutable))
       fail(
