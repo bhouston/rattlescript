@@ -360,3 +360,38 @@ test('null as the default of an object in a method', async () => {
   expect(await run('result === this.x')).toEqual({ verified: ['V.m', 'V.f'], messages: [refused] });
   expect(await run('result !== this.x')).toEqual({ verified: ['V.m'], messages: ['Postcondition failed', refused] });
 });
+
+test('an object that can be missing beside an array of objects in a method', async () => {
+  const run = async (method: string, element = 'id') => {
+    const file = save(`export interface Item { readonly ${element}: number }
+export class C {
+  n: number = 0;
+  readonly items: readonly Item[] = [];
+${method}
+}`);
+    const { verified, diagnostics } = await verify([file]);
+    return { ok: verified.includes('C.m'), messages: diagnostics.map((d) => d.message).join('\n') };
+  };
+  const either = (post: string) => `  /** @ensures ${post} */
+  m(xs: readonly Item[], p?: C): number { return p ? p.n : xs.length; }`;
+  expect(await run(either('p !== undefined || result === xs.length'))).toEqual({ ok: true, messages: '' });
+  expect(await run(either('result === xs.length'))).toEqual({ ok: false, messages: 'Postcondition failed' });
+  const absent = (post: string) => `  /** @ensures ${post} */
+  m(p: C | null = null): boolean { return p ? false : this.items.some((x) => x.id === 1); }`;
+  expect(await run(absent('p === null || !result'))).toEqual({ ok: true, messages: '' });
+  expect(await run(absent('!result'))).toEqual({ ok: false, messages: 'Postcondition failed' });
+  // The object can be an element of the array.
+  const write = await run(
+    `  /** @requires xs.length > 0
+   * @writes p.n
+   * @ensures result */
+  m(p: C | null, xs: readonly Item[]): boolean { const b = xs[0]!.n; if (p) p.n = 5; return Object.is(xs[0]!.n, b); }`,
+    'n',
+  );
+  expect(write.ok).toBe(false);
+  expect(write.messages).toContain('C.m changes p.n and reads an array of objects with n');
+  for (const type of ['xs?: readonly Item[]', 'xs: readonly Item[] | null', 'xs: readonly (Item | null)[]']) {
+    const { ok, messages } = await run(`  /** @ensures true */\n  m(${type}): number { return xs ? xs.length : 0; }`);
+    expect({ ok, refused: messages !== '' }).toEqual({ ok: false, refused: true });
+  }
+});
