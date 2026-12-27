@@ -1732,7 +1732,10 @@ export class Methods {
           const base = token === ts.SyntaxKind.ExtendsKeyword ? types[0]!.expression : undefined;
           const gives = (n: ts.Node) =>
             ts.isVariableDeclaration(n) &&
-            !!n.name.getText().match(/[\w$]+/g)?.includes(base!.getText()) &&
+            !!n.name
+              .getText()
+              .match(/[\w$]+/g)
+              ?.includes(base!.getText()) &&
             named.test(n.getText());
           if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) return node;
         }

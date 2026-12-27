@@ -541,6 +541,7 @@ export class C {
       'export function same<T extends Map<string, number>>(x: T): T { return x; }',
       "const m: Map<string, number> & { label?: string } = new Map(); m.label = 'a'; Object.assign(m, { label: 'b' });",
       'const o: Record<string, any> = {}; for (const key of ["a", "b"]) o[key] = 1; const s = { size: 1 }; s.size = 2;',
+      'export function f(o: { values: any }) { const { values } = o; values[0] = 1; o.values[1] = 2; }',
       'interface Map<E> { e: E } export const own: Map<number> = { e: 1 };',
     ].map((code): [string, Record<string, string>, string] => [
       code,

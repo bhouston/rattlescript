@@ -2,7 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
-import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
+import { fieldChanges, placeValue, replaces, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
@@ -240,7 +240,7 @@ export function otherMaps(
     const map = checker.getTypeOfSymbol(prototype);
     const members = namesOf(map);
     /** Whether an object that gets this member can be a map. A calculated key counts only for the type of the map. */
-    const replaces = (object: ts.Expression, key: string | undefined) => {
+    const replacesMethod = (object: ts.Expression, key: string | undefined) => {
       if (key !== undefined && !members.includes(ts.escapeLeadingUnderscores(key))) return false;
       const holds = (given: ts.Type): boolean => {
         const type = checker.getBaseConstraintOfType(given) ?? given;
@@ -255,7 +255,7 @@ export function otherMaps(
       return `line ${line} of ${basename(file)}`;
     };
     const visit = (node: ts.Node): string | undefined => {
-      if (replacing(node).some(({ object, key }) => replaces(object, key)))
+      if (replacing(node).some(({ object, key }) => replacesMethod(object, key)))
         return `The code in ${place(node)} can replace a method of a ${name}`;
       const base =
         ts.isClassLike(node) &&
@@ -272,7 +272,12 @@ export function otherMaps(
     for (const file of files) {
       const change = fieldChanges(file).find(
         // A store in the size, which has no setter, changes no map.
-        ({ object, key }) => key !== 'size' && !ts.isClassLike(object) && replaces(object, key),
+        ({ node, object, key }) =>
+          key !== 'size' &&
+          !ts.isClassLike(object) &&
+          !ts.isIdentifier(node) &&
+          replaces(node) &&
+          replacesMethod(object, key),
       );
       if (change) return `The code in ${place(change.node)} can replace a method of a ${name}`;
       const found = visit(file);
