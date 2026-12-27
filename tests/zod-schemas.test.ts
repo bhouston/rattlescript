@@ -322,7 +322,10 @@ const unsupported: [schema: string, message: string][] = [
     'The schema method .superRefine() is unsupported',
   ],
   ['z.object({ x: z.number().brand<"Id">() })', 'Expected a schema made of z.object'],
-  ['z.object({ x: z.date() })', 'z.date is unsupported in a schema'],
+  ['z.object({ x: z.file() })', 'z.file is unsupported in a schema'],
+  ['z.object({ x: z.array(z.date()) })', 'A Date in an array is unsupported in a schema'],
+  ['z.object({ x: z.date().refine((d) => d.setTime(NaN)) })', 'Its function gets the Date and can change it'],
+  ['z.object({ x: z.date().default(new Date(0)) })', '.default is read only with one string'],
   ['z.object({ x: z.literal(0) })', 'z.literal of 0 also accepts -0'],
   ['z.object({ x: z.number() }).passthrough()', 'The schema method .passthrough() is unsupported'],
   ['z.object({ x: z.number() }).partial()', 'The schema method .partial() is unsupported'],
@@ -772,7 +775,7 @@ export function wrong(input: unknown): string { return Mode.parse(input).mode; }
 
 test('one field that cannot be read leaves the others', async () => {
   const { verified, messages } = await check(`import { z } from 'zod';
-const Event = z.object({ size: z.number().min(1), at: z.date() });
+const Event = z.object({ size: z.number().min(1), at: z.date().catch(new Date(0)) });
 /** @ensures result >= 1 */
 export function size(input: unknown): number { return Event.parse(input).size; }
 /** @ensures result >= 1 */
@@ -782,7 +785,7 @@ export function whole(input: unknown): z.infer<typeof Event> { return Event.pars
   expect(verified.toSorted()).toEqual(['size', 'sizeOf']);
   expect(messages).toEqual([
     expect.stringContaining('A result needs a schema whose fields can all be read. The field at of this one cannot'),
-    expect.stringContaining('z.date is unsupported in a schema'),
+    expect.stringContaining('The schema method .catch() is unsupported'),
   ]);
 });
 
@@ -1229,4 +1232,91 @@ test('other uses of parseAsync have a message', async () => {
     expect((await T.safeParseAsync(input)).data!.q).toBe(1);
   }
   /* oxlint-enable unicorn/no-thenable */
+});
+
+test('a Date of a schema is valid, and a caller has to prove it', async () => {
+  const text = `import { z } from 'zod';
+const S = z.object({ at: z.date(), end: z.date().optional(), n: z.number().min(0) });
+const D = z.date();
+type Event = z.infer<typeof S>;
+/** @ensures !Number.isNaN(result) */
+export function parsed(x: unknown): number { const { at } = S.parse(x); return at.getTime(); }
+/** @ensures result >= 0 */
+export function early(x: unknown): number { const { at } = S.parse(x); return at.getTime(); }
+/** @ensures !Number.isNaN(result) */
+export function alone(x: unknown): number { const d = D.parse(x); return +d; }
+/** @ensures result === undefined || !Number.isNaN(+result) */
+export function end(event: Event): Date | undefined { return event.end; }
+/** @ensures result !== undefined */
+export function always(event: Event): Date | undefined { return event.end; }
+/** @requires !Number.isNaN(+at)
+ * @ensures result === undefined */
+export function valid(at: Date): Date | undefined { return end({ at, n: 1 }) && undefined; }
+/** @ensures result === 1 */
+export function any(at: Date): number { end({ at, n: 1 }); return 1; }
+/** @ensures result === true */
+export function same(x: unknown): boolean { const p = S.parse(x); const q = S.parse(x); return +p.at === +q.at; }`;
+  const { verified, messages } = await check(text);
+  expect(verified.toSorted()).toEqual(['alone', 'end', 'parsed', 'valid']);
+  expect(messages.toSorted()).toEqual([
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Precondition failed calling end',
+  ]);
+  for (const z of [zod4, zod3 as unknown as typeof zod4]) {
+    const S = z.object({ at: z.date(), end: z.date().optional(), n: z.number().min(0) });
+    expect(S.safeParse({ at: new Date(NaN), n: 0 }).success).toBe(false);
+    expect(S.parse({ at: new Date(-1), n: 0 }).at.getTime()).toBe(-1);
+    // Both parses read a getter of the input, which can give another Date each time.
+    let time = 0;
+    const input = {
+      get at() {
+        return new Date(time++);
+      },
+      n: 0,
+    };
+    expect(+S.parse(input).at).not.toBe(+S.parse(input).at);
+  }
+});
+
+test('an async function does not rely on a Date of a schema after an await', async () => {
+  const text = (body: string, param = 'x: unknown') => `import { z } from 'zod';
+const S = z.object({ at: z.date(), n: z.number().min(0) });
+/** @ensures result */
+export async function f(${param}): Promise<boolean> { ${body} }`;
+  for (const [body, message, param] of [
+    ['const p = S.parse(x); await null; return !Number.isNaN(+p.at);', 'so p is unsupported here'],
+    ['const p = S.safeParse(x); await null; return !p.success || +p.data.at < 1;', 'so p is unsupported here'],
+    ['const p = await S.parseAsync(x); return p.n >= 0;', 'parseAsync of a schema with z.date is unsupported'],
+    ['await null; return !Number.isNaN(+x.at);', 'x.at can be something other than a Date', 'x: z.infer<typeof S>'],
+  ] as const) {
+    const { verified, messages } = await check(text(body, param));
+    expect(verified, body).toEqual([]);
+    expect(messages, body).toContainEqual(expect.stringContaining(message));
+  }
+  const right = 'const n = S.parse(x).n; const t = +S.parse(x).at; await null; return n >= 0 && !Number.isNaN(t);';
+  expect(await check(text(right))).toMatchObject({ verified: ['f'], messages: [] });
+  // Node: Zod 4 gives the Date of the input, which other code changes during the wait. Zod 3 gives a copy.
+  const S = zod4.object({ at: zod4.date() });
+  const at = new Date(0);
+  const parsing = S.parseAsync({ at });
+  at.setTime(NaN);
+  expect(+(await parsing).at).toBeNaN();
+  expect(zod3.date().parse(at.setTime(0) === 0 && at)).not.toBe(at);
+});
+
+test('a checked export tests a Date in the type of a schema', async () => {
+  const file = fixture(`import { z } from 'zod';
+const S = z.object({ at: z.date(), end: z.date().nullable() });
+/** @ensures !Number.isNaN(result) */
+export function f(o: z.infer<typeof S>): number { return o.at.getTime(); }`);
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const name = join(dir, 'dates.mjs');
+  writeFileSync(name, outputs!.find((one) => one.javascript)!.javascript!);
+  const { f } = (await import(name)) as { f: (o: unknown) => number };
+  expect(f({ at: new Date(5), end: null })).toBe(5);
+  for (const at of [new Date(NaN), 5, '2020-01-01', null, undefined, {}]) expect(() => f({ at, end: null })).toThrow();
+  expect(() => f({ at: new Date(5), end: new Date(NaN) })).toThrow();
 });
