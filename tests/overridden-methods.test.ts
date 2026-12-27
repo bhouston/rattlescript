@@ -326,6 +326,230 @@ describe('the wrong twin is rejected', () => {
   ])('%s', differs);
 });
 
+// The result can be a new object, or one that the caller knows by another name.
+describe('an object as the result', () => {
+  const p = 'export class P {\n  x: number = 0;\n  n: P | null = null;\n  constructor() {}\n}\n';
+  const made = '/** @ensures true */\n  m(p: P): P { return new P(); }';
+  const given = (code: string) => `/** @ensures true */\n  m(p: P): P { ${code} }`;
+  const zero = (code: string) => `/** @requires p.x === 0\n   * @ensures result.x === 0 */\n  m(p: P): P { ${code} }`;
+  const both = (code: string, sure: string, ...more: string[]) =>
+    `/** @ensures <<${sure}|||${[sure, ...more].join(' || ')}>> */\n  f(): number { const p = new P(); ${code} }`;
+  const at: Holds = ({ h }) => h.f() === 0;
+  const post = /Postcondition failed/;
+  // `w` is new, so the caller cannot name it, and it holds the object of the caller.
+  const holder = `/** @invariant this.p.x >= 0 */
+export class W {
+  p: P;
+  /** @requires p.x >= 0 */
+  constructor(p: P) { this.p = p; }
+}
+export class V {
+  w: W;
+  constructor(w: W) { this.w = w; }
+}
+`;
+  const wraps = (of: string) =>
+    `/** @requires p.x >= 0\n   * @ensures true */\n  m(p: P): V { return new V(new W(${of})); }`;
+  const wrap = (of: string) => `/** @requires p.x >= 0\n   * @ensures true */\n  m(p: P): W { return new W(${of}); }`;
+  const broken = ({ P }: Parameters<Holds>[0]['a']) => Object.assign(new P(), { x: -5 });
+  test.each<[string, string, Holds, RegExp]>([
+    [
+      'has only what the contract says',
+      classes(
+        '/** @ensures result.x >= 0 */\n  m(): P { return new P(); }',
+        '/** @ensures result.x >= 0 */\n  m(): P { const p = new P(); p.x = <<-5|||5>>; return p; }',
+        '/** @ensures result >= 0 */\n  f(): number { return this.b.m().x; }',
+        p,
+      ),
+      keeps,
+      /D\.m overrides B\.m, but does not keep its @ensures result\.x >= 0/,
+    ],
+    [
+      'can be an object of the caller',
+      classes(
+        made,
+        given('return p;'),
+        both('const r = this.b.m(p); r.x = 1; return p.x;', 'result === 0', 'result === 1'),
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'can be the same one again',
+      classes(
+        zero('return new P();'),
+        zero('return p;'),
+        both('const r = this.b.m(p); const s = this.b.m(p); r.x = 1; return s.x;', 'result === 0', 'result === 1'),
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'can lead to an object of the caller',
+      classes(
+        made,
+        given('const r = new P(); r.n = p; return r;'),
+        both('const n = this.b.m(p).n; if (n !== null) { n.x = 1; } return p.x;', 'result === 0', 'result === 1'),
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'can come from an earlier iteration',
+      classes(
+        made,
+        given('const r = new P(); r.n = p; return r;'),
+        `p: P = new P();\n  ${both(
+          `let i = 0;
+    /** @invariant i >= 0 && i <= 2
+     * @decreases 2 - i */
+    while (i < 2) { const n = this.p.n; if (n !== null) { n.x = 1; } this.p = this.b.m(p); i = i + 1; }
+    return p.x;`,
+          'result === 0',
+          'true',
+        )}`,
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'is no object that the caller makes later',
+      classes(
+        made,
+        given('const r = new P(); return r;'),
+        '/** @ensures result >= 0 */\n  f(): number { const r = this.b.m(new P()); const p = new P(); p.x = <<-1|||1>>; r.x = 5; return p.x; }',
+        p,
+      ),
+      keeps,
+      post,
+    ],
+    [
+      'can hold an object of the caller in one with an invariant',
+      classes(
+        wraps('new P()'),
+        wraps('p'),
+        '/** @ensures true */\n  f(): V { const p = new P(); const v = this.b.m(p); p.x = <<-1|||1>>; return v; }',
+        p + holder,
+      ),
+      ({ h }) => h.f().w.p.x >= 0,
+      /This can break the invariant of another W/,
+    ],
+    // The invariant of the new `W` holds where the call returns it, and not where `f` starts.
+    [
+      'can hold an object that broke the invariant before the call',
+      classes(
+        wrap('new P()'),
+        wrap('p'),
+        `/** @requires o.x === -5
+   * @ensures <<result === 1|||result === 1 || result === 2>> */
+  f(o: P): number { o.x = 1; const w = this.b.m(o); w.p.x = 2; return o.x; }`,
+        p + holder,
+      ),
+      ({ h, a }) => h.f(broken(a)) === 1,
+      post,
+    ],
+    [
+      'can keep an object that broke the invariant before the call',
+      classes(
+        wraps('new P()'),
+        wraps('p'),
+        '/** @requires o.x === -5\n   * @ensures true */\n  f(o: P): V { o.x = 1; const v = this.b.m(o); o.x = <<-1|||3>>; return v; }',
+        p + holder,
+      ),
+      ({ h, a }) => h.f(broken(a)).w.p.x >= 0,
+      /This can break the invariant of another W/,
+    ],
+    [
+      'can be a new object with an invariant from a getter',
+      classes(
+        'p: P = new P();\n  /** @ensures true */\n  get m(): W { return new W(new P()); }',
+        '/** @ensures true */\n  get m(): W { return this.p.x >= 0 ? new W(this.p) : new W(new P()); }',
+        `/** @requires this.b.p.x === -5
+   * @ensures <<result === 1|||result === 1 || result === 2>> */
+  f(): number { this.b.p.x = 1; const w = this.b.m; w.p.x = 2; return this.b.p.x; }`,
+        p + holder,
+      ),
+      ({ h }) => {
+        h.b.p.x = -5;
+        return h.f() === 1;
+      },
+      post,
+    ],
+    [
+      'can come from an earlier iteration and have an invariant',
+      classes(
+        wraps('new P()'),
+        wraps('p'),
+        `v: V | null = null;
+  /** @requires p.x === 0
+   * @ensures true */
+  f(p: P): V | null {
+    <<let i = 0;
+    /** @invariant i >= 0 && i <= 1 && p.x === 0
+     * @decreases 1 - i */
+    while (i < 1) { this.v = this.b.m(p); i = i + 1; }|||this.v = this.b.m(p);>>
+    p.x = <<-1|||1>>;
+    return this.v;
+  }`,
+        p + holder,
+      ),
+      ({ h, a }) => h.f(new a.P()).w.p.x >= 0,
+      /A loop cannot call B\.m, which can return a new object, in a method that can break the invariant/,
+    ],
+    [
+      'can be null',
+      classes(
+        '/** @ensures true */\n  m(): P | null { return new P(); }',
+        '/** @ensures true */\n  m(): P | null { return null; }',
+        '/** @ensures true */\n  f(): number { const r = this.b.m(); return <<r!.x|||r === null ? 0 : r.x>>; }',
+        p,
+      ),
+      ({ h }) => h.f() === 0,
+      /null/,
+    ],
+    [
+      'can be the result of a getter',
+      classes(
+        'p: P = new P();\n  /** @ensures true */\n  get m(): P { return new P(); }',
+        '/** @ensures true */\n  get m(): P { return this.p; }',
+        '/** @ensures <<result === 0|||true>> */\n  f(): number { this.b.p.x = 0; const r = this.b.m; r.x = 1; return this.b.p.x; }',
+        p,
+      ),
+      at,
+      post,
+    ],
+  ])('%s', differs);
+
+  test('with isolated', async () => {
+    const js = (x: number) => `export class P {
+  constructor() { this.x = 0; }
+}
+export class B {
+  /** @ensures result.x >= 0
+   * @returns {P} */
+  m() { return new P(); }
+}
+export class D extends B {
+  /** @ensures result.x >= 0
+   * @returns {P} */
+  m() { const p = new P(); p.x = ${x}; return p; }
+}
+export class H {
+  /** @ensures result >= 0
+   * @param {B} b
+   * @returns {number} */
+  f(b) { return b.m().x; }
+}
+`;
+    expect((await check({ 'a.js': js(5) }, true)).verified).toEqual(['B.m', 'D.m', 'H.f']);
+    expect((await check({ 'a.js': js(-5) }, true)).verified).toEqual(['B.m']);
+  });
+});
+
 // The proof of an override knows nothing about a private object of the module, so it takes its parameters for other objects.
 describe.each(['{P} p', '{P | null} p', '{P} [p]'])('a private object of the module as the argument %s', (param) => {
   const doc = `/** @ensures result === 1\n   * @param ${param}\n   * @returns {number} */`;
@@ -389,6 +613,76 @@ function through(b, p) { return b.m(p); }
   });
 });
 
+describe('a private object of the module as an argument of a method that returns an object', () => {
+  const source = (tag: string, arg: string, base: string, derived: string, code: string) => `class P {
+  ${arg ? '/** @param {number} x */' : ''}
+  constructor(${arg && 'x'}) {
+    /** @type {number} */
+    this.x = ${arg ? 'x' : '0'};
+  }
+}
+/** @${tag} */
+const s = new P(${arg});
+class B {
+  /** @ensures true
+   * @param {P} p
+   * @returns {P} */
+  m(p) { ${base} }
+}
+class D extends B {
+  /** @ensures true
+   * @param {P} p
+   * @returns {P} */
+  m(p) { ${derived} }
+}
+class H {
+  constructor() {
+    /** @type {B} */
+    this.b = new B();
+  }
+  /** @ensures result === 1
+   * @returns {number} */
+  f() { ${code} }
+}
+`;
+  const rejected = /Cannot pass a @scratch or @fixed object to B\.m, which a subclass overrides/;
+  test.each([
+    [
+      'which the override returns',
+      (given: string) =>
+        source(
+          'scratch',
+          '',
+          'return new P();',
+          'return p;',
+          `s.x = 1; const p = new P(); const r = this.b.m(${given}); r.x = 2; return s.x;`,
+        ),
+    ],
+    [
+      'with fixed fields, which the caller changes through the result',
+      (given: string) =>
+        source(
+          'fixed x',
+          '1',
+          'return new P(1);',
+          'return p;',
+          `const p = new P(1); const r = this.b.m(${given}); r.x = 2; return s.x;`,
+        ),
+    ],
+  ])('%s', async (_, program) => {
+    const result = (code: string) => {
+      const { H, D } = run(code, 'H', 'D');
+      return Object.assign(new H(), { b: new D() }).f();
+    };
+    expect(result(program('s'))).toBe(2);
+    expect(result(program('p'))).toBe(1);
+    const wrong = await check({ 'a.js': program('s') });
+    expect(wrong.verified).toEqual(['B.m', 'D.m']);
+    expect(wrong.messages.join('\n')).toMatch(rejected);
+    expect((await check({ 'a.js': program('p') })).verified).toEqual(['B.m', 'D.m', 'H.f']);
+  });
+});
+
 describe('a call that cannot rely on the contract is rejected', () => {
   test.each([
     [
@@ -412,13 +706,13 @@ describe('a call that cannot rely on the contract is rejected', () => {
       'A subclass overrides B.m and can have another default. Write every argument',
     ],
     [
-      'if the result is an object that the contract does not name',
+      'if the result is a number or null',
       classes(
-        '/** @ensures true */\n  m(): B { return this; }',
-        '/** @ensures true */\n  m(): B { return this; }',
-        '/** @ensures true */\n  f(): number { return this.b.m().x; }',
+        'y: number | null = null;\n  /** @ensures true */\n  m(): number | null { return this.y; }',
+        '/** @ensures true */\n  m(): number | null { return this.y; }',
+        '/** @ensures true */\n  f(): boolean { return this.b.m() === null; }',
       ),
-      'Without `@ensures result === this`, an object as the result is unsupported in the contract of B.m, which a subclass overrides',
+      'This result type is unsupported in the contract of B.m, which a subclass overrides',
     ],
     [
       'if a method that it can run can throw',
