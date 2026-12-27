@@ -128,6 +128,11 @@ function Report({ run, source, onLocate }) {
         </p>
       ))}
       {report.unchecked > 0 && <p>{plural(report.unchecked, 'function')} not checked.</p>}
+      {title === 'Verified' && (
+        <p>
+          To check the files on your machine, <Link to="/docs">install the CLI</Link>.
+        </p>
+      )}
       <p className={styles.note}>Checked in {(elapsedMs / 1000).toFixed(2)} s in this browser.</p>
     </>
   );
@@ -237,9 +242,9 @@ export default function Playground() {
       <main className={styles.main}>
         <h1>Playground</h1>
         <p>
-          Edit the code or its contract, then check it. This runs the RattleScript verifier and the Z3 solver in your
-          browser. Your code stays here: it is not uploaded, and it is analyzed without being run. The first check
-          downloads about 11 MB.
+          Press Check. In the checkout example, a coupon and store credit can together be worth more than the price.
+          Replace the last line of the function with the two commented lines above it and check again. Then edit the
+          code or its contract, or paste your own function.
         </p>
         <div className={styles.controls}>
           <label>
@@ -312,6 +317,10 @@ export default function Playground() {
               </button>
               <span className={styles.note}>Ctrl+Enter or ⌘+Enter to check</span>
             </div>
+            <p className={styles.note}>
+              This runs the RattleScript verifier and the Z3 solver in your browser. Your code stays here: it is not
+              uploaded, and it is analyzed without being run. The first check downloads about 11 MB.
+            </p>
             <p role="status" className={styles.note}>
               {notice}
             </p>

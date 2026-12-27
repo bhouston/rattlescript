@@ -1,25 +1,40 @@
 # Core API guide
 
-Browse the [generated API reference](api/core/index.md) for function signatures, options and report fields.
-
-`check` accepts mixed sources and optional `--json`. `build` accepts native files and writes to `build/` by default. Any failed verification blocks all emission for that invocation. Old files from earlier builds remain on disk. The CLI exits with 0 for success, 1 for diagnostics, and 2 for usage or configuration errors.
-
-Without files, both commands use the [nearest `tsconfig.json`](tsconfig.md) to choose them.
-
-Use `@rattlescript/core` directly from Node.js without installing the CLI.
+Use `@rattlescript/core` to check files from Node.js, without the CLI.
 
 ```sh
 npm install --save-dev @rattlescript/core
 ```
 
-The examples on this page use files from the [example gallery](https://github.com/bhouston/rattlescript/blob/main/examples/README.md). The `rts` commands need the [CLI](tutorial.md#1-install).
+## Check files and read the diagnostics
+
+`verify` takes the paths of the files and returns a report. The check passed if `diagnostics` is empty.
 
 ```ts
-import { compile, verify } from '@rattlescript/core';
+import { verify } from '@rattlescript/core';
 
 const report = await verify(['transfer.ts', 'refund.js']);
-const { outputs, diagnostics } = await compile(['pixel.rts']);
+
+for (const d of report.diagnostics) {
+  console.log(`${d.file}:${d.line}:${d.column}  ${d.message}`);
+  if (d.counterexample) console.log(d.abstract ? 'Solver model (may be abstract)' : 'Counterexample', d.counterexample);
+}
+console.log('Verified:', report.verified);
+if (report.diagnostics.length) process.exitCode = 1;
 ```
+
+| Field of the report | What it holds                                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `verified`          | The names of the functions whose checks all passed.                                                        |
+| `diagnostics`       | Source errors, unsupported code and checks that failed or were inconclusive.                               |
+| `trusted`           | The names of the functions with [`@trusted`](contracts.md#trust-a-function-of-your-own), if there are any. |
+| `mayThrow`          | The names in `verified` whose code can throw. Their postconditions hold whenever they return.              |
+
+Each diagnostic has a `file`, `line`, `column` and `message`. A failed check can also have a `counterexample`, which maps each name to its value as a string. `abstract: true` marks a model that may describe a state the program never reaches. Reproduce such an input in JavaScript before you treat it as a bug. [Diagnostics](diagnostics.md) explains each kind of result.
+
+The file names on this page are from the [example gallery](https://github.com/bhouston/rattlescript/blob/main/examples/README.md). The `rts` commands need the [CLI](tutorial.md#1-install), and the [CLI guide](cli-guide.md) covers its exit codes and build output.
+
+## Load a project
 
 `verify` and `compile` do not search for a `tsconfig.json`. Use `loadProject` to read one as the CLI does:
 
@@ -32,7 +47,15 @@ const report = await verify(files, { compilerOptions, otherFiles: skipped });
 
 `otherFiles` names files that are not checked. Without it, `verify` does not see [code in them that makes a proof wrong](tsconfig.md#which-files-are-checked), such as a subclass that overrides a method.
 
-The programmatic compiler returns JavaScript and declarations in memory.
+## Build in memory
+
+`compile` checks `.rts` modules and returns the JavaScript and the declarations in memory. If a check fails, `outputs` is empty.
+
+```ts
+import { compile } from '@rattlescript/core';
+
+const { outputs, diagnostics } = await compile(['pixel.rts']);
+```
 
 ## Check which guarantees were proved
 
@@ -55,24 +78,6 @@ const report = await verify(['discount.js'], {
 console.log(summaries, report.diagnostics);
 ```
 
-## Reuse proofs between edits
-
-For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.
-
-```ts
-import { createVerificationSession } from '@rattlescript/core';
-
-const session = createVerificationSession();
-const files = ['scan.rts'];
-await session.verify(files);
-const report = await session.verify(files);
-console.log(report.checked, report.reused); // 0 1 for an unchanged scan
-```
-
-Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reusable when the settings, lowered function (including locations and library assumptions) and all its dependencies match. Even an implementation edit that preserves a callee’s public contract can trigger a fresh proof of its callers. Moving code to a new line can also invalidate a proof. The session keeps this data in memory and discards failed results.
-
-The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count. The `declarations` list names the declaration files that the check read, so that a watcher can follow them.
-
 ## Limit the solver
 
 Every solver attempt has two limits. Reaching either one can make a check inconclusive, never verified, and the diagnostic says which one it was.
@@ -90,7 +95,29 @@ The solver can also run out of memory, at 1 GB. That function is then inconclusi
 
 `onQuery` and `rts check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
 
-## Inspect proof evidence and restrict trusted contracts
+## Caching and evidence
+
+These functions keep proofs between runs, show what a proof used, and check a proof a second time.
+
+### Reuse proofs between edits
+
+For editors and watch processes, keep one session per project. Pass the full set of root files on every edit.
+
+```ts
+import { createVerificationSession } from '@rattlescript/core';
+
+const session = createVerificationSession();
+const files = ['scan.rts'];
+await session.verify(files);
+const report = await session.verify(files);
+console.log(report.checked, report.reused); // 0 1 for an unchanged scan
+```
+
+Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reusable when the settings, lowered function (including locations and library assumptions) and all its dependencies match. Even an implementation edit that preserves a callee’s public contract can trigger a fresh proof of its callers. Moving code to a new line can also invalidate a proof. The session keeps this data in memory and discards failed results.
+
+The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count. The `declarations` list names the declaration files that the check read, so that a watcher can follow them.
+
+### Inspect proof evidence and restrict trusted contracts
 
 ```sh
 rts check --evidence --require-certificates clamp.rts
@@ -105,7 +132,7 @@ This audit uses the solver even for certified proofs. The certificate covers the
 
 By default all [packs that `lib` and `types` select](contracts.md) are allowed, and so are contracts in the `.d.ts` files of the project and of the [packages you import](contracts.md#limit-what-is-trusted). So are the functions with [`@trusted`](contracts.md#trust-a-function-of-your-own). Set `approvedContracts` to a list of pack names, package names, `.d.ts` paths or paths of files with trusted functions, or use `--approved-contracts es,node`. To reject all of them use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. An unapproved bundled pack is not loaded, so code that needs it fails. An unapproved contract declaration in the project always fails the check, and so does an import from an unapproved package. Approving a pack also approves the files it references. Approval compares names and resolved paths only. Review pack contents and any changes separately.
 
-## Save and replay a linear proof
+### Save and replay a linear proof
 
 ```ts
 import { generateLinearProof, replayLinearProof } from '@rattlescript/core';
@@ -121,7 +148,7 @@ Generation returns a complete versioned proof only if every check succeeds. It r
 
 Use the same resolved file paths, source order and numeric settings. Changing even one premise can invalidate the recording despite the new theorem still being true. Missing, extra, unsupported and invalid steps produce diagnostics. The recording includes absolute file paths and symbolic formulas, so review it before sharing.
 
-## Require checked certificates
+### Require checked certificates
 
 ```ts
 const report = await verify(['clamp.rts'], { requireCertificates: true });
@@ -144,7 +171,11 @@ The checker reads the following from a formula. It refuses a formula with anythi
 
 If any proof lacks a certificate, verification fails with the message `The solver rules out "Postcondition failed", but this proof has no certificate that the independent checker can check`, and compilation emits nothing. Even valid properties can fail this check. There is no certificate for a proof that needs a quantified fact such as `forall`, `float64` arithmetic, bit operations, the content of a string, or two equal indices to give the same element. A proof that needs [the limit of the length](strings.md#the-longest-string) of a string or an array has none either, as for a function that returns `[...xs, x]`. A proof that needs a case split that the formula does not contain has none, such as `a * a >= a`, and neither has one with more cases or longer sums than the search budget allows. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
 
-## Strided writes in isolated JavaScript
+## Typed memory
+
+These contracts and classes are for code that writes numbers into typed arrays with a fixed layout, such as the vertex attributes of Three.js. Most projects do not need them.
+
+### Strided writes in isolated JavaScript
 
 Run `rts check --isolated strided-write.js` or use `verify` with `{ isolated: true }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
 
@@ -155,6 +186,16 @@ Run `rts check --isolated strided-write.js` or use `verify` with `{ isolated: tr
 
 The body can use the supported statements of any other method. A precondition `@requires this.flag === false` names a guard field: a branch `if (this.flag) ...` without `else` is then dead and its statements are not checked. For example, `@requires this.normalized === false` excludes a normalization branch. A guard field cannot also be the view or a layout field. A method that calls another one with these clauses must state the views in its own contract. This model excludes resizable or detached buffers, concurrent modification and user-defined property access.
 
-## Typed views
+### Typed views
 
 For executable comparisons, `new TypedStore('Float32', 64).view(4, 8)` creates an eight-element view at byte offset four. Use the same store object for shared storage. `subarray(begin, end)` shares storage and `slice(begin, end)` copies. `set(source, offset)` snapshots the source. Indices and element ranges must be nonnegative, integral and in bounds. Use `get(index)` and `put(index, value, normalized?)` for scalar access. Supported homogeneous formats include Float32/64 and signed or unsigned 8/16/32-bit integers. Integer normalization accepts the Three.js unit range, signed for signed formats. Mixed formats, resizing, shared-memory races and NaN payload identity are outside the model.
+
+## Look up a symbol
+
+The generated reference has the signature, options and fields of every export.
+
+- [`verify`](api/core/functions/verify.md) and its [`Options`](api/core/interfaces/Options.md).
+- [`compile`](api/core/functions/compile.md) and its [`CompileReport`](api/core/interfaces/CompileReport.md).
+- [`loadProject`](api/core/functions/loadProject.md), for project loading.
+- [`Report`](api/core/interfaces/Report.md) and [`Diagnostic`](api/core/interfaces/Diagnostic.md), for the fields of a report.
+- [All symbols](api/core/index.md).

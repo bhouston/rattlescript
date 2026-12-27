@@ -1,6 +1,6 @@
 # See failures in your editor
 
-A plugin for the TypeScript language service shows each failed contract at its position in `.ts` and `.js` files, with the counterexample in the message. It checks what is in the editor, saved or not.
+A plugin for the TypeScript language service shows each failed contract at its position in `.ts` and `.js` files, with the counterexample in the message. It checks what is in the editor, saved or not. It gives the same results as the `rts check` command, so run [a first check on the command line](tutorial.md) before you set it up.
 
 ## Set it up
 
@@ -58,6 +58,17 @@ Counterexample: x = -1, $result = -1
 ```
 
 Change `-1n` to `0n`. The error disappears shortly after you stop typing.
+
+### If nothing is underlined
+
+Check these in order.
+
+1. **The plugin is in the `tsconfig.json` that includes the file.** For a `.js` file, `allowJs` must be on.
+2. **The TypeScript server has restarted.** Run **TypeScript: Restart TS Server** after each change of the setup.
+3. **The editor runs `tsserver` and can find the plugin.** In VS Code, set `js/ts.tsserver.pluginPaths` or use the workspace version of TypeScript 5 or 6, as in [Set it up](#set-it-up). The language server of TypeScript 7 loads no plugins.
+4. **The file has a contract.** A file without contracts is not checked, and `.rts` files are not shown.
+5. **The command agrees.** Run `rts check abs.ts`. If it reports the failure and the editor does not, read the log of the TypeScript server. In VS Code, run **TypeScript: Open TS Server log**. Messages from the check are there.
+6. **The plugin has not stopped.** If the process of the check fails three times in a row, the plugin stops until you restart the TypeScript server.
 
 ## What it reports
 
