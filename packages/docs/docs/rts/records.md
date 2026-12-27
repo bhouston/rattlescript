@@ -203,7 +203,7 @@ export function shown(rows: readonly Item[]): number {
 }
 ```
 
-- The contract of the function has to read an array of the result, as in `result.rows.length`. Without such a claim, callers cannot read the arrays, and the checker asks for one, such as `@ensures result.rows.length >= 0`. The other rules in this list are for a function with such a claim. A function without one follows the rules for [other objects](../supported/values.md#arrays-and-objects-that-can-be-missing), and in its object literal, a new array needs a name first, as in `const few = rows.slice(0, 2)`. A type with only arrays in it always needs the claim.
+- The contract of the function has to read an array of the result, as in `result.rows.length`. Without such a claim, callers cannot read the arrays, and the checker asks for one, such as `@ensures result.rows.length >= 0`. The other rules in this list are for a function with such a claim. A function without one follows the rules for [other objects](../supported/values.md#arrays-and-objects-that-can-be-missing), and in its object literal, a new array needs a name first, as in `const few = rows.slice(0, 2)`. A result type written in place, as in `{ readonly rows: readonly Item[]; readonly total: number }`, always needs the claim. A type with only arrays in it never does.
 - The result type is written in place, an interface or an alias, also with type arguments, as in `Page<Item>`. In JavaScript, `@returns {{ rows: Item[], total: number }}` and a `@typedef` work.
 - Each `return` gives an object literal, an object parameter, a constant with the result of such a function, or a call of one. In a literal, an array can be a name, `[]` or another array literal, `map`, `filter`, `slice`, a spread, a choice such as `test ? xs : []`, or a local array built with `push`.
 - The caller binds the call to a `const` or to a pattern, as in `const { rows, total } = page(xs, 10)`, or returns it. A `let` cannot hold the result. An array literal needs its name, as in `[p]` and not `[page(xs, 1)]`, and the arrays in the elements cannot be read. `p.rows` works like [an array in a field of a parameter](#read-an-array-in-a-field), and `p` can be passed to a function that takes such an object.
@@ -211,7 +211,7 @@ export function shown(rows: readonly Item[]): number {
 - A field can be `null` or `undefined` instead of an array, as in `{ readonly rows?: readonly Item[] }`. Test it before a read.
 - A local array that `push` can still change cannot be passed to a function with such a result, because the result could hold it.
 - These are rejected: such a result beside `null` or `undefined`, as in `Page<Item> | null`, a constant with an object literal that holds an array, and such a result of an `async` function, a function with `@trusted` or a [class method](../classes.md). `Page<T>` in a function with the type parameter `T` is rejected too.
-- A function that can return an element of an array, as in `return pages[i]` and `return i < pages.length ? pages[i] : page(xs, 1)`, cannot give the arrays in its result. Without a claim about them, it can return both.
+- A function that can return an element of an array, as in `return pages[i]` and `return i < pages.length ? pages[i] : page(xs, 1)`, cannot give the arrays in its result. Without a claim about them, it can return both, if the type has other fields too.
 
 ### Change a record
 

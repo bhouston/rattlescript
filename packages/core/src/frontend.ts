@@ -102,7 +102,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { lengthsRead, readKeys, readsResultArray, unreadParameter } from './read-keys.js';
+import { lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
@@ -114,6 +114,7 @@ import {
   missingBinding,
   ofRecord,
   mapUses,
+  claimAbout,
   recordValue,
   refuseUnclaimed,
 } from './lower-records.js';
@@ -1781,7 +1782,8 @@ export function lower(
   // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
   // so a top-level function with a readonly array needs mixed mode. Projected
   // methods, whose names contain $, keep float64 mode.
-  forceMixed: boolean | 'arrays' = false,
+  // With 'results', a function that returns an object with an array needs it too.
+  forceMixed: boolean | 'arrays' | 'results' = false,
   allNames = functionNames(Array.isArray(source) ? source : [source]),
   // The sources are projections of isolated mode.
   projected = false,
@@ -2225,14 +2227,14 @@ export function lower(
           // A library cannot know the mode of this run, and no check reads trusted code, so a plain number is any number.
           trusted
             ? true
-            : forceMixed === 'arrays'
+            : forceMixed === 'arrays' || forceMixed === 'results'
               ? !declaredName(name).includes('$') &&
                 (node.parameters.some((p) => {
                   const type = parameterType(p, checker);
                   return array(type, 'parameter') || readsFieldArray(p, type, checker);
                 }) ||
                   array(resultType(node, checker)) ||
-                  readsResultArray(node, checker))
+                  (forceMixed === 'results' && givesArrays(node, checker)))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -2468,8 +2470,21 @@ export function lower(
         const plain = !(uncallable || trusted || callback || proofOnly(node) || (float64 && !numericPolicy.mixed));
         const object = plain && !hasDate(result) ? objectResult(node, checker, numericPolicy) : undefined;
         const written = resultAnnotation(node, checker);
+        if (float64 && !numericPolicy.mixed && givesArrays(node, checker))
+          fail(node, 'Array results are unsupported in float64 mode');
         // Only inline type syntax declares record fields.
         const inline = ts.getJSDocReturnType(node) ? node.type : resultType(node, checker);
+        if (
+          plain &&
+          !object &&
+          inline &&
+          ts.isTypeLiteralNode(inline) &&
+          objectResult(node, checker, numericPolicy, true)
+        )
+          fail(
+            inline,
+            `A result type written in place can have an array only if the contract reads one. Add a claim, such as @ensures ${claimAbout('result', result, checker)}`,
+          );
         const nil = nilOf(written ? checker.getTypeFromTypeNode(written) : result);
         // The type of an array beside null or undefined.
         const present = plain && !object && (nil.null || nil.undefined) ? presentType(written, checker) : undefined;

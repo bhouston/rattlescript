@@ -99,7 +99,8 @@ export interface Options {
   approvedContracts?: string[];
   /**
    * Plain `number` defaults to binary64. Ordinary modules use `mixed` by default. Isolated checks use `float64`,
-   * except for top-level functions with readonly array parameters or results, which use `mixed`.
+   * except for top-level functions with readonly array parameters or results, which use `mixed`. So do those that
+   * return an object with an array, unless this option is set.
    */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */

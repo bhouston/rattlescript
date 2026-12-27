@@ -93,7 +93,7 @@ import {
   sortedPositions,
   type Declared,
 } from './record-storage.js';
-import { arrayKeys, givesElement, readsResultArray } from './read-keys.js';
+import { arrayKeys, givesElement, givesArrays } from './read-keys.js';
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape } from './tagged-unions.js';
@@ -151,7 +151,7 @@ export function objectResult(
   node: ts.SignatureDeclaration,
   checker: ts.TypeChecker,
   policy: Policy,
-  claimed = readsResultArray(node, checker),
+  claimed = givesArrays(node, checker),
 ): ObjectResult | undefined {
   const type = node.type ?? ts.getJSDocReturnType(node);
   if (!type) return;
