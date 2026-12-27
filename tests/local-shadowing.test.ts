@@ -112,8 +112,15 @@ ${rest}`;
 
 test('does not trust a key from a parameter that is named Symbol', async () => {
   const rest = 'function other(Symbol) { return class extends Q { [Symbol.iterator]() { return 2; } }; }';
-  const { verified, messages } = await check(method(rest));
-  expect(verified).toEqual([]);
+  const caller = `
+export class User {
+  /** @param {Q} q
+   * @returns {number}
+   * @ensures result === 1 */
+  b(q) { return q.a(); }
+}`;
+  const { verified, messages } = await check(method(rest + caller));
+  expect(verified).toEqual(['Q.a']);
   expect(messages[0]).toMatch(/^Q\.a is overridden/);
 });
 
