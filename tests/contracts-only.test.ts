@@ -440,6 +440,50 @@ test.each<[string, string[]]>([
     'class Same { n = 0; }\nexport function f(o: Leaf): Same { return o; }\nexport function g(s: Same): void { s.n++; }',
     both,
   ],
+  // An interface with a member that only a subclass has.
+  [
+    'class Sub extends Leaf { z = 1; }\ninterface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = 100; }',
+    both,
+  ],
+  [
+    'class Sub extends Leaf { z = 1; }\ninterface Z { n: number; y: number }\nexport function f(o: Z): void { o.n = 100; }',
+    [],
+  ],
+  [
+    "class Sub extends Leaf { z = 1; }\ninterface Z { n: string; z: number }\nexport function f(o: Z): void { o.n = 'a'; }",
+    [],
+  ],
+  [
+    'const mix = <T extends new (...a: any[]) => object>(C: T) => class extends C { z = 1; };\ninterface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = 100; }',
+    both,
+  ],
+  [
+    'interface Z { n: number; z: number }\nfunction put(o: Z): void { o.n = 100; }\nexport function f(o: Leaf): void { put(Object.assign(o, { z: 1 })); }',
+    both,
+  ],
+  ['interface Z<T> { n: number; w: T }\nexport function f<T>(o: Z<T>): void { o.n = 100; }', both],
+  ['interface Z<T> { n: number; z: T }\nexport function f<T>(o: Z<T>): void { o.n = 100; }', []],
+  // A cast of the target of an assignment gives the object there no other type. It puts one of the type in its place.
+  [
+    'class Same { n = 0; }\nexport function f(h: { o?: Leaf; s: Same }): void { (h.o as undefined) = undefined; h.s.n = 100; }',
+    [],
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { (h.s as unknown as Leaf) = o; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { [((h.s as unknown as Leaf)!)] = [o]; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(h: { o: Leaf }): void { ((h.o as unknown as Same) ??= new Same()).n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): void { const v = o as unknown as null; (v as unknown as Same).n = 100; }',
+    both,
+  ],
   // `Object.assign` with a source whose type does not say what it has.
   ['function f<T extends object>(o: T, p: Partial<T>): void { Object.assign(o, p); }', both],
   ['function f(o: Leaf, p: object): void { Object.assign(o, p); }', both],
@@ -471,6 +515,30 @@ test.each<[string, string[]]>([
   expect(verified.filter((name) => all.includes(name))).toEqual(all.filter((name) => !lost.includes(name)));
   if (lost.length) expect(problems).toContainEqual(contains('Cannot use the invariant of Outer, because field '));
   else expect(problems).toEqual([]);
+});
+
+const box = `/** @invariant this.n >= 0 */
+export class Box<T> {
+  n: number = 0;
+  private items: T[] = [];
+  constructor() {}
+  /** @ensures result >= 0 */
+  read(): number { return this.n; }
+}
+`;
+const withZ = 'interface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = -1; }\n';
+
+test.each<[string, boolean]>([
+  ['interface N { n: number }\nexport function f(o: N): void { o.n = -1; }\n', false],
+  ['interface N<T> { n: T }\nexport function f(o: N<number>): void { o.n = -1; }\n', false],
+  ['export class Sub extends Box<string> { z = 1; }\n' + withZ, false],
+  ['export class Sub<T> extends Box<T> { z = 1; }\n' + withZ, false],
+  ['interface N<T> { n: number; read(o: T): number }\nexport function f<T>(o: N<T>): void { o.n = -1; }\n', false],
+  [withZ, true],
+  ["interface N { n: string }\nexport function f(o: N): void { o.n = 'a'; }\n", true],
+])('an interface can be a generic class only with its members: %s', async (code, kept) => {
+  const { verified } = await check({ 'a.ts': box + code });
+  expect(verified.includes('Box.read')).toBe(kept);
 });
 
 test('an invariant is not used if JavaScript that is not checked can break it through an object with any keys', async () => {
