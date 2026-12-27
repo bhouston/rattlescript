@@ -243,6 +243,41 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
   ['a local class', `${S} class H { v = s.x; } this.y = new H().v; this.x = a;`],
   ['a static field of a local class', `${S} class H { static v = s.x; } this.y = H.v; this.x = a;`],
   ['a pattern in an assignment', 'let x = 0; ({ x } = this); this.y = x; this.x = a;'],
+  ['an array pattern in an assignment', 'let t = { x: 1 }; [t] = [this]; this.y = t.x; this.x = a;'],
+  ['a property of a pattern', 'let t = { x: 1 }; ({ t } = { t: this }); this.y = t.x; this.x = a;'],
+  [
+    'a property of a pattern with another name',
+    'let t = { x: 1 }; ({ s: t } = { s: this }); this.y = t.x; this.x = a;',
+  ],
+  ['a default in a pattern', 'let t = { x: 1 }; [t = { x: 2 }] = [this]; this.y = t.x; this.x = a;'],
+  ['a pattern in a pattern', 'let t = { x: 1 }; [{ t }] = [{ t: this }]; this.y = t.x; this.x = a;'],
+  ['the rest of a pattern', 'let t = [{ x: 1 }]; [...t] = [this]; this.y = t[0].x; this.x = a;'],
+  [
+    'a function from a pattern in an assignment',
+    'let g = () => 1; ({ g } = { g: () => this.x }); this.y = g(); this.x = a;',
+  ],
+  [
+    'a function from an array pattern in an assignment',
+    'let g = () => 1; [g] = [() => this.x]; this.y = g(); this.x = a;',
+  ],
+  [
+    'a function from an object',
+    'const o = { g: () => this.x }; let g = () => 1; ({ g } = o); this.y = g(); this.x = a;',
+  ],
+  ['a method from a pattern', `${S} let g = () => 1; ({ g } = { g() { return s.x; } }); this.y = g(); this.x = a;`],
+  ['a function beside the object', 'let t, g = () => 1; [t, g] = [this, () => this.x]; this.y = g(); this.x = a;'],
+  [
+    'a function from a pattern in a loop',
+    'let g = () => 1; for ({ g } of [{ g: () => this.x }]) {} this.y = g(); this.x = a;',
+  ],
+  ['a function as a default in a pattern', 'let g = () => 1; ({ g = () => this.x } = {}); this.y = g(); this.x = a;'],
+  [
+    'a function as a default in an array pattern',
+    'let g = () => 1; [g = () => this.x] = []; this.y = g(); this.x = a;',
+  ],
+  ['the object as a default in a pattern', 'let t = { x: 1 }; ({ t = this } = {}); this.y = t.x; this.x = a;'],
+  ['a pattern in a loop', 'let t = { x: 1 }; for (t of [this]) {} this.y = t.x; this.x = a;'],
+  ['a pattern for a field', 'const o = { t: { x: 1 } }; [o.t] = [this]; this.y = o.t.x; this.x = a;'],
   ['a constant key in a pattern', 'const { [K]: q } = this; this.y = q; this.x = a;', '', `const K = 'x';`],
   ['a store in the default of a pattern', `${S} const { q = (this.x = 1) } = { q: a }; this.y = s.x; this.x = a;`],
   [

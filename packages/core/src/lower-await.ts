@@ -193,7 +193,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
       if (!immutable(type) && !(id === param.name && (unknown || fulfilled(type, checker) || isPlain(type))))
         fail(
           param,
-          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string or an object with fields, which can be null or undefined, an array, a Map, a Set, or a promise of a number, a bigint, a boolean or a string`,
+          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string, an object with fields, an array, a Map or a Set, which can be null or undefined, or a promise of a number, a bigint, a boolean or a string`,
         );
     }
   const held = shared(node, checker).map((p) => p.name.getText());
@@ -279,7 +279,7 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
     const type = checker.getTypeAtLocation(id);
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
     if (!path && immutable(type)) continue;
-    const name = lowering.irName(id);
+    const name = lowering.nameOf(id);
     const own = !path && (mutable.has(name) || newArrays.has(name) || made.has(name));
     if (!own || !checker.getTypeArguments(type as ts.TypeReference).every(immutable))
       fail(

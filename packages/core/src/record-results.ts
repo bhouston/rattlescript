@@ -1,7 +1,8 @@
 import ts from 'typescript';
-import { aliased, allKinds, arraySort, arrayType, nilOf, type Policy } from './declared-sorts.js';
+import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
 import {
+  arrayOf,
   elementSort,
   expressions,
   identities,
@@ -24,6 +25,7 @@ import {
   iterate,
   noteArrays,
   refuseSharedArray,
+  skippedArray,
   sliced,
   type Choice,
   type Naming,
@@ -37,6 +39,7 @@ import {
   existing,
   firstField,
   hasAny,
+  hasObject,
   inside,
   elementPath,
   isElement,
@@ -64,6 +67,7 @@ import {
 import {
   elementFields,
   fieldArrays,
+  isObject,
   leaves,
   maybeOf,
   objectLeaves,
@@ -158,7 +162,7 @@ export function objectNamed(name: string, object: ObjectResult, scope: Scope): R
 function leftCall(lowering: Lowering, given: ts.Expression, scope: Scope): Stmt[] {
   const choice = choiceOf(given);
   const left = choice?.op && strip(choice.test);
-  if (!left || lowering.parts.has(left) || !ts.isCallExpression(left)) return [];
+  if (!left || lowering.parts.has(left) || !ts.isCallExpression(left) || lowering.chains(left)) return [];
   const name = hidden(lowering, 'part');
   const called = created(lowering, left, name, scope);
   if (!called) return [];
@@ -269,6 +273,10 @@ function elementsOf(lowering: Lowering, given: ts.Expression, scope: Scope): Ele
       ? [node.left, node.right]
       : [];
   if (yes && no) return elementsOf(lowering, yes, scope) ?? elementsOf(lowering, no, scope);
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+    const { expression, name } = node.expression;
+    if (['filter', 'slice', 'toSorted'].includes(name.text)) return elementsOf(lowering, expression, scope);
+  }
   const made = ts.isCallExpression(node) ? lowering.signatureOf(node.expression)?.fn : undefined;
   if (made?.recordResult?.array) return { shape: made.recordResult.sort };
   if (made?.arrayResult && !isGeneric(sortParts(elementSort(made.arrayResult)).base))
@@ -303,10 +311,13 @@ function missingArray(
   const whether = (value: Typed, at: ts.Node) => hold(presenceOf(name), convert(value, nil, at));
   const none = node.kind === ts.SyntaxKind.NullKeyword;
   if (none || isUndefined(lowering, node, scope)) return [...noElements(parts, loc), whether(nothing(none, loc), node)];
-  const choice = choiceOf(node);
+  // `xs?.map(f)` is `xs ? xs.map(f) : undefined`.
+  const skipped = lowering.skipping(node);
+  const choice = skipped ? { yes: node, no: undefined, op: undefined, test: undefined } : choiceOf(node);
   if (choice && (!choice.op || lowering.missing(choice.test))) {
     const test: Expr = { kind: 'var', name: hidden(lowering, 'test'), loc };
-    const first = hold(test.name, lowering.condition(choice.test, scope, executable));
+    const asked = skipped ? lowering.isThere(skipped.name, loc) : lowering.condition(choice.test!, scope, executable);
+    const first = hold(test.name, asked);
     scope.set(test.name, 'boolean');
     const [yes, no] = [choice.yes, choice.no].map((value) => {
       const own = hidden(lowering, 'part');
@@ -317,9 +328,15 @@ function missingArray(
         expr: convert(nothing(sortParts(nil).null, loc), nil, node),
         loc,
       };
-      const made = lowering.proved(value, () =>
-        missingArray(lowering, value, own, of, nil, inner, returning && !(choice.op === '&&' && value === choice.no)),
-      );
+      const lower = () =>
+        missingArray(lowering, value!, own, of, nil, inner, returning && !(choice.op === '&&' && value === choice.no));
+      const missed = (): Stmt[] => [
+        ...noElements(arraysOf(own, of), loc),
+        { kind: 'const', name: presenceOf(own), expr: convert(nothing(false, loc), nil, node), loc },
+      ];
+      const made = !value
+        ? missed()
+        : lowering.proved(value, () => (skipped ? lowering.chain(skipped.name, skipped.link, lower) : lower()));
       // The value is read after the arm.
       return {
         own,
@@ -439,6 +456,14 @@ export function noArray(fn: Fn, loc: Stmt['loc']): Stmt {
     : { kind: 'return', expr: { kind: 'literal', value: 0, loc }, fields: [...none, missing], loc };
 }
 
+/** The scalars that an array has, by its type. */
+function scalarElements({ checker, policy }: Lowering, d: ts.Node, type: ts.Type): Elements | undefined {
+  const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+  if (!element || isObject(checker.getNonNullableType(element), checker)) return;
+  const sort = scalarSort(checker.getBaseTypeOfLiteralType(element), d, undefined, checker, policy, true);
+  return sort === 'unknown' || sort === 'object' ? undefined : { scalar: arrayOf(sort) };
+}
+
 /** A const for an array that can be null or undefined. Undefined for any other value. */
 export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const { checker, policy } = lowering;
@@ -450,7 +475,11 @@ export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const present = presentType(note, checker);
   const shape = elementsShape(present, checker, policy);
   const scalar = shape ? undefined : arraySort(present, checker, policy, 'parameter');
-  const of = shape ? { shape } : scalar ? { scalar } : elementsOf(lowering, d.initializer!, scope);
+  const of = shape
+    ? { shape }
+    : scalar
+      ? { scalar }
+      : (elementsOf(lowering, d.initializer!, scope) ?? scalarElements(lowering, d, checker.getNonNullableType(type)));
   if (!of) return fail(d, 'Declare the type of this local, as in const xs: readonly number[] | null = …');
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
   const name = '#local' + d.pos;
@@ -579,9 +608,9 @@ function created(
   const object = strip(expression);
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
-  const records = source?.path ?? (ts.isIdentifier(object) && recordPath(lowering, object, scope, executable));
+  const records = source?.path ?? (isPlainName(lowering, object) && recordPath(lowering, object, scope, executable));
   if (!records || !records.array) return;
-  if (ts.isOptionalChain(call)) fail(call, 'Optional chaining is unsupported');
+  if (lowering.chains(call)) fail(call, 'Optional chaining is unsupported');
   const own = records.sort as Shape;
   const sort = (method.text === 'filter' && dropsMissing(lowering, call) && maybeOf(own)?.sort) || own;
   const choose = (all: string) =>
@@ -593,6 +622,13 @@ function created(
   const chosenOnes = picked(records, name, call, scope, lowering, choose, sort);
   return { path: { name, sort, array: true }, made: [...(source?.made ?? []), ...chosenOnes] };
 }
+
+/** Whether an expression is a variable or an array in a field, as in `order.items`. */
+const isPlainName = (lowering: Lowering, node: ts.Expression) =>
+  ts.isIdentifier(node) ||
+  !!lowering.fieldArray(node) ||
+  // `this.items` in a method. The entries of a map, as in `[...map]`, are new objects at each place.
+  (ts.isPropertyAccessExpression(node) && lowering.isName(node));
 
 /**
  * A name of its own for a value without a name. A place in the source is not enough: a conditional and its last arm end
@@ -614,12 +650,16 @@ function chosen(
     checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(value)));
   if (!values.every(isList)) return;
   const loc = location(node);
+  // `xs?.map(f) ?? ys` is `xs ? xs.map(f) : ys`.
+  const skipped = ts.isBinaryExpression(node) ? skippedArray(lowering, values[0]!) : undefined;
   const test: Expr = { kind: 'var', name: hidden(lowering, 'test'), loc };
   const made: Stmt[] = [
     {
       kind: 'const',
       name: test.name,
-      expr: lowering.condition(ts.isBinaryExpression(node) ? node.left : node.condition, scope, executable),
+      expr: skipped
+        ? lowering.isThere(skipped.name, loc)
+        : lowering.condition(ts.isBinaryExpression(node) ? node.left : node.condition, scope, executable),
       loc,
     },
   ];
@@ -634,7 +674,7 @@ function chosen(
       }
       return { name: firstField(path).name, records: path };
     }
-    const records = ts.isIdentifier(value) ? recordPath(lowering, value, scope, executable) : undefined;
+    const records = isPlainName(lowering, value) ? recordPath(lowering, value, scope, executable) : undefined;
     if (records?.array) {
       if (lowering.mutable.has(records.name)) fail(value, 'A mutable local array cannot get another name');
       return { name: firstField(records).name, records };
@@ -647,7 +687,8 @@ function chosen(
   const proved = (at: 0 | 1, like?: Source) => {
     let source: Source | undefined;
     before[at] = lowering.proved(values[at]!, () => {
-      source = arm(values[at]!, before[at], like);
+      const lower = () => arm(values[at]!, before[at], like);
+      source = skipped && !at ? lowering.chain(skipped.name, skipped.link, lower) : lower();
       return before[at];
     });
     return source;
@@ -866,18 +907,30 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
 /** The lets with an object in an array of their own, with that array. See `moveTo`. */
 const moving = new WeakMap<ts.Symbol, { path: RecordPath; declared: Declared }>();
 
-/** `let best = xs[0]` where a later object is new or from another array. */
+/** `let best: P | undefined;`, also with `= undefined`. Undefined for any other local. */
+export function undefinedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+  if (fixed || !ts.isIdentifier(d.name) || (d.initializer && !isUndefined(lowering, d.initializer, scope))) return;
+  const type = d.type ?? ts.getJSDocType(d);
+  if (!type || lowering.checker.isArrayType(lowering.checker.getNonNullableType(lowering.checker.getTypeAtLocation(d))))
+    return;
+  if (!declaredObjects(lowering, d)) return;
+  const symbol = lowering.checker.getSymbolAtLocation(d.name)!;
+  return movingLocal(lowering, d as typeof d & { name: ts.Identifier }, symbol, undefined, [], scope);
+}
+
+/** `let best = xs[0]` where a later object is new or from another array, or undefined. */
 function movingLocal(
   lowering: Lowering,
   d: ts.VariableDeclaration & { name: ts.Identifier },
   symbol: ts.Symbol,
-  first: RecordPath,
+  first: RecordPath | undefined,
   before: Stmt[],
   scope: Scope,
 ): Stmt[] {
   const loc = location(d);
   const name = `#${d.pos}${d.name.text}`;
-  const declared = declaredObjects(lowering, d) ?? { sort: elementsLike(first) };
+  const declared = declaredObjects(lowering, d) ?? { sort: elementsLike(first!) };
   const { sort } = declared;
   const path: RecordPath = { name, sort, array: true };
   const made = fieldArrays(name, sort).map((field): Stmt => {
@@ -891,7 +944,7 @@ function movingLocal(
   return [
     ...before,
     ...made,
-    ...moveTo(lowering, path, first, d.initializer!, scope),
+    ...moveTo(lowering, path, first, d.initializer ?? d.name, scope),
     ...checkRanges(name, declared, loc),
   ];
 }
@@ -903,7 +956,7 @@ export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: 
   const to = symbol && moving.get(symbol);
   if (!to) return;
   if (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) fail(node, 'Only = can give an object a new name');
-  const move = (given: ts.Expression, inner: Scope): Stmt[] => {
+  const move = (given: ts.Expression, inner: Scope, there = false): Stmt[] => {
     const value = strip(given);
     const arms = returnedArms(lowering, value, inner, move);
     if (arms) return arms;
@@ -915,6 +968,12 @@ export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: 
       fail(value, 'Only a scalar field can be read with ?., as in item?.price. Test the object first');
     if (path?.index && isElement(path)) return [...(made?.made ?? []), ...moveTo(lowering, to.path, path, node, inner)];
     // An object parameter, or an object inside another one.
+    const { nil } = path ?? {};
+    if (nil && !there && !sortParts(nil).null) {
+      const test = hasObject(lowering, value, inner, executable);
+      const none = moveTo(lowering, to.path, undefined, node, inner);
+      return [{ kind: 'if', loc: location(value), test, yes: move(value, inner, true), else: none }];
+    }
     const before: Stmt[] = [];
     listed(lowering, [value], value, own, inner, chained(lowering, inner, before), before, to.declared);
     const from = elementPath({ ...to.path, name: own }, { kind: 'literal', value: 0, loc: location(value) });
@@ -985,12 +1044,17 @@ export function returnedArms(
   // The array that is missing is no array that a caller could change. `missingArray` lowers it.
   if (!choice || (choice.op === '&&' && lowering.missing(choice.test))) return;
   const { op } = choice;
+  const skipped = op === '??' ? skippedArray(lowering, choice.test) : undefined;
   const arm = (value: ts.Expression) => {
     const inner = new Map(scope);
-    return lowering.proved(value, () => unnamed(lowering, value, inner, () => lower(value, inner)));
+    const made = () => unnamed(lowering, value, inner, () => lower(value, inner));
+    return lowering.proved(value, () =>
+      skipped && value === choice.yes ? lowering.chain(skipped.name, skipped.link, made) : made(),
+    );
   };
-  const test =
-    op === '??' && !lowering.missing(choice.test)
+  const test = skipped
+    ? lowering.isThere(skipped.name, location(choice.test))
+    : op === '??' && !lowering.missing(choice.test)
       ? hasAny(lowering, choice.test, scope, executable)
       : lowering.condition(choice.test, scope, executable);
   return test && [{ kind: 'if', loc: location(strip(given)), test, yes: arm(choice.yes), else: arm(choice.no) }];
@@ -1015,7 +1079,14 @@ function returnedParse(lowering: Lowering, node: ts.Expression, scope: Scope, { 
 }
 
 /** Return an element of an array of records, or an array of them. */
-export function returnedRecords(lowering: Lowering, given: ts.Expression, scope: Scope, result: RecordResult): Stmt[] {
+export function returnedRecords(
+  lowering: Lowering,
+  given: ts.Expression,
+  scope: Scope,
+  result: RecordResult,
+  /** The code around it has tested that there is an object. */
+  there = false,
+): Stmt[] {
   const { checker } = lowering;
   const node = strip(given);
   const loc = location(node);
@@ -1041,6 +1112,13 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
   const value = lowering.parts.has(node) ? undefined : created(lowering, node, name, scope, declared);
   const made = value?.made ?? [];
   let path = value?.path ?? recordPath(lowering, node, scope, executable);
+  // `return p` for an object that can be undefined gives it, or no element.
+  const missable = !value && result.optional && !path?.index && path?.nil ? sortParts(path.nil) : undefined;
+  if (missable?.undefined && !missable.null && !there) {
+    const test = hasObject(lowering, node, scope, executable);
+    const yes = returnedRecords(lowering, node, scope, result, true);
+    return [...made, { kind: 'if', loc, test, yes, else: [noElement(result, loc)] }];
+  }
   // A parameter, or an object inside another one, becomes an element of an array of its own.
   if (!value && !result.array && path && !path.array && !path.index) {
     const { array: _, ...own } = listed(

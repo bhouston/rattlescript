@@ -59,7 +59,7 @@ export function mapEntry(
   const callee = ts.isCallExpression(node) ? node.expression : node;
   const map = ts.isPropertyAccessExpression(callee) && lowering.mapOf(callee.expression);
   if (!map || !ts.isCallExpression(node) || callee.name.text !== 'get') return;
-  if (ts.isOptionalChain(node)) fail(node, `Expected ${map.name}.get(key)`);
+  if (lowering.skips(node) || lowering.skips(callee)) fail(node, `Expected ${map.name}.get(key)`);
   const loc = location(node);
   const [key, value] = leaves(map.name + '[]', map.sort as Shape);
   const sort = value!.sort as Sort;
@@ -89,7 +89,8 @@ export function mapRead(lowering: Lowering, node: ts.Expression, scope: Scope, m
   const map = lowering.mapOf(callee.expression);
   if (!map) return;
   const { name, sort } = firstField(map);
-  const used = ts.isPropertyAccessExpression(callee) && !ts.isOptionalChain(node) && callee.name.text;
+  const skips = lowering.skips(callee) || (ts.isCallExpression(node) && lowering.skips(node));
+  const used = ts.isPropertyAccessExpression(callee) && !skips && callee.name.text;
   if (used === 'size' && callee === node)
     return { sort: 'number', expr: { kind: 'length', name, loc: location(node) } };
   if (used === 'has' && ts.isCallExpression(node))

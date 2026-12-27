@@ -56,6 +56,8 @@ ${Object.entries(params)
 `;
 
 const verified: [string, string, string][] = [
+  ['a condition', '@ensures this.maybe === null || this.maybe.has(k)', 'if (this.maybe) this.maybe.set(k, n);'],
+  ['optional access', '@ensures this.maybe === null || this.maybe.has(k)', 'this.maybe?.set(k, n);'],
   ['set, has and get', '@ensures this.ids.has(k) && this.ids.get(k) === n || n !== n', 'this.ids.set(k, n);'],
   ['another key', '@requires k !== j\n@ensures this.ids.has(j) === old(this.ids.has(j))', 'this.ids.set(k, n);'],
   ['delete', '@ensures !this.ids.has(k)', 'this.ids.delete(k);'],
@@ -141,6 +143,8 @@ const verified: [string, string, string][] = [
   ],
 ];
 const wrong: [string, string, string][] = [
+  ['a condition on a map that can be null', '@ensures this.maybe !== null', 'if (this.maybe) this.maybe.set(k, n);'],
+  ['optional access to a map that can be null', '@ensures this.maybe !== null', 'this.maybe?.set(k, n);'],
   ['a missing set', '@ensures this.ids.has(k)', ''],
   ['another value', '@ensures this.ids.get(k) === 6', 'this.ids.set(k, 5);'],
   ['NaN as a value', '@ensures this.ids.get(k) === n', 'this.ids.set(k, n);'],
@@ -225,7 +229,6 @@ describe('a map in a field', () => {
   test.each<[string, string, string, string]>([
     ['a result', '@ensures true', 'return this.ids;', use],
     ['a local', '@ensures true', 'const m = this.ids; m.set(k, n);', use],
-    ['a condition', '@ensures true', 'if (this.maybe) this.maybe.set(k, n);', use],
     ['an argument', '@ensures true', 'this.put(this.ids);', use],
     ['another map of the object', '@ensures true', 'this.ids = this.more;', 'Expected new Map()'],
     ['entries', '@ensures true', 'this.ids = new Map([[k, n]]);', 'Expected new Map()'],
@@ -251,7 +254,6 @@ describe('a map in a field', () => {
     ['the size of a weak map', '@ensures this.data.size === 0', '', 'Unsupported use of size of a WeakMap'],
     ['clear of a weak map', '@ensures true', 'this.data.clear();', 'Unsupported call of clear of a WeakMap'],
     ['null in a weak map', '@ensures true', 'this.data.set(null, a);', 'Expected the declared class'],
-    ['optional access', '@ensures true', 'this.maybe?.set(k, n);', 'Unsupported call of this.maybe?.set'],
     ['a map that can be null', '@ensures true', 'this.maybe.set(k, n);', 'The object can be null'],
     ['a wrong key', '@ensures true', 'this.ids.set(n, n);', 'Expected string'],
   ])('rejects %s', async (_, contract, body, message) => {

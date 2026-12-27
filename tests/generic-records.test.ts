@@ -249,7 +249,7 @@ export interface Child extends Broken<bigint> {}`,
 });
 
 test('a parameter without a field that can be read stops only a function that uses one', async () => {
-  const { verified, messages } = await check(`interface Hooks { done: () => void; list: string[] }
+  const { verified, messages } = await check(`interface Hooks { done: () => void; list: string[][] }
 /** @ensures result === n */
 export function unused(n: bigint, h?: Hooks): bigint { return n; }
 /** @ensures result === n */
@@ -266,7 +266,7 @@ export function missing(h?: Hooks): bigint { return passed(1n, h!, { h: h! }); }
 export function compared(g: Hooks, h: Hooks): boolean { return g === h; }`);
   expect(verified).toEqual(['unused', 'passed', 'given']);
   expect(messages).toEqual([
-    expect.stringContaining('Record fields must be'),
+    expect.stringContaining('An array in a field needs elements'),
     expect.stringContaining('h.done is a function of an object parameter'),
     expect.stringContaining('Pass a record directly'),
     'Postcondition failed',

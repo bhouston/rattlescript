@@ -572,8 +572,11 @@ test.each([
   ['const u = us[0]; return (u as { readonly kind: "a"; readonly n: uint8 }).n;', 'Unsupported expression'],
   ['const u = us[0]; return "n" in u ? u.n : 0;', 'The operator in is supported only for a lookup table'],
   ['return ms[0].kind === "a" ? ms[0].v : 0;', 'In a union, give this field the same scalar type in each member'],
-  ['return ts[0].tags.length;', 'An array in a field is unsupported. Give the function the array as a parameter'],
-  ['return ts[0].tags[0].length;', 'An array in a field is unsupported. Give the function the array as a parameter'],
+  ['return ts[0].tags.length;', 'An array in a field can be read only in a parameter that is always one plain object'],
+  [
+    'return ts[0].tags[0].length;',
+    'An array in a field can be read only in a parameter that is always one plain object',
+  ],
 ])('%s is rejected', async (body, message) => {
   const report = await verify([
     save(`${imports}${types}
@@ -588,14 +591,14 @@ export function f(xs: readonly Item[], ys: readonly Item[], us: readonly U[], ms
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
-test.each([
-  ['xs: readonly ({ readonly a: int } | { readonly b: int })[]', 'A union of object types needs a tag'],
-  ['xs: readonly (U | null)[]', 'null or undefined need the type of one plain object'],
-])('the elements %s are rejected', async (params, message) => {
-  const report = await verify([save(`${imports}${types}export function f(${params}): int { return xs.length; }`)]);
-  expect(report.verified).not.toContain('f');
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
-});
+test.each([['xs: readonly ({ readonly a: int } | { readonly b: int })[]', 'A union of object types needs a tag']])(
+  'the elements %s are rejected',
+  async (params, message) => {
+    const report = await verify([save(`${imports}${types}export function f(${params}): int { return xs.length; }`)]);
+    expect(report.verified).not.toContain('f');
+    expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+  },
+);
 
 test('a field with an array does not stop a function that reads other fields', async () => {
   const report = await verify([
@@ -708,7 +711,10 @@ test.each([
   ],
   ['xs: { readonly v: bigint }[]', 'it can change the array xs. Only readonly array parameters are supported'],
   ['xs: readonly { readonly v: bigint; readonly w: string | number }[]', 'A field with different scalar types'],
-  ['xs: readonly { readonly v: bigint; readonly tags: readonly string[] }[]', 'An array in a field is unsupported'],
+  [
+    'xs: readonly { readonly v: bigint; readonly tags: readonly string[] }[]',
+    'An array in a field can be read only in a parameter',
+  ],
   [
     "xs: readonly ({ readonly kind: 'a'; readonly v: bigint } | { readonly kind: 'b' })[]",
     'A union of object types is supported only as the whole type',
@@ -722,26 +728,4 @@ test.each([
   ]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
-});
-
-test('a method of a class takes no array of objects', async () => {
-  const report = await verify([
-    save(
-      `/** @typedef {{ readonly id: number, readonly price: number }} Item */
-export class Cart {
-  /**
-   * @param {readonly Item[]} items
-   * @returns {number}
-   * @requires items.length > 0
-   * @ensures result === items[0].id
-   */
-  first(items) {
-    return items[0].id;
-  }
-}`,
-      'js',
-    ),
-  ]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Arrays of Item are unsupported here');
 });

@@ -10,6 +10,7 @@ import {
 import {
   aliased,
   anything,
+  arraySort,
   arrayType,
   declared,
   generic,
@@ -25,14 +26,16 @@ import {
   scalarUnion,
   type Policy,
 } from './declared-sorts.js';
-import { arrayOf, identities, isNullable, nullable, sortParts } from './ir.js';
+import { arrayOf, elementSort, identities, isArray, isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
+import { valueSymbol } from './module-scope.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
 import { readKeys, type Keys } from './read-keys.js';
+import { namesOf } from './scopes.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -460,6 +463,8 @@ export interface Reading {
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
   all?: boolean;
+  /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
+  arrays?: boolean;
 }
 
 export function reading(keys?: () => Keys): Reading {
@@ -488,7 +493,7 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys }: Reading = reading(),
+  { open, budget, all, keys, arrays }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -517,13 +522,20 @@ function shapeOf(
           member,
           checker,
           policy,
-          { open: [...open, owner], budget, ...(all && { all }), ...(inner && { keys: inner }) },
+          {
+            open: [...open, owner],
+            budget,
+            ...(all && { all }),
+            ...(inner && { keys: inner }),
+            ...(arrays && { arrays }),
+          },
           all,
           key,
         );
         // An object without an input is there only for the code that names it.
         // One that can be missing is there only for a function that asks. A call could not give it from another type.
-        if (field.nil && keys && !inner?.())
+        // The same goes for an array, which a call has to give by its name.
+        if ((field.nil || field.array) && keys && !inner?.())
           reasons.set(field.name, `Read ${field.name} by name, as in p.${field.name}`);
         else if (typeof field.sort === 'string' || field.sort.length || inner?.()) shape.push(field);
         else indexed = true;
@@ -666,7 +678,7 @@ function recordField(
     value,
     checker,
     policy,
-    reading,
+    reading && names ? { ...reading, arrays: false } : reading,
   );
   if (nested && names) {
     const nil = admit('boolean');
@@ -675,6 +687,10 @@ function recordField(
     return { name, sort: nested, nil, ...mark };
   }
   if (nested) return { name, sort: nested };
+  if (reading?.arrays && arrayType(propType, checker)) {
+    if (names) unsupported(propType, `An array in a field that can be ${names} is unsupported`);
+    return { name, ...arrayField(written, propType, checker, policy), array: true };
+  }
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const refuseHidden = () => {
     const from = [...(member.from ?? []), propType];
@@ -707,13 +723,33 @@ function recordField(
       propType,
       'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
         (checker.isArrayType(type) || checker.isTupleType(type)
-          ? '. An array in a field is unsupported. Give the function the array as a parameter of its own'
+          ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes. Give the function the array as a parameter of its own'
           : ''),
     );
   }
   if (base === 'number') refuseHidden();
   const own = declared(base, written, checker, policy);
   return { name, sort: admit(own), ...refined(literalValues(type), own), ...mark };
+}
+
+/** The elements of an array in a field, which has the same inputs as an array parameter. See `arrayInputs`. */
+function arrayField(
+  written: ts.TypeNode | undefined,
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Pick<Shape[number], 'sort' | 'refinement'> {
+  if (!written) return unsupported(type, 'An array in a field whose type has type arguments is unsupported');
+  if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
+  const shape = elementShape(written, checker, policy);
+  if (shape) return { sort: shape };
+  const array = arraySort(written, checker, policy, 'parameter');
+  const sort = array && elementSort(array);
+  if (!sort || isGeneric(sortParts(sort).base))
+    return unsupported(type, 'An array in a field needs elements that are scalars or objects of one plain type');
+  const { element } = arrayType(written, checker)!;
+  const values = literalValues(checker.getNonNullableType(checker.getTypeFromTypeNode(element)));
+  return { sort, ...refined(numericAnnotationName(scalarAnnotation(element), checker) ?? values, sort) };
 }
 
 /** Say at a use why a declared field is not in the shape of its record. */
@@ -770,7 +806,7 @@ export function readableField(prop: Data, checker: ts.TypeChecker): boolean {
     const type = typeOf(prop);
     // A type argument decides what it is.
     if (type && generic(checker.getTypeFromTypeNode(type))) return true;
-    if (type && members(type, checker)) return true;
+    if (type && (members(type, checker) || arrayType(type, checker))) return true;
     return !!recordField(
       declaredMember(prop),
       checker,
@@ -901,20 +937,43 @@ export function patternShape(
     if (!member || ts.isAccessor(member.node)) return missingField(element, prop, checker, member);
     let field: Shape[number];
     try {
-      const inner = { ...reading(() => readKeys(name, checker)), open: [found.owner] };
+      const inner = { ...reading(() => readKeys(name, checker)), open: [found.owner], arrays: true };
       field = recordField(member, checker, policy, inner, !!initializer, own ? undefined : key);
     } catch (e) {
       // Like a field of a record, it is an error only where the function uses it.
       if (e instanceof Unsupported && !initializer && own) return [];
       throw e;
     }
-    if (initializer && typeof field.sort !== 'string')
+    // Like a field of a record, an array has an input only for the code that uses it.
+    const symbol = checker.getSymbolAtLocation(name);
+    const uses = namesOf(name.getSourceFile()).get(name.text) ?? [];
+    if (field.array && !uses.some((use) => use !== name && valueSymbol(use, checker) === symbol)) return [];
+    if (initializer && (field.array || typeof field.sort !== 'string'))
       unsupported(initializer, 'Only number, bigint, boolean and string fields can have a default');
     // An argument without the field would inherit it.
     if (initializer && key in Object.prototype)
       unsupported(element, `Every object has a member ${key}, so its default is never used`);
     return [field];
   });
+}
+
+/** Whether a function reads an array in a field of a parameter, which has integers as positions. */
+export function readsFieldArray(
+  { name }: ts.ParameterDeclaration,
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+): boolean {
+  const policy: Policy = { mixed: true, floating: true, defaultSort: 'float64' };
+  try {
+    const shape = ts.isObjectBindingPattern(name)
+      ? patternShape(name, type, checker, policy)
+      : recordShape(type, checker, policy, { ...reading(() => readKeys(name, checker)), arrays: true });
+    return !!shape && inputsOf('', shape).some(({ sort }) => isArray(sort));
+  } catch (e) {
+    // The parameter is an error of its own.
+    if (e instanceof Unsupported) return false;
+    throw e;
+  }
 }
 
 /** The names that a destructured parameter binds, with the field of each. Those without a readable field are left out. */
@@ -942,6 +1001,7 @@ export function patternInputs(
     if (name && ts.isObjectBindingPattern(name)) return patternInputs(name, field.sort as Shape, inner);
     const id = name ? name.getText() : inner;
     const { sort, refinement } = field;
+    if (field.array) return arrayInputs(id, field) as ReturnType<typeof leaves>;
     return typeof sort === 'string'
       ? [{ name: id, sort, ...(refinement && { refinement }) }]
       : objectLeaves(id, { ...field, sort });
@@ -1027,7 +1087,7 @@ export const maybeOf = (shape: Shape) =>
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array }): Param[] => {
-    if (array) return arraysOf(prefix + '.' + name, sort);
+    if (array) return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }) });
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [
@@ -1051,6 +1111,13 @@ export const arraysOf = (name: string, sort: Sort | Shape): { name: string; sort
   typeof sort === 'string'
     ? [{ name, sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>) }]
     : fieldArrays(name, sort);
+
+/** The inputs for an array with this name, where a numeric type is that of the elements. */
+export const arrayInputs = (name: string, { sort, refinement }: Pick<Shape[number], 'sort' | 'refinement'>): Param[] =>
+  arraysOf(name, sort).map(({ refinement: own = refinement, ...array }) => ({
+    ...array,
+    ...(own && { refinement: own + '[]' }),
+  }));
 
 /** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
 export const objectLeaves = (

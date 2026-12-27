@@ -103,8 +103,7 @@ test.each([
   ['a method with a result', 'return s.next();', 's.next is a function of an object parameter'],
   ['a function of a nested object', 'return s.in.next();', 's.in.next is a function of an object parameter'],
   ['a getter', 'return s.live;', 'Expected a data field, not a method or signature'],
-  ['an array field', 'return s.xs.length === 1 ? 1n : 2n;', 'Record fields must be'],
-  ['an array field by index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Record fields must be'],
+  ['an array field without a proof of the index', 'return s.xs[0] === 1 ? 1n : 2n;', 'Array index out of bounds'],
   ['a field by a calculated key', "return s[s.v > 0n ? 'v' : 'v'];", 'Read record fields by name'],
   ['identity', 'return s === t ? 1n : 2n;', 'Pass a record directly'],
 ])('rejects %s', async (_, body, message) => {
@@ -351,7 +350,7 @@ export function f(${params}): bigint { return 1n; }`),
 });
 
 test.each([
-  ['an array', 'xs[0] === 1n ? a : 2n', 'Record fields must be'],
+  ['an array', 'xs[0] === 1n ? a : 2n', 'Array index out of bounds'],
   ['a function', 'on()', 'Only direct calls to verified functions'],
 ])('a binding of %s is an error only where it is used', async (_, value, message) => {
   const source = (result: string) => `/** @ensures true */
@@ -551,7 +550,7 @@ test.each([
   ['o.live', 'Expected a data field'],
   ['o.log()', 'is a function of an object parameter'],
   ['o.names.size', 'Record fields must be'],
-  ['o.tags[0]', 'Record fields must be'],
+  ['o.tags[0]', 'Array index out of bounds'],
   ['o.maybe?.tags', 'Record fields must be'],
   ['o.index[o.total.toString()]', 'Read record fields by name'],
   ['total', "Unknown or unsupported variable 'total'"],
@@ -732,7 +731,7 @@ test.each([
   ['H', 'const s: Data = h; return copy(s);', noField('big')],
   ['N', 'const s: Big = h.s; return inner({ a: 1n, s });', noField('big')],
   ['N', 'const { s }: { s: Big } = h; return inner({ a: 1n, s });', noField('s.big')],
-  ['N', 'return copy(h.s satisfies Data);', 'Expected a record parameter'],
+  ['N', 'return copy(h.s satisfies Data);', noField('big')],
 ])('no other place gives an object of type %s a new type: %s', async (type, body, message) => {
   const report = await verify([
     save(`${getters}/** @ensures true */\nexport function u(h: ${type}): bigint { ${body} }`),

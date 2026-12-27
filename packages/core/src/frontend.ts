@@ -6,8 +6,8 @@ import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   packageElements,
+  arrayInputs,
   arraysOf,
-  fieldArrays,
   inputsOf,
   objectLeaves,
   whenThere,
@@ -17,6 +17,7 @@ import {
   patternShape,
   reading,
   readableField,
+  readsFieldArray,
   recordFields,
   presentType,
   recordShape,
@@ -116,6 +117,7 @@ import {
 import {
   arrayValue,
   count,
+  join,
   isNewArray,
   iterate,
   noteArrays,
@@ -164,7 +166,6 @@ import {
   claimsNever,
   elementsShape,
   wherePresent,
-  present,
   onlyBranch,
   recordDeclaration,
   taggedShape,
@@ -217,7 +218,7 @@ import {
   scalarSort,
   changedCollection,
   mapShape,
-  setElement,
+  setSort,
   type Policy,
 } from './declared-sorts.js';
 import { constantType, parameterType, resultType, returnType } from './signature-types.js';
@@ -498,9 +499,10 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
 
 /** A test of an array parameter that can be null or undefined, or a read of it behind `?.`. */
 function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined {
+  if (ts.isParenthesizedExpression(node)) return optionalArray(lowering, node.expression, scope, mode, use);
   const loc = location(node);
   const own = use.condition ? lowering.missing(node) : undefined;
-  if (own) return { sort: 'boolean', expr: isThere(lowering, own, loc) };
+  if (own) return { sort: 'boolean', expr: lowering.isThere(own, loc) };
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
     const array = nil(node.right) ? node.left : nil(node.left) ? node.right : undefined;
@@ -514,13 +516,11 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   }
   const nullish = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
   const whole = nullish ? plainName(node.left) : node;
-  if (!ts.isOptionalChain(whole)) return;
-  let link: ts.Expression = whole;
-  while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
-  const name = isAccess(link) && lowering.skips(link) && lowering.missing(link.expression);
-  if (!name) return;
+  const skipped = lowering.skipping(whole);
+  if (!skipped) return;
+  const { name, link } = skipped;
   const rest = lowering.chain(name, link, () => lowering.expression(whole, scope, mode));
-  const test = isThere(lowering, name, loc);
+  const test = lowering.isThere(name, loc);
   const choice = (sort: Sort, other: Typed, at: ts.Expression): Typed => ({
     sort,
     expr: { kind: 'conditional', test, yes: convert(rest, sort, whole), else: convert(other, sort, at), loc },
@@ -534,13 +534,6 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   return other ? coalesce(node, value, other) : value;
 }
 
-const isThere = (lowering: Lowering, name: string, loc: Location): Expr => {
-  const { sort, expr } = lowering.presence(name, loc);
-  return present(whenThere(name, sort as Nullable), expr);
-};
-
-const isAccess = (node: ts.Node) => ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
-
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
@@ -549,7 +542,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
-    methods?.expression(lowering, node, scope, mode) ??
+    methods?.expression(lowering, node, scope, mode, use.condition) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
@@ -599,6 +592,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
           )
         : coalesce(inner, value, lowering.expression(inner.right, scope, mode));
   }
+  const joined = join(lowering, node, scope, mode);
+  if (joined) return joined;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
     const missing = `${node.getText()} can be undefined`;
@@ -899,6 +894,10 @@ function branch(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
     ? node.statements.flatMap((s) => lowering.statement(s, inner))
     : lowering.statement(node, inner);
 }
+
+/** Whether an array, `Map` or `Set` parameter can be null. */
+const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
+  params.some((p) => p.name === presenceOf(name.getText()) && sortParts(p.sort as Sort).null);
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
@@ -1444,8 +1443,15 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // A default runs only when the argument is omitted. Evaluate it once at
   // entry so its checks hold even when no verified caller omits it.
   // In a method, it can name the parameters before it.
-  const before = (i: number): Scope =>
-    new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
+  const before = ({ name }: ts.ParameterDeclaration): Scope =>
+    new Map(
+      fn.params
+        .slice(
+          0,
+          fn.params.findIndex((p) => p.name === name.getText()),
+        )
+        .map((p) => [p.name, p.sort]),
+    );
   // The parameters whose default has such a clause at the end of the requirements.
   const floating: number[] = [];
   /** The last parameter that a clause names, or all of them if a name is not plain. */
@@ -1478,9 +1484,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       });
       floating.push(i);
     }
-    // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one.
+    // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one. An array,
+    // `Map` or `Set` parameter that can be null stands for null too.
     else if (
       parameter.initializer &&
+      !(parameter.initializer.kind === ts.SyntaxKind.NullKeyword && canBeNull(fn, parameter)) &&
       !(methods && (ts.isArrayLiteralExpression(parameter.initializer) || ts.isNewExpression(parameter.initializer)))
     ) {
       const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
@@ -1489,7 +1497,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           loc: location(parameter.initializer),
           kind: 'const',
           name: '#default:' + i,
-          expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
+          expr: lowering.expected(parameter.initializer, methods ? before(parameter) : new Map(), contract, sort),
         },
         parameterType(parameter, checker),
         '#default:' + i,
@@ -1696,7 +1704,7 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
   return { ...location(statement), name: declaredName(name), declaration: text };
 }
 
-const onlyScalars = 'Only a bigint, number, boolean, string, array or plain object parameter can be optional';
+const onlyScalars = 'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional';
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -2160,7 +2168,10 @@ export function lower(
             ? true
             : forceMixed === 'arrays'
               ? !declaredName(name).includes('$') &&
-                (node.parameters.some((p) => array(parameterType(p, checker), 'parameter')) ||
+                (node.parameters.some((p) => {
+                  const type = parameterType(p, checker);
+                  return array(type, 'parameter') || readsFieldArray(p, type, checker);
+                }) ||
                   array(resultType(node, checker)))
               : forceMixed,
         );
@@ -2284,7 +2295,7 @@ export function lower(
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
                   taggedShape(type, checker, numericPolicy) ??
-                  recordShape(type, checker, numericPolicy, reading(keys)));
+                  recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -2293,7 +2304,7 @@ export function lower(
           nil.undefined = omitted;
           const missing = (nil.null || nil.undefined) && !library && !dated && !trusted;
           const array = missing ? presentType(type, checker) : type;
-          const map = library || shape || missing ? undefined : mapShape(param, checker, numericPolicy);
+          const map = library || shape ? undefined : mapShape(array, checker, numericPolicy);
           const elements =
             library || shape
               ? undefined
@@ -2305,7 +2316,8 @@ export function lower(
                     : elementsShape(array, checker, numericPolicy)));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
-              recordShape(array, checker, numericPolicy, reading(keys)))
+              recordShape(array, checker, numericPolicy, reading(keys)) ??
+              taggedShape(type, checker, numericPolicy, true))
             : undefined;
           if (missing && !maybe && schemaPart(array, checker, numericPolicy)?.array)
             fail(param, 'An array with the type of a schema cannot be null or undefined here');
@@ -2313,11 +2325,13 @@ export function lower(
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || (elements && trusted) || library)) fail(param, onlyScalars);
           const optionalSort =
-            missing && !shape && !maybe ? arraySort(array, checker, general, 'parameter') : undefined;
+            missing && !shape && !elements && !maybe
+              ? (setSort(array, checker, general) ?? arraySort(array, checker, general, 'parameter'))
+              : undefined;
           const sort = nullable('boolean', nil) as Nullable;
           const behind = missing && (elements || optionalSort) ? { when: whenThere(presenceOf(id), sort) } : {};
           if (missing && (elements || optionalSort)) {
-            firstOrder(param, 'Arrays that can be null or undefined');
+            firstOrder(param, 'Arrays, Maps and Sets that can be null or undefined');
             params.push({ name: presenceOf(id), sort, object: true });
           }
           if (maybe) {
@@ -2336,8 +2350,7 @@ export function lower(
               ...(map && { map: true as const }),
               ...(missing && { nil: sort }),
             });
-            for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
-              params.push({ ...behind, ...field, ...(numericType && { refinement: numericType + '[]' }) });
+            for (const field of arrayInputs(id, { sort: elements })) params.push({ ...behind, ...field });
           } else if (part?.array) {
             if (omitted) fail(param, onlyScalars);
             params.push(...arraysOf(id, part.sort));
@@ -2370,7 +2383,7 @@ export function lower(
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
             if (float64 && !numericPolicy.mixed && isArray(own))
               fail(param, 'Array parameters are unsupported in float64 mode');
-            const set = setElement(param, checker) && isArray(own);
+            const set = setSort(array, checker, general);
             params.push({ ...behind, name: id, sort: own, ...(set && { set: true as const }) });
           }
         }

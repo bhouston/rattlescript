@@ -747,11 +747,6 @@ test.each([
     'return +p.d > 0;',
     'Date is supported only in parameters and results of top-level functions',
   ],
-  [
-    't: { ok: true; err: null } | { ok: false; err: string } | null',
-    'return t === null;',
-    'A union of object types is supported only as the whole type',
-  ],
 ])('refuses f(%s) { %s } in these forms', async (params, body, message) => {
   const { verified, messages } = await check(`${nested}export function f(${params}): boolean { ${body} }`);
   expect(verified).not.toContain('f');
