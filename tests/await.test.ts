@@ -1434,3 +1434,16 @@ test('no export of a trusted function that gives a promise is guarded', async ()
     'Checked exports do not support async functions. Check it without --checked-exports',
   ]);
 });
+
+test('the result type of a function says what each value of Promise.all can be', async () => {
+  const source = (ensures: string) => `
+export async function sign(x: bigint): Promise<-1 | 0 | 1> { return x > 0n ? 1 : x < 0n ? -1 : 0; }
+/** @ensures ${ensures} */
+export async function f(xs: readonly bigint[]): Promise<number> {
+  const signs = await Promise.all(xs.map((x) => sign(x)));
+  return signs.length > 0 ? signs[0]! : 0;
+}`;
+  expect(await check(source('result <= 1'))).toMatchObject({ verified: ['sign', 'f'], messages: [] });
+  expect(await check(source('result <= 0'))).toMatchObject({ verified: ['sign'], messages: ['Postcondition failed'] });
+  expect(await run(source('true'), 'f').f([2n])).toBe(1);
+});

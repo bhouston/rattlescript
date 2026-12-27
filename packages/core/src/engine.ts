@@ -4189,7 +4189,7 @@ class Execution {
       const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.fresh++, this.ctx.Int.val(0));
       Object.assign(starting, { name: fn.name, made });
       const result = made.read(index);
-      if (previous || summary)
+      if (previous || summary || refined)
         for (const post of fn.ensures)
           starting.facts.push(
             predicate(this.clause(post.expr, postScope(post.result, result), this.ctx.Bool.val(false)), post.expr.loc),
