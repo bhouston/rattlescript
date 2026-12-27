@@ -464,15 +464,29 @@ test.each([
   "function store(p: { x: number }) { p.x = 'a'; }",
   "function store<T extends Point>(p: T) { p.x = 'a'; }",
   "function store(p: Point | null) { if (p) p.x = 'a'; }",
-  "class Pixel extends Point { store() { this.x = 'a'; } }",
   "function store(p: Readonly<Point>) { p.x = 'a'; }",
-  "class Pixel extends Point { x: string = 'a'; }",
   "function store(p: Point) { /* @ts-ignore */ p.x = 'a'; }",
   'class Box { g: number | null = 1; }\nfunction store(p: Point, b: Box, f: () => void) { if (b.g !== null) { f(); p.x = b.g; } }',
 ])('rejects the readers of a field in a TypeScript file with this code: %s', async (code) => {
   const { verified, messages } = await run({ 'main.ts': `${typed}${code}\n` });
   expect(verified).toEqual(['Point.second']);
   expect(messages).toEqual(inLine('\\d+ of main\\.ts'));
+});
+
+// A subclass is read with the classes, so the message is that of a JavaScript file.
+test.each([
+  [
+    "class Pixel extends Point { store() { this.x = 'a'; } }",
+    "Field x is declared as number but holds 'a', which has another type. Declare one type",
+  ],
+  [
+    "class Pixel extends Point { x: string = 'a'; }",
+    'Field x is declared as number and also as string. Declare one type',
+  ],
+])('rejects the readers of a field in a TypeScript file with this subclass: %s', async (code, message) => {
+  const { verified, messages } = await run({ 'main.ts': `${typed}${code}\n` });
+  expect(verified).toEqual(['Point.second']);
+  expect(messages).toEqual([message]);
 });
 
 test.each([

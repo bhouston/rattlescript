@@ -210,6 +210,7 @@ export function toCount(value: any): number {
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
 - `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true.
 - `Number(x)`, `+x`, `String(x)`, `` `${x}` `` and `x + 'a'` [convert](#convert-a-value-of-any-type) the value.
+- `x.length` works if `x` is neither `null` nor `undefined`. The result is a value of any type again, because an object such as `{ length: -5 }` or `{ length: 'a' }` can have any value there. For a string it is the length, and for a number, a bigint, a boolean and a symbol it is `undefined`. After a test such as `Number.isSafeInteger(x.length)`, write `x.length as number` in a contract, or keep the length in a `const` and test that. `x?.length` is unsupported.
 - Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
 - TypeScript accepts a value of type `any` for every other type, such as the parameter `x: 0 | 1` of a package function. RattleScript does not, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
@@ -238,7 +239,7 @@ The proof knows the result for these values:
 | An object or a function | Any number        | Any string                          |
 
 - **An object runs its own code,** such as its `valueOf`. Two conversions of one object can give different results, and a conversion can throw, as it does for most symbols. So the function counts as one that can throw.
-- **That code can change arrays, objects and variables of a module.** Where the function uses one of them, or a function that it calls does, the value must not be an object. Otherwise the check reports `x can be an object, whose own code runs in this conversion`. Test the value first, as in `typeof x !== 'object' && typeof x !== 'function'`, or write the test as a `@requires`. The same holds for an argument of a function that converts it, and for a value that is not a parameter.
+- **That code can change arrays, objects and variables of a module.** Where the function uses one of them, reads `x.length` or asks `x instanceof Date`, or a function that it calls does, the value must not be an object. Otherwise the check reports `x can be an object, whose own code runs in this conversion`. Test the value first, as in `typeof x !== 'object' && typeof x !== 'function'`, or write the test as a `@requires`. The same holds for an argument of a function that converts it, and for a value that is not a parameter.
 - **In contracts and array callbacks,** the value must be one whose result the table gives.
 
 The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes, and it leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.
@@ -840,14 +841,15 @@ Nothing else is known of the function, so a proof holds for each one that caller
 
 ## Classes
 
-| Feature                                    | Status      | Notes                                                                                                                      |
-| ------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                   |
-| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                 |
-| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module). |
-| `extends`                                  | Partial     | Rejected by default. `--isolated` can check a subclass if it can resolve every base class.                                 |
-| Private `#fields` and static methods       | Unsupported | `Unsupported method expression: this.#balance`.                                                                            |
-| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                        |
+| Feature                                    | Status      | Notes                                                                                                                       |
+| ------------------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                    |
+| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                  |
+| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).  |
+| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. Overridden methods that a checked method calls are rejected. |
+| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                       |
+| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                         |
 
 ## Common rejections and what to do
 
@@ -926,13 +928,13 @@ export function halveToOne(n) {
 
 #### What `invariant` costs
 
-Loop comments cost nothing at runtime. You can also import `invariant` and `decreases` and call them at the start of the body. Those are real imports, and `invariant` throws at runtime if its condition is false. That has a price:
+Comments before a loop or before the callback of a [`reduce`](rts.md#fold-an-array-with-reduce) cost nothing at runtime. You can also import `invariant` and `decreases` and call them at the start of the body. Those are real imports, and `invariant` throws at runtime if its condition is false. That has a price:
 
 - `@rattlescript/core` moves from `devDependencies` to `dependencies`. It brings Z3 and TypeScript with it, about 64 MB installed.
 - Importing it loads the whole checker. On an Apple M3 with Node 26, the median startup of an empty script went from 0.03 s to 0.10 s. A separate test measured 0.05 s to 0.22 s.
 - It imports Node.js modules, so keep it out of browser code.
 
-Prefer comments, except for the invariant of a [`reduce`](rts.md#fold-an-array-with-reduce), which needs the import in JavaScript and TypeScript. A [`.rts` module](rts.md) has clauses for both, which are removed when it is built.
+Prefer comments. A [`.rts` module](rts.md) has clauses for both, which are removed when it is built.
 
 ### `Inconclusive solver result`
 

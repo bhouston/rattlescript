@@ -83,6 +83,8 @@ export function convert(
   if (value.sort === 'unknown')
     return fail(node, `Expected ${sort}, got a value that can have another type. ${testFirst}`);
   if (sort === 'unknown') {
+    // TypeScript only assumes the type of `x.length`, and nothing relies on it here.
+    if (value.expr.kind === 'convert' && value.expr.operand.kind === 'lengthOf') return value.expr.operand;
     const { base, ...nil } = sortParts(value.sort);
     if (base === 'object' || isGeneric(base)) fail(node, mismatch(sort, value.sort));
     // Every number is a binary64 value there.

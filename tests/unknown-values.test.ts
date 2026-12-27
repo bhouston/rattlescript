@@ -313,7 +313,7 @@ test.each([
   ['boolean', 'return x == y;', untested('==')],
   ['string', 'return x.toString();', 'Only toString() of a number, bigint, boolean or string is supported'],
   ['number', 'return x && 1;', expected('float64')],
-  ['number', 'return x.length;', untested('A property or method')],
+  ['number', 'return x.size;', untested('A property or method')],
   ['number', 'return x[0];', untested('A property or method')],
   ['number', 'return x();', 'Only direct calls to verified functions are supported'],
   ['number', 'return x.f();', untested('A property or method')],
@@ -361,6 +361,97 @@ test.each([
   const { verified, messages } = await check(`export function f(${parameter}): boolean { return ${body}; }`);
   expect(verified).toEqual([]);
   expect(messages.join()).toContain(message);
+});
+
+const isArrayLike = `
+/** @ensures result === (Number.isSafeInteger(value) && (value as number) >= 0) */
+export function isLength(value?: any): boolean { return Number.isSafeInteger(value) && (value as number) >= 0; }
+export function isArrayLike(value: ((...args: any[]) => any) | null | undefined): value is never;
+export function isArrayLike(value: any): value is { length: number };
+/**
+ * @ensures nothing: implies(value === null || value === undefined || typeof value === 'function', !result)
+ * @ensures text: implies(typeof value === 'string', result)
+ * @ensures exact: value == null || typeof value === 'function' || result === (Number.isSafeInteger(value.length) && (value.length as number) >= 0)
+ */
+export function isArrayLike(value?: any): boolean {
+  return value != null && typeof value !== 'function' && isLength((value as ArrayLike<unknown>).length);
+}`;
+
+test('reads the length of a value of any type', async () => {
+  await verifies(
+    `${isArrayLike.replace(/^export function isArrayLike\(.*;$/gm, '')}
+/** @ensures result >= 0 */
+export function size(x: unknown): number { return isArrayLike(x) ? (x as any[]).length : 0; }
+/** @ensures implies(typeof x === 'string', Object.is(result, x.length)) */
+export function read(x: any): unknown { return x == null ? 0 : x.length; }
+/** @ensures result === 3 */
+export function three(): unknown { return read('abc'); }
+/** @ensures implies(typeof x === 'boolean' || typeof x === 'number' || typeof x === 'symbol', result === undefined) */
+export function none(x: any): unknown { return x == null ? undefined : x.length; }
+/** @ensures result */
+export function same(x: any, y: any): boolean { return x == null || x !== y || Object.is(x.length, y.length); }
+/** @ensures result >= 0 || Number.isNaN(result) || result === -1 */
+export function stored(x: any): number {
+  if (x == null) return -1;
+  const n = x.length;
+  return typeof n === 'number' ? Math.abs(n) : -1;
+}
+/** @requires x != null && x.length === 3
+ * @ensures result === 3 */
+export function given(x: any): unknown { return x.length; }
+`,
+  );
+  const { verified, messages } = await check(`${isArrayLike}
+/** @ensures result >= 0 */
+export function size(x: unknown): number { return isArrayLike(x) ? x.length : 0; }`);
+  expect({ verified: verified.toSorted(), messages }).toEqual({
+    verified: ['isArrayLike', 'isLength', 'size'],
+    messages: [],
+  });
+});
+
+const notNumber = 'can be something other than number';
+test.each([
+  ['any length', 'x != null && typeof x.length === "number" && !Number.isInteger(x.length)', 'Postcondition failed'],
+  ['a negative length', 'x != null && x.length === -5', 'Postcondition failed'],
+  ['no length', 'x != null && x.length === undefined', 'Postcondition failed'],
+  ['a text as the length', 'x != null && typeof x.length === "string"', 'Postcondition failed'],
+  ['a function with a length', 'typeof x === "function" && x.length === 2', 'Postcondition failed'],
+  ['two objects', 'x != null && y != null && !Object.is(x.length, y.length)', 'Postcondition failed'],
+  ['null', 'x.length === 0', 'x can be null or undefined'],
+  ['a cast', 'x != null && (x as ArrayLike<number>).length > 0', notNumber],
+  ['a literal type', 'x != null && (x as { length: 5 }).length === 5', 'cannot prove that the length has this type'],
+  ['another property', 'x != null && x.width === 0', 'A property or method is unsupported'],
+  ['an optional chain', 'x?.length === 0', 'Optional chaining is unsupported'],
+])('does not prove more than is known of %s', async (_, body, message) => {
+  const { verified, messages } = await check(`
+/** @ensures !result */
+export function f(x: any, y: any): boolean { return ${body}; }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('checks a precondition about the length of a value of any type at run time', async () => {
+  const file = fixture(`
+/** @requires x != null && x.length === 3
+ * @ensures result === 3 */
+export function given(x: any): unknown { return x.length; }`);
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true, compilerOptions });
+  expect(diagnostics).toEqual([]);
+  const { given } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  );
+  expect(given('abc')).toBe(3);
+  for (const x of ['ab', null, 5, { length: 2 }]) expect(() => given(x)).toThrow('precondition failed');
+});
+
+test('does not use the claim that a value is impossible', async () => {
+  const { verified, messages } = await check(`
+export function none(x: number | null): x is never { return x === null; }
+/** @ensures true */
+export function use(x: number | null): number { if (none(x)) return x; return 0; }`);
+  expect(verified).toEqual(['none']);
+  expect(messages).toHaveLength(1);
 });
 
 test('does not trust a type predicate that is not proved', async () => {
@@ -617,6 +708,9 @@ export function besideArray(xs: readonly number[], n: number): number { return t
 /** @requires typeof x !== 'object' && typeof x !== 'function'
  * @ensures implies(typeof x === 'number', Object.is(result, x)) */
 export function notAnObject(xs: readonly number[], x: unknown): number { return Number(x); }
+/** @requires x != null && typeof x !== 'object' && typeof x !== 'function'
+ * @ensures result */
+export function sameLength(x: any): boolean { const n = x.length; const y = Number(x); return Object.is(n, x.length); }
 /** @ensures x === 1 */
 export function thrower(x: unknown): void { if (x !== 1) throw new TypeError(\`no \${x}\`); }
 `));
@@ -638,6 +732,10 @@ test.each([
   ['p.n === Number(x)', 'true', ownCode],
   ['x instanceof Date && Number(x) === 1', 'true', ownCode],
   ["typeof Blob === 'undefined' && Number(x) === 1", 'true', ownCode],
+  // An object has the same length in the whole call, but not after its code has run.
+  ['x != null && Object.is(x.length, Number(x) === 1 ? x.length : 0)', 'true', ownCode],
+  ['x != null && Object.is(lengthOf(x), Number(x) === 1 ? lengthOf(x) : 0)', 'true', ownCode],
+  ['x != null && Object.is(trustedLength(x), Number(x) === 1 ? trustedLength(x) : 0)', 'true', ownCode],
   ['Number(other()) === 1', 'true', 'The value can be an object, whose own code runs in'],
   ['toNumber(other()) === 1', 'true', 'The value can be an object, whose own code runs in'],
   ['size(d, x) === 1', 'true', ownCode],
@@ -654,9 +752,16 @@ export function nested(x: unknown): number { return toNumber(x); }
 /** @trusted
  * @ensures true */
 export function other(): unknown { return {}; }
+/** @requires v != null
+ * @ensures Object.is(result, v.length) */
+export function lengthOf(v: any): unknown { return v.length; }
+/** @trusted
+ * @requires v != null
+ * @ensures Object.is(result, v.length) */
+export function trustedLength(v: any): unknown { return v.length; }
 ${body.startsWith('size') ? 'export function size(d: Date, x: unknown): number { const n = Number(x); return +d; }' : ''}
 /** @ensures ${ensures} */
-export function f(x: unknown${/xs/.test(body) ? ', xs: readonly number[]' : ''}${body.startsWith('p') ? ', p: { readonly n: number }' : ''}${body.startsWith('size') ? ', d: Date' : ''}): boolean { return ${body}; }`);
+export function f(x: any${/xs/.test(body) ? ', xs: readonly number[]' : ''}${body.startsWith('p') ? ', p: { readonly n: number }' : ''}${body.startsWith('size') ? ', d: Date' : ''}): boolean { return ${body}; }`);
   expect(verified).not.toContain('f');
   expect(messages.join()).toContain(message);
 });

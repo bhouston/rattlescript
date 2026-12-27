@@ -42,6 +42,7 @@ import {
   classTest,
   isDate,
   tags,
+  lengthOf,
   timeOf,
   type AnyTerm,
   type Apart,
@@ -604,8 +605,8 @@ class Execution {
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
   private words = false;
   private readonly equalities: Equality[] = [];
-  /** Rounded comparisons that a unit bound can decide, each with a free Boolean to replace it. */
-  private readonly unitTests: [Bool, Bool][] = [];
+  /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
+  private readonly relaxed: [Bool | FP, Bool | FP][] = [];
   private fresh = 0;
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
@@ -1251,6 +1252,33 @@ class Execution {
     const whole = this.wholeTimes ? (this.clipped(number) ?? this.whole(clipped)) : undefined;
     const given = whole ? fp.fromWhole(whole) : clipped;
     return this.ctx.isIntVal(value.tag) ? given : choose('number', given);
+  }
+
+  private unknownLength(e: Extract<Expr, { kind: 'lengthOf' }>, env: Env, path: Bool): UnknownTerm {
+    const { loc } = e;
+    const value = this.untyped(this.anyExpr(e.operand, env, path), loc);
+    this.queries.push({
+      loc,
+      message: `${named(e.operand)} can be null or undefined`,
+      formula: path.and(hasTag(value, 'null', 'undefined')),
+    });
+    const length = lengthOf(value);
+    const text = value.views.string;
+    if (!text) return length;
+    const units: Expr = { kind: 'string', method: 'length', args: [{ kind: 'var', name: '#text', loc }], loc };
+    const scope = new Map(env).set('#text', text);
+    const isText = hasTag(value, 'string');
+    const count = this.expr({ kind: 'convert', target: 'float64', operand: units, loc }, scope, path.and(isText));
+    // An assumption in a quantifier could depend on its variable.
+    if (this.quantifierDepth) return select(this.ctx, isText, this.untyped(count, loc), length, loc);
+    const { z } = count as fp.FloatTerm;
+    const own = length.views.number as fp.FloatTerm;
+    // The conversion of the length to binary64 is hard for the solver, and few proofs need more than this.
+    const whole = this.isSafe(own).and(own.z.ge(0));
+    const short = isText.and(lengthBound(text as StringTerm));
+    this.queries.push({ assume: short.implies(whole.and(own.z.eq(z))) });
+    this.relaxed.push([z, this.ctx.Float.const('#count' + z.id(), this.ctx.Float.sort64())]);
+    return length;
   }
 
   /** A new Date with a time value. Nothing says that it is another object than any other. */
@@ -2520,7 +2548,7 @@ class Execution {
               unit ? unit.or(rounded) : rounded,
             );
             if (e.op === '===' || e.op === 'is') this.equalities.push({ op: e.op, left: a.z, right: b.z, test });
-            if (unit) this.unitTests.push([rounded, this.ctx.Bool.const('#rounded' + this.unitTests.length)]);
+            if (unit) this.relaxed.push([rounded, this.ctx.Bool.const('#rounded' + this.relaxed.length)]);
             // In the safe-integer case use the same projection as a later
             // narrowing. This keeps index and range proofs in integer arithmetic.
             if (e.op !== 'is' && !!a.integer !== !!b.integer) {
@@ -2651,6 +2679,8 @@ class Execution {
         return bool(this.typeTest(e, env, path));
       case 'coerce':
         return this.coerce(e, env, path);
+      case 'lengthOf':
+        return this.unknownLength(e, env, path);
       case 'date':
         return e.of === 'made' ? this.newDate(e, env, path) : this.dateValue(e, env, path);
       case 'conditional': {
@@ -4001,7 +4031,7 @@ class Execution {
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     if (rounding.length) this.omitRounding(rounding);
-    const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, touched, unitTests } = this;
+    const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, touched, relaxed } = this;
     return {
       fn,
       args,
@@ -4015,7 +4045,7 @@ class Execution {
       folds,
       hasExpensiveMath,
       touched,
-      unitTests,
+      relaxed,
       hasGuardedIntegers: this.checkedIntegers.size > 0,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
