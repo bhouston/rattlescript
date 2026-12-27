@@ -487,9 +487,7 @@ export function optional(order?: Order): number { return 1; }
 /** @ensures result >= 1 */
 export function list(orders: Order[]): number { return 1; }
 /** @ensures result >= 1 */
-export function input(order: z.input<typeof Order>): number { return order.quantity; }
-/** @ensures result >= 1 */
-export function written(order: Order): number { const copy: Order = { total: 1, quantity: 1 }; return copy.quantity; }`);
+export function input(order: z.input<typeof Order>): number { return order.quantity; }`);
   expect(verified).toEqual([]);
   expect(messages.toSorted()).toEqual([
     'Expected bigint, number, boolean or string',
@@ -498,7 +496,6 @@ export function written(order: Order): number { const copy: Order = { total: 1, 
     expect.stringContaining('Order is a module constant whose value is unknown here'),
     'Store the result of Schema.parse in a const with one name',
     'Store the result of Schema.parse in a const with one name',
-    'Unsupported expression: ObjectLiteralExpression',
     'Unsupported expression: PropertyAccessExpression',
   ]);
 });

@@ -258,6 +258,8 @@ export type Expr = { loc: Location } & (
       element: string;
       position?: string;
       body: Expr;
+      /** `Promise.all` waits for the calls that a `map` starts. Only the guarantees of the function are known. */
+      waits?: true;
       /** The array has the keys of a Map, and the body tests whether the element is this key. */
       key?: Expr;
       sort?: ArraySort;
@@ -294,6 +296,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'count'; array: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
+  // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
+  // If one is NaN, nothing is known about the order.
+  | { kind: 'sorted'; name: string; descending: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
@@ -337,6 +342,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'length':
     case 'array':
     case 'pick':
+    case 'sorted':
     case 'size':
     case 'collection':
     case 'null':
@@ -443,7 +449,7 @@ export function children(e: Expr): Expr[] {
   return found;
 }
 
-export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'filter';
+export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'findLast' | 'findLastIndex' | 'map' | 'filter';
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
@@ -476,6 +482,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'switch'; body: Stmt[] }
   // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
   | { kind: 'wait'; names: string[]; facts: Expr[] }
+  // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
+  | { kind: 'start'; values: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -503,6 +511,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'write':
       return [s.object, s.index, s.value].filter((e) => e !== undefined);
     case 'throw':
+    case 'start':
       return s.values;
     case 'wait':
       return s.facts;
@@ -610,6 +619,8 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
+  /** The functions that calls pass by name for a parameter that no check reads, and those that they reach. */
+  passes?: { name: string; loc: Location }[];
   // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
   // which have the fields `key` and `value`.
   records?: (Shape[number] & { array?: true; map?: true })[];
@@ -653,6 +664,20 @@ export interface Fn {
   expanded?: boolean;
   /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
   locals?: Fn[];
+  /**
+   * The contract of a method that subclasses override, for a call that can run any of them. It is `expanded`, and the
+   * body only gives new values to the fields in `@writes`. These are the names of the proofs that it needs: that of the
+   * method, and one for each override.
+   */
+  relies?: string[];
+  /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
+  overrides?: string;
+  /** Why no call can use the contract of the method, but only its body: it writes a field that no `@writes` lists. */
+  unlisted?: string;
+  /** The messages for `requires`, if the calls of an override are checked. */
+  asks?: string[];
+  /** Why this proof cannot be made. It matters only if a call relies on it. */
+  refused?: string;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */

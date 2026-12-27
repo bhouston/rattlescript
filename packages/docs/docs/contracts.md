@@ -279,10 +279,39 @@ The function has to be a top-level function declaration with a body, or a `const
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported.md#dates).
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
-- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. A function that is not a parameter is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function). A function that the caller makes is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
+- A write in its body to a field or an element of a parameter, as in `m.id = 9`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
+
+#### Pass a named function
+
+A call can pass a function to a trusted function by its name, also the function that makes the call:
+
+```ts
+/**
+ * @trusted
+ * @ensures typeof result === 'boolean'
+ */
+function compareDeep(a: unknown, b: unknown, compare: Function): boolean {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => compare(x, b[i]));
+}
+
+/** @ensures !Object.is(a, b) || result */
+export function isSame(a: unknown, b: unknown): boolean {
+  return Object.is(a, b) || compareDeep(a, b, isSame);
+}
+```
+
+The function has to be a top-level function declaration, or a `const` with an arrow function. The trusted function can call it with any arguments, also with some that its types and its `@requires` rule out. So it can contain only code that changes nothing for any value:
+
+- `return`, `if`, and a `const`, `let` or `var` for a value.
+- Parameters, constants such as `1` or `'a'`, and choices with `? :`, `&&`, `||` and `??`.
+- Tests with `===`, `!==`, `== null`, `typeof`, `!`, `Object.is` and `Array.isArray`.
+- Calls of functions that follow these rules, and of trusted functions of the project whose contract allows any arguments: without `@requires`, overloads and `arguments`, and with parameters of type `unknown` or `any`. With `--isolated`, calls of trusted functions are errors here. A parameter for a function can also have a function type if the call passes a function by its name.
+
+Other operators are errors, because `a < b` and `a + b` run the `valueOf` or `toString` of an object. So is a read such as `a.length`, because it can run a getter.
 
 With `--approved-contracts`, the function counts only if its file is named:
 

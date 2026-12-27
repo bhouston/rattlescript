@@ -231,15 +231,18 @@ export const shows = ({ sort, values }: When, tag: string) =>
       ) ||
       (tag === '-0' && listed(values)!.includes(0));
 
-/** A value that can be used only where `test` holds. */
+/** The text for the name of a field, without that of an array which has none in the source. */
+export const shown = (name: string) => sourceNames(name).replace(/^#[^.]*\./, '');
+
 /** The message for a read of a value that can be missing. */
 export const canBe = (name: string, sort: Sort) => {
   const nil = sortParts(sort);
-  const shown = sourceNames(name);
+  const text = shown(name);
   // The checker gives a name to a value without one.
-  return `${shown.startsWith('#') ? 'This value' : shown} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
+  return `${text.startsWith('#') ? 'This value' : text} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
 };
 
+/** A value that can be used only where `test` holds. */
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {
   const trivial: Expr = { kind: 'literal', value: true, loc };
   return { kind: 'binding', name, value: trivial, check: { expr: test, message }, body: value, loc };

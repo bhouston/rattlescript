@@ -415,7 +415,10 @@ export function guardExports(
         return nil ? unlessMissing(p.name, nil, found) : found;
       }),
       ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
-      ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),
+      // The checks of a default are those of the type of its parameter, which are above.
+      ...fn.requires
+        .filter((e) => !(e.kind === 'binding' && e.name.startsWith('#default:')))
+        .map((e) => clause(e, 'precondition', (text) => text)),
     ];
     for (const p of values)
       if ('array' in p || (typeof p.sort === 'string' && isArray(p.sort))) scans.push(name + '.' + p.name);

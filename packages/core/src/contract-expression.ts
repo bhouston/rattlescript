@@ -155,8 +155,9 @@ export interface BodyComment {
 
 /**
  * The comments that state something in the body of a function, method or variable with an arrow function, in the order
- * of the places where their calls go. Those in a function inside that body are left out, because nothing checks it.
- * Only the comment directly before the callback of a `reduce` is read there.
+ * of the places where their calls go. Those in a function inside that body are read too: each becomes the call that
+ * could stand in its place, so the lowering checks it or refuses it as it does that call. Those in a class inside the
+ * body are left out, because nothing checks it.
  */
 export function bodyComments(host: ts.Node): BodyComment[] {
   const fn = ts.isVariableStatement(host) ? host.declarationList.declarations[0]?.initializer : host;
@@ -167,7 +168,7 @@ export function bodyComments(host: ts.Node): BodyComment[] {
       const tags = ts.getJSDocTags(node).filter(({ tagName }) => tagName.text === 'invariant');
       if (tags.length) found.push({ node, tags, callback: node });
     }
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (ts.isClassLike(node)) return;
     const loop = ts.isIterationStatement(node, false) && node;
     if (loop || inBlock(node)) {
       const tags = ts.getJSDocTags(node);
@@ -367,7 +368,9 @@ export function trustedBody(node: ts.Node): ts.ConciseBody | undefined {
 
 export const trustedBodies = (file: ts.SourceFile) => file.statements.flatMap((node) => trustedBody(node) ?? []);
 
-const isClause = (node: ts.Node) => ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');
+/** Whether a statement stands for a clause in a comment, which runs no code. No other code can use the name. */
+export const isClause = (node: ts.Node) =>
+  ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');
 
 /** The code in the body of a trusted function. The clauses of its contract are read. */
 export function unreadCode(node: ts.Node): ts.Node[] {

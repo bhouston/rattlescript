@@ -29,7 +29,7 @@ Only files with contracts of their own are checked. A file that only calls funct
 The other project files still count where their code can make a proof wrong, also if no import connects them with a checked file. A proof is an error if one of them:
 
 - changes a built-in, or replaces a method or getter that the proof uses,
-- has a subclass that overrides a member that the proof uses,
+- has a subclass that overrides a member that the proof uses, unless both are methods with a contract, which are [compared](classes.md#override-a-method),
 - writes a field that an `@invariant` reads or that has a type such as `uint8`, or gives a field a value of another type. In a file that no import connects, an object counts by its type at that place, and one of type `any` or `object` only if the file names the class. An object that [has another type there](verification.md#hidden-writes-to-a-field) is not found,
 - has a syntax error, because the file could then hold any such code.
 
@@ -57,7 +57,7 @@ Files that import each other are checked together. Names follow the scoping rule
 
 `--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `rts build` takes only the `.rts` files.
 
-**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts` and `.d.cts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
+**With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 
 **Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 
@@ -77,6 +77,31 @@ If the options of the project allow it, as with `moduleResolution: bundler`, the
 - another `index` file, or a `package.json`, in the folder `math`
 
 `math.ts` can have a folder `math` with an `index.ts` next to it, because every tool looks for the file first.
+
+### Files that are not code
+
+A bundler can also load files such as `./shader.frag`, `./style.css` or `./text.txt?raw`. Such an import is accepted if the file exists, the path cannot lead to code, and a declaration gives its types, as TypeScript requires:
+
+```ts
+declare module '*.frag' {
+  const source: string;
+  export default source;
+}
+```
+
+A file such as `style.d.css.ts` next to `style.css` works too, with `allowArbitraryExtensions`. A checked function cannot read the imported value, because only its type is known. Pass it as a parameter instead. This works for shaders, styles, images other than `.svg`, fonts, audio, video and text:
+
+| Kind   | Extensions                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Shader | `.frag`, `.vert`, `.comp`, `.geom`, `.tesc`, `.tese`, `.glsl`, `.wgsl`, `.hlsl`, `.metal`                                             |
+| Style  | `.css`, `.scss`, `.sass`, `.less`, `.styl`                                                                                            |
+| Image  | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.ktx`, `.ktx2`, `.dds`, `.basis`, `.hdr`, `.exr` |
+| Font   | `.woff`, `.woff2`, `.ttf`, `.otf`, `.eot`                                                                                             |
+| Audio  | `.mp3`, `.wav`, `.ogg`, `.oga`, `.m4a`, `.aac`, `.flac`, `.opus`                                                                      |
+| Video  | `.mp4`, `.webm`, `.ogv`, `.mov`, `.m4v`                                                                                               |
+| Text   | `.txt`, `.csv`, `.tsv`                                                                                                                |
+
+Any other file, such as `.svg`, `.vue` or `.wasm`, is rejected whatever `declare module` says, because a bundler can load it as code. So is a file with a script of the same name next to it, such as `shader.frag.js`, and one that `browser`, `react-native` or `alias` in `package.json` maps to another file. RattleScript does not read the configuration of the bundler.
 
 ## Path aliases
 
@@ -104,6 +129,7 @@ These options are used as written:
 | `module`, `moduleResolution`, `moduleSuffixes`, `customConditions`, `resolvePackageJsonExports`, `resolvePackageJsonImports`, `preserveSymlinks` | Resolve imports.                                                                                                                      |
 | `paths`, `baseUrl`, `rootDirs`                                                                                                                   | Resolve [path aliases](#path-aliases).                                                                                                |
 | `allowImportingTsExtensions`, `rewriteRelativeImportExtensions`                                                                                  | Allow imports that end in `.ts`, `.mts` or `.cts`.                                                                                    |
+| `allowArbitraryExtensions`                                                                                                                       | Allow imports of [files that are not code](#files-that-are-not-code) with their own declaration file.                                 |
 | `jsx`, `jsxFactory`, `jsxFragmentFactory`, `jsxImportSource`, `reactNamespace`                                                                   | Check the types of JSX.                                                                                                               |
 | `exactOptionalPropertyTypes`                                                                                                                     | Keep `undefined` in types such as `Required<{ v?: number \| undefined }>`.                                                            |
 
