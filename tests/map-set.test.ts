@@ -193,7 +193,7 @@ export function caller(k: string, v: int): int
   expect([m.has(0), m.get(0), m.get(NaN), m.size]).toEqual([true, 'a', 'c', 2]);
 }, 120_000);
 
-test('checked exports reject Map and Set parameters', async () => {
+test('checked exports reject Map parameters', async () => {
   const report = await compile(
     [write('export function f(m: ReadonlyMap<string, int>, k: string): boolean { return m.has(k); }')],
     { checkedExports: true },
@@ -308,11 +308,11 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
     ],
     [
       'export function f(m: ReadonlyMap<string, int>): int { let t = 0; for (const x of m) { t = t + 1; } return t; }',
-      'Strings, Maps, Sets and other iterables are unsupported',
+      'Strings, Maps and other iterables are unsupported',
     ],
     [
       'export function f(s: ReadonlySet<string>): int { s.forEach((x) => x); return 0; }',
-      'insertion order is not modeled',
+      'supports only size, has, for...of, [...set]',
     ],
     [
       'export function f(m: ReadonlyMap<string, int>): boolean { return m.values() === m.values(); }',

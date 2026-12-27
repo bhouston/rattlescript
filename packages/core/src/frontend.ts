@@ -115,6 +115,7 @@ import {
   reduce,
   refuseSharedArray,
   search,
+  setUses,
   withoutName,
 } from './lower-arrays.js';
 import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
@@ -195,6 +196,8 @@ import {
   parameterSort,
   plainAlias,
   scalarSort,
+  changesSet,
+  setElement,
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
@@ -630,7 +633,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const sort = scope.get(name);
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
-    if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
+    if (isArray(sort)) fail(node, lowering.isSet(node) ? setUses : 'Arrays support only .length and indexed reads');
     if (lowering.dates.has(name)) {
       if (!isResult(lowering, node)) fail(node, dateUse(node.text));
       return madeDate({ kind: 'date', of: 'own', operand: { kind: 'var', name, loc }, loc });
@@ -686,9 +689,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, `${node.getText()} is a static member of a class, whose value is unknown here`);
     if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
     if (ts.isPropertyAccessExpression(node)) {
-      if (node.name.text !== 'length') fail(node, 'Unsupported array property');
+      const size = lowering.isSet(node.expression) ? 'size' : 'length';
+      if (node.name.text !== size) fail(node, size === 'size' ? setUses : 'Unsupported array property');
       return { sort: 'number', expr: { loc, kind: 'length', name } };
     }
+    // Other code can declare an index for a Set, which has no such property.
+    if (lowering.isSet(node.expression)) fail(node, setUses);
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } }, mode);
   }
@@ -718,6 +724,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const receiverSort = scope.get(bound);
     refuseOpaque(node, receiverSort);
     if (isCollection(receiverSort)) return collectionRead(lowering, node, scope, mode)!;
+    if (isArray(receiverSort) && lowering.isSet(receiver)) {
+      if (method !== 'has') fail(node, setUses);
+      return search(lowering, node, scope, mode, bound, receiverSort, 'includes');
+    }
     if (isArray(receiverSort)) {
       if (method === 'map' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
@@ -985,6 +995,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     if (updated) return updated;
     const dated = dateUpdate(lowering, call, scope);
     if (dated) return dated;
+    if (ts.isPropertyAccessExpression(call.expression) && lowering.isSet(call.expression.expression))
+      fail(call, setUses);
     const pushed = push(lowering, call, scope);
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
@@ -1405,6 +1417,7 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
   for (const p of node.parameters)
     if (arrayType(p.type ?? ts.getJSDocType(p), checker)?.readonly === false)
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
+    else if (changesSet(p, checker)) fail(p, `it can change the Set ${p.name.getText()}. Declare it as ReadonlySet`);
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
   const [clause] = unreadCode(node).flatMap((code) => written(code) ?? []);
@@ -2041,7 +2054,7 @@ export function lower(
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
             if (float64 && !numericPolicy.mixed && isArray(sort))
               fail(param, 'Array parameters are unsupported in float64 mode');
-            params.push({ name: id, sort });
+            params.push({ name: id, sort, ...(setElement(param, checker) && isArray(sort) && { set: true as const }) });
           }
         }
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');

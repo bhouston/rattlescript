@@ -363,8 +363,12 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;
     }
+    // A clause reads a Set as the array of its values.
+    const sets = fn.params.filter((p) => p.set).map((p) => p.name);
+    const listed = (set: string) => `[...globalThis.Set.prototype.values.call(${set})]`;
     const clause = (e: Expr, kind: string, condition: (text: string) => string) => {
-      const text = predicate(e);
+      const found = predicate(e);
+      const text = found && sets.length ? `((${sets.join(', ')}) => ${found})(${sets.map(listed).join(', ')})` : found;
       if (text) return `if (!(${condition(text)})) ${failure(e.loc, kind + ' failed')}`;
       const hint = quantified(e)
         ? '. Quantifiers and helpers such as noNaN do not run. Use every or some on an array'
@@ -377,7 +381,14 @@ export function guardExports(
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name) && !record(p.name))];
     const checks = [
       ...values.flatMap((p) => {
-        const found = sortChecks(p.name, p.sort, argument, 'array' in p);
+        const set = sets.includes(p.name);
+        const checked = sortChecks(p.name, p.sort, argument, 'array' in p);
+        const found = set
+          ? [
+              `if (!(${p.name} instanceof globalThis.Set)) ${argument(p.name)}`,
+              `((${p.name}) => { ${checked.join('\n')} })(${listed(p.name)});`,
+            ]
+          : checked;
         return 'nil' in p && p.nil ? unlessMissing(p.name, p.nil, found) : found;
       }),
       ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),

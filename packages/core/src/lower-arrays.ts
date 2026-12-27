@@ -426,6 +426,10 @@ export function sameValueZero(
   return same ? { kind: 'binary', op: '||', loc, left: expr, right: same } : expr;
 }
 
+/** What a Set parameter allows. Its `entries()` gives each value twice and no position. */
+export const setUses =
+  'A Set parameter supports only size, has, for...of, [...set] and calls that take it by its name. It cannot be changed or aliased';
+
 // A left fold with an explicit initial value. The callback may start with
 // invariant(...) clauses over the accumulator, the index and captured values.
 // They describe the state before visiting each index, and at the end.
@@ -607,6 +611,7 @@ function receiver(
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
     return receiver(lowering, node.expression, scope, mode, naming, target);
   if (!lowering.isName(node)) return naming?.(node, target);
+  if (lowering.isSet(node)) fail(node, setUses);
   const path = recordPath(lowering, node, scope, mode);
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
@@ -638,6 +643,7 @@ export function arrayValue(
     const name = lowering.irName(node);
     const sort = scope.get(name);
     if (!isArray(sort)) return;
+    if (!returning && lowering.isSet(node)) fail(node, setUses);
     if (mutable.has(name) && !returning)
       fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
     result = { sort, expr: { kind: 'array', loc, name } };

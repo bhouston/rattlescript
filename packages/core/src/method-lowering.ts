@@ -2245,7 +2245,10 @@ function lowerWith(
     fail((storesCell ?? resizes)!, 'A write to an array is unsupported in a method with a readonly array');
   // The parameter is a value here, and it can be the map of a field.
   if (heap.some(({ keys }) => keys) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isCollection(sort))))
-    fail(root, 'A map in a field is unsupported in a method with a Map or a Set as a parameter');
+    fail(
+      root,
+      'A map in a field is unsupported in a method with a Map or a Set as a parameter, because both can be the same object. Use the field in a method without this parameter',
+    );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
   const used = accessed.get(checked)!;

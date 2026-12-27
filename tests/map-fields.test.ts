@@ -586,6 +586,116 @@ export class C {
       expect(diagnostics.map((d) => d.message).join()).toContain('its methods can run instead of those of Map');
   });
 
+  // The parameter and the field can be the same Set, and a Set that leaves the field can change later.
+  const alias = 'with a Map or a Set as a parameter, because both can be the same object';
+  const place = 'The Set in items can only be used where it is, as in this.items.has(key)';
+  const result = 'found ReadonlySet. Map and Set results are unsupported';
+  const spread = 'Only a Set parameter of a function can be spread';
+  const modes = [{ isolated: true }, {}, { contractsOnly: true }] as const;
+  test.each<[string, string, string]>([
+    [
+      'a method that changes the field',
+      '@requires !other.has(k)\n@ensures !result\nthis.items.add(k); return other.has(k);',
+      alias,
+    ],
+    [
+      'a change of the size',
+      '@ensures !result\nconst n = other.size; this.items.add(k); return other.size > n;',
+      alias,
+    ],
+    [
+      'a change in another method',
+      '@requires !other.has(k)\n@ensures !result\nthis.put(k); return other.has(k);',
+      alias,
+    ],
+    ['a change in another object', '@requires !other.has(k)\n@ensures !result\no.put(k); return other.has(k);', alias],
+    [
+      'a field as an argument of a function',
+      '@ensures !result\nthis.items.add(k); return hasIt(this.items, k);',
+      place,
+    ],
+    [
+      'a field as an argument of a method',
+      '@ensures !result\nthis.items.add(k); return this.has(this.items, k);',
+      place,
+    ],
+    [
+      'a field that a method returns',
+      '@ensures !result\nconst s = this.all(); this.items.add(k); return s.has(k);',
+      result,
+    ],
+    ['the values of a field', '@ensures !result\nthis.items.add(k); return [...this.items].length > 0;', spread],
+    ['the values of a parameter', '@ensures !result\nreturn [...other].length > 0;', spread],
+    [
+      'a loop over a field',
+      '@ensures !result\nfor (const v of this.items) return true; return false;',
+      'a Set parameter of a function',
+    ],
+  ])('refuses %s beside a Set parameter', async (_, code, message) => {
+    const at = code.lastIndexOf('\n');
+    const path = join(directory, `f${++count}.js`);
+    writeFileSync(
+      path,
+      `
+/**
+ * @param {ReadonlySet<number>} s
+ * @param {number} k
+ * @returns {boolean}
+ * @ensures result === s.has(k)
+ */
+export function hasIt(s, k) { return s.has(k); }
+export class Cache {
+  constructor() {
+    /** @type {Set<number>} */
+    this.items = new Set();
+  }
+  /** @param {number} k */
+  put(k) { this.items.add(k); }
+  /** @returns {ReadonlySet<number>} */
+  all() { return this.items; }
+  /**
+   * @param {ReadonlySet<number>} s
+   * @param {number} k
+   * @returns {boolean}
+   */
+  has(s, k) { return s.has(k); }
+  /**
+   * @param {ReadonlySet<number>} other
+   * @param {Cache} o
+   * @param {number} k
+   * @returns {boolean}
+${code
+  .slice(0, at)
+  .split('\n')
+  .map((line) => `   * ${line}\n`)
+  .join('')}   */
+  add(other, o, k) { ${code.slice(at + 1)} }
+}
+`,
+    );
+    for (const options of modes) {
+      const { verified, diagnostics } = await verify([path], options);
+      expect(verified).not.toContain('Cache.add');
+      expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining(message));
+    }
+  });
+
+  test('refuses a field of an object as a Set argument', async () => {
+    const path = join(directory, `f${++count}.ts`);
+    writeFileSync(
+      path,
+      `
+/** @ensures result === s.size */
+export function sizeOf(s: ReadonlySet<number>): number { return s.size; }
+/** @ensures result === 0 */
+export function f(c: { readonly items: ReadonlySet<number> }): number { return sizeOf(c.items); }
+`,
+    );
+    const { verified, diagnostics } = await verify([path]);
+    expect(verified).toEqual(['sizeOf']);
+    expect(diagnostics.map((d) => d.message)).toEqual(['Expected the name of a Set parameter or a local Set']);
+  });
+
   test('a function inside a method reads the map as it is at the call', async () => {
     const text = (body: string, result: string) => `
 export class Cache {
