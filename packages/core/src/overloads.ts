@@ -42,13 +42,19 @@ export function checkOverloads(node: CheckedFunction, checker: ts.TypeChecker) {
   const given = constantType(node, checker);
   for (const overload of overloads(node, checker)) {
     checkClaims(overload as ts.FunctionLikeDeclaration, checker);
-    // A type that the code does not write out can come from any part of the type of the constant.
-    const wanted = given
-      ? [...given.params, given.result].map((type) => type ?? given.type)
-      : [...overload.parameters, overload.type];
-    const parts = wanted.map((part, i) => {
+    // The type of the constant can have a parameter for `this`, which the arrow function leaves out.
+    const parameters = overload.parameters.filter((p) => !given || p.name.getText() !== 'this');
+    const signature = [...parameters, overload.type];
+    // A type that the code does not write out can also come from a type argument or its default.
+    const owner =
+      given && ts.findAncestor(overload, (n) => ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n));
+    const parts = signature.flatMap((part, i) => {
+      const last = i === parameters.length;
       const own = node.parameters[i];
-      return [part, i < wanted.length - 1 ? own && parameterType(own, checker) : resultType(node, checker)] as const;
+      const stated = last ? resultType(node, checker) : own && parameterType(own, checker);
+      const written = given && (last ? given.result : given.params[i]);
+      const sources = given && !written ? [part, given.type, ...(owner?.typeParameters ?? [])] : [written ?? part];
+      return sources.map((source) => [source, stated] as const);
     });
     for (const [part, own] of parts) {
       const checked = numericNames(own, checker);

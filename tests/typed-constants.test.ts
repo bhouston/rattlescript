@@ -143,7 +143,7 @@ export function g(): bigint { return one(); }`;
 const names = "import type { int, uint8 } from '@rattlescript/core';\n";
 test('numeric types keep their meaning', async () => {
   const code = (type: string, arrow: string) => `${names}type T<A> = (x: A) => A;\nexport const f: ${type} = ${arrow};`;
-  for (const type of ['(x: uint8) => uint8', 'T<uint8>']) {
+  for (const type of ['(x: uint8) => uint8', '(this: void, x: uint8) => uint8', 'T<uint8>']) {
     expect(await check(code(type, '(x) => x'))).toEqual(ok('f'));
     expect((await check(code(type, '(x) => x + 1'))).messages).toEqual(['Return type invariant failed: uint8']);
     const caller = '\nexport function g(y: number): number { return f(y); }';
@@ -154,6 +154,15 @@ test('numeric types keep their meaning', async () => {
         'The function does not state this type, so uint8 has no effect here. Write it on the function',
       ]);
   }
+  const pair = (type: string, own: string) =>
+    `${names}type P<A = uint8> = (x: readonly A[], y: [A, uint8] | A) => number;
+export const f: ${type} = (x: readonly ${own}[]) => x.length;`;
+  expect((await check(pair('P<int>', 'int'))).messages).toEqual([
+    'The function does not state this type, so uint8 has no effect here. Write it on the function',
+  ]);
+  expect((await check(pair('P', 'number'))).messages).toEqual([
+    'The function does not state this type, so uint8 has no effect here. Write it on the function',
+  ]);
   expect((await check(code('(x: number, y: int) => number', '(x) => x'))).messages).toEqual([
     'The function does not state this type, so int has no effect here. Write it on the function',
   ]);
