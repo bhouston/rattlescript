@@ -1114,6 +1114,92 @@ export class User {
     expect(messages).toContain('Loud.get overrides Counter.get, but does not keep its @ensures result === 1');
   });
 
+  // A constant, a parameter or a result can hold another class than its type says.
+  const wide = (code: string) => `import { Counter, Base } from './a.js';\n${code}\n`;
+  const based = `export class Base { constructor() {} }\n${counter.replace('Counter {', 'Counter extends Base {')}`;
+  const loud = (base: string, cls = 'Counter') => wide(base.replaceAll('CLASS', cls).replaceAll('BODY', get));
+  test.each([
+    ['a constant', 'const B: typeof Base = CLASS;\nexport class Loud extends B { BODY }'],
+    ['a constant with a cast', 'const B = CLASS as unknown as typeof Base;\nexport class Loud extends B { BODY }'],
+    ['a variable', 'let B: typeof Base = Base;\nB = CLASS;\nexport class Loud extends B { BODY }', true],
+    ['a conditional', 'export class Loud extends (Date.now() > 0 ? CLASS : Base) { BODY }'],
+    ['a constant with a conditional', 'const B = Date.now() > 0 ? CLASS : Base;\nexport class Loud extends B { BODY }'],
+    [
+      'a class with a decorator',
+      'const swap = (_: unknown, __: unknown): any => CLASS;\n@swap class B extends Base {}\nexport class Loud extends B { BODY }',
+      true,
+    ],
+    [
+      'a constructor that returns another object',
+      'class B extends Base { constructor() { super(); return new CLASS(); } }\nexport class Loud extends B { BODY }',
+      true,
+    ],
+    ['a property', 'const o: { B: typeof Base } = { B: CLASS };\nexport class Loud extends o.B { BODY }', true],
+    ['a result', 'const id = (B: typeof Base) => B;\nexport class Loud extends id(CLASS) { BODY }', true],
+    ['a parameter', 'export function make(B: typeof Base) { return class extends B { BODY }; }\nmake(CLASS);', true],
+    [
+      'a class between',
+      'const B: typeof Base = CLASS;\nclass Mid extends B {}\nexport class Loud extends Mid { BODY }',
+    ],
+  ])('that comes from %s with a wider type', async (_, code, unknown = false) => {
+    const { verified, messages } = await run({ 'a.ts': based, 'b.ts': loud(code) });
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
+    // The code shows that these derive from another class.
+    if (!unknown)
+      expect((await run({ 'a.ts': based, 'b.ts': loud(code, 'Base') })).verified).toEqual(['Counter.get', 'User.use']);
+  });
+
+  test('that comes from a constant of another module', async () => {
+    const other = (cls: string) => wide(`export const B: typeof Base = ${cls};\nexport default ${cls} as typeof Base;`);
+    for (const from of ["import { B } from './b.js';", "import B from './b.js';"]) {
+      const files = (cls: string) => ({
+        'a.ts': based,
+        'b.ts': other(cls),
+        'c.ts': `${from}\nexport class Loud extends B { ${get} }\n`,
+      });
+      expect((await run(files('Counter'))).messages).toContain('Counter.get is overridden in Loud, at c.ts:2');
+      expect((await run(files('Base'))).verified).toEqual(['Counter.get', 'User.use']);
+    }
+  });
+
+  test('that comes from an object with the type of a module', async () => {
+    const files = (cls: string, base: string) => ({
+      'a.ts': based,
+      'z.ts': "import { Base } from './a.js';\nexport class Z extends Base {}\n",
+      'b.ts': `import * as z from './z.js';\n${wide(`export const o: { z: typeof z } = { z: { Z: ${cls} } };\nexport class Loud extends ${base} { ${get} }`)}`,
+    });
+    expect((await run(files('Counter', 'o.z.Z'))).messages).toContain('Counter.get is overridden in Loud, at b.ts:4');
+    expect((await run(files('Counter', 'z.Z'))).verified).toEqual(['Counter.get', 'User.use']);
+  });
+
+  test.each(['A extends A', 'A extends B { }\nclass B extends A'])('that derives from itself: %s', async (loop) => {
+    const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${load}export class ${loop} { ${get} }\n` });
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringMatching(/^TS2506/));
+  });
+
+  test.each(['{ x = -1; }', '{ set() { this.x = -1; } }'])('breaks the invariant with %s', async (body) => {
+    const cell = `export class Base { constructor() {} }
+/** @invariant this.x >= 0 */
+export class Cell extends Base {
+  x: number = 0;
+  constructor() { super(); }
+  /** @ensures result >= 0 */
+  get(): number { return this.x; }
+}
+`;
+    const low = (cls: string) =>
+      `const B: typeof Base = ${cls};\nexport class Low extends B ${body.replace('this.x', '(this as any).x')}\n`;
+    for (const files of [
+      (cls: string) => ({ 'a.ts': cell + low(cls) }),
+      (cls: string) => ({ 'a.ts': cell, 'b.ts': `import { Base, Cell } from './a.js';\n${low(cls)}` }),
+    ]) {
+      expect((await run(files('Cell'))).verified).toEqual([]);
+      if (!body.includes('this')) expect((await run(files('Base'))).verified).toContain('Cell.get');
+    }
+  });
+
   test('of the object itself, and of a getter or a field that a contract reads', async () => {
     const own = `export class Counter {\n  get(): number { return 1; }\n  /** @ensures result === 1 */\n  twice(): number { return this.get(); }\n}\n`;
     expect((await run({ 'a.ts': own })).verified).toEqual(['Counter.twice']);
