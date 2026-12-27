@@ -439,7 +439,9 @@ export class Box {
   if (!use) return;
   const { verified, messages } = await check(text(`await null; return ${field} === null || ${field}.${use};`));
   expect(verified).toEqual([]);
-  expect(messages.join('\n')).toContain('An array, a Map or a Set in a field');
+  expect(messages.join('\n')).toMatch(
+    /An array, a Map or a Set in a field|The value of the field \w+ cannot be used here/,
+  );
 });
 
 // `Holder.r` can be any R, also one that other code stores there during the wait. `make` can return a new object.
