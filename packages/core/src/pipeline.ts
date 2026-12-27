@@ -765,7 +765,6 @@ function classInputs(
   files: ReadonlySet<string>,
   /** Every file that runs. */
   running: ReadonlySet<string>,
-  contractsOnly: boolean,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -839,7 +838,7 @@ function classInputs(
     sources,
     written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
-    contractsOnly,
+    generated,
   );
   return {
     diagnostics,
@@ -1086,7 +1085,6 @@ export async function analyze(
     loaded,
     new Set(files.filter((file) => !patched.has(file))),
     new Set([...files, ...checked.running]),
-    !!config.contractsOnly,
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
