@@ -120,7 +120,7 @@ import {
   type SMTArray,
   type AnySort,
 } from 'z3-solver';
-import { parseRegex, regexTerm } from './regex.js';
+import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
 import { exactReplacement, splitParts, stringOperation, type StringTerm } from './strings.js';
 import {
@@ -2932,6 +2932,8 @@ class Execution {
         );
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
+        // The same holds for the index of a match that is only known to be there.
+        if (e.method === 'search' && !exactMatch(e.regex!)) this.fresh++;
         // The same holds for a replacement whose text is unknown.
         if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
           this.fresh++;
