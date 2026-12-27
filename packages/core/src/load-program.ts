@@ -443,10 +443,16 @@ function inspectProgram(
   if (!problems.length) acceptErrors();
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
   if (walked) registerMissing(program.getTypeChecker(), walked);
-  const untrusted = untrustedStatements(program, walked ? overloads : new Set(), walked?.early ?? new Map(), indexed);
+  const { untrusted, errorsBehind } = untrustedStatements(
+    program,
+    walked ? overloads : new Set(),
+    walked?.early ?? new Map(),
+    indexed,
+  );
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not
   // make a type wrong: it only matters where a name leads to its class.
+  const stops: ts.Node[] = [];
   for (const [node, distrust] of untrusted)
     if (
       ts.isModuleDeclaration(node) &&
@@ -456,9 +462,18 @@ function inspectProgram(
       (!distrust.last || innerTypes(node).some((type) => ts.isInterfaceDeclaration(type) && untrusted.has(type)))
     ) {
       const problem = distrust(node.name.getText(), node);
-      if (!fields.has(problem)) problems.push(problem);
+      if (fields.has(problem)) continue;
+      problems.push(problem);
+      stops.push(node);
     }
-  return { problems, untrusted, unsetField: walked?.unset };
+  // An error behind the whole check counts for every statement.
+  const everywhere = stops.flatMap(errorsBehind);
+  return {
+    problems,
+    untrusted,
+    errorsBehind: (statement: ts.Node) => [...new Set([...everywhere, ...errorsBehind(statement)])],
+    unsetField: walked?.unset,
+  };
 }
 
 // Read the models of the packs.
@@ -562,7 +577,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
           )
           .getTypeChecker()
       : undefined;
-  const { problems, untrusted, unsetField } = inspectProgram(
+  const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
     options,
     ambient,
@@ -572,7 +587,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
     indexed,
     () => request.acceptErrors?.(program, files),
   );
-  if (problems.length) return { rejected: [...diagnostics, ...problems] };
+  if (problems.length) return { rejected: [...diagnostics, ...problems], program, errorsBehind };
   const contracts = loadContracts(packSources, packs);
   diagnostics.push(...contracts.diagnostics);
   if (!classes) diagnostics.push(...unlistedContracts(program, packs));
@@ -596,6 +611,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
       .map((source) => source.fileName),
     globals,
     untrusted,
+    errorsBehind,
     unsetField,
     libs: contracts.libs,
     /** The sources of the packs that proofs may use. */

@@ -644,6 +644,14 @@ export interface Report {
   unchecked?: number;
   /** With `contractsOnly`, how many functions have no contract, are not needed by one that has, and were not checked. */
   withoutContract?: number;
+  /**
+   * With `contractsOnly`, the type errors that contracts depend on, with the number of these contracts. The error with
+   * the most contracts comes first.
+   */
+  typeErrors?: (Diagnostic & {
+    /** How many contracts depend on the error. */
+    contracts: number;
+  })[];
   /** Where code without a contract calls or names a function with a precondition. Nothing checks that it holds there. */
   uncheckedCalls?: (Location & {
     /** The name that the code uses. */

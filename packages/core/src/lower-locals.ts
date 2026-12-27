@@ -9,7 +9,7 @@ import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.j
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
-import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
+import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
 import { chained, createdLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
@@ -214,6 +214,8 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       : undefined;
   if (!assignment && !step) return;
   const left = assignment ? assignment.left : step!.operand;
+  const stored = assignment && elementAssign(lowering, assignment, scope);
+  if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left);
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
