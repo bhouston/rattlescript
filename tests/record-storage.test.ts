@@ -707,6 +707,13 @@ test(
         body: 'return xs.map((x) => ({ id: x.id, price: 1 }));',
       },
       {
+        name: 'rightMapEntries',
+        params: 'm: ReadonlyMap<int, int>',
+        result: 'readonly Item[]',
+        ensures: 'r.length === m.size && r.every((x) => m.has(x.id))',
+        body: 'return [...m].map(([id, price]) => ({ id, price }));',
+      },
+      {
         name: 'rightMapSame',
         params: xs,
         result: 'readonly Item[]',
@@ -1107,6 +1114,8 @@ test.each([
   // Optional fields that a type hides.
   ['const zs: readonly N[] = [...xs]; return zs.length;', 'does not declare note as a plain field'],
   ['const zs: readonly N[] = xs.map((x) => x); return zs.length;', 'needs a field note'],
+  // Each read of an entry of a Map gives a new array.
+  ['let e = [...m][0]; const g = [...m][0]; return e === g ? 1 : 2;', 'Name the key and the value of an entry'],
   // Comparisons without an exact meaning here.
   ['return xs.toSorted().length;', 'Expected toSorted('],
   ['return xs.toSorted((a, b) => a.price - b.id).length;', 'Expected toSorted('],
@@ -1118,7 +1127,7 @@ test.each([
   const extra = 'type N = { readonly id: int; readonly price: int; readonly note?: string };\n';
   writeFileSync(
     path,
-    `${head}${extra}export function f(${xs}, ${ys}, c: boolean): int { ensures((r: int) => r >= 0); ${body} }`,
+    `${head}${extra}export function f(${xs}, ${ys}, c: boolean, m: ReadonlyMap<int, int>): int { ensures((r: int) => r >= 0); ${body} }`,
   );
   const report = await verify([path]);
   expect(report.verified).not.toContain('f');
