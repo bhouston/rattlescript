@@ -30,8 +30,7 @@ import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
-import { unnamedParse } from './zod-parses.js';
-import { isParse } from './zod-schemas.js';
+import { isParse, unnamedParse } from './zod-schemas.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
 // a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`

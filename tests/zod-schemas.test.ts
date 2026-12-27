@@ -1221,10 +1221,12 @@ test('other uses of parseAsync have a message', async () => {
   const safe = 'const p = await T.safeParseAsync(x); return !p.success || p.data.q >= 0;';
   expect((await check(waits(safe))).verified).toEqual(['f']);
   // Node: the promise calls `then`, so the value has none of the rules.
+  /* oxlint-disable unicorn/no-thenable -- this is what the test is about */
   const input = { q: 1, then: (give: (value: unknown) => void) => give({ q: -5 }) };
   for (const z of [zod4, zod3 as unknown as typeof zod4]) {
     const T = z.object({ q: z.number().min(0), then: z.any() });
     expect(await T.parseAsync(input)).toEqual({ q: -5 });
     expect((await T.safeParseAsync(input)).data!.q).toBe(1);
   }
+  /* oxlint-enable unicorn/no-thenable */
 });

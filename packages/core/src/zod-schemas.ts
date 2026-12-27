@@ -852,6 +852,9 @@ export function schemaNames(node: ts.Node, checker: ts.TypeChecker, seen = new S
   return names;
 }
 
+export const unnamedParse =
+  'Store the result of a parse in a const before this expression, which may not reach the call or evaluates it again';
+
 const parses = ['parse', 'safeParse'];
 const waitingParses = ['parseAsync', 'safeParseAsync'];
 

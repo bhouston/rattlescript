@@ -8,9 +8,6 @@ import { explain } from './records.js';
 import { fail, location } from './unsupported.js';
 import { inputsIn, isParse, parseCall, readParse } from './zod-schemas.js';
 
-export const unnamedParse =
-  'Store the result of a parse in a const before this expression, which may not reach the call or evaluates it again';
-
 const compare = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
 
 /**
