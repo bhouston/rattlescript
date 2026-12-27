@@ -191,7 +191,10 @@ export function sequenceEffect(
     statements.push({ kind: 'assert', expr, refinement: 'uint32', loc });
     change('resize', [value]);
     // A longer array has holes at the end.
-    statements.push(write(array, '#array ordinary', binary('<=', value, length), slot), write(array, 'length', value, slot));
+    statements.push(
+      write(array, '#array ordinary', binary('<=', value, length), slot),
+      write(array, 'length', value, slot),
+    );
   } else return fail(node, 'Expected push(...records), shift() or an assignment to the length');
   return statements;
 }

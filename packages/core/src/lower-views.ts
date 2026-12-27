@@ -164,7 +164,7 @@ export function viewFact(
   function each(of: Expr, holds: (index: Expr, now: Expr, old: Expr) => Expr) {
     // An arbitrary index stands for all of them. It is a field that nothing else reads, so nothing is known of its
     // value. Each clause has its own.
-    const name = '#index' + args[0]!.getStart();
+    const name = '#view index ' + args[0]!.getStart();
     slot(name, { sort: 'bigint' });
     const index: Expr = { kind: 'field', object: of, field: name, entry: true, loc };
     const cell: Expr = { kind: 'field', object: of, field: '#view cells', index, loc };

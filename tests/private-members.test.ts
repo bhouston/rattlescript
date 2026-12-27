@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
+import { methodContracts } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
@@ -309,4 +310,31 @@ export class Derived extends Base {
       expect(await isolated(8)).toEqual({ verified: ['Vertex.other'], messages: ['Postcondition failed'] });
     },
   );
+
+  test('no private field has the name of the index of a clause about every element', async () => {
+    const source = (name: string, value = 7) => `class Vertex {
+  /** @type {number} */ ${name} = 0;
+  /** @param {number} x
+   * @requires float64View(this.data)
+   * @requires this.data.length === 4
+   * @ensures this.${name} === ${value}
+   * @ensures unchangedRange(this.data, 2, 4)
+   */
+  set(x) { this.${name} = 7; this.data[1] = x; }
+}`;
+    // The index has the position of the clause in the text with the contracts in the body.
+    const parsed = ts.createSourceFile('main.js', source('#index000'), ts.ScriptTarget.ES2022, true);
+    const at = methodContracts(parsed).text.lastIndexOf('this.data, 2');
+    expect(String(at)).toHaveLength(3);
+    const path = join(root, `hidden${count++}.js`);
+    for (const [value, verified] of [
+      [7, ['Vertex.set']],
+      [8, []],
+    ] as const) {
+      writeFileSync(path, source('#index' + at, value));
+      const report = await verify([path], { isolated: true });
+      expect(report.verified).toEqual(verified);
+      expect(report.diagnostics.map((d) => d.message)).toEqual(verified.length ? [] : ['Postcondition failed']);
+    }
+  });
 });
