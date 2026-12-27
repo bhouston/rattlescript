@@ -25,6 +25,14 @@ interface Source {
   args: fp.FloatTerm[];
 }
 
+const isInput = (x: FP) => x.ctx.isConst(x) && fp.constant(x) === undefined;
+
+const exact = (ctx: Context, value: number) => ({
+  floor: ctx.Int.val(BigInt(Number.isNaN(value) ? 0 : Math.min(Math.max(Math.floor(value), -(2 ** 53)), 2 ** 53))),
+  fraction: ctx.Bool.val(Number.isFinite(value) && !Number.isInteger(value)),
+  nan: ctx.Bool.val(Number.isNaN(value)),
+});
+
 /** Finds the float64 values that the tests of the loops in a function compare with an integer. */
 export class LoopLimits {
   private readonly limits = new Map<number, LoopLimit>();
@@ -54,16 +62,21 @@ export class LoopLimits {
   whole(x: fp.FloatTerm, test: Bool) {
     this.later.push(() => {
       const limit = this.limit(x.z);
-      limit?.tests.push([test, fp.classify('isFinite', x).and(limit.fraction.not())]);
+      limit.tests.push([test, fp.classify('isFinite', x).and(limit.fraction.not())]);
     });
   }
 
-  /** The floor of a value that is not a constant, as an integer. */
-  private limit(x: FP): LoopLimit | undefined {
-    if (fp.constant(x) !== undefined) return;
+  /** The floor of a value, as an integer. */
+  private limit(x: FP): LoopLimit {
     const known = this.limits.get(x.id());
     if (known) return known;
     const { Int, Bool } = this.ctx;
+    const value = fp.constant(x);
+    if (value !== undefined) {
+      const limit: LoopLimit = { x, ...exact(this.ctx, value), facts: Bool.val(true), tests: [], near: [] };
+      this.limits.set(x.id(), limit);
+      return limit;
+    }
     const [floor, fraction, nan] = [
       Int.const('#floor' + x.id()),
       Bool.const('#fraction' + x.id()),
@@ -91,31 +104,22 @@ export class LoopLimits {
     const { floor, fraction } = limit;
     const operands = args.map((arg) => {
       const value = fp.constant(arg.z);
-      const whole = value !== undefined && Math.min(Math.max(Math.floor(value), -(2 ** 53)), 2 ** 53);
-      const fixed = Number.isNaN(whole)
-        ? undefined
-        : whole !== false
-          ? { floor: ctx.Int.val(BigInt(whole)), fraction: ctx.Bool.val(Number.isFinite(value) && value! % 1 !== 0) }
-          : arg.integer && { floor: arg.integer.z, fraction: ctx.Bool.val(false) };
-      const own = fixed ? undefined : this.limit(arg.z);
-      if (own) {
-        own.near.push(limit);
-        limit.near.push(own);
-      }
-      return { value, floor: (fixed ?? own)?.floor, fraction: (fixed ?? own)?.fraction };
+      if (value === undefined && arg.integer) return { value, floor: arg.integer.z, fraction: ctx.Bool.val(false) };
+      const own = this.limit(arg.z);
+      // A constant connects nothing.
+      if (value === undefined) own.near.push(limit);
+      limit.near.push(own);
+      return { value, floor: own.floor, fraction: own.fraction };
     });
     const [x, y] = operands;
-    if (!x?.floor || !x.fraction) return [];
+    if (!x) return [];
     const up = ctx.If(x.fraction, x.floor.add(1), x.floor);
     const whole = fraction.not();
     switch (op) {
       case 'min':
       case 'max': {
-        const same = operands.map((a) =>
-          a.floor ? floor.eq(a.floor).and(fraction.eq(a.fraction!)) : ctx.Bool.val(true),
-        );
-        const order = operands.flatMap((a) => (a.floor ? [op === 'min' ? floor.le(a.floor) : floor.ge(a.floor)] : []));
-        return [...order, ctx.Or(...same)];
+        const same = operands.map((a) => floor.eq(a.floor).and(fraction.eq(a.fraction)));
+        return [...operands.map((a) => (op === 'min' ? floor.le(a.floor) : floor.ge(a.floor))), ctx.Or(...same)];
       }
       case 'floor':
         return [whole, floor.eq(x.floor)];
@@ -129,10 +133,12 @@ export class LoopLimits {
       case '-': {
         if (!Number.isSafeInteger(y?.value)) return [];
         // The sum of integers up to 2^53 is exact, and rounding keeps the order.
-        const low = x.floor.add(op === '+' ? y!.value! : -y!.value!);
+        const by = op === '+' ? y!.value! : -y!.value!;
+        const low = x.floor.add(by);
         const small = [x.floor, low].flatMap((z) => [z.gt(-(2n ** 53n)), z.lt(2n ** 53n)]);
         const exact = x.fraction.or(floor.eq(low).and(whole));
         return [
+          by < 0 ? floor.le(x.floor) : floor.ge(x.floor),
           ctx.And(...small).implies(
             floor
               .ge(low)
@@ -157,7 +163,6 @@ export class LoopLimits {
   /** Keep how a safe integer compares with a value that is not a constant, in integers. */
   private compare(op: string, n: Arith, x: FP, test: Bool, loop: boolean) {
     const limit = this.limit(x);
-    if (!limit) return;
     if (loop) limit.loop = true;
     const { floor, fraction, nan } = limit;
     const below = n.lt(floor).or(n.eq(floor).and(fraction));
@@ -187,7 +192,7 @@ export async function valuesOf(limits: Limit[], inputs: FP[], model: Model, larg
   const { ctx } = limits[0]!.x;
   const float = (value: number) => ctx.Float.val(value, ctx.Float.sort64());
   const chosen: [Z3Expr, Z3Expr][] = [];
-  const known = limits.filter(({ x }) => ctx.isConst(x) && !(large && inputs.some((z) => z.eqIdentity(x))));
+  const known = limits.filter(({ x }) => isInput(x) && !(large && inputs.some((z) => z.eqIdentity(x))));
   // A value with the same floor compares like the limit of the model.
   for (const { x, floor, fraction, nan: unordered } of known) {
     const nan = ctx.isTrue(model.eval(unordered, true));
@@ -202,10 +207,8 @@ export async function valuesOf(limits: Limit[], inputs: FP[], model: Model, larg
   for (const { x, floor, fraction, nan } of limits) {
     const value = fp.constant((await ctx.simplify(ctx.substitute(x, ...chosen))) as FP);
     if (value === undefined) continue;
-    const whole = Math.min(Math.max(Math.floor(value), -(2 ** 53)), 2 ** 53);
-    if (!Number.isNaN(whole)) floors.push([floor, ctx.Int.val(BigInt(whole))]);
-    floors.push([nan, ctx.Bool.val(Number.isNaN(value))]);
-    floors.push([fraction, ctx.Bool.val(!Number.isInteger(value) && Number.isFinite(value))]);
+    const real = exact(ctx, value);
+    floors.push([floor, real.floor], [fraction, real.fraction], [nan, real.nan]);
   }
   return [...chosen, ...floors];
 }
