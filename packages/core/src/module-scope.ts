@@ -1,5 +1,5 @@
 import { isEntryDeclaration } from './entry-value.js';
-import { dirname, extname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
@@ -8,6 +8,7 @@ import {
   assetFile,
   builtIn,
   compilesTo,
+  extensionOf,
   implementationFile,
   javascriptFile,
   pathCandidates,
@@ -533,7 +534,7 @@ export function checkModule(
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
     } else if (!describesAsset(source, path, declared)) {
-      const extension = extname(path.replace(/\?.*$/s, ''));
+      const extension = extensionOf(path.replace(/\?.*$/s, ''));
       if (declared && !target && extension && !implementationFile(extension) && !assetExtension.test(extension))
         fail(
           node,
