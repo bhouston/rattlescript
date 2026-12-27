@@ -199,7 +199,7 @@ The rules for an override:
 
 - **`@requires`.** It must hold wherever that of the base method does. The parameters must accept every value that those of the base method accept.
 - **`@ensures`.** Each clause of the base method must hold for the code of the override. The contract of the override can say more or less.
-- **`@writes` and `@reads`.** The override may change only the fields in the `@writes` of the base method, and without that tag none. It may read only the fields in the `@reads` of the base method, if there is one. List every field that an override changes, by its path, as in `@writes this.x, this.min.x`. If the base method itself changes a field that it does not list, the calls are rejected.
+- **`@writes` and `@reads`.** The override may change only the fields in the `@writes` of the base method, and without that tag none. It may read only the fields in the `@reads` of the base method, if there is one. List every field that an override changes, by its path, as in `@writes this.x, this.min.x`. A field of an object that the override makes itself, as in `const box = new Box(); box.x = 1;`, needs no tag. If the base method itself changes a field that it does not list, the calls are rejected.
 
 If no checked method calls `area` on a `Shape`, the two contracts can differ. For example, one can state `@ensures result === 1` and the other `@ensures result === 2`. `Shape.area` alone is verified for the objects that run it, and that says nothing about a `Square`.
 
