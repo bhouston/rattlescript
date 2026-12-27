@@ -268,6 +268,82 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
     'a store after a pattern that swaps',
     'let t = { x: 1 }, u = { x: 1 }; [u, t] = [this, u]; t.x = a; this.y = this.x; this.x = a;',
   ],
+  [
+    'a pattern that changes a name after it reads it',
+    'let s, t; s = { x: 1 }; [t] = [s, (s = this)]; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a pattern that changes a name in a nested literal',
+    'let s, t; s = { x: 1 }; ({ t } = { t: s, u: (s = this) }); t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value from a pattern in if',
+    'let t; t = { x: 1 }; if (a > 5) [t] = [this]; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  ['a second value in if', 'let t; t = { x: 1 }; if (a > 5) t = this; t.x = a; this.y = this.x; this.x = a;'],
+  [
+    'a value in if and another in else',
+    'let t; if (a > 5) t = { x: 1 }; else t = this; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  ['a second value after &&', 'let t; t = { x: 1 }; a > 5 && ([t] = [this]); t.x = a; this.y = this.x; this.x = a;'],
+  [
+    'a second value in try',
+    'let t; t = { x: 1 }; try { if (a > 5) throw 1; [t] = [this]; } catch {} t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value in a loop',
+    'let t; t = { x: 1 }; for (const i of a > 5 ? [1] : []) [t] = [this]; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value in switch',
+    'let t; t = { x: 1 }; switch (a) { case 10: [t] = [this]; } t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value in a function',
+    'let t; t = { x: 1 }; const f = () => { [t] = [this]; }; if (a > 5) f(); t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a method that runs twice',
+    'if (a > 5) this.fill(this); this.fill({ x: 1 }); this.y = this.x; this.x = a;',
+    'fill(/** @type {{ x: number }} */ o) { let t = o; t.x = 1; }',
+  ],
+  [
+    'a parameter that gets another value',
+    'this.fill({ x: 1 }, a); this.y = this.x; this.x = a;',
+    'fill(/** @type {{ x: number }} */ o, /** @type {number} */ n) { if (n > 5) o = this; o.x = 1; }',
+  ],
+  [
+    'a variable of the module that gets another value',
+    'if (a > 5) t = this; t.x = a; this.y = this.x; this.x = a;',
+    '',
+    '/** @type {any} */ let t; const put = (/** @type {any} */ o) => { t = o; };\nput({ x: 1 });',
+  ],
+  [
+    'a field that gets another value',
+    'if (a > 5) this.s = this; this.s.x = a; this.y = this.x; this.x = a;',
+    '/** @type {any} */ s = { x: 1 };',
+  ],
+  ['a value from ||=', 'let t = null; t ||= this; this.y = t.x; this.x = a;'],
+  ['a value from &&=', 'let t = { x: 1 }; t &&= this; this.y = t.x; this.x = a;'],
+  [
+    'a function of an earlier call',
+    'const make = (/** @type {{ x: number }} */ o) => () => o.x; const f = make(this); make({ x: 1 }); this.y = f(); this.x = a;',
+  ],
+  [
+    'a function that runs again after a change',
+    'let t = { x: 1 }, u = { x: 1 }; const f = () => { t = u; }; f(); u = this; f(); this.y = t.x; this.x = a;',
+  ],
+  [
+    'a method of an object that is made elsewhere',
+    'let t = make(); [t] = [this]; this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+    'const make = () => ({ m() { return 1; } });',
+  ],
+  [
+    'a method that calls itself with the object',
+    'this.y = 0; this.fill({ x: 1 }, 1); this.x = a;',
+    'fill(/** @type {{ x: number }} */ o, /** @type {number} */ n) { if (n > 0) this.fill(this, n - 1); else this.y = o.x; }',
+  ],
   ['a default in a pattern', 'let t = { x: 1 }; [t = { x: 2 }] = [this]; this.y = t.x; this.x = a;'],
   ['a pattern in a pattern', 'let t = { x: 1 }; [{ t }] = [{ t: this }]; this.y = t.x; this.x = a;'],
   ['the rest of a pattern', 'let t = [{ x: 1 }]; [...t] = [this]; this.y = t[0].x; this.x = a;'],
