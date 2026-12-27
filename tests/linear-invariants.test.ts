@@ -1,0 +1,427 @@
+// Loops whose proof needs a linear relation between the counter and another local that the contract does not
+// mention (issue #502). Each accepted program has a wrong twin, which is rejected and really breaks its contract in Node.
+import { expect, test } from 'vitest';
+import { checker, evaluate } from './adversarial-helpers.js';
+
+const check = checker('rattlescript-linear-invariants-');
+
+// oxlint-disable-next-line typescript/no-explicit-any -- one harness for bigint and number fixtures
+type Holds = (result: any, ...args: any[]) => boolean;
+
+interface Case {
+  name: string;
+  /** The program, with `fn` exported. */
+  right: string;
+  /** Replacements in `right` that each give a wrong program, with its contract if that is what changes. */
+  wrong: [from: string, to: string, holds?: Holds, args?: bigint[] | number[]][];
+  /** Arguments that the precondition allows, for which every wrong program breaks its contract. */
+  args: bigint[] | number[];
+  /** The postcondition of `right`. */
+  holds: Holds;
+}
+
+const cases: Case[] = [
+  {
+    name: 'counts a bigint down to zero',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === 3n * n */
+export function fn(n) {
+  let i = n;
+  let s = 0n;
+  while (i > 0n) {
+    s = s + 3n;
+    i = i - 1n;
+  }
+  return s;
+}`,
+    wrong: [
+      ['s = s + 3n', 's = s + 2n'],
+      ['result === 3n * n', 'result === 3n * n + 1n', (r, n) => r === 3n * n + 1n],
+      ['let s = 0n', 'let s = 1n'],
+    ],
+    args: [4n],
+    holds: (r, n) => r === 3n * n,
+  },
+  {
+    name: 'counts an int down with -- and +=',
+    right: `
+/** @param {int} n
+ *  @returns {int}
+ *  @requires 0 <= n && n <= 1000
+ *  @ensures result === 3 * n */
+export function fn(n) {
+  /** @type {int} */
+  let s = 0;
+  /** @type {int} */
+  let i = n;
+  while (i > 0) {
+    s += 3;
+    i--;
+  }
+  return s;
+}`,
+    wrong: [
+      ['s += 3', 's += 4'],
+      ['result === 3 * n', 'result === 3 * n - 1', (r, n) => r === 3 * n - 1],
+    ],
+    args: [5],
+    holds: (r, n) => r === 3 * n,
+  },
+  {
+    name: 'reads the limit on the left of the guard',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === 7n * n */
+export function fn(n) {
+  let i = n;
+  let s = 0n;
+  while (0n < i) {
+    i -= 1n;
+    s += 7n;
+  }
+  return s;
+}`,
+    wrong: [['s += 7n', 's += 6n']],
+    args: [3n],
+    holds: (r, n) => r === 7n * n,
+  },
+  {
+    name: 'counts down while the counter is at least one',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === -2n * n */
+export function fn(n) {
+  let i = n;
+  let s = 0n;
+  while (i >= 1n) {
+    s = s - 2n;
+    i = i - 1n;
+  }
+  return s;
+}`,
+    wrong: [
+      ['s = s - 2n', 's = s + 2n'],
+      ['i >= 1n', 'i >= 2n'],
+    ],
+    args: [3n],
+    holds: (r, n) => r === -2n * n,
+  },
+  {
+    name: 'counts down until the counter is zero',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === 3n * n */
+export function fn(n) {
+  let i = n;
+  let s = 0n;
+  while (i !== 0n) {
+    s = s + 3n;
+    i = i - 1n;
+  }
+  return s;
+}`,
+    wrong: [['s = s + 3n', 's = s + 4n']],
+    args: [2n],
+    holds: (r, n) => r === 3n * n,
+  },
+  {
+    name: 'counts up to and including the limit',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === 2n * n */
+export function fn(n) {
+  let s = 0n;
+  for (let i = 1n; i <= n; i++) {
+    s += 2n;
+  }
+  return s;
+}`,
+    wrong: [
+      ['let i = 1n', 'let i = 0n'],
+      ['s += 2n', 's += 3n'],
+    ],
+    args: [3n],
+    holds: (r, n) => r === 2n * n,
+  },
+  {
+    name: 'counts from one parameter to another',
+    right: `
+/** @param {bigint} a
+ *  @param {bigint} b
+ *  @returns {bigint}
+ *  @requires a <= b
+ *  @ensures result === 2n * (b - a) */
+export function fn(a, b) {
+  let s = 0n;
+  for (let i = a; i < b; i++) {
+    s += 2n;
+  }
+  return s;
+}`,
+    wrong: [
+      ['s += 2n', 's += 1n'],
+      ['result === 2n * (b - a)', 'result === 2n * b', (r, _a, b) => r === 2n * b],
+    ],
+    args: [2n, 5n],
+    holds: (r, a, b) => r === 2n * b - 2n * a,
+  },
+  {
+    name: 'starts the sum at a parameter',
+    right: `
+/** @param {bigint} base
+ *  @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === base + 3n * n */
+export function fn(base, n) {
+  let i = n;
+  let s = base;
+  while (i > 0n) {
+    s = s + 3n;
+    i = i - 1n;
+  }
+  return s;
+}`,
+    wrong: [['let s = base', 'let s = 0n']],
+    args: [10n, 2n],
+    holds: (r, base, n) => r === base + 3n * n,
+  },
+  {
+    name: 'steps the counter by two',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n && n % 2n === 0n
+ *  @ensures 2n * result === 5n * n */
+export function fn(n) {
+  let i = n;
+  let s = 0n;
+  while (i > 0n) {
+    s += 5n;
+    i -= 2n;
+  }
+  return s;
+}`,
+    wrong: [['n >= 0n && n % 2n === 0n', 'n >= 0n', undefined, [3n]]],
+    args: [4n],
+    holds: (r, n) => 2n * r === 5n * n,
+  },
+  {
+    name: 'keeps the sum of two counters',
+    right: `
+/** @param {bigint} x
+ *  @param {bigint} y
+ *  @returns {bigint}
+ *  @requires y >= 0n
+ *  @ensures result === x + y */
+export function fn(x, y) {
+  let a = x;
+  let b = y;
+  while (b > 0n) {
+    a = a + 1n;
+    b = b - 1n;
+  }
+  return a;
+}`,
+    wrong: [['a = a + 1n', 'a = a + 2n']],
+    args: [1n, 2n],
+    holds: (r, x, y) => r === x + y,
+  },
+  {
+    name: 'allows a start below the limit, where no iteration runs',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @ensures result === (n > 0n ? 3n * n : 0n) */
+export function fn(n) {
+  let i = n;
+  let s = 0n;
+  while (i > 0n) {
+    s = s + 3n;
+    i = i - 1n;
+  }
+  return s;
+}`,
+    wrong: [['(n > 0n ? 3n * n : 0n)', '3n * n', (r, n) => r === 3n * n]],
+    args: [-2n],
+    holds: (r, n) => r === (n > 0n ? 3n * n : 0n),
+  },
+  {
+    name: 'relates three locals to the counter',
+    right: `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === 4n * n */
+export function fn(n) {
+  let i = n;
+  let p = 0n;
+  let q = 0n;
+  let r = 100n;
+  while (i > 0n) {
+    p += 2n;
+    q += 3n;
+    r -= 1n;
+    i -= 1n;
+  }
+  return p + q + r - 100n;
+}`,
+    wrong: [['r -= 1n', 'r -= 2n']],
+    args: [2n],
+    holds: (r, n) => r === 4n * n,
+  },
+  {
+    name: 'multiplies by adding a parameter',
+    right: `
+/** @param {bigint} a
+ *  @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures result === a * n */
+export function fn(a, n) {
+  let r = 0n;
+  let i = n;
+  while (i > 0n) {
+    r = r + a;
+    i = i - 1n;
+  }
+  return r;
+}`,
+    wrong: [
+      ['r = r + a', 'r = r - a'],
+      ['result === a * n', 'result === a * n + a', (r, a, n) => r === a * n + a],
+    ],
+    args: [3n, 2n],
+    holds: (r, a, n) => r === a * n,
+  },
+  {
+    name: 'uses the sum after the loop',
+    right: `
+/** @param {int} n
+ *  @returns {int}
+ *  @requires 0 <= n && n <= 1000
+ *  @ensures result === 3 * n + 1 */
+export function fn(n) {
+  /** @type {int} */
+  let s = 0;
+  for (let i = 0; i < n; i++) s += 3;
+  return s + 1;
+}`,
+    wrong: [['s += 3', 's += 2']],
+    args: [4],
+    holds: (r, n) => r === 3 * n + 1,
+  },
+];
+
+test.each(cases)('$name', async ({ right, wrong, args, holds }) => {
+  const report = await check(right);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['fn']);
+  expect(holds(evaluate(right, 'fn').fn(...args), ...args)).toBe(true);
+  for (const [from, to, promised = holds, input = args] of wrong) {
+    const source = right.replace(from, to);
+    expect(source).not.toBe(right);
+    const twin = await check(source);
+    expect(twin.verified).toEqual([]);
+    expect(twin.diagnostics.length).toBeGreaterThan(0);
+    // The twin breaks what its contract promises for these arguments.
+    expect(promised(evaluate(source, 'fn').fn(...input), ...input)).toBe(false);
+  }
+});
+
+// What breaks the relation is a write that the guess does not see as a constant step.
+const body = (loop: string, post = 'result === 3n * n') => `
+/** @param {bigint} n
+ *  @returns {bigint}
+ *  @requires n >= 0n
+ *  @ensures ${post} */
+export function fn(n) {
+  let i = n;
+  let s = 0n;
+  ${loop}
+  return s;
+}`;
+
+test.each([
+  ['a continue before the step', 'while (i > 0n) { i = i - 1n; if (i === 5n) continue; s = s + 3n; }', 7n],
+  ['a break', 'while (i > 0n) { if (i === 5n) break; s = s + 3n; i = i - 1n; }', 6n],
+  ['an inner loop', 'while (i > 0n) { s = s + 3n; for (let j = 0n; j < 2n; j++) s = s + 1n; i = i - 1n; }', 1n],
+  ['a second write', 'while (i > 0n) { s = s + 3n; i = i - 1n; s = s + 1n; }', 1n],
+  ['a write in a branch', 'while (i > 0n) { s = s + 3n; if (s > 10n) s = s + 1n; i = i - 1n; }', 4n],
+  ['a local of the same name', 'while (i > 0n) { { let s = 5n; s = s + 3n; } i = i - 1n; }', 1n],
+  ['a step that grows', 'while (i > 0n) { s = s + i; i = i - 1n; }', 3n],
+])('rejects a wrong sum with %s', async (_name, loop, n) => {
+  const source = body(loop);
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+  expect(evaluate(source, 'fn').fn(n)).not.toBe(3n * n);
+});
+
+test('a counter that can start past the limit of !== is rejected', async () => {
+  const source = body('while (i !== 0n) { s = s + 3n; i = i - 1n; }').replace(' *  @requires n >= 0n\n', '');
+  expect(source).not.toContain('@requires');
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toBe('Supply an explicit loop invariant (Loop invariant failed on entry)');
+});
+
+test('a counter that the body changes twice still needs clauses', async () => {
+  const report = await check(body('while (i > 0n) { s = s + 3n; i = i - 1n; if (s > 10n) i = i - 1n; }'));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/^Unsupported loop/);
+});
+
+test('an int sum that can leave the safe integers is rejected', async () => {
+  const source = `
+/** @param {int} n
+ *  @returns {int}
+ *  @requires n >= 0
+ *  @ensures result === 4503599627370496 * n */
+export function fn(n) {
+  /** @type {int} */
+  let i = n;
+  /** @type {int} */
+  let s = 0;
+  while (i > 0) { s = s + 4503599627370496; i = i - 1; }
+  return s;
+}`;
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/^Unsafe integer arithmetic/);
+  // Past 2^53 the sum is rounded.
+  expect(Number.isSafeInteger(evaluate(source, 'fn').fn(3))).toBe(false);
+});
+
+// A sum of binary64 values is rounded, so a plain number gets no relation and no inferred guard.
+test.each([
+  ['{number}', '{number}', '0.1 * n', '0.1', 8],
+  ['{number}', '{number}', '3 * n', '3', 2.5],
+])('a %s counter with a %s sum is not verified', async (counter, sum, post, step, n) => {
+  const source = `
+/** @param ${counter} n
+ *  @returns ${sum}
+ *  @requires n >= 0
+ *  @ensures result === ${post} */
+export function fn(n) {
+  let i = n;
+  let s = 0;
+  while (i > 0) { s = s + ${step}; i = i - 1; }
+  return s;
+}`;
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+  expect(evaluate(source, 'fn').fn(n)).not.toBe(Number(step) * n);
+});
