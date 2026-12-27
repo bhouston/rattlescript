@@ -56,6 +56,7 @@ import {
   importedScript,
   javascriptFile,
   ownModule,
+  packageProblem,
   relativePath,
   sourceCandidates,
   urlPaths,
@@ -64,7 +65,7 @@ import { nullableDomain } from './null-guard.js';
 import { visitAll } from './untrusted.js';
 import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
@@ -2522,7 +2523,17 @@ export class Methods {
     const file = this.checked?.generated?.get(resolve(last.getSourceFile().fileName))?.source ?? last.getSourceFile();
     if (!root) return false;
     if (ts.isIdentifier(root) && foreignName(file, root.text)) {
-      const imported = namesOf(file).get(root.text)!.some(bindingName);
+      const bindings = namesOf(file).get(root.text)!.filter(bindingName);
+      const imported = bindings.length > 0;
+      // A project check follows such an import.
+      for (const name of this.checked?.mayDerive ? [] : bindings) {
+        const from = ts.findAncestor(name, ts.isImportDeclaration)!.moduleSpecifier as ts.StringLiteral;
+        const problem = packageProblem(from.text, file.fileName);
+        if (problem)
+          throw new Error(
+            `${last.name?.text ?? 'A class'} in ${basename(file.fileName)} may be a subclass of ${cls.name?.text}. ${problem}`,
+          );
+      }
       let global = base!;
       while (ts.isPropertyAccessExpression(global) && !globalObject(global.expression)) global = global.expression;
       const name = ts.isPropertyAccessExpression(global) ? global.name.text : root.text;

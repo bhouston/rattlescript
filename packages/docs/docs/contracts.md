@@ -264,7 +264,7 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.re
 - `z.literal(0)` is rejected, because Zod accepts `-0` for it.
 - An array inside a schema cannot be optional or nullable, and neither can an object in an array. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
 - `.default(...)` with another value than a literal, `null` or `[]` is rejected, because Zod 4 does not check it. `.default([])` is rejected for Zod 4 before 4.1.7, which gives the same array at each parse, so code that changes one result changes the next.
-- An object from a parse cannot be in use at an `await`, like [any other object that a local names](supported.md#async-functions). Parse after the last `await`, or name an array of scalars in a pattern, as in `const { tags } = Order.parse(text)`, which keeps its facts.
+- An element of an array from a parse, as in `const item = order.items[0]`, cannot be in use at an `await`, like [any other object that a local names](supported.md#async-functions). The result of the parse and an object in it can, as in `const order = parsed.data`.
 - `parseAsync` and the other methods of a schema are unsupported. Name the data of `safeParse` before you use an array in it: `const order = parsed.data`, then `order.items`.
 - A parameter of the type of a schema cannot be a pattern. A function cannot return an object of a schema with an array, a nullable object or an unread field. For an array of scalars, declare the result as `readonly number[]`.
 - A field of another type, as in `{ order: Order }`, cannot have the type of a schema. Put that object in a schema too.

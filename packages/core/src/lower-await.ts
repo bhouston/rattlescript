@@ -30,6 +30,7 @@ import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
+import { isParse } from './zod-schemas.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
 // a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`
@@ -188,7 +189,8 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
   for (const param of node.parameters)
     for (const id of boundNames(param.name)) {
       const type = checker.getTypeAtLocation(id);
-      if (!immutable(type) && !(id === param.name && (fulfilled(type, checker) || isPlain(type))))
+      const unknown = !!(type.flags & ts.TypeFlags.Unknown);
+      if (!immutable(type) && !(id === param.name && (unknown || fulfilled(type, checker) || isPlain(type))))
         fail(
           param,
           `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string or an object with fields, which can be null or undefined, an array, a Map, a Set, or a promise of a number, a bigint, a boolean or a string`,
@@ -248,6 +250,19 @@ function standsAlone(node: ts.AwaitExpression): boolean {
 }
 
 /**
+ * Whether an expression is the result of a parse or a part of it. Each schema that a check reads makes new arrays and
+ * objects with only scalars in them, so no other code has one.
+ */
+function fromParse(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  const e = unwrap(node);
+  if (ts.isPropertyAccessExpression(e)) return fromParse(e.expression, checker);
+  const d = ts.isIdentifier(e) && localDeclaration(e, checker);
+  if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.parent.flags & ts.NodeFlags.Const)
+    return !!d.initializer && fromParse(d.initializer, checker);
+  return isParse(e, checker);
+}
+
+/**
  * Reject a local that an async function has while it waits, if the local stands for an object that other code can have
  * too. A new array, Map or Set has no other name.
  */
@@ -259,6 +274,7 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
     (n) => ts.isBlock(n) || ts.isCaseBlock(n) || ts.isIterationStatement(n, false) || ts.isFunctionLike(n),
   );
   if (!scope || !ts.forEachChild(scope, (child) => waits(child, d.end, startsOrWaits))) return;
+  if (d.initializer && fromParse(d.initializer, checker)) return;
   for (const id of boundNames(d.name)) {
     const type = checker.getTypeAtLocation(id);
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
@@ -308,7 +324,12 @@ export function afterWait(lowering: Lowering, loc: Location): Stmt[] {
   const inputs = sharedInputs(lowering);
   if (!inputs.length) return [];
   const facts = lowering.requirements(inputs.filter((input) => !isNarrow(input)));
-  return [{ kind: 'wait', names: inputs.map((p) => p.name), facts, loc }];
+  const { checker, declaration } = lowering;
+  const kept = shared(declaration, checker)
+    .filter((p) => checker.getTypeAtLocation(p).flags & ts.TypeFlags.Unknown)
+    .map((p) => p.name.getText());
+  const names = inputs.map((p) => p.name).filter((name) => !kept.includes(name));
+  return [{ kind: 'wait', names, kept, facts, loc }];
 }
 
 /** The same after a statement that has an `await` and no statement inside it. */

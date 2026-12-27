@@ -1,6 +1,6 @@
 // Calls that can run the method of a subclass, and reads that can run its getter, rely on the contract of the base class,
 // and each override is checked against it (#811). In each case, the right program verifies. Its wrong twin breaks a contract in Node and is rejected.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -1109,6 +1109,43 @@ export class H {
       expect(
         await users(`${load}\nexport class E extends ${load.includes('{') ? '' : 'events.'}EventEmitter ${own}`, true),
       ).toEqual(['H.f', 'H.g']);
+  });
+
+  test('a class that --isolated imports by the name of a package', async () => {
+    const folder = join(root, 'workspace');
+    const save = (path: string, text: string) => {
+      mkdirSync(join(folder, path, '..'), { recursive: true });
+      writeFileSync(join(folder, path), text);
+      return join(folder, path);
+    };
+    // The files of `exports` need not exist, as in a package that is not built.
+    const manifest = (name: string) => JSON.stringify({ name, type: 'module', exports: './dist/a.js' });
+    save('one/package.json', manifest('@x/one'));
+    save('two/package.json', manifest('two'));
+    save('two/node_modules/lib/package.json', manifest('lib'));
+    symlinkSync(
+      join(folder, 'one'),
+      (mkdirSync(join(folder, 'two/node_modules/@x')), join(folder, 'two/node_modules/@x/one')),
+    );
+    const base = save('one/a.js', a);
+    const check = async (path: string, from: string) => {
+      const files = [base, save(path, `import { B } from '${from}';\nexport class E extends B ${own}\n`)];
+      const { verified, diagnostics } = await verify(files, { isolated: true, numericMode: 'float64' });
+      return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
+    };
+    for (const from of ['@x/one', '@x/one/a.js']) {
+      const { verified, messages } = await check('one/b.js', from);
+      expect(verified).not.toContain('H.f');
+      expect(verified).not.toContain('H.g');
+      expect(messages).toContain(
+        `E in b.js may be a subclass of B. Cannot import '${from}': this is the package being checked`,
+      );
+    }
+    const linked = await check('two/b.js', '@x/one');
+    expect(linked.verified).not.toContain('H.f');
+    expect(linked.messages).toContain("Cannot import '@x/one' with --isolated: it is a link to");
+    for (const from of ['lib', 'node:fs'])
+      expect((await check('two/b.js', from)).verified).toEqual(expect.arrayContaining(['H.f', 'H.g']));
   });
 
   test('but not a class with a stand-in for a class of the language', async () => {
