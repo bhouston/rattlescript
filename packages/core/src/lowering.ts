@@ -17,6 +17,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import {
+  arrayName,
   collectionParts,
   elementSort,
   isArray,
@@ -40,7 +41,7 @@ import { convert as convertScalar, truth, type ObjectType, type Typed } from './
 import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
-import { resultAnnotation } from './lower-await.js';
+import { isAsync, resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
 
 /**
@@ -403,7 +404,7 @@ export class Lowering {
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
   /** The array parameters that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
-  private readonly optionalArrays = new Map<string, Nullable>();
+  readonly optionalArrays = new Map<string, Nullable>();
   /** Those that are there wherever the code being lowered runs. */
   private there: ReadonlySet<string> = new Set();
   /** Those that the code being lowered reads without a proof so far. */
@@ -489,8 +490,8 @@ export class Lowering {
           });
     }
     for (const { name, when } of this.fn.params) {
-      const array = when && /^[^.[]*/.exec(name)![0];
-      if (array && when.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Nullable);
+      const array = arrayName(name);
+      if (when?.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Nullable);
     }
   }
 
@@ -605,8 +606,8 @@ export class Lowering {
         field && {
           name: object.name + '.' + field.name,
           sort: field.sort,
-          ...(field.array && { array: field.array }),
-          ...(field.nil && { nil: field.nil }),
+          // `missing` says whether an array is there.
+          ...(field.array ? { array: field.array } : field.nil && { nil: field.nil }),
           ...(when && { when }),
         }
       );
@@ -696,12 +697,13 @@ export class Lowering {
     return (binding && this.names.get(binding)) ?? '#unbound:' + id.getText();
   }
 
-  /** The name of an array parameter that can be null or undefined, if an expression names one. This does not read it. */
+  /** The name of an array in a parameter that can be null or undefined, if an expression names one. This does not read it. */
   missing(node: ts.Expression): string | undefined {
     if (!this.optionalArrays.size) return;
     const id = plainName(node);
     const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
-    const name = symbol && this.names.get(symbol);
+    const path = symbol ? this.recordParams.get(symbol) : this.fieldArray(id);
+    const name = path?.array ? path.name : symbol && this.names.get(symbol);
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 
@@ -810,11 +812,17 @@ export class Lowering {
   /** Whether TypeScript has ruled out null and undefined wherever a statement names an array. */
   private narrowed(node: ts.Node, name: string): boolean {
     let found = false;
+    const missable = (type: ts.Type) => Object.values(nilOf(type)).some(Boolean);
     const visit = (at: ts.Node): boolean => {
-      if (ts.isIdentifier(at) && ts.isExpression(at) && this.missing(at) === name) {
+      const id = ts.isPropertyAccessExpression(at) ? at.name : at;
+      if (ts.isIdentifier(id) && ts.isExpression(at) && this.missing(at) === name) {
         found = true;
-        const nil = nilOf(this.checker.getTypeAtLocation(at));
-        if (nil.null || nil.undefined || ts.isNonNullExpression(at.parent)) return false;
+        // TypeScript does not say that a key of an index signature can be absent, so it does not narrow the type either.
+        const symbol = ts.isPropertyAccessExpression(at)
+          ? this.checker.getTypeAtLocation(at.expression).getProperty(id.text)
+          : this.checker.getSymbolAtLocation(id);
+        const known = symbol && missable(this.checker.getTypeOfSymbol(symbol));
+        if (!known || missable(this.checker.getTypeAtLocation(at)) || ts.isNonNullExpression(at.parent)) return false;
       }
       return !ts.forEachChild(at, (child) => !visit(child));
     };
@@ -974,7 +982,8 @@ export class Lowering {
     const lower = () => this.withCalls(node, () => this.lowerStatement(this, node, scope));
     if (!this.optionalArrays.size) return lower();
     const before = this.there;
-    const arrays = [...this.optionalArrays.keys()];
+    // Other code can change a field while an async function waits, so there each read has its own proof.
+    const arrays = [...this.optionalArrays.keys()].filter((name) => !name.includes('.') || !isAsync(this.declaration));
     // A name in the scope says that an earlier statement of the block or of one around it has the proof.
     const known = (name: string) => '#there:' + name;
     const there = new Set(arrays.filter((name) => scope.has(known(name))));

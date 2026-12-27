@@ -218,8 +218,6 @@ export function f(order: Order): number { drain(order); return order.items.lengt
 );
 
 test.each([
-  ['order: { items?: Item[] }', 'return order.items ? 1 : 2;', 'An array in a field that can be'],
-  ['order: { items: Item[] | null }', 'return order.items ? 1 : 2;', 'An array in a field can be read only in a'],
   ['orders: Order[]', 'return orders[0]!.items.length;', 'An array in a field can be read only in a parameter'],
   ['box: { orders: Order[] }', 'return box.orders[0]!.items.length;', 'An array in a field can be read only in a'],
   ['order: Order | null', 'return order ? order.items.length : 0;', 'An array in a field can be read only in a'],
@@ -474,4 +472,103 @@ export function first(page) { return page.rows[0].price; }`;
   const wrong = await verify([save(source('result === page.rows[0].price'), 'js')], { isolated: true });
   expect(wrong.verified).toEqual([]);
   expect(wrong.diagnostics[0]).toHaveProperty('counterexample');
+});
+
+const missing = `interface Item { price: number } interface Bag { items?: Item[]; tags: string[] | null } interface Both { items?: Item[] | null } interface Full { items: Item[]; tags: string[] }
+function size(bag: Bag): number { ensures((r: number) => r === (bag.items ? bag.items.length : -1)); return bag.items ? bag.items.length : -1; }
+function kind(o: Both): number { ensures((r: number) => r === (o.items === null ? 1 : o.items === undefined ? 2 : 3)); return o.items === null ? 1 : o.items === undefined ? 2 : 3; }
+`;
+test('an array in a field that can be null or undefined', async () => {
+  const right = (name: string, params: string, body: string, ensures: string) => ({
+    name,
+    params,
+    result: 'number',
+    ensures,
+    body,
+  });
+  const wrong = (name: string, params: string, body: string, breaks: string, ensures = 'true') => ({
+    ...right(name, params, body, ensures),
+    breaks,
+  });
+  const length = 'r === (bag.items?.length ?? 0)';
+  await runCases(`import { ensures } from '@rattlescript/core';\n${missing}`, [
+    right('rightTest', 'bag: Bag', 'if (!bag.items) return 0; return bag.items.length;', length),
+    right('rightChain', 'bag: Bag', 'return bag.items?.length ?? 0;', length),
+    right('rightChoice', 'bag: Bag', 'return (bag.items ?? []).length;', length),
+    right('rightAlias', 'bag: Bag', 'const { items } = bag; return items ? items.length : 0;', length),
+    right('rightPattern', '{ tags }: Bag', 'return tags === null ? 0 : tags.length;', 'r === (tags?.length ?? 0)'),
+    right(
+      'rightLoop',
+      'bag: Bag',
+      'if (bag.items) for (const x of bag.items) if (x.price > 3) return 1; return 0;',
+      '(r === 1) === (bag.items?.some((x) => x.price > 3) ?? false)',
+    ),
+    right('rightCall', 'bag: Bag', 'return size(bag);', 'r === (bag.items?.length ?? -1)'),
+    right('rightFull', 'bag: Full', 'return size(bag);', 'r === bag.items.length'),
+    right('rightNone', '', 'return size({ tags: null });', 'r === -1'),
+    right('rightNull', '', 'return kind({ items: null }) + kind({});', 'r === 3'),
+    // An index signature gives undefined for a key that is absent.
+    right('rightKey', 'o: Record<string, number[]>', 'return o.a?.length ?? 0;', 'r === (o.a?.length ?? 0)'),
+    wrong('wrongKey', 'o: Record<string, number[]>', 'return o.a!.length;', '[{}]'),
+    wrong('wrongRead', 'bag: Bag', 'return bag.items!.length;', '[{ tags: null }]'),
+    wrong('wrongTags', 'bag: Bag', 'const tags = bag.tags; return tags!.length;', '[{ tags: null }]'),
+    wrong('wrongOther', 'a: Bag, b: Bag', 'return a.items ? b.items!.length : 0;', '[{ items: [], tags: [] }, {}]'),
+    wrong(
+      'wrongLater',
+      'bag: Bag',
+      'if (bag.items) { const n = bag.items.length; } return bag.items!.length;',
+      '[{ tags: null }]',
+    ),
+    wrong('wrongEmpty', 'bag: Bag', 'return bag.items ? bag.items.length : 1;', '[{ items: [], tags: [] }]', 'r > 0'),
+    // null is not undefined.
+    wrong('wrongNull', 'o: Both', 'return o.items === null ? 1 : 2;', '[{}]', '(r === 1) === (o.items == null)'),
+    wrong('wrongNone', 'o: Both', 'return kind({});', '[{}]', 'r === 1'),
+    wrong('wrongFalse', 'bag: Bag', 'return size(bag);', '[{ tags: null }]', 'false'),
+  ]);
+}, 60_000);
+
+test('other code can remove an array while an async function waits', async () => {
+  const { verified, diagnostics } = await verify([
+    save(`${missing.split('\n')[0]}
+/** @ensures true */
+async function wait(): Promise<void> {}
+/** @ensures result >= -1 */
+export async function before(bag: Bag): Promise<number> { if (!bag.items) return -1; const n = bag.items.length; await wait(); return n; }
+/** @ensures result >= -1 */
+export async function after(bag: Bag): Promise<number> { if (!bag.items) return -1; await wait(); return bag.items.length; }`),
+  ]);
+  expect(verified).toEqual(['wait', 'before']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['bag.items can be undefined']);
+});
+
+test('a checked export accepts a missing array only where the type has one', async () => {
+  const { outputs, diagnostics } = await compile(
+    [
+      save(`${missing.split('\n')[0]}
+/** @ensures result === (bag.items ? bag.items.length : -1) + (bag.tags ? bag.tags.length : -1) */
+export function both(bag: Bag): number {
+  return (bag.items ? bag.items.length : -1) + (bag.tags ? bag.tags.length : -1);
+}`),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  const { both } = await load(outputs[0]!.javascript);
+  expect(both({ tags: null })).toBe(-2);
+  expect(both({ items: undefined, tags: ['a'] })).toBe(0);
+  expect(both({ items: [{ price: 1 }], tags: [] })).toBe(1);
+  for (const bag of [{}, { tags: undefined }, { items: null, tags: [] }, { items: [null], tags: [] }, { tags: [1] }])
+    expect(() => both(bag)).toThrow('invalid argument');
+});
+
+test.each([
+  ['bag: { items: Item[] | string[] }', 'return bag.items.length;', 'Record fields must be number'],
+  ['box: { bag?: Bag }', 'return box.bag?.items?.length ?? 0;', 'An array in a field can be read only in a parameter'],
+  ['bag: { tags: null; price: number }', 'return size(bag);', 'does not declare items as a plain field'],
+  ['bag: Bag', 'if (!bag.items) bag.items = []; return bag.items.length;', 'An array in a field can be read only in a'],
+])('an array that can be missing: with (%s), %s is rejected', async (params, body, message) => {
+  const found = await messages(`import { ensures } from '@rattlescript/core';
+${missing}
+export function f(${params}): number { ensures((r: number) => r >= -1); ${body} }`);
+  expect(found).toContain(message);
 });

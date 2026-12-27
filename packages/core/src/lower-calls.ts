@@ -25,7 +25,7 @@ import {
   presenceOf,
   sortParts,
 } from './ir.js';
-import type { ArraySort, Expr, Fn, Param, Scalar, Shape, Sort } from './ir.js';
+import type { ArraySort, Expr, Fn, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -39,6 +39,8 @@ import {
   hasObject,
   mapArgument,
   mapSorts,
+  missableArray,
+  noArray,
   nullableArgument,
   recordArgument,
   unbound,
@@ -51,7 +53,6 @@ import {
   hasCall,
   isUndefined,
   marker,
-  narrowTo,
   once,
   parameterName,
   type Lowering,
@@ -736,29 +737,17 @@ export function functionCall(
     const missing = target.fn.params.find((p) => p.name === presenceOf(input));
     if (missing) {
       const own = target.fn.params.filter((p) => arrayName(p.name) === input);
-      // An array that is missing has no elements that the called function reads.
-      const none = () =>
-        own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
-      const given = arg ?? defaults[i];
-      const nil: Typed | undefined =
-        !given || isUndefined(lowering, given, scope)
-          ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }
-          : given.kind === ts.SyntaxKind.NullKeyword
-            ? { sort: 'null', expr: { kind: 'literal', value: null, loc } }
-            : undefined;
-      if (nil) return [convert(nil, missing.sort as Sort, arg ?? node), ...none()];
-      const from = lowering.missing(arg!);
-      const there: Typed = from
-        ? lowering.presence(from, loc)
-        : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+      const nil = missing.sort as Nullable;
+      const sorts = own.map((p) => sortOf(p.sort) as ArraySort);
+      const none = noArray(lowering, arg ?? defaults[i], nil, sorts, scope, node);
+      if (none) return none;
       const values = () =>
         shape?.map
           ? mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope)
           : shape
             ? records(arg!, shape.sort as Shape, i)
             : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
-      const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`);
-      return [expr, ...(from ? lowering.where(from, values) : values())];
+      return missableArray(lowering, lowering.missing(arg!), nil, values, arg!);
     }
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);

@@ -26,7 +26,17 @@ import {
   scalarUnion,
   type Policy,
 } from './declared-sorts.js';
-import { arrayOf, elementSort, identities, isArray, isGeneric, isNullable, nullable, sortParts } from './ir.js';
+import {
+  arrayOf,
+  elementSort,
+  identities,
+  isArray,
+  isGeneric,
+  isNullable,
+  nullable,
+  presenceOf,
+  sortParts,
+} from './ir.js';
 import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
@@ -689,15 +699,15 @@ function recordField(
   }
   if (nested) return { name, sort: nested };
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  const list = names ? presentType(propType, checker) : propType;
   if (
     reading?.arrays &&
-    (written ? arrayType(propType, checker) : checker.isArrayType(checker.getNonNullableType(whole)))
+    (written ? arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole)))
   ) {
-    if (names) unsupported(propType, `An array in a field that can be ${names} is unsupported`);
     const array = written
-      ? arrayField(written, propType, checker, policy)
+      ? arrayField(list!, propType, checker, policy)
       : filledArray(member, propType, checker, policy);
-    return { name, ...array, array: true };
+    return { name, ...array, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
   const refuseHidden = () => {
     const from = [...(member.from ?? []), propType];
@@ -1116,7 +1126,8 @@ export const maybeOf = (shape: Shape) =>
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array }): Param[] => {
-    if (array) return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }) });
+    if (array)
+      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) });
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [
@@ -1141,12 +1152,21 @@ export const arraysOf = (name: string, sort: Sort | Shape): { name: string; sort
     ? [{ name, sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>) }]
     : fieldArrays(name, sort);
 
-/** The inputs for an array with this name, where a numeric type is that of the elements. */
-export const arrayInputs = (name: string, { sort, refinement }: Pick<Shape[number], 'sort' | 'refinement'>): Param[] =>
-  arraysOf(name, sort).map(({ refinement: own = refinement, ...array }) => ({
+/**
+ * The inputs for an array with this name, where a numeric type is that of the elements. If it can be missing, the first
+ * one says whether it is there.
+ */
+export const arrayInputs = (
+  name: string,
+  { sort, refinement, nil }: Pick<Shape[number], 'sort' | 'refinement' | 'nil'>,
+): Param[] => [
+  ...(nil ? [{ name: presenceOf(name), sort: nil, object: true as const }] : []),
+  ...arraysOf(name, sort).map(({ refinement: own = refinement, ...array }) => ({
+    ...(nil && { when: whenThere(presenceOf(name), nil) }),
     ...array,
     ...(own && { refinement: own + '[]' }),
-  }));
+  })),
+];
 
 /** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
 export const objectLeaves = (
