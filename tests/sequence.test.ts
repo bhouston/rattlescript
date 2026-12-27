@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, expect, test } from 'vitest';
 import { boundedSequence, validCapacity, writableRanges } from '../packages/core/src/annotations.js';
 import { verify } from '../packages/core/src/verify.js';
@@ -287,6 +288,45 @@ test('a readonly array can be the array that a method changes', async () => {
     'this.xs.length = 0;',
   );
   expect((await check(text)).diagnostics[0]?.message).toContain('unsupported in a method with a readonly array');
+});
+
+test('a readonly array can be the array whose length a method changes in TypeScript', async () => {
+  const path = join(dir, 'length.ts');
+  const method = (name: string, body: string, params = 'names: readonly string[]') => `
+  /** @requires names.length > 0
+   * @ensures result > 0 */
+  ${name}(${params}): number { ${body} return names.length; }`;
+  writeFileSync(
+    path,
+    `interface Sized { length: number }
+class Own { length: number = 0; }
+export class List {
+  names: string[] = [];
+  one: Sized = { length: 0 };
+  own: Own = new Own();
+  clear(): void { this.names.length = 0; }${[
+    method('field', 'this.names.length = 0;'),
+    method('callee', 'this.clear();'),
+    method('alias', 'const me = this; me.names.length = 0;'),
+    method('other', 'list.names.length = 0;', 'list: List, names: readonly string[]'),
+    method('sized', 'this.one.length = 0;'),
+    method('parameter', 'one.length = 0;', 'one: Sized, names: string[]'),
+    method('right', 'this.own.length = 0;'),
+  ].join('')}
+}`,
+  );
+  const { verified, diagnostics } = await verify([path], { contractsOnly: true });
+  expect(verified).toEqual(['List.right']);
+  expect(new Set(diagnostics.map(({ message }) => message))).toEqual(
+    new Set(['A write to an array is unsupported in a method with a readonly array']),
+  );
+  expect(diagnostics).toHaveLength(6);
+  const { List } = await import(pathToFileURL(path).href);
+  const list = new List();
+  list.names = ['a'];
+  expect(list.field(list.names)).toBe(0);
+  list.one = ['a'];
+  expect(list.sized(list.one)).toBe(0);
 });
 
 test.each([

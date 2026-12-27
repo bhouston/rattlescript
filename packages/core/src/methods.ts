@@ -2,6 +2,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
+  bindingName,
   boundNames,
   constantClaim,
   jsdocNumericName,
@@ -14,8 +15,10 @@ import {
   classBinding,
   intrinsics,
   foreignWrites,
+  globalObject,
   memberKey,
   moduleWrites,
+  namedWrites,
   reflected,
   refuseTrustedCode,
   instanceClass,
@@ -2508,10 +2511,27 @@ export class Methods {
     const base = last.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
     // A parameter or a local alias may denote this class. A global or a class of a package does not.
     let root = base;
-    while (root && ts.isPropertyAccessExpression(root)) root = root.expression;
+    const keys: string[] = [];
+    for (; root && ts.isPropertyAccessExpression(root); root = root.expression) keys.push(root.name.text);
     // The generated form of a TypeScript file does not say what the names of the omitted code mean.
     const file = this.checked?.generated?.get(resolve(last.getSourceFile().fileName))?.source ?? last.getSourceFile();
-    if (!root || (ts.isIdentifier(root) && foreignName(file, root.text))) return false;
+    if (!root) return false;
+    if (ts.isIdentifier(root) && foreignName(file, root.text)) {
+      const imported = namesOf(file).get(root.text)!.some(bindingName);
+      let global = base!;
+      while (ts.isPropertyAccessExpression(global) && !globalObject(global.expression)) global = global.expression;
+      const name = ts.isPropertyAccessExpression(global) ? global.name.text : root.text;
+      const known = imported || intrinsics.has(name) || browserInterfaces(name).length;
+      // Code can add a class to the global object, and to an object of a package, or replace one there.
+      const names = imported ? keys : [name, ...keys];
+      if (
+        known &&
+        !this.program()
+          .map(namedWrites)
+          .some((w) => w.bindings.has(name) || names.some((key) => w.properties.has(key)))
+      )
+        return false;
+    }
     return this.checked?.mayDerive?.(last, cls) ?? true;
   }
 
