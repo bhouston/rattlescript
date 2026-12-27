@@ -332,7 +332,7 @@ export function operand(x: bigint | null | undefined, y: bigint): boolean { retu
   expect(messages).toEqual([
     'The value can be null',
     'The value can be null',
-    'The value can be null',
+    'm.get(k) can be null or undefined',
     'Map key may be missing',
     'p.a can be null',
     'The value can be undefined',

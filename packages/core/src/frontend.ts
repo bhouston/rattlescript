@@ -94,7 +94,7 @@ import {
 import { optionalRead, stringChain, text } from './lower-strings.js';
 import { readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
-import { collectionRead, collectionUpdate } from './lower-collections.js';
+import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
   bindRecord,
   changedRecord,
@@ -103,6 +103,7 @@ import {
   objectAnd,
   missingBinding,
   ofRecord,
+  mapUses,
   recordValue,
 } from './lower-records.js';
 import {
@@ -116,6 +117,7 @@ import {
   reduce,
   refuseSharedArray,
   search,
+  setUses,
   withoutName,
 } from './lower-arrays.js';
 import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
@@ -196,6 +198,9 @@ import {
   parameterSort,
   plainAlias,
   scalarSort,
+  changedCollection,
+  mapShape,
+  setElement,
   type Policy,
 } from './declared-sorts.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
@@ -219,6 +224,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
+import type { BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule } from './var-scope.js';
 import { namesType, parsesWith, schemaRequires, schemaShape, schemaTypeName } from './zod-schemas.js';
 import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './lower-await.js';
@@ -345,7 +351,8 @@ function narrowed(lowering: Lowering, node: ts.Expression, value: Typed, mode: M
 }
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
-const maybeMissing = (...read: Parameters<typeof tableRead>) => tableRead(...read) ?? optionalRead(...read);
+const maybeMissing = (...read: Parameters<typeof tableRead>) =>
+  tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
 
 /** Whether a name can be undefined where TypeScript says it is not, because of its type or its first value. */
 function hidesUndefined(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
@@ -469,6 +476,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
   ) {
     const call = ts.isNonNullExpression(inner) ? inner.expression : inner.left;
+    const entry = mapEntry(lowering, call, scope, mode, ts.isNonNullExpression(inner) ? null : inner.right);
+    if (entry) return entry;
     const read = collectionRead(lowering, call, scope, mode, ts.isNonNullExpression(inner) ? null! : inner.right);
     if (read) return read;
     const field = fieldPath(lowering, call);
@@ -479,11 +488,15 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       const other = lowering.expected(inner.right, scope, mode, value.sort);
       return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
     }
-    const entry = maybeMissing(lowering, call, scope, mode);
-    if (entry && isNullable(entry.sort))
+    const value = maybeMissing(lowering, call, scope, mode);
+    if (value && isNullable(value.sort))
       return ts.isNonNullExpression(inner)
-        ? narrowTo(entry, sortParts(entry.sort).base ?? entry.sort, `${call.getText()} can be undefined`)
-        : coalesce(inner, entry, lowering.expression(inner.right, scope, mode));
+        ? narrowTo(
+            value,
+            sortParts(value.sort).base ?? value.sort,
+            `${call.getText()} can be ${sortParts(value.sort).null ? 'null or undefined' : 'undefined'}`,
+          )
+        : coalesce(inner, value, lowering.expression(inner.right, scope, mode));
   }
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
@@ -607,6 +620,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
+  const ofMap = mapRead(lowering, node, scope, mode);
+  if (ofMap) return ofMap;
   const field = recordValue(lowering, node, scope, mode);
   if (field) {
     if (field.whole) return field;
@@ -636,7 +651,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const sort = scope.get(name);
     if (!sort) missingBinding(lowering, node);
     if (!sort) return fail(node, `Unknown or unsupported variable '${node.text}'`);
-    if (isArray(sort)) fail(node, 'Arrays support only .length and indexed reads');
+    if (isArray(sort)) fail(node, lowering.isSet(node) ? setUses : 'Arrays support only .length and indexed reads');
     if (lowering.dates.has(name)) {
       if (!isResult(lowering, node)) fail(node, dateUse(node.text));
       return madeDate({ kind: 'date', of: 'own', operand: { kind: 'var', name, loc }, loc });
@@ -692,9 +707,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, `${node.getText()} is a static member of a class, whose value is unknown here`);
     if (!isArray(sort)) fail(node, 'Expected a readonly array parameter');
     if (ts.isPropertyAccessExpression(node)) {
-      if (node.name.text !== 'length') fail(node, 'Unsupported array property');
+      const size = lowering.isSet(node.expression) ? 'size' : 'length';
+      if (node.name.text !== size) fail(node, size === 'size' ? setUses : 'Unsupported array property');
       return { sort: 'number', expr: { loc, kind: 'length', name } };
     }
+    // Other code can declare an index for a Set, which has no such property.
+    if (lowering.isSet(node.expression)) fail(node, setUses);
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } }, mode);
   }
@@ -724,6 +742,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const receiverSort = scope.get(bound);
     refuseOpaque(node, receiverSort);
     if (isCollection(receiverSort)) return collectionRead(lowering, node, scope, mode)!;
+    if (isArray(receiverSort) && lowering.isSet(receiver)) {
+      if (method !== 'has') fail(node, setUses);
+      return search(lowering, node, scope, mode, bound, receiverSort, 'includes');
+    }
     if (isArray(receiverSort)) {
       if (method === 'map' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
@@ -990,6 +1012,10 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     if (updated) return updated;
     const dated = dateUpdate(lowering, call, scope);
     if (dated) return dated;
+    if (ts.isPropertyAccessExpression(call.expression)) {
+      if (lowering.isSet(call.expression.expression)) fail(call, setUses);
+      if (lowering.mapOf(call.expression.expression)) fail(call, mapUses);
+    }
     const pushed = push(lowering, call, scope);
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
@@ -1407,9 +1433,12 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
   const signature = checker.getSignatureFromDeclaration(node);
   if (signature && checker.getTypePredicateOfSignature(signature))
     fail(node, 'type predicates are unsupported. Return a boolean instead');
-  for (const p of node.parameters)
+  for (const p of node.parameters) {
     if (arrayType(p.type ?? ts.getJSDocType(p), checker)?.readonly === false)
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
+    const changed = changedCollection(p, checker);
+    if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
+  }
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
   const [clause] = unreadCode(node).flatMap((code) => written(code) ?? []);
@@ -1476,6 +1505,8 @@ export function lower(
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
+  /** The writes to a member of an object that can be a built-in one. */
+  builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Where code that was left out names a function or method with a precondition. */
@@ -1984,12 +2015,14 @@ export function lower(
                 : (schemaShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
+          const map = library || shape ? undefined : mapShape(param, checker, numericPolicy);
           const elements =
             library || shape
               ? undefined
-              : trusted
-                ? packageElements(param, type, checker, numericPolicy)
-                : elementsShape(type, checker, numericPolicy);
+              : (map ??
+                (trusted
+                  ? packageElements(param, type, checker, numericPolicy)
+                  : elementsShape(type, checker, numericPolicy)));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -2013,7 +2046,7 @@ export function lower(
             params.push(...leaves(id, shape));
           } else if (elements) {
             if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
-            records.push({ name: id, sort: elements, array: true });
+            records.push({ name: id, sort: elements, array: true, ...(map && { map: true as const }) });
             for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
               params.push({ ...field, ...(numericType && { refinement: numericType + '[]' }) });
           } else if (library) {
@@ -2044,7 +2077,7 @@ export function lower(
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
             if (float64 && !numericPolicy.mixed && isArray(sort))
               fail(param, 'Array parameters are unsupported in float64 mode');
-            params.push({ name: id, sort });
+            params.push({ name: id, sort, ...(setElement(param, checker) && isArray(sort) && { set: true as const }) });
           }
         }
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
@@ -2308,6 +2341,13 @@ export function lower(
     }),
   );
   for (const name of foreignNames) replaced.add(name);
+  const builtinWrites = [...written.values()].flatMap((writes) =>
+    writes instanceof Unsupported
+      ? []
+      : (['foreign', 'redefined'] as const).flatMap((kind) =>
+          [...writes[kind]].flatMap(([key, to]) => to.filter(mayBeBuiltin).map((object) => ({ key, object, kind }))),
+        ),
+  );
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
@@ -2513,6 +2553,7 @@ export function lower(
     skipped: contractsOnly ? 0 : components.length + skipped,
     patchedClasses,
     replacedMembers,
+    builtinWrites,
     ...rest,
   };
 }
