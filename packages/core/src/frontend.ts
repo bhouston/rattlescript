@@ -121,7 +121,7 @@ import {
   setUses,
   withoutName,
 } from './lower-arrays.js';
-import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
+import { changedArgument, callsInner, innerDeclaration, localFunction } from './local-functions.js';
 import { assign, variables } from './lower-locals.js';
 import {
   chained,
@@ -2015,6 +2015,9 @@ export function lower(
             continue;
           }
           if (!external && unreadParameter(param, checker)) {
+            const change = trusted && node.body && changedArgument(node.body, param, checker);
+            if (change)
+              fail(change, `it changes ${change.getText()}, and a trusted function cannot change an argument`);
             firstOrder(param, 'Function parameters');
             continue;
           }

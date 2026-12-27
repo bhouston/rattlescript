@@ -983,3 +983,31 @@ export function f(x: number): number {
   const changed = await check(code('let n = 0;\n// @ts-ignore\ng = () => { n = 1; };'));
   expect(changed.verified).not.toContain('f');
 });
+
+test('a trusted function cannot write to an argument', async () => {
+  const cases: [string, string?][] = [
+    ['(m: M): number { m.id = 9;', 'm.id'],
+    ['(m: M): number { m.next!.n++;', 'm.next!.n'],
+    ['(m: any): number { delete (m as M).next;', '(m as M).next'],
+    ['(m: unknown): number { (m as number[])[0] = 1;', '(m as number[])[0]'],
+    ['(m: M): number { const f = () => { m.id = 9; }; f();', 'm.id'],
+    ['(m: M): number { m = { id: 1 }; m.id = 9;'],
+    ['(m: M): number { const c = { ...m }; c.id = 9;'],
+    ['(m: M): number { const f = (m: M) => { m.id = 1; }; f({ id: 2 });'],
+  ];
+  for (const [code, target] of cases) {
+    const { verified, problems } = await check(`interface M { id: number; next?: { n: number } }
+/** @trusted
+ * @ensures result === 9 */
+export function bump${code} return 9; }
+/** @requires m.id === 1
+ * @ensures result === 1 */
+export function use(m: M): number { bump(m); return m.id; }
+`);
+    expect(verified, code).toEqual(target ? [] : ['use']);
+    if (target)
+      expect(problems.join(), code).toContain(
+        `Cannot trust bump: it changes ${target}, and a trusted function cannot change an argument`,
+      );
+  }
+});

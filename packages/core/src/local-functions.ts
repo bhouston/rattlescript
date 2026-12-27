@@ -35,6 +35,34 @@ function written(node: ts.Node): ts.Expression | undefined {
   return;
 }
 
+/** What a function writes to in the argument for a parameter, unless the parameter itself gets another value. */
+export function changedArgument(
+  body: ts.Node,
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+): ts.Expression | undefined {
+  let found: ts.Expression | undefined;
+  let replaced = false;
+  const isParam = (node: ts.Expression): boolean =>
+    ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration === param;
+  const root = (node: ts.Expression): ts.Expression =>
+    ts.isPropertyAccessExpression(node) ||
+    ts.isElementAccessExpression(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isAssertionExpression(node) ||
+    ts.isNonNullExpression(node)
+      ? root(node.expression)
+      : node;
+  const visit = (node: ts.Node): void => {
+    const target = written(node);
+    if (target && isParam(strip(target))) replaced = true;
+    else if (target && isParam(root(target))) found ??= target;
+    ts.forEachChild(node, visit);
+  };
+  visit(body);
+  return replaced ? undefined : found;
+}
+
 /** Reject what no function inside a function can have, whatever its body is. */
 function checkHead(fn: Inner) {
   if (fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) || fn.asteriskToken)
