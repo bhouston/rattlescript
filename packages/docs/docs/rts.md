@@ -44,7 +44,7 @@ export function clamp(x, low, high) {
 }
 ```
 
-`ensures` reads parameters at entry, even when the body reassigns them. Top-level `const` values and parameter defaults must be closed constant expressions, and `build` needs explicit types on exported ones. See [what is checked](verification.md#what-is-checked) for the full subset.
+`ensures` reads parameters at entry, even when the body reassigns them. Top-level `const` values and parameter defaults must be closed constant expressions, and `build` needs explicit types on exported ones. A default can also [read the parameters before it](supported.md#parameter-defaults). See [what is checked](verification.md#what-is-checked) for the full subset.
 
 ## Publish the contracts of a module
 
@@ -408,15 +408,19 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 
 - Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
 - An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
-- `let best = items[0]` keeps an element that an assignment can replace, as in `if (item.price < best.price) best = item`. The new value is another element of the same array, such as `items[i]`, the name of a `for...of` loop over it or the result of `items.find(...)`, or `undefined`. An element of another array, also of a `filter` or `slice` of the first one, is rejected. In a loop, an invariant can say that there is an element with `best !== undefined`. A loop needs none if each assignment gives `best` the element at its counter, or the one of `for...of`, and it started as `items[0]`.
-- `every`, `some`, `find`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
+- `let best = items[0]` keeps an element that an assignment can replace, as in `if (item.price < best.price) best = item`. The new value is another element, also of another array, a new object or `undefined`. A name such as `const first = best` keeps the object that `best` had there. In a loop, an invariant can say that there is an element with `best !== undefined`. A loop needs none if all elements are from one array, each assignment gives `best` the element at its counter, or the one of `for...of`, and it started as `items[0]`.
+- `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map` and `reduce` take callbacks over records. `items.at(i)` counts a negative `i` from the end and gives `undefined` outside the array.
+- `const next = [...items, { price: 1, tag: '' }, other[0]]` makes a new array of new objects, elements and [record parameters](#pass-a-record). `const kept: Item[] = []` starts an array that [`push`](#build-an-array-with-push) can add them to. An object literal can hold an element too, as in `{ item: items[0], count: 2 }`, and so can a new array of such literals. A literal lists its fields by name, without spread, getters and methods.
+- `items.map((item) => ({ tag: item.tag, price: 0 }))` makes an array of new objects. The callback can also return an element, as in `item.price > 9 ? { tag: item.tag, price: 9 } : item`. A type for the result goes on the `const` or the function, not on the callback.
+- A new object is not known to be the same as any other one, nor to be a different one. A proof can use its fields but not `next[0] !== items[0]`.
+- `items.toSorted((a, b) => a.price - b.price)` sorts by one `number` field, and `b.price - a.price` sorts from high to low. The new array has the same objects, and those with equal prices keep their order. The order is known only if no price is `NaN`, so a precondition such as `items.every((item) => !Number.isNaN(item.price))` has to say so for a `number`. An `int` needs none. Every other comparison is rejected.
 - `items.includes(e)` and `items.indexOf(e)` look for an element by identity, where `e` is an element such as `other[i]` or the result of `find`. `indexOf` gives the first position of an object that is there twice. An `e` that is `undefined` is never found. A new object such as `{ price: 1, tag: '' }` is rejected there, because it is never found either. Use `some` or `findIndex` to compare fields.
 - `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. So does a chain, as in `items.filter(...).slice(0, 3)`. The result needs no name where a statement always reads it, as in `return items.filter(...)[0]`.
 - The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
-- A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. An alias can name the type, and without a type the inferred one counts if an array parameter has these elements. The value is an element, `undefined`, the array, `[]`, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
+- A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. An alias can name the type, and without a type the inferred one counts if an array parameter has these elements. The value is an element, a new object, `undefined`, an array of them, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array.
 - `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object, as in JavaScript. Equal fields do not prove that, and one object can be in an array twice or in two arrays. The same object has the same fields. A counterexample has a line such as `items[0] === items[1]: true` for elements that are one object.
-- An element is only a way to its fields. Storing one in an object, in an array literal or with `push` is rejected, and so is comparing it with a [record parameter](#pass-a-record) or an object inside an element. So are spread, `map` to new objects and changes to the result of `filter` or `slice`.
+- Changes to a new object, such as `next[0].price = 2`, are rejected, and so are changes to an array other than `push` to one that started as a literal without spreads. That array cannot get a second name while it can change, so copy it with `kept.slice()`. Comparing an element with a [record parameter](#pass-a-record) or an object inside an element is rejected too.
 - An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }` or a type without a required field. Compare it with `undefined`.
 - The elements can have a [tagged union](#pass-a-tagged-union) as their type, as in `readonly Shape[]`. A field that only some members have is read where the tag of that element is known, as in `shapes.filter((s) => s.kind === 'square' && s.side > 3)`, and its range holds for the elements with that tag. A function can return such an element or an array of them. A field with different types in the members cannot be read.
 - A [function of a package](contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`. A call proves the range of every field of every element.
@@ -426,9 +430,9 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 
 ## Check array callbacks
 
-Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
+Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays require numeric or bigint elements or records.
 
-In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
+In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, `findLastIndex` and `findLast` do the same for the greatest one, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
 ```ts
 export function curve(scores: readonly int[], bonus: int): readonly int[]
@@ -444,12 +448,12 @@ export function curve(scores: readonly int[], bonus: int): readonly int[]
 Remove the second precondition and the addition can overflow for some element. The checker reports `Unsafe integer arithmetic` inside the callback even though no contract mentions it.
 
 - A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. In TypeScript and JavaScript files it can also be the name of a `const` with such an arrow, [declared in the function](supported.md#functions-inside-functions). Its parameters and locals can shadow outer names. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods.
-- Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match.
+- Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match, and `findLast` and `findLastIndex` at the last one.
 - A [numeric type](numbers.md) on a parameter or the result, as in `bytes.map((x: uint8) => x + 1)`, `xs.map((x): uint8 => 1)` and `forall(0, n, (i: uint8) => ...)`, is an obligation. The proof has to show that every value fits, in code and in contracts, and also for elements after the one where `some`, `find` or `findIndex` stops. In a contract, an earlier clause can give the facts for it. Behind `&&` or `||`, only the cases that reach the callback count. In JavaScript, write `(/** @type {uint8} */ x) => ...`, or `@param` and `@returns` in a comment directly before the arrow. The contract of a package cannot have such a type, because nothing proves it there. An alias of a numeric type is rejected, and so is an object type with such a field unless it is the type that the array gives its elements.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
 - `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. `xs.filter((x) => x > 0).length` counts the matches without a name for the result, and equals the same count in a contract. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
 - The result of `find` can be `undefined`. [Compare it or use `??`](supported.md#values-that-can-be-null-or-undefined) before you use the value. `xs.find((x) => x > 0) ?? 1` returns a match that is `0`, as in JavaScript. Class methods cannot use `find`.
-- `find`, `findIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+- `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
 
 ## Search, copy and join arrays
 
@@ -776,7 +780,7 @@ The exact value of a sum of array elements needs a recursive specification, whic
 
 A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body, also where a `continue` ends it and after any `finally` block. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as [`@invariant` and `@decreases`](jsdoc.md#loop-invariants-and-assertions) in a comment before the loop in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
 
-`for (const x of xs)` visits each element of a readonly array parameter, a [`Set` or `Map` parameter](#read-a-set-parameter) or a `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
+`for (const x of xs)` visits each element of a readonly array parameter, a [local `Map` or `Set`](#visit-a-local-map-or-set), a [`Set` or `Map` parameter](#read-a-set-parameter) or a `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
 
 ```text
 for (const [i, x] of xs.entries())
@@ -786,7 +790,7 @@ for (const [i, x] of xs.entries())
 }
 ```
 
-Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. The array can also be [`Object.keys(o)`](#visit-the-keys-of-an-object). `for...of` over strings, a local `Map` or `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. The array can also be [`Object.keys(o)`](#visit-the-keys-of-an-object). `for...of` over strings, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
 
 ### Build an array with push
 
@@ -861,9 +865,36 @@ The checker models a collection as the set of keys present, a value for each key
 
 - `get` returns `undefined` for a missing key. [Compare it](supported.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it. Class methods need `??` or `!`.
 - Values can be `null` or `undefined`, but keys cannot.
-- Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`. Only a [`Set` parameter](#read-a-set-parameter) and a [`Map` parameter](#read-a-map-parameter) can be iterated.
+- `for...of` and spreads read the entries of a [local](#visit-a-local-map-or-set), of a [`Set` parameter](#read-a-set-parameter) and of a [`Map` parameter](#read-a-map-parameter). `forEach` is rejected.
 - A parameter of a method must be a `ReadonlyMap` or a `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
+
+#### Visit a local Map or Set
+
+`for (const x of set)` visits each value of a local `Set` once, and `for (const [key, value] of map)` each entry of a local `Map`. Loops can also use `map.keys()`, `map.values()`, `map.entries()`, `set.values()` and `set.keys()`:
+
+```ts
+/** @ensures result >= 0n */
+export function total(a: string, b: string): bigint {
+  const counts = new Map<string, bigint>();
+  counts.set(a, 1n);
+  counts.set(b, 2n);
+  let sum = 0n;
+  /** @invariant sum >= 0n */
+  for (const [key, value] of counts) {
+    if (value > 0n && counts.has(key)) sum = sum + value;
+  }
+  return sum;
+}
+```
+
+Write `sum - value` in the loop and the checker reports that the invariant is not preserved.
+
+- The checker does not know the order of the entries. A claim that depends on insertion order, such as `[...set][0] === 'a'` for a set with two values, is not proved. Two visits without a change between them have the same order.
+- The loop cannot change what it visits, because JavaScript would then also visit new entries and skip deleted ones. Visit a copy, as in `const copy = [...set]` or `const keys = [...map.keys()]`. The copy keeps its values when the collection changes later.
+- To name the visited values in an invariant, make a copy and loop over `for (const [i, x] of copy.entries())`. Then `copy[k]` for `k < i` are the visited values, and `copy.length === set.size` holds.
+- `[...set]`, `[...map.keys()]` and `[...map.values()]` are arrays. `[...map]` of a local is rejected, because an entry has no name.
+- `forEach`, `set.entries()`, iterators in a variable and iterator methods such as `map.keys().next()` are rejected.
 
 #### Read a Set parameter
 
@@ -886,7 +917,7 @@ Write `return true` in the loop and the checker reports a set with a value that 
 
 - `T` can be a type parameter. The values differ from each other by SameValueZero, and none of them is `-0`, because a `Set` stores `0` instead.
 - To name the visited values in an invariant, loop over `for (const [i, value] of [...set].entries())` and read `[...set][k]` for `k < i`.
-- The function cannot change the set, also where its type is `Set<T>`. A function of a package or with `@trusted` needs a `ReadonlySet<T>`, because its body is not read. `set.add(x)`, `forEach`, `keys`, `values`, `entries` and `const other = set` are rejected.
+- The function cannot change the set, also where its type is `Set<T>`. A function of a package or with `@trusted` needs a `ReadonlySet<T>`, because its body is not read. `set.add(x)`, `forEach`, `entries` and `const other = set` are rejected. `set.values()` and `set.keys()` work in a loop and in a spread.
 - A function can pass its own local `Set`, and change it after the call. The order of its values is then unknown.
 - A parameter of a class method, and every parameter in `--isolated` mode, supports only `size` and `has`.
 
@@ -914,7 +945,8 @@ Leave out the test in the loop and the checker reports a map with an entry that 
 - `map.get(k)` is the value of the entry with that key, or `undefined` without one. A callback can use it too, as in `[...a].every(([k, v]) => b.get(k) === v)`.
 - Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.
 - To name the visited entries in an invariant, loop over `for (const [i, [key, value]] of [...map].entries())`.
-- `map.set(k, v)`, `forEach`, `keys`, `values`, `entries` and `const other = map` are rejected. The other rules are those of a `Set` parameter. A parameter of a class method, and every parameter in `--isolated` mode, supports only `size`, `has` and `get`.
+- `map.keys()`, `map.values()` and `map.entries()` work in a loop and in a spread, as in `[...map.values()]`.
+- `map.set(k, v)`, `forEach` and `const other = map` are rejected. The other rules are those of a `Set` parameter. A parameter of a class method, and every parameter in `--isolated` mode, supports only `size`, `has` and `get`.
 
 ### Leave or skip an iteration with break and continue
 

@@ -159,7 +159,7 @@ export function stockOrZero(counts, item) {
 
 ## Loop invariants and assertions
 
-Comments for loops, `reduce` callbacks and assertions can stand inside a function or a [class method](classes.md) that is checked. They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
+Comments for loops, `reduce` callbacks and assertions can stand inside a function or a [class method](classes.md) that is checked, and inside a [function with statements inside such a function](supported.md#functions-inside-functions). They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
 
 ```js
 /**
@@ -212,7 +212,7 @@ export function countTo(n) {
 
 The comment starts with `/**`. Before a loop, a statement or a closing brace it stands on its own line. For `@assert` the statement is one of a block or one after a `case` of a `switch`, so a branch or a loop body without braces needs them. Before a callback it can share the line with the call. An expression can have several lines. In `--isolated` mode and in class methods, a value with the plain type `number` is binary64 unless you use `--safe-integer`, so give a counter that a measure uses an integer bound such as `int` or a length.
 
-A comment that the checker cannot use is an error, for example before another statement, inside a callback, before the callback of another method than `reduce`, or in a function that is not checked. Before a closing brace, only the last `/**` comment is read, nothing but white space can follow it, and the brace must end a block of statements. A comment at the end of an object, a class, a `switch` or the body of a callback is an error, and so is one after a `return`, `throw`, `break` or `continue`, because nothing gets to it. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
+A comment that the checker cannot use is an error, for example before another statement, inside the callback of an array method, before the callback of another method than `reduce`, in a class inside a function, or in a function that is not checked. Inside a function that is inside a checked one, a comment is read where a call of `assert(...)`, `invariant(...)` or `decreases(...)` could stand, and is an error where that function is unsupported, as in a method or with `--isolated`, and where nothing calls that function. Before a closing brace, only the last `/**` comment is read, nothing but white space can follow it, and the brace must end a block of statements. A comment at the end of an object, a class, a `switch` or the body of a callback is an error, and so is one after a `return`, `throw`, `break` or `continue`, because nothing gets to it. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
 
 ## State and use a lemma
 
@@ -258,7 +258,7 @@ A lemma must be a top-level function declaration with a body. `@lemma` is unsupp
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
+JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
 
 ```js
 /**
