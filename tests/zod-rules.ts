@@ -451,6 +451,62 @@ export const forms: { rule: string; type: string; fact: string; more?: string }[
     fact: '$.every((v) => v >= 1)',
     more: '$.length > 0',
   },
+  {
+    rule: 'z.array(z.number().min(1)).min(1).optional()',
+    type: 'number[] | undefined',
+    fact: '$ === undefined || ($.length >= 1 && $.every((v) => v >= 1))',
+    more: '$ !== undefined',
+  },
+  {
+    rule: 'z.array(z.number().min(1)).nullable()',
+    type: 'number[] | null',
+    fact: '$ === null || $.every((v) => v >= 1)',
+    more: '$ === null || $.length > 0',
+  },
+  {
+    rule: 'z.array(z.object({ a: z.number().min(1) })).max(2).nullish()',
+    type: '{ a: number }[] | null | undefined',
+    fact: '$ === null || $ === undefined || ($.length <= 2 && $.every((v) => v.a >= 1))',
+    more: '$ !== null',
+  },
+  {
+    rule: 'z.array(z.string().min(2)).default([]).nullable()',
+    type: 'string[] | null',
+    fact: '$ === null || $.every((v) => v.length >= 2)',
+    more: '$ !== null',
+  },
+  {
+    rule: 'z.array(z.number().min(1)).nonempty().optional().nullable().readonly()',
+    type: 'number[] | null | undefined',
+    fact: '$ === null || $ === undefined || $.length >= 1',
+    more: '$ === null || $ === undefined || $.length >= 2',
+  },
+  { rule: 'z.date()', type: 'Date', fact: '!Number.isNaN($.getTime())', more: '$.getTime() > 0' },
+  {
+    rule: 'z.date().min(new Date(0)).max(new Date(5))',
+    type: 'Date',
+    fact: '!Number.isNaN($.getTime())',
+    more: '$.getTime() > 0',
+  },
+  {
+    rule: 'z.date().nullable()',
+    type: 'Date | null',
+    fact: '$ === null || !Number.isNaN($.getTime())',
+    more: '$ !== null',
+  },
+  {
+    rule: 'z.date().optional()',
+    type: 'Date | undefined',
+    fact: '$ === undefined || !Number.isNaN($.getTime())',
+    more: '$ !== undefined',
+  },
+  {
+    rule: 'z.union([z.date(), z.number().min(1)])',
+    type: 'Date | number',
+    fact: 'typeof $ === "number" ? $ >= 1 : !Number.isNaN($.getTime())',
+    more: 'typeof $ === "number"',
+  },
+  { rule: 'z.coerce.date()', type: 'Date', fact: '!Number.isNaN($.getTime())', more: '$.getTime() > 0' },
   { rule: 'z.coerce.number().min(1)', type: 'number', fact: '$ >= 1', more: '$ >= 2' },
   { rule: 'z.coerce.number()', type: 'number', fact: '!Number.isNaN($)', more: '$ >= 1' },
   { rule: 'z.coerce.string().min(2)', type: 'string', fact: '$.length >= 2', more: '$.length >= 3' },
@@ -464,7 +520,8 @@ export const forms: { rule: string; type: string; fact: string; more?: string }[
   },
 ];
 
-const scalars = [...Object.values(samples).flat(), null, undefined, '12', '-1', [], {}];
+const dates = [new Date(0), new Date(5), new Date(NaN), Object.create(Date.prototype) as unknown];
+const scalars = [...Object.values(samples).flat(), null, undefined, '12', '-1', [], {}, ...dates];
 const few = [1, 2, -1, 0, NaN, 'a', 'ab', 'b', null, undefined];
 const objects = [
   ...few.map((a) => ({ a, b: 1 })),
@@ -493,18 +550,19 @@ export const inputs: object[] = [
 
 /** Whether a value has the type, which is a union, an array or an object with the field `a` alone, which can be null or undefined. */
 export function fits(value: unknown, type: string): boolean {
+  const [, whole, nil] = /^(.*[}\]]) \| (null|undefined|null \| undefined)$/.exec(type) ?? [];
+  if (whole)
+    return value === null || value === undefined ? nil!.split(' | ').includes(String(value)) : fits(value, whole);
   if (type.endsWith('[]')) {
     const element = type.slice(0, -2).replace(/^\((.*)\)$/, '$1');
     return Array.isArray(value) && Array.from(value as unknown[]).every((one) => fits(one, element));
   }
-  const [, object, nil] = /^(\{.*\}) \| (.*)$/.exec(type) ?? [];
-  if (object)
-    return value === null || value === undefined ? nil!.split(' | ').includes(String(value)) : fits(value, object);
   if (type.startsWith('{')) {
     const given = value as { a?: unknown };
     return Object.keys(given).every((key) => key === 'a') && fits(given.a, type.slice('{ a: '.length, -' }'.length));
   }
-  return type.split(' | ').includes(value === null ? 'null' : typeof value);
+  const kind = value === null ? 'null' : value instanceof Date ? 'Date' : typeof value;
+  return type.split(' | ').includes(kind);
 }
 
 export const holds = (claim: string, value: unknown) => new Function('$', `return ${claim}`)(value) as boolean;
@@ -626,7 +684,8 @@ export const differences = (z: Library, refused?: RegExp): string[] =>
 export async function waitingDifferences(z: Library, refused?: RegExp): Promise<string[]> {
   const found: string[] = [];
   for (const one of [...rules, ...forms, ...waiting])
-    for (const how of refused?.test(one.rule) ? [] : changes)
+    // The checker refuses a schema with a Date here. See `holdsDate` in zod-schemas.ts.
+    for (const how of refused?.test(one.rule) || one.type.includes('Date') ? [] : changes)
       found.push(...against((await waitingOutputs(z, one.rule, how)) ?? [], one, 'gives after a wait'));
   return found;
 }

@@ -25,7 +25,7 @@ import {
   type Shape,
   type When,
 } from './ir.js';
-import { maybeOf } from './records.js';
+import { isPair, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
 import type { Parsed } from './syntax.js';
@@ -381,6 +381,15 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
       continue;
     }
+    if (fn.records?.some((r) => isPair(r.sort)) || (fn.object && isPair(fn.object.sort))) {
+      diagnostics.push(
+        error(
+          fn.loc,
+          'Checked exports cannot check an array with a fixed length. Pass and return its elements by name',
+        ),
+      );
+      continue;
+    }
     const root = (p: Param) => p.name.split(/[.[#]/)[0]!;
     const inputs = parameters.map((p) => p.name.getText());
     // An object from which the function reads no key has no input.
@@ -467,6 +476,7 @@ export function guardExports(
     // The clauses read an element as the only one of an array.
     const read = records && !records.array ? `(${returned} === undefined ? [] : [${returned}])` : returned;
     const { object, missing } = fn;
+    if (object) scans.push(...arraysIn(name + '.result', object.sort));
     const nil = records?.optional ? nullable('boolean', { null: false, undefined: true }) : (missing ?? object?.nil);
     const whole = object?.sort ?? (missing ? undefined : fn.fields?.filter((f) => !f.payload));
     const valid = records

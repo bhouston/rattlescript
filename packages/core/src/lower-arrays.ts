@@ -51,6 +51,7 @@ import {
   firstField,
   objectKeys,
   recordPath,
+  refuseUnclaimed,
   there,
   unsupportedCall,
   visitedPath,
@@ -655,6 +656,7 @@ function joined(
       : visited
         ? { sort: scope.get(visited) as ArraySort, expr: { kind: 'array', name: visited, loc: location(e) } as const }
         : arrayValue(lowering, e.expression, scope, mode, sort, true);
+    if (!array) refuseUnclaimed(lowering, e.expression, scope, mode);
     if (!array)
       return fail(e, 'Expected to spread an array binding, literal, map, filter, slice or array-returning call');
     ({ sort } = array);
@@ -902,8 +904,10 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
       return !!lowering.signatures.get(expr.name)?.fn.newArray;
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
+    case 'external':
+      return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted', 'external'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
   }
 }
 

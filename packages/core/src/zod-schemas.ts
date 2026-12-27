@@ -1,11 +1,22 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
-import { arrayType, literalText, nilOf, type Policy } from './declared-sorts.js';
-import { isNullable, nullable } from './ir.js';
-import type { Expr, Location, Nullable, Scalar, Shape, Sort } from './ir.js';
+import { isDate, arrayType, literalText, nilOf, type Policy } from './declared-sorts.js';
+import { isNullable, nullable, presenceOf } from './ir.js';
+import type { Expr, Location, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
-import { arraysOf, explain, inputsOf, mixedElement, presentType, refuseKey, whenThere } from './records.js';
+import { predicate } from './numeric-refinement.js';
+import {
+  arrayInputs,
+  arraysOf,
+  explain,
+  inputsOf,
+  mixedElement,
+  presentType,
+  reasonOf,
+  refuseKey,
+  whenThere,
+} from './records.js';
 import { ifPresent } from './tagged-unions.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
@@ -23,6 +34,7 @@ import { fail, location, Unsupported } from './unsupported.js';
 // - `.default(v)` gives `v` without its rules in Zod 4, and checks it in Zod 3. So each fact becomes `rules || x === v`.
 // - `.optional()` and `.nullable()` give undefined and null as they are, and the rules hold for any other value.
 // - A union gives the value of one member that accepts the input.
+// - `z.date()` rejects an invalid date in both. Zod 3 gives a copy, and Zod 4 the Date of the input. See `holdsDate`.
 // - `z.array` makes a dense array in both, whose length and elements have the rules. In Zod 3 a later `.min` or
 //   `.nonempty` replaces an earlier one, and so does a later `.max` or `.length`. In some versions `.length` also takes
 //   the place of `.min` and `.max`, and they that of `.length`. So only the last rule for each end gives a fact.
@@ -34,7 +46,7 @@ import { fail, location, Unsupported } from './unsupported.js';
 type Test = (value: Expr) => Expr;
 /** One kind of values that a scalar schema gives, with what is known of them. */
 interface Alternative {
-  kind: Scalar;
+  kind: Scalar | 'Date';
   /** The type that TypeScript gives it, as in `number` or `"a"`. A default adds none. */
   type?: string;
   tests: Test[];
@@ -131,7 +143,7 @@ function schemaConst(name: ts.Node, checker: ts.TypeChecker): ts.VariableDeclara
   return d.getSourceFile().isDeclarationFile ? undefined : d;
 }
 
-const supported = 'z.object, z.array, z.number, z.string, z.boolean, z.bigint, z.literal, z.enum and z.union';
+const supported = 'z.object, z.array, z.number, z.string, z.boolean, z.bigint, z.date, z.literal, z.enum and z.union';
 const short = (node: ts.Node) => node.getText().split('\n')[0]!.slice(0, 60);
 
 const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
@@ -214,7 +226,7 @@ const scalarChecksOnly = new Set(['refine']);
 const stringChecksOnly = new Set(['regex', 'startsWith', 'endsWith', 'includes']);
 
 /** The facts that a method adds to a scalar. None, if the method only rejects values in a way that no fact states. */
-function rule(kind: Scalar, method: string, call: ts.CallExpression): Test[] | undefined {
+function rule(kind: Scalar | 'Date', method: string, call: ts.CallExpression): Test[] | undefined {
   const [op, count] = order[method] ?? [];
   if (kind === 'float64') {
     if (op) {
@@ -237,6 +249,8 @@ function rule(kind: Scalar, method: string, call: ts.CallExpression): Test[] | u
     }
     if (method === 'multipleOf') return [];
   }
+  // `.min` and `.max` of a Date only reject values here. No fact states the limit.
+  if (kind === 'Date') return method === 'min' || method === 'max' ? [] : undefined;
   if (kind !== 'string') return;
   if (stringChecksOnly.has(method)) return [];
   const [least, most] = lengths(method, call) ?? fail(name(call), changes(method));
@@ -266,7 +280,7 @@ function extended(inner: Schema, method: string, call: ts.CallExpression, checke
   const own = { ...inner, node: call };
   const wrapped = { ...own, open: undefined };
   const plainly = (): unknown => call.arguments.length && fail(call, `Expected .${method}() without an argument`);
-  if (checksOnly.has(method) || (scalars && scalarChecksOnly.has(method))) return own;
+  if (checksOnly.has(method) || (scalars && !holdsDate(inner) && scalarChecksOnly.has(method))) return own;
   switch (method) {
     case 'optional':
       plainly();
@@ -315,7 +329,7 @@ function extended(inner: Schema, method: string, call: ts.CallExpression, checke
     method === 'superRefine'
       ? 'In Zod 4 its function can replace the value through ctx.value after the rules before it were checked'
       : scalarChecksOnly.has(method)
-        ? `Its function gets the ${element ? 'array' : 'object'} and can change ${element ? 'the elements after the' : 'the fields after their'} rules were checked`
+        ? `Its function gets the ${element ? 'array' : scalars ? 'Date' : 'object'} and can change ${element ? 'the elements after the' : scalars ? 'it after the' : 'the fields after their'} rules were checked`
         : undefined;
   return fail(name(call), changes(method, why));
 }
@@ -390,6 +404,8 @@ function base(call: ts.CallExpression, method: string, checker: ts.TypeChecker, 
     case 'boolean':
     case 'bigint':
       return { ...made, open: true, scalars: [{ kind: method, type: method, tests: [] }] };
+    case 'date':
+      return { ...made, open: true, scalars: [{ kind: 'Date', type: 'Date', tests: [] }] };
     case 'null':
     case 'undefined':
       return { ...made, nil: { ...none, [method]: true }, scalars: [] };
@@ -507,7 +523,7 @@ function membersOf(type: ts.Type): string[] | undefined {
   const found = (type.isUnion() ? type.types : [type]).flatMap((t) =>
     t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)
       ? []
-      : [kinds.find(([flag]) => t.flags & flag)?.[1] ?? literalText(t)],
+      : [kinds.find(([flag]) => t.flags & flag)?.[1] ?? (isDate(t) ? 'Date' : literalText(t))],
   );
   return found.every((one) => one !== undefined) ? found : undefined;
 }
@@ -529,7 +545,7 @@ function normal(members: string[]): string {
     .toSorted()
     .join('|');
 }
-const scalarNames = new Set(['number', 'string', 'bigint', 'boolean']);
+const scalarNames = new Set(['number', 'string', 'bigint', 'boolean', 'Date']);
 
 /** Whether TypeScript gives a value of the schema the type that was read. A method of another meaning would not. */
 function agrees(schema: Schema, type: ts.Type, checker: ts.TypeChecker, optional = false): boolean {
@@ -571,12 +587,19 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
     const kinds = new Set(scalars.map(({ kind }) => kind));
     if (kinds.has('float64') && policy.defaultSort !== 'float64')
       fail(node, 'A number of a schema is a float64, and a plain number is a safe integer in this function');
-    const sort = kinds.size === 1 ? nullable([...kinds][0], nil) : 'unknown';
-    if (within === 'array' && sort === 'unknown') fail(node, mixedElement);
+    const [kind] = kinds;
+    const sort = kinds.size === 1 && kind !== 'Date' ? nullable(kind, nil) : 'unknown';
+    if (within === 'array' && sort === 'unknown')
+      fail(
+        node,
+        kinds.has('Date')
+          ? 'A Date in an array, or in an object that a function returns, is unsupported in a schema'
+          : mixedElement,
+      );
     return { sort, ...(nil.undefined && { optional: true }) };
   }
-  if (nil.null || nil.undefined) {
-    if (fields && (within === 'field' || within === 'nullable'))
+  if (fields && (nil.null || nil.undefined)) {
+    if (within === 'field' || within === 'nullable')
       return {
         sort: shapeOf(fields, policy, 'nullable'),
         nil: nullable('boolean', nil) as Nullable,
@@ -584,9 +607,7 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
       };
     fail(
       node,
-      fields
-        ? 'An object that can be null or undefined is supported in a schema only as a field, and not in an array or a result'
-        : 'An array that can be null or undefined is unsupported in a schema',
+      'An object that can be null or undefined is supported in a schema only as a field, and not in an array or a result',
     );
   }
   if (fields) return { sort: shapeOf(fields, policy, within) };
@@ -595,11 +616,16 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
       node,
       within === 'nullable'
         ? 'An array in an object that can be null or undefined is unsupported in a schema'
-        : 'An array in the elements of another array is unsupported in a schema',
+        : 'An array in the elements of another array, or in an object that a function returns, is unsupported in a schema',
     );
   const { sort } = partOf(element!, policy, 'array');
   if (!inputsIn('', { sort }).length) fail(node, 'No field of the objects in this array can be read');
-  return { sort, array: true };
+  return {
+    sort,
+    array: true,
+    ...((nil.null || nil.undefined) && { nil: nullable('boolean', nil) as Nullable }),
+    ...(nil.undefined && { optional: true }),
+  };
 }
 
 /** The fields that can be read. The others keep the reason for a use of them. */
@@ -619,14 +645,22 @@ function shapeOf(fields: NonNullable<Schema['fields']>, policy: Policy, within: 
 function refuseUnread(shape: Shape, { fields }: Schema, type: ts.Node) {
   for (const [name, field] of fields!) {
     const own = shape.find((one) => one.name === name);
-    if (!own) fail(type, `A result needs a schema whose fields can all be read. The field ${name} of this one cannot`);
+    if (!own)
+      fail(
+        type,
+        `A result needs a schema whose fields can all be read. The field ${name} of this one cannot: ${reasonOf(shape, name)}`,
+      );
     if (typeof own.sort !== 'string') refuseUnread(own.sort, field as Schema, type);
   }
 }
 
 /** The inputs of a value with this name. */
-export const inputsIn = (name: string, { sort, array }: Part) =>
-  array ? arraysOf(name, sort) : typeof sort === 'string' ? [{ name, sort }] : inputsOf(name, sort);
+export const inputsIn = (name: string, { sort, array, nil }: Part): Param[] =>
+  array
+    ? arrayInputs(name, { sort, ...(nil && { nil }) })
+    : typeof sort === 'string'
+      ? [{ name, sort }]
+      : inputsOf(name, sort);
 
 function sizeFacts({ least, most, empty }: Size = {}, size: Expr): Expr[] {
   const than = (op: string, limit: number) => binary(op, size, { kind: 'literal', value: limit, loc: size.loc });
@@ -639,7 +673,10 @@ function sizeFacts({ least, most, empty }: Size = {}, size: Expr): Expr[] {
 
 /** What the schema says of the value `name`, or of its element at `index`. */
 function factsOf(schema: Schema, { sort, array, nil }: Part, name: string, loc: Location, index?: Expr): Expr[] {
-  if (nil) return factsOf(schema, { sort }, name, loc).map((fact) => ifPresent(whenThere(name, nil), fact));
+  if (nil) {
+    const there = whenThere(array ? presenceOf(name) : name, nil);
+    return factsOf(schema, { sort, ...(array && { array }) }, name, loc).map((fact) => ifPresent(there, fact));
+  }
   if (array) {
     const upper: Expr = { kind: 'length', name: arraysOf(name, sort)[0]!.name, loc };
     const at: Expr = { kind: 'var', name: '#element', loc };
@@ -658,6 +695,13 @@ function factsOf(schema: Schema, { sort, array, nil }: Part, name: string, loc: 
   return scalarFacts(schema, sort, index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc });
 }
 
+const validDate: Test = (value) =>
+  binary(
+    '&&',
+    predicate('Date', value, 'unknown')!,
+    notNaN({ kind: 'date', of: 'time', operand: value, loc: value.loc }),
+  );
+
 function scalarFacts({ scalars, nil }: Schema, sort: Sort, value: Expr): Expr[] {
   const { loc } = value;
   const as = (target: Scalar): Expr => ({ kind: 'convert', target, operand: value, loc });
@@ -666,6 +710,7 @@ function scalarFacts({ scalars, nil }: Schema, sort: Sort, value: Expr): Expr[] 
     return [
       some([
         ...scalars!.map(({ kind, tests }) => {
+          if (kind === 'Date') return validDate(value);
           const of = kind === 'float64' ? 'number' : kind;
           return every([{ kind: 'test', test: 'typeof', of, operand: value, loc }, ...tests.map((t) => t(as(kind)))]);
         }),
@@ -676,7 +721,7 @@ function scalarFacts({ scalars, nil }: Schema, sort: Sort, value: Expr): Expr[] 
   const [first, ...others] = scalars!;
   // A value of one alternative can be any of its kind.
   if (scalars!.some(({ tests }) => !tests.length)) return [];
-  const given = isNullable(sort) ? as(first!.kind) : value;
+  const given = isNullable(sort) ? as(first!.kind as Scalar) : value;
   const facts = others.length
     ? [some(scalars!.map(({ tests }) => every(tests.map((t) => t(given)))))]
     : first!.tests.map((t) => t(given));
@@ -803,6 +848,11 @@ export function refuseSchemaPattern(type: ts.TypeNode | undefined, pattern: ts.N
 export function schemaElement(type: ts.TypeNode, checker: ts.TypeChecker, policy: Policy) {
   const schema = schemaOfType(type, checker);
   const objects = schema?.element ?? schema;
+  if (schema?.element && (schema.nil.null || schema.nil.undefined))
+    fail(
+      type,
+      'A result cannot have the type of a schema for an array that can be null or undefined. Write the type out, as in readonly number[] | undefined',
+    );
   if (!objects?.fields) return;
   if (schema!.nil.null || schema!.nil.undefined || objects.nil.null || objects.nil.undefined) partOf(schema!, policy);
   const { sort } = partOf(objects, policy, 'array');
@@ -827,7 +877,8 @@ export function schemaFacts(
   const schema = schemaOfType(object ?? type, checker);
   if (!schema) return [];
   const loc = location(type!);
-  if (nil) return factsOf(schema, { ...partOf(schema, policy, 'nullable'), nil }, name, loc);
+  if (nil)
+    return factsOf(schema, { ...partOf(schema, policy, schema.element ? undefined : 'nullable'), nil }, name, loc);
   if (!single) return factsOf(schema, partOf(schema, policy), name, loc);
   const { sort } = partOf(schema, policy, 'array');
   if (single === 'always') return factsOf(schema, { sort }, name + '[]', loc, { kind: 'literal', value: 0, loc });
@@ -878,6 +929,19 @@ export function parseCall(node: ts.Node, checker: ts.TypeChecker) {
 /** Whether an expression gives the value of a parse. The promise of `parseAsync` is none without its `await`. */
 export const isParse = (node: ts.Node, checker: ts.TypeChecker) => !!parseCall(node, checker);
 
+/** Whether a schema gives a Date. Zod 4 gives the one of the input, so code that has the input can change it. */
+const holdsDate = ({ scalars, element, fields }: Schema): boolean =>
+  !!scalars?.some(({ kind }) => kind === 'Date') ||
+  (!!element && holdsDate(element)) ||
+  [...(fields?.values() ?? [])].some((field) => !(field instanceof Unsupported) && holdsDate(field));
+
+/** The same for an expression with {@link isParse}. */
+export function parsesDate(node: ts.Node, checker: ts.TypeChecker): boolean {
+  const { receiver } = parseCall(node, checker)!;
+  const declaration = schemaConst(receiver, checker);
+  return !!declaration && holdsDate(readSchema(declaration.initializer!, checker));
+}
+
 /** Whether a name is that of a type alias, which a schema of the same name does not make a use of the schema. */
 export const namesType = (id: ts.Identifier): boolean => ts.isTypeAliasDeclaration(id.parent) && id.parent.name === id;
 
@@ -916,6 +980,11 @@ export function readParse(node: ts.Node, checker: ts.TypeChecker, policy: Policy
     fail(
       call,
       `${method} is unsupported for Zod 4 before 4.0.6, which accepts a wrong value of an optional field if other code removes the field from the input during the await. Zod 3.25 has such a version as zod/v4`,
+    );
+  if (waitingParses.includes(method) && holdsDate(schema))
+    fail(
+      call,
+      `${method} of a schema with z.date is unsupported. Zod 4 gives the Date of the input, which other code can change during the await`,
     );
   const part = partOf(schema, policy);
   const trusted: TrustedDeclaration = {

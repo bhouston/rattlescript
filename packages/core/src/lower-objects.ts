@@ -60,7 +60,9 @@ export function fieldPath(lowering: Lowering, node: ts.Expression): [owner: stri
   if (ts.isIdentifier(node)) {
     const name = lowering.nameOf(node);
     const dot = name.lastIndexOf('.');
-    return dot > 0 && !objects.has(name) ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
+    const owner = name.slice(0, dot);
+    // The name of an array in a record has a dot too, as `r.data`.
+    return dot > 0 && objects.has(owner) && !objects.has(name) ? [owner, name.slice(dot + 1)] : undefined;
   }
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
   const owner = objectPath(lowering, node.expression);
@@ -94,7 +96,7 @@ export function presence(lowering: Lowering, node: ts.Expression): Expr | undefi
       ? input(lowering, location(node), flags.at(-1)!, flags.slice(0, -1))
       : undefined;
   }
-  if (field && objects.get(field[0])!.fields.get(field[1])!.nullable)
+  if (field && objects.get(field[0])?.fields.get(field[1])?.nullable)
     return input(lowering, location(node), field.join('.') + ' !== null', guardOf(lowering, field[0]));
 }
 

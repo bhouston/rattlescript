@@ -43,7 +43,7 @@ test.each([
   ['this.output.length === 2', 'this.output.length === 1', 'out of bounds'],
   ['this.stride === 2', 'this.stride === 0', 'Cannot write the input Float64Array'],
   ['++i', '--i', 'Supply an explicit loop invariant (Loop invariant failed on entry)'],
-  ['this.stride === 2', 'this.stride <= 2', 'Unsupported loop. Add /** @invariant ... @decreases ... */'],
+  ['this.stride === 2', 'this.stride <= 2', 'out of bounds'],
   ['output[i]=', 'input[i]=', 'Cannot write'],
   ['return output', 'return input', 'Postcondition failed'],
   ['this.output.length === 2', 'this.output.length > 0', 'out of bounds'],
@@ -352,7 +352,7 @@ class Reader extends Samples {
  read(){return this.copy(1);}
 }`;
 test.each([
-  ['extends Samples', '', 'Expected a unique synchronous instance method'],
+  ['extends Samples', '', 'Expected a unique instance method'],
   ['this.copy(1)', 'this.read()', 'Recursive method call'],
   ['this.copy(1)', 'this.copy(1,2)', 'Unexpected argument'],
   [
@@ -595,7 +595,7 @@ test.each([
   [
     'a loop of unknown length',
     views(['@param {number} n', '@ensures true'], 'm(n) { for (let i = 0; i < n; i++) { this.a[0] = i; } }'),
-    'Unsupported loop. Add /** @invariant ... @decreases ... */',
+    'Unsafe integer arithmetic',
   ],
   [
     'a loop with a break',
@@ -706,7 +706,7 @@ export class P {
    */
   m(a) { a[0] = 1; }
 }`,
-    'Cannot name the object in a write of #cells',
+    'Cannot name the object in a write of #view cells',
   ],
   [
     'a write to the view of another field',

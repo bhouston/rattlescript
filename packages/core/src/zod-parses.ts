@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { arrayName, isArray } from './ir.js';
-import type { ArraySort, Expr, ExternalCall, Shape, Sort, Stmt } from './ir.js';
+import { arrayName, isArray, presenceOf } from './ir.js';
+import type { ArraySort, Expr, ExternalCall, Nullable, Shape, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { bindPath } from './lower-records.js';
 import { executable, type Lowering, type RecordPath } from './lowering.js';
@@ -62,7 +62,8 @@ export function parsed(
   const value = safe ? name + '.data' : name;
   // Each input is any value of its type. All arrays of one array of objects have one length.
   const lengths = new Map<string, Expr>();
-  for (const { name: own, sort } of inputsIn(value, part)) {
+  for (const { name: own, sort, when } of inputsIn(value, part)) {
+    if (when?.tag === presenceOf(arrayName(own))) lowering.admit(arrayName(own), when.sort as Nullable, scope);
     let length: Expr | undefined;
     if (isArray(sort)) {
       const array = arrayName(own);

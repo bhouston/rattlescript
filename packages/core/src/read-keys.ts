@@ -1,15 +1,20 @@
 import ts from 'typescript';
-import { readParts, trustedBody } from './contract-expression.js';
+import { marker, readParts, trustedBody } from './contract-expression.js';
 import { hasDate, nilOf } from './declared-sorts.js';
+import { isFunctionValue } from './inner-functions.js';
 import { platformFile } from './library.js';
 import { implementation, resolveSymbol, valueSymbol } from './module-scope.js';
 import { pureParameters } from './module-writes.js';
 import { hasNoGetter } from './property-origin.js';
 import { namesOf } from './scopes.js';
+import { returnType } from './signature-types.js';
 import { topLevel } from './untrusted.js';
 
 /** The names that code reads from an object by a literal key, and those that it reads from the value of each. */
 export interface Keys extends Map<string, Keys> {}
+
+const isAccess = (node: ts.Node): node is ts.AccessExpression =>
+  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** The literal key of `p.x` or `p['x']`. */
 export function literalKey(node: ts.AccessExpression): string | undefined {
@@ -76,16 +81,20 @@ export function handedOver(node: ts.Expression): ts.Expression[] | undefined {
 }
 
 /**
- * The locals in an argument that only picks among existing values, as `options?.in || date` does, or puts them in a new
- * object. Undefined for any other code. The parameters of the caller are left out, because they can have no input.
+ * The locals and function literals in an argument that only picks among existing values, as `options?.in || date` does,
+ * or puts them in a new object. Undefined for any other code. The parameters of the caller are left out, because they
+ * can have no input.
  */
-export function pickedLocals(node: ts.Expression, checker: ts.TypeChecker): ts.Identifier[] | undefined {
+export function pickedLocals(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+): (ts.Identifier | ts.ArrowFunction | ts.FunctionExpression)[] | undefined {
   const keyword = [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword];
   const others = handedOver(node)?.filter(
     (part) => !ts.isLiteralExpression(part) && !keyword.includes(part.kind) && !parameterOf(part, checker),
   );
-  const plain = (part: ts.Expression): part is ts.Identifier =>
-    ts.isIdentifier(part) && !ts.isShorthandPropertyAssignment(part.parent);
+  const plain = (part: ts.Expression): part is ts.Identifier | ts.ArrowFunction | ts.FunctionExpression =>
+    isFunctionValue(part) || (ts.isIdentifier(part) && !ts.isShorthandPropertyAssignment(part.parent));
   return others?.every(plain) ? others : undefined;
 }
 
@@ -171,6 +180,97 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
   );
 }
 
+/** Whether a function can give an element of an array, as in `return xs[i]`, whose identity a caller can ask for. */
+export function givesElement(
+  node: ts.SignatureDeclaration,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Node>(),
+): boolean {
+  if (seen.has(node)) return false;
+  seen.add(node);
+  const isElement = (value: ts.Expression): boolean => {
+    if (wrapped(value) || ts.isPropertyAccessExpression(value)) return isElement(value.expression);
+    if (chooses(value)) return isElement(value.left) || isElement(value.right);
+    if (ts.isConditionalExpression(value)) return isElement(value.whenTrue) || isElement(value.whenFalse);
+    if (ts.isElementAccessExpression(value)) return true;
+    if (ts.isIdentifier(value)) {
+      const d = valueSymbol(value, checker)?.valueDeclaration;
+      const root = d && ts.isBindingElement(d) ? ts.walkUpBindingElementsAndPatterns(d) : d;
+      if (!root || !ts.isVariableDeclaration(root) || seen.has(root)) return false;
+      seen.add(root);
+      const fixed = ts.getCombinedNodeFlags(root) & ts.NodeFlags.Const;
+      return !fixed || !root.initializer || isElement(root.initializer);
+    }
+    if (!ts.isCallExpression(value)) return false;
+    const target = called(value, checker);
+    return !target?.body || givesElement(target, checker, seen);
+  };
+  const visit = (at: ts.Node): boolean =>
+    ts.isReturnStatement(at)
+      ? !!at.expression && isElement(at.expression)
+      : !ts.isFunctionLike(at) && !!ts.forEachChild(at, visit);
+  const body = 'body' in node ? (node.body as ts.Block | ts.Expression | undefined) : undefined;
+  return !!body && (ts.isBlock(body) ? visit(body) : isElement(body));
+}
+
+/** The keys of the arrays in an object of this type, and in the objects that it always has. */
+export function arrayKeys(type: ts.Type, checker: ts.TypeChecker): Keys {
+  let left = 1000;
+  const ofType = (object: ts.Type, depth: number): Keys =>
+    new Map(
+      (depth > 5 || !(object.flags & ts.TypeFlags.Object) || checker.isArrayLikeType(object)
+        ? []
+        : checker.getPropertiesOfType(object)
+      ).flatMap((field) => {
+        if (--left < 0) return [];
+        const own = checker.getTypeOfSymbol(field);
+        if (checker.isArrayType(checker.getNonNullableType(own))) return [[field.name, new Map()]];
+        const inner = ofType(own, depth + 1);
+        return inner.size ? [[field.name, inner]] : [];
+      }),
+    );
+  return ofType(type, 0);
+}
+
+const readsResult = new WeakMap<ts.Node, boolean>();
+/**
+ * Whether the contract of a function reads an array in the object that the function returns. A read that this leaves
+ * out is an error, because the result then has no arrays. See `objectResult`.
+ */
+export function readsResultArray(fn: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
+  const known = readsResult.get(fn);
+  if (known !== undefined) return known;
+  const { body } = fn as ts.FunctionLikeDeclaration;
+  const arrays = arrayKeys(returnType(fn, checker), checker);
+  const reads = (all: Keys, read: Keys): boolean =>
+    [...all].some(([key, inner]) => read.has(key) && (!inner.size || reads(inner, read.get(key)!)));
+  const found =
+    arrays.size > 0 &&
+    !!body &&
+    ts.isBlock(body) &&
+    body.statements.some((clause) => {
+      const call = ts.isExpressionStatement(clause) ? clause.expression : undefined;
+      if (!call || !ts.isCallExpression(call) || marker(checker, call) !== 'ensures') return false;
+      const post = call.arguments[0];
+      const result = post && ts.isArrowFunction(post) ? post.parameters[0] : undefined;
+      return !!result && reads(arrays, readKeys(result.name, checker, false));
+    });
+  readsResult.set(fn, found);
+  return found;
+}
+
+/** The keys that the callers of a function can read from the object that it returns. See `objectResult`. */
+function returnedKeys(node: ts.Expression, checker: ts.TypeChecker): Keys {
+  const { parent } = node;
+  const fn = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : parent;
+  const declared =
+    fn && (ts.isFunctionDeclaration(fn) || (ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent)));
+  if (!declared) return new Map();
+  return readsResultArray(fn, checker) && !givesElement(fn, checker)
+    ? arrayKeys(returnType(fn, checker), checker)
+    : new Map();
+}
+
 /** Whether an expression is only part of an argument for a parameter that no check reads. */
 function passedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
   let argument: ts.Node = node;
@@ -190,10 +290,63 @@ function passedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
 }
 
 /**
- * The keys that a function reads from a parameter, also in its contracts, by other names and in the functions that it
- * passes the object to. A read that this leaves out is an error, because it has no input.
+ * Whether an expression is a parameter, a top-level constant or an object in a field of one, also by the name of a
+ * `const`. No element of an array is, nor what a callback gets.
  */
-export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Keys {
+function outsideArrays(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (wrapped(node)) return outsideArrays(node.expression, checker);
+  if (isAccess(node)) return literalKey(node) !== undefined && outsideArrays(node.expression, checker);
+  const declaration = ts.isIdentifier(node) && valueSymbol(node, checker)?.valueDeclaration;
+  return !!declaration && declaredOutside(declaration, checker);
+}
+
+function declaredOutside(declaration: ts.Declaration, checker: ts.TypeChecker): boolean {
+  let root: ts.Node = declaration;
+  while (ts.isBindingElement(root)) {
+    if (ts.isArrayBindingPattern(root.parent)) return false;
+    root = root.parent.parent;
+  }
+  if (ts.isParameter(root)) return !ts.findAncestor(root.parent.parent, ts.isFunctionLike);
+  if (!ts.isVariableDeclaration(root) || !(ts.getCombinedNodeFlags(root) & ts.NodeFlags.Const)) return false;
+  if (!root.initializer) return false;
+  return !ts.findAncestor(root, ts.isFunctionLike) || outsideArrays(root.initializer, checker);
+}
+
+/**
+ * The names of the fields of elements whose length a function or one that it calls reads, as in
+ * `orders[i].items.length`, also by another name of the field. A read that this leaves out is an error, because it has
+ * no input.
+ */
+export function lengthsRead(fn: ts.Node, checker: ts.TypeChecker): Set<string> {
+  const found = new Set<string>();
+  const seen = new Set<ts.Node>();
+  const nameField = (node: ts.Expression): void => {
+    if (wrapped(node)) return nameField(node.expression);
+    const key = isAccess(node) ? literalKey(node) : undefined;
+    if (key !== undefined && !outsideArrays(node, checker)) found.add(key);
+    const d = ts.isIdentifier(node) && valueSymbol(node, checker)?.valueDeclaration;
+    if (d && ts.isBindingElement(d) && !declaredOutside(d, checker)) found.add((d.propertyName ?? d.name).getText());
+    if (d && ts.isVariableDeclaration(d) && d.initializer && !ts.isIdentifier(d.initializer)) nameField(d.initializer);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'length') nameField(node.expression);
+    const target = ts.isCallExpression(node) && called(node, checker);
+    if (target && !seen.has(target)) {
+      seen.add(target);
+      visit(target);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(fn);
+  return found;
+}
+
+/**
+ * The keys that a function reads from a parameter, also in its contracts, by other names and in the functions that it
+ * passes the object to. A read that this leaves out is an error, because it has no input. `returned` says whether a
+ * return of the object reads what the callers can read. Without it, no answer depends on that of another function.
+ */
+export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker, returned = true): Keys {
   // Functions can call each other in a cycle. The keys of each name grow until a pass adds none.
   const known = new Map<ts.Symbol, Keys>();
   let seen = new Set<ts.Symbol>();
@@ -252,6 +405,8 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) return ofName(parent.name);
     if ((ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent))
       return (ts.isIdentifier(parent.name) && ofValue(parent.parent).get(parent.name.text)) || new Map();
+    if (ts.isReturnStatement(parent) || ts.isArrowFunction(parent))
+      return returned ? returnedKeys(node, checker) : new Map();
     const target = ts.isCallExpression(parent) ? called(parent, checker) : undefined;
     const taken = target?.parameters[(parent as ts.CallExpression).arguments.indexOf(node)];
     return taken ? ofName(taken.name) : new Map();

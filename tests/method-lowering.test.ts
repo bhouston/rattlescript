@@ -1730,6 +1730,12 @@ ${pair(same + '\n' + tags, body)}`;
       'Cannot name',
     ],
     ['a local that changes', '@writes this.scale', 'let o = this; o = other; o.scale = 1;', 'Cannot name the object'],
+    [
+      'a field of a new object that leads to another',
+      '@writes none',
+      'const s = new Slot(other); s.held.scale = 1;',
+      'Cannot name',
+    ],
     ['a constructor', '@writes this.scale', 'const s = new Slot(other);', 'Cannot name the object in a write of scale'],
     ['an element', '@requires this.elements.length === 2\n@writes none', 'this.elements[0] = 1;', 'in a write of 0'],
   ])('reject %s', async (_, tags, body, message) => {
@@ -2553,7 +2559,7 @@ function receiver(v) { return this.x; }
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
     ['a receiver', 'return receiver(1) > 0;', 'this is unsupported outside a class'],
     ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
-    ['a nested function', 'return nested(1) > 0;', 'Expected a synchronous top-level function: inner'],
+    ['a nested function', 'return nested(1) > 0;', 'Expected a top-level function: inner'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);
   });

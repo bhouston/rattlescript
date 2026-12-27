@@ -17,6 +17,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import {
+  arrayName,
   collectionParts,
   elementSort,
   isArray,
@@ -40,7 +41,7 @@ import { convert as convertScalar, truth, type ObjectType, type Typed } from './
 import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
-import { resultAnnotation } from './lower-await.js';
+import { isAsync, resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
 
 /**
@@ -114,23 +115,6 @@ export function once(lowering: Lowering, value: Typed, body: (value: Typed) => T
   return { ...result, expr: { kind: 'binding', loc, name, value: value.expr, body: result.expr } };
 }
 
-// Recognize the local binding (including import aliases), never the spelling
-// of a call. A shadowing parameter called "requires" is not a contract.
-export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
-  if (!ts.isIdentifier(call.expression)) return;
-  const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.[0];
-  if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
-  const clause = binding.parent.parent;
-  const source = clause.parent.moduleSpecifier;
-  if (
-    clause.phaseModifier === ts.SyntaxKind.TypeKeyword ||
-    !ts.isStringLiteral(source) ||
-    source.text !== '@rattlescript/core'
-  )
-    return;
-  return (binding.propertyName ?? binding.name).text;
-}
-
 /** Whether a name is the global undefined, which has no declaration. */
 export const isUndefined = (lowering: Lowering, node: ts.Expression, scope: Scope): boolean =>
   ts.isParenthesizedExpression(node)
@@ -199,7 +183,7 @@ export interface ObjectForms {
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
-  expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, condition?: boolean): Typed | undefined;
+  expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
   initializers?(lowering: Lowering): Stmt[];
@@ -274,7 +258,11 @@ export interface RecordPath {
   indexed?: true;
   /** For a field behind `?.`, the object that can be missing. */
   optional?: RecordPath;
+  /** For the result of a function without arrays in its model: whether a claim about one would let callers read them. */
+  claimable?: () => boolean;
 }
+
+export { marker } from './contract-expression.js';
 
 export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
 
@@ -403,7 +391,7 @@ export class Lowering {
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
   /** The array parameters that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
-  private readonly optionalArrays = new Map<string, Nullable>();
+  readonly optionalArrays = new Map<string, Nullable>();
   /** Those that are there wherever the code being lowered runs. */
   private there: ReadonlySet<string> = new Set();
   /** Those that the code being lowered reads without a proof so far. */
@@ -489,8 +477,8 @@ export class Lowering {
           });
     }
     for (const { name, when } of this.fn.params) {
-      const array = when && /^[^.[]*/.exec(name)![0];
-      if (array && when.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Nullable);
+      const array = arrayName(name);
+      if (when?.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Nullable);
     }
   }
 
@@ -582,12 +570,22 @@ export class Lowering {
     this.newArrays.delete(name);
     this.collections.delete(name);
     this.dates.delete(name);
+    for (const array of this.optionalArrays.keys())
+      if ((array === name || array.startsWith(name + '.')) && !scope.has(presenceOf(array)))
+        this.optionalArrays.delete(array);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
     return name;
   }
 
   /** The array that a field of an object holds, as in `order.items`. */
-  fieldArray(given: ts.Expression): RecordPath | undefined {
+  fieldArray(node: ts.Expression): RecordPath | undefined {
+    const path = this.fieldPath(node);
+    if (path?.when) fail(node, unprovedArray(node));
+    return path;
+  }
+
+  /** The same for a look at what the field is. */
+  fieldPath(given: ts.Expression): RecordPath | undefined {
     const node = plainName(given);
     if (!ts.isPropertyAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
@@ -605,14 +603,13 @@ export class Lowering {
         field && {
           name: object.name + '.' + field.name,
           sort: field.sort,
-          ...(field.array && { array: field.array }),
-          ...(field.nil && { nil: field.nil }),
+          // `missing` says whether an array is there.
+          ...(field.array ? { array: field.array } : field.nil && { nil: field.nil }),
           ...(when && { when }),
         }
       );
     };
     const path = pathOf(node);
-    if (path?.array && path.when) fail(node, unprovedArray(node));
     return path?.array && path;
   }
 
@@ -696,12 +693,14 @@ export class Lowering {
     return (binding && this.names.get(binding)) ?? '#unbound:' + id.getText();
   }
 
-  /** The name of an array parameter that can be null or undefined, if an expression names one. This does not read it. */
+  /** The name of an array in a parameter that can be null or undefined, if an expression names one. This does not read it. */
   missing(node: ts.Expression): string | undefined {
     if (!this.optionalArrays.size) return;
     const id = plainName(node);
     const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
-    const name = symbol && this.names.get(symbol);
+    const part = this.parts.get(node);
+    const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
+    const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
 
@@ -810,11 +809,17 @@ export class Lowering {
   /** Whether TypeScript has ruled out null and undefined wherever a statement names an array. */
   private narrowed(node: ts.Node, name: string): boolean {
     let found = false;
+    const missable = (type: ts.Type) => Object.values(nilOf(type)).some(Boolean);
     const visit = (at: ts.Node): boolean => {
-      if (ts.isIdentifier(at) && ts.isExpression(at) && this.missing(at) === name) {
+      const id = ts.isPropertyAccessExpression(at) ? at.name : at;
+      if (ts.isIdentifier(id) && ts.isExpression(at) && this.missing(at) === name) {
         found = true;
-        const nil = nilOf(this.checker.getTypeAtLocation(at));
-        if (nil.null || nil.undefined || ts.isNonNullExpression(at.parent)) return false;
+        // TypeScript does not say that a key of an index signature can be absent, so it does not narrow the type either.
+        const symbol = ts.isPropertyAccessExpression(at)
+          ? this.checker.getTypeAtLocation(at.expression).getProperty(id.text)
+          : this.checker.getSymbolAtLocation(id);
+        const known = symbol && missable(this.checker.getTypeOfSymbol(symbol));
+        if (!known || missable(this.checker.getTypeAtLocation(at)) || ts.isNonNullExpression(at.parent)) return false;
       }
       return !ts.forEachChild(at, (child) => !visit(child));
     };
@@ -974,7 +979,10 @@ export class Lowering {
     const lower = () => this.withCalls(node, () => this.lowerStatement(this, node, scope));
     if (!this.optionalArrays.size) return lower();
     const before = this.there;
-    const arrays = [...this.optionalArrays.keys()];
+    // Other code can change a field of a parameter while an async function waits, so there each read has its own proof.
+    const changes = (name: string) =>
+      name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name));
+    const arrays = [...this.optionalArrays.keys()].filter((name) => !changes(name));
     // A name in the scope says that an earlier statement of the block or of one around it has the proof.
     const known = (name: string) => '#there:' + name;
     const there = new Set(arrays.filter((name) => scope.has(known(name))));

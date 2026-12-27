@@ -310,7 +310,8 @@ export function closed(
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     return (
       !!declaration &&
-      (constants.has(declaration) || ((node.text === 'NaN' || node.text === 'Infinity') && global(node)))
+      (constants.has(declaration) ||
+        (['NaN', 'Infinity', 'parseFloat', 'parseInt'].includes(node.text) && global(node)))
     );
   }
   if (ts.isPropertyAccessExpression(node))

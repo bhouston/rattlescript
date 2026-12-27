@@ -57,7 +57,7 @@ test.each([
   ['set(x){this.x=x;return this;}', 'this.set(n);', 'Expected a parameter with a supported JSDoc type'],
   ['x=0;\n/** @param {Point} x */ set(x){this.x=x.x;return this;}', 'this.set(n);', 'Expected the declared class'],
   ['/** @param {uint8} x */ set(x){this.x=x;return this;}', 'this.set(this);', 'Expected number, got object'],
-  ['constructor(){this.init();}', 'const p=new Point();', 'Expected a unique synchronous instance method Point.init'],
+  ['constructor(){this.init();}', 'const p=new Point();', 'Expected a unique instance method Point.init'],
   ['constructor(){}', 'const p=new Point(); this.x=p.x;', expect.stringContaining('x can be undefined in a new Point')],
 ])('validates the inlined declaration %s', async (members, body, message) => {
   expect(await project(body, undefined, members)).toMatchObject({ message });
@@ -65,12 +65,9 @@ test.each([
 
 test.each([
   ['if(n<0)return false; for(let i=0;i<2;i++){if(i===n)return true;}', 'Postcondition failed'],
-  [
-    'for(let i=0;i<n;i++){if(i===n)return true;}',
-    'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
-  ],
+  ['for(let i=0;i<n;i++){if(i===n)return true;}', 'Unsafe integer arithmetic'],
   ['if(n<0)return false; this.x=n;', 'Postcondition failed'],
-])('rejects unsupported read-only search %s', async (body, message) => {
+])('rejects a wrong read-only search %s', async (body, message) => {
   const result = await check(`
  class Search {
  bump(){this.x=1;return true;}

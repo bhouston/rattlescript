@@ -21,7 +21,7 @@ import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
-import { declaredName, fieldsRead, isArray, isCollection, isNullable } from './ir.js';
+import { declaredName, fieldsRead, isArray, isCollection, isHidden, isNullable } from './ir.js';
 import type { Expr, Fn, HeapField, Location, Param, Shape, Sort, Stmt } from './ir.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
@@ -29,6 +29,7 @@ import { standardCalls } from './isolated.js';
 import { invariantMethod } from './jsdoc.js';
 import { jsdocNumericName, numericAnnotationName, numericClaim, rejectLostType } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
+import { afterWait, checkAsync, isAsync, promiseType, refuseUnawaited, unwrap, waitsToStore } from './lower-await.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   lengthField,
@@ -50,6 +51,7 @@ import {
   type Mode,
   type Numbers,
   type ObjectForms,
+  type Use,
 } from './lowering.js';
 import type { MethodSources } from './method-source.js';
 import { hasBase, inheritedInvariants, withoutConstructor } from './subclasses.js';
@@ -240,6 +242,9 @@ type Access = {
 };
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
+/** The path of an object that a method made with `new`, with a number. Other objects can have it since. */
+const local = '#made';
+const isMade = (path = '') => path.startsWith(local) && !path.includes('.');
 /** What an assignment writes. The id names its temporaries. */
 type Place = { object: Expr; key: string; index?: Expr; declared: Declared; id: number };
 /**
@@ -454,6 +459,8 @@ function lowerWith(
   const replaced = new Set<string>();
   /** The fields without a type that a precondition says are null. */
   const absent = new Map<string, ts.Node>();
+  /** An `async` method or function that runs. Any code can run at its `await`. */
+  let waiting: Callable | undefined;
   /** The classes of the objects that the checked method makes for omitted arguments. */
   const newDefaults: ClassRef[] = [];
   let readsCell: ts.Node | undefined;
@@ -1018,6 +1025,13 @@ function lowerWith(
     // The placeholder of a callback that keeps every field but one. Each caller has the same requirement.
     const placeholder = ts.isMethodDeclaration(method) && !code ? notification(method, new Set(), 'this') : undefined;
     const { declaration, checker, file } = code ?? withContract(sources, method);
+    const waits = isAsync(method);
+    if (waits) {
+      checkAsync(declaration, checker, false, true);
+      if (part)
+        fail(method, 'An async method that a subclass overrides, or that overrides another one, is unsupported');
+      waiting ??= method;
+    }
     const defaults = numericDefaults(declaration, checker, !integers, mixed);
     const policy = { ...defaults, ...(integers && { defaultSort: plainSort }), method: true };
     const views = viewPaths(
@@ -1027,7 +1041,12 @@ function lowerWith(
       caller,
     );
     const layout = views.views.size > 0 || method.parameters.some((param) => isView(ts.getJSDocType(param)));
-    const permissions = ts.isMethodDeclaration(method) ? [] : ['reads', 'writes', 'preserves'];
+    const permissions = [
+      ...(ts.isMethodDeclaration(method) ? [] : ['reads', 'writes']),
+      ...(ts.isMethodDeclaration(method) && !waits ? [] : ['preserves']),
+      // The snapshot of an object would show what other code changes before the caller goes on.
+      ...(waits ? ['snapshot'] : []),
+    ];
     // A helper function can have a measure of its own, which is checked where the function is.
     const unknown = ['invariant', 'numeric', 'assert', ...(isMethod ? ['decreases'] : []), ...permissions];
     for (const { tagName } of ts.getJSDocTags(method))
@@ -1054,6 +1073,7 @@ function lowerWith(
     }
     // An object of a class that extends Array can be the array too.
     if (records.length) stableKeys.add('length');
+    if (records.length && waits) fail(method, 'Arrays of plain objects are unsupported in an async method');
     if (records.length && (expanded || part))
       fail(
         method,
@@ -1100,7 +1120,14 @@ function lowerWith(
     const objects = new Map<string, ObjectType>();
     const accesses: Access[] = [];
     let nullable = false;
+    const promises: NonNullable<Fn['functions']> = {};
     for (const [i, param] of method.parameters.entries()) {
+      const promise = promiseType(declaration.parameters[i]!, checker, policy);
+      if (promise) {
+        if (expanded) fail(param, 'A method cannot pass a promise to a method or function. Await it first');
+        promises[param.name.getText()] = promise;
+        continue;
+      }
       const plainObjects = records.find(({ name }) => name === param.name.getText());
       if (plainObjects) {
         params.push(...arrayInputs(plainObjects));
@@ -1180,6 +1207,7 @@ function lowerWith(
               ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
               : result!.sort,
       ...(arrayResult && { arrayResult }),
+      ...(Object.keys(promises).length > 0 && { functions: promises }),
       ...(records.length > stored.length && { records: records.slice(0, records.length - stored.length) }),
       ...(elements && { recordResult: elements }),
       ...(elements?.array && !arrayType(returned, checker)?.readonly && { newArray: true as const }),
@@ -1388,7 +1416,7 @@ function lowerWith(
       const unsupported = (what: string) =>
         fail(method, `${what} in the contract of ${labelOf(method)}, which a subclass overrides`);
       if (views.views.size || layout) unsupported('A Float64Array is unsupported');
-      if (arrayResult || missing || result?.nullable) unsupported('This result type is unsupported');
+      if (arrayResult || missing) unsupported('This result type is unsupported');
       const lists = { reads: permissionOf(method, 'reads'), writes: permissionOf(method, 'writes') };
       // Without a list, the overrides can read anything.
       if (!lists.reads) accesses.push({ key: 'any field', kind: 'read' });
@@ -1418,10 +1446,9 @@ function lowerWith(
           ? [{ kind: 'return', expr: expr.right, loc } as const]
           : [];
       });
-      return [
-        ...changes,
-        same[0] ?? unsupported('Without `@ensures result === this`, an object as the result is unsupported'),
-      ];
+      if (same[0]) return [...changes, same[0]];
+      fn.someObject = { class: result!.class };
+      return changes;
     }
 
     /** Run an override with the arguments of this method. */
@@ -1429,6 +1456,7 @@ function lowerWith(
       const { loc } = fn;
       const text = `${labelOf(target)} overrides ${labelOf(method)}`;
       const reject = (reason: string) => fail(target, `${text}, but ${reason}`);
+      if (isAsync(target)) reject('is async, which is unsupported there');
       const given = lowerCallable(type, target, true);
       if (views.views.size || layout || given.views.views.size) reject('a Float64Array is unsupported there');
       if (arrayResult || missing || given.fn.arrayResult || given.result?.missing)
@@ -1458,7 +1486,8 @@ function lowerWith(
         ...accessed.get(given.fn)!.map((access) => {
           const [root, ...rest] = access.root?.split('.') ?? [];
           const from = root && paths.get(root);
-          return { ...access, root: root === fresh ? access.root : from && [from, ...rest].join('.') };
+          const own = root === fresh || isMade(access.root);
+          return { ...access, root: own ? access.root : from && [from, ...rest].join('.') };
         }),
       );
       const clauses = clausesOf(target, 'requires');
@@ -1567,7 +1596,7 @@ function lowerWith(
         // A permission names the field that holds the view.
         const [, owner, field] = /^(.+)\.(\w+)$/.exec(path ?? '') ?? [];
         if (!mode.inContract || inLoop(node))
-          accesses.push({ root: owner, key: field ?? '#cells', kind, element: true });
+          accesses.push({ root: owner, key: field ?? '#view cells', kind, element: true });
         return { object, key: element(slot(node)), index, declared: number };
       }
       const index = fixed(node.argumentExpression);
@@ -2156,6 +2185,7 @@ function lowerWith(
             ? methods.helper(cls)
             : methods.method(cls, callee.name.text, true, superUser(callee, method));
       if (target === root && !base) fail(node, 'Recursive method call');
+      if (isAsync(target)) refuseUnawaited(lowering, node as ts.CallExpression);
       // Only its contract says what a method does that an object of a subclass can have another one for.
       const overrides =
         ts.isMethodDeclaration(target) && !(ts.isPropertyAccessExpression(callee) && superUser(callee, method))
@@ -2245,6 +2275,7 @@ function lowerWith(
       });
       // A callee that calls itself has this list, and the engine rejects it.
       const moved = (path?: string) => {
+        if (isMade(path)) return path;
         const [param, ...rest] = path?.split('.') ?? [];
         const from = param && paths.get(param);
         return from && [from, ...rest].join('.');
@@ -2267,7 +2298,9 @@ function lowerWith(
           name: body.name,
           args: [...(receiver ? [receiver.expr] : []), ...actuals],
         },
-        ...(body.sort === 'object' && { object: reference(result!) }),
+        ...(body.sort === 'object' && {
+          object: { ...reference(result!), ...(created && { path: local + temporaries++ }) },
+        }),
       };
     }
 
@@ -2276,8 +2309,9 @@ function lowerWith(
       node: ts.Expression,
       scope: Scope,
       mode: Mode,
-      condition = false,
+      use: Use,
     ): Typed | undefined {
+      const { condition = false } = use;
       const loc = location(node);
       const argument = given && ts.isIdentifier(node) && given.get(node.text);
       if (argument) return argument;
@@ -2335,7 +2369,7 @@ function lowerWith(
       if (ts.isCallExpression(node) || ts.isNewExpression(node))
         return (!lowering.proofContext(mode) && ts.isCallExpression(node) && isHelper(node)) ||
           refers(lowering, node, scope, mode)
-          ? call(lowering, node, scope, mode)
+          ? call(lowering, node, scope, mode, use.statement)
           : undefined;
       if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword)
         fail(node, `Reading ${node.getText()} is unsupported. Move the code to a method, which super can call`);
@@ -2657,6 +2691,26 @@ function lowerWith(
         const param = checker.getSymbolAtLocation(effect.left)?.valueDeclaration;
         if (param && ts.isParameter(param) && bodyDefault(declaration, effect.left.text) === effect.right) return [];
       }
+      if (waitsToStore(effect)) {
+        const { left, operatorToken, right } = effect;
+        const object = unwrap((left as ts.PropertyAccessExpression).expression);
+        if (
+          operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+          !(ts.isIdentifier(object) || object.kind === ts.SyntaxKind.ThisKeyword) ||
+          !refers(lowering, left, scope, {})
+        )
+          fail(
+            node,
+            `Other code can run during this await. Give the value a name first, as in const value = ${right.getText()}`,
+          );
+        // The object is a name, so only the value is evaluated before the wait, and the write is after it.
+        const { sort, expr } = lowering.expression(right, scope, {});
+        const name = '#awaited' + temporaries++;
+        lowering.updates.set(right, { sort, expr: { kind: 'var', name, loc } });
+        const stored = store(lowering, effect, scope)!;
+        lowering.updates.delete(right);
+        return [{ kind: 'const', name, expr, loc }, ...afterWait(lowering, loc), ...stored];
+      }
       if (ts.isBinaryExpression(effect))
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect) || !refers(lowering, effect, scope, {})) return;
@@ -2693,7 +2747,7 @@ function lowerWith(
       const map = (!optional || !lowering.skips(callee)) && mapOf(lowering, callee.expression, scope, {});
       if (map) {
         const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
-        accesses.push({ root, key: key ?? '#map', kind: 'write', element: true });
+        accesses.push({ root, key: key ?? '#map entries', kind: 'write', element: true });
         changesMap = true;
         return mapUpdate(mapUse(lowering, scope, effect), effect, map, temporaries++);
       }
@@ -2813,6 +2867,8 @@ function lowerWith(
   for (const [key, node] of absent)
     if (heap.some(({ name: other }) => other === key))
       fail(node, 'The field ' + key + ' is null here but a number elsewhere');
+  // Other code can store another object there during an `await`.
+  if (waiting) for (const { name: key, sort } of heap) if (sort === 'object') replaced.add(key);
   for (const { method, fn, part } of lowered)
     if (!part || 'runs' in part) checkAccess(method, accessed.get(fn)!, replaced, part?.runs);
   // The replacement can throw after it has changed the field.
@@ -2873,7 +2929,7 @@ function lowerWith(
     );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
-  const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh);
+  const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
   const shared = used.find(
@@ -2891,23 +2947,40 @@ function lowerWith(
   if (change && !base && (getter || ts.isMethodDeclaration(root)) && !permissionOf(root, 'writes'))
     checked.unlisted = `${labelOf(root)} changes ${change.root ?? 'an object'}.${change.key}, and a subclass overrides it. ${getter ? 'A getter that a subclass overrides cannot change a field' : 'List what it changes in @writes'}`;
   if (base) checked.overrides = proofKey(member);
-  if (found.loop) {
+  if (waiting) {
+    if (
+      absent.size ||
+      lowered.some(({ views }) => views.views.size) ||
+      heap.some((f) => f.keys || isHidden(f.name) || /^(?:\d+|length)$/.test(f.name))
+    )
+      fail(
+        waiting,
+        'An async method can use fields with numbers, bigints, booleans, strings or objects of classes. An array, a Map or a Set in a field, a field with the name length, and a field without a type that a precondition says is null, are unsupported there',
+      );
+  }
+  if (found.loop || waiting) {
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
-    // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those.
+    // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those. During an
+    // `await`, any field with an object can get another one.
     const stored = new Set(used.flatMap(({ key, kind }) => (kind === 'write' ? key : [])));
     // `n.kind` says whether `n` is null. A name with a `#` is a private field, or a hidden field of an array, which
     // changes only together with its length.
     const visible = (key: string) => [key.replace('.kind', ''), ...(key.startsWith('#') ? ['length'] : [])];
     const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).flatMap(visible)));
-    const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
+    if (waiting) for (const key of replaced) stored.add(key);
+    const fixed = (path?: string) =>
+      !path?.startsWith(local) && path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))
-      fail(root, 'A write that can break the invariant of another object is unsupported in a method with a loop');
+      fail(
+        root,
+        'A write that can break the invariant of another object is unsupported in a method with a loop or an await',
+      );
   }
   const accesses = new FieldUsage();
   for (const { root: path, key, kind } of used)
     // Nobody else has the object yet. A path from it can lead to another one.
     if (path === fresh) continue;
-    else if (path && !path.startsWith(fresh)) accesses.add(path, key, kind);
+    else if (path && !path.startsWith('#')) accesses.add(path, key, kind);
     else accesses.unsupported();
   const texts = lowered.map(({ method }) => {
     let text = method.getFullText();
@@ -2963,10 +3036,10 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
     const allowed = permissionOf(method, `${kind}s`) ?? (override && kind === 'write' ? [] : undefined);
     if (!allowed) continue;
     for (const { root, key, kind: used, element } of accesses) {
-      // Nobody else has the object of a constructor yet.
-      if (used !== kind || root === fresh) continue;
+      // Nobody else has the object of a constructor yet, and no caller had one that the method made.
+      if (used !== kind || root === fresh || isMade(root)) continue;
       const [first, ...steps] = root?.split('.') ?? [];
-      if (!first || first === fresh || [...steps, ...(element ? [key] : [])].some((step) => replaced.has(step)))
+      if (!first || first.startsWith('#') || [...steps, ...(element ? [key] : [])].some((step) => replaced.has(step)))
         fail(method, `Cannot name the object in a ${kind} of ${key}`);
       if (override && !allowed.includes(root + '.' + key))
         fail(

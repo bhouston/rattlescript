@@ -75,6 +75,8 @@ export function parseBalance(raw: bigint): { readonly ok: true; readonly value: 
 
 Plain `number` includes NaN. A hint under the counterexample says when only NaN, an infinity or a negative zero can fail. If callers never pass it, say so with `@requires Number.isFinite(x)`, or use `int` when you mean whole numbers.
 
+For the counter of a loop such as `for (let i = 0; i < n; i++)`, a hint says that the loop may not end. With `Infinity`, the loop never ends. Add a bound such as `@requires n <= 1000000`.
+
 ## `Unsafe integer arithmetic`
 
 `a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`. A local without a type, such as `let total = 0`, is [checked as a `float64`](../numbers.md#select-a-default-for-each-function) then, unless the code needs an integer of it, for example as an index or a result of type `int`.
