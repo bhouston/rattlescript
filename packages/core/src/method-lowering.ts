@@ -59,6 +59,7 @@ import {
   type ClassRef,
   hasMethodCall,
   numberElement,
+  type Overridable,
   isStaticMember,
   Methods,
   namedType,
@@ -155,12 +156,7 @@ function proofKey(method: ts.Node, base?: ts.Node) {
 }
 
 /** Stands for the proof that `method` keeps the contract of `base`, if it cannot be lowered. */
-export function refusedOverride(
-  method: ts.MethodDeclaration,
-  base: ts.MethodDeclaration,
-  loc: Location,
-  reason: string,
-): LoweredMethod {
+export function refusedOverride(method: Overridable, base: Overridable, loc: Location, reason: string): LoweredMethod {
   const refused = reason.startsWith(labelOf(method) + ' overrides')
     ? reason
     : `Cannot check ${labelOf(method)} against ${labelOf(base)}. ${reason}`;
@@ -189,7 +185,7 @@ export function lowerMethod(
   /** Read a plain number as a safe integer. */
   integers = false,
   /** The method of a base class whose contract the method has to keep. Nothing else is checked then. */
-  base?: ts.MethodDeclaration,
+  base?: Overridable,
 ): LoweredMethod {
   // Whether the method uses a numeric type shows only while it is lowered.
   const found = { numeric: false, loop: false };
@@ -385,7 +381,7 @@ function lowerWith(
   found: { numeric: boolean; loop: boolean },
   integers: boolean,
   numbers: Numbers,
-  base?: ts.MethodDeclaration,
+  base?: Overridable,
 ) {
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
@@ -410,7 +406,7 @@ function lowerWith(
     part?: Part;
   }
   /** Only the contract is lowered: for a call that can run an override, or to check one, which is `runs`. */
-  type Part = { overrides: ts.MethodDeclaration[] } | { runs: ts.MethodDeclaration };
+  type Part = { overrides: Overridable[] } | { runs: Overridable };
   const same = (a: Part | undefined, b: Part | undefined) => (a && 'overrides' in a) === (b && 'overrides' in b);
   const lowered: Body[] = [];
   const active = new Set<ts.Node>();
@@ -943,7 +939,8 @@ function lowerWith(
     const owner = objectOf(callee.expression, type, method)?.type;
     if (!owner || !methods.classDeclaration(owner)) return;
     if (callee === value) {
-      const getter = methods.accessor(owner, callee.name.text);
+      const getter = methods.accessor(owner, callee.name.text, true);
+      if (getter && methods.overriding(methods.resolve(owner), getter).length) return annotated(getter)?.declared;
       const line = getter?.body?.statements.at(-1);
       if (!getter || !line) {
         const key = callee.name.text;
@@ -1280,7 +1277,7 @@ function lowerWith(
     }
 
     /** Run an override with the arguments of this method. */
-    function runOverride(target: ts.MethodDeclaration): Stmt[] {
+    function runOverride(target: Overridable): Stmt[] {
       const { loc } = fn;
       const text = `${labelOf(target)} overrides ${labelOf(method)}`;
       const reject = (reason: string) => fail(target, `${text}, but ${reason}`);
@@ -1565,11 +1562,16 @@ function lowerWith(
       scope: Scope,
       mode: Mode,
       lower: (value: ts.Expression) => T,
+      /** What to do with the value if a subclass overrides the getter. */
+      any: (value: Typed) => T | undefined,
     ): T | undefined {
       if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
       const object = lowering.expression(node.expression, scope, mode);
-      const getter = object.object?.type && methods.accessor(object.object.type, node.name.text);
+      const type = object.object?.type;
+      const getter = type && methods.accessor(type, node.name.text, true);
       if (!getter) return;
+      const overrides = methods.overriding(methods.resolve(type), getter);
+      if (overrides.length) return any(readAny(lowering, node, mode, object, getter, overrides));
       methods.checkMember(getter.parent as ts.ClassDeclaration, getter);
       // The copy maps the position of a failed check to the source. Its contract comes before the return.
       const line = withContract(sources, getter).declaration.body?.statements.at(-1);
@@ -1624,6 +1626,39 @@ function lowerWith(
       } finally {
         getters.delete(getter);
       }
+    }
+
+    /** The value of a getter that subclasses override. Only its contract says what it is. */
+    function readAny(
+      lowering: Lowering,
+      node: ts.PropertyAccessExpression,
+      mode: Mode,
+      object: Typed,
+      getter: ts.GetAccessorDeclaration,
+      overrides: ts.GetAccessorDeclaration[],
+    ): Typed {
+      const label = labelOf(getter);
+      if (mode.inContract || mode.inAssertion || mode.quantified || mode.inCallback || mode.entry)
+        fail(node, `A subclass overrides ${label}, so only executable code can read it, outside a callback`);
+      if (getter === root && !base) fail(node, `Getter ${label} reads itself`);
+      const type = object.object!.type!;
+      const before = lowered.find((body) => body.method === getter && same(body.part, { overrides }));
+      if (before && !methods.sameType(before.type, type))
+        fail(node, `Reads of ${label} on objects of two classes are unsupported`);
+      const { fn, result } = lowerCallable(type, getter, true, undefined, undefined, undefined, { overrides });
+      const { path } = object.object!;
+      accesses.push(
+        ...accessed.get(fn)!.map((access) => {
+          const [first, ...rest] = access.root?.split('.') ?? [];
+          return { ...access, root: first && path ? [path, ...rest].join('.') : undefined };
+        }),
+      );
+      lowering.hiddenCalls++;
+      return {
+        sort: fn.sort as Sort,
+        expr: { kind: 'call', loc: location(node), name: fn.name, args: [object.expr] },
+        ...(fn.sort === 'object' && { object: reference(result!) }),
+      };
     }
 
     /** Lower an expression of another method, in which `this` is the object and `values` are its parameters. */
@@ -1718,8 +1753,15 @@ function lowerWith(
       if (entry) return nullish(lowering, entry, scope, { ...mode, post: true, entry: true });
       if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !refers(lowering, node, scope, mode)) return;
       const object = lowering.expression(node.expression, scope, mode);
-      if (!access && object.object?.type && methods.accessor(object.object.type, node.name.text))
-        return expandGetter(lowering, node, scope, mode, (value) => nullish(lowering, value, new Map(), mode));
+      if (!access && object.object?.type && methods.accessor(object.object.type, node.name.text, true))
+        return expandGetter(
+          lowering,
+          node,
+          scope,
+          mode,
+          (value) => nullish(lowering, value, new Map(), mode),
+          () => undefined,
+        );
       return nullableField(object, node.name.text, node, mode, access);
     }
 
@@ -2107,8 +2149,17 @@ function lowerWith(
           refers(lowering, node, scope, mode)
           ? call(lowering, node, scope, mode)
           : undefined;
+      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword)
+        fail(node, `Reading ${node.getText()} is unsupported. Move the code to a method, which super can call`);
       if (!isAccess(node) || !refers(lowering, node, scope, mode)) return;
-      const value = expandGetter(lowering, node, scope, mode, (value) => lowering.expression(value, new Map(), mode));
+      const value = expandGetter(
+        lowering,
+        node,
+        scope,
+        mode,
+        (value) => lowering.expression(value, new Map(), mode),
+        (value) => value,
+      );
       if (value) return value;
       const { object, key, index, declared } = place(lowering, node, scope, mode);
       if (declared.map && !keepsMap(node))
@@ -2530,7 +2581,7 @@ function lowerWith(
       (kind === 'get' ? ts.isGetAccessorDeclaration(m) : ts.isSetAccessorDeclaration(m)) && m.name?.getText() === key,
   );
   if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
-  if (accessor) methods.checkMember(cls, accessor);
+  if (accessor) methods.checkMember(cls, accessor, cls, true);
   const member =
     accessor ?? (methodName === 'constructor' ? methods.creator(type, false) : methods.method(type, methodName));
   if (ts.isConstructorDeclaration(member)) rejectLostType(member);
@@ -2542,7 +2593,7 @@ function lowerWith(
     undefined,
     undefined,
     undefined,
-    base && { runs: member as ts.MethodDeclaration },
+    base && { runs: member as Overridable },
   ).fn;
   if (replaced.size && readsCell) fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
   // A number that is stored in the field would leave it null.
@@ -2614,8 +2665,9 @@ function lowerWith(
     );
   if (notified && stableKeys.size)
     fail(notified, 'A notification that the application can replace is unsupported with an array of objects');
-  if (change && !base && ts.isMethodDeclaration(root) && !permissionOf(root, 'writes'))
-    checked.unlisted = `${labelOf(root)} changes ${change.root ?? 'an object'}.${change.key}, and a subclass overrides it. List what it changes in @writes`;
+  const getter = ts.isGetAccessorDeclaration(root);
+  if (change && !base && (getter || ts.isMethodDeclaration(root)) && !permissionOf(root, 'writes'))
+    checked.unlisted = `${labelOf(root)} changes ${change.root ?? 'an object'}.${change.key}, and a subclass overrides it. ${getter ? 'A getter that a subclass overrides cannot change a field' : 'List what it changes in @writes'}`;
   if (base) checked.overrides = proofKey(member);
   if (found.loop) {
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
@@ -2683,12 +2735,7 @@ const clausesOf = (method: Callable, kind: 'requires' | 'ensures') =>
  * Check `@reads` and `@writes` against the paths that a body and its callees use. The accesses can be those of an
  * `override`, for which a method without `@writes` allows no write.
  */
-function checkAccess(
-  method: Callable,
-  accesses: Access[],
-  replaced: ReadonlySet<string>,
-  override?: ts.MethodDeclaration,
-) {
+function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet<string>, override?: Overridable) {
   for (const kind of ['read', 'write'] as const) {
     const allowed = permissionOf(method, `${kind}s`) ?? (override && kind === 'write' ? [] : undefined);
     if (!allowed) continue;
@@ -2701,7 +2748,7 @@ function checkAccess(
       if (override && !allowed.includes(root + '.' + key))
         fail(
           override,
-          `${labelOf(override)} overrides ${labelOf(method)}, but ${kind}s ${root}.${key}, which is not in the @${kind}s of ${labelOf(method)}`,
+          `${labelOf(override)} overrides ${labelOf(method)}, but ${kind}s ${root}.${key}${ts.isGetAccessorDeclaration(override) ? '. A getter that overrides another one cannot change a field' : `, which is not in the @${kind}s of ${labelOf(method)}`}`,
         );
       if (!allowed.includes(root + '.' + key))
         fail(method, `Undeclared ${kind} of ${root}.${key} in ${method.name!.getText()}`);

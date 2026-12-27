@@ -252,6 +252,8 @@ test.each<[string, Files]>([
   ['./b.mjs', { 'src/b.mjs': replaces }],
   ['./b.mjs?raw', { 'src/b.mjs': replaces }],
   ['./b.mjs#raw', { 'src/b.mjs': replaces }],
+  // webpack takes the part before `!` as a loader.
+  ['./a.frag?x!./b.mjs', { 'src/a.frag': '', 'src/b.mjs': replaces }],
   ['./b%2Emjs', { 'src/b.mjs': replaces }],
   ['./b', { 'src/b.mjs': replaces }],
   ['./b', { 'src/b': replaces }],

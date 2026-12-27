@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { ambient, arms, canBeUnset, hidesNil, isClassField, nameOf } from './class-fields.js';
+import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
+import { nameOf } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
