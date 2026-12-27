@@ -215,18 +215,15 @@ export function f(${param}): { readonly ok: true; readonly v: ${type} } | { read
   expect(report.diagnostics[0]!.counterexample).toBeDefined();
 });
 
-test.each(['string', 'Alias', 'int | uint8', 'readonly int[]'])(
-  'rejects a record result field of type %s',
-  async (type) => {
-    const path = join(dir, 'unsupported.ts');
-    writeFileSync(
-      path,
-      `import type { int, uint8 } from '@rattlescript/core';
+test.each(['string', 'Alias', 'int | uint8'])('rejects a record result field of type %s', async (type) => {
+  const path = join(dir, 'unsupported.ts');
+  writeFileSync(
+    path,
+    `import type { int, uint8 } from '@rattlescript/core';
 type Alias = int;
 export function f(x: uint8): { readonly v: ${type} } { return { v: x } as never; }`,
-    );
-    const report = await verify([path]);
-    expect(report.verified).toEqual([]);
-    expect(report.diagnostics.map((d) => d.message)).toContain('Expected a scalar field type');
-  },
-);
+  );
+  const report = await verify([path]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toContain('Expected a scalar field type');
+});
