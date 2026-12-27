@@ -163,9 +163,55 @@ export const f: ${type} = (x: readonly ${own}[]) => x.length;`;
   expect((await check(pair('P', 'number'))).messages).toEqual([
     'The function does not state this type, so uint8 has no effect here. Write it on the function',
   ]);
-  expect((await check(code('(x: number, y: int) => number', '(x) => x'))).messages).toEqual([
-    'The function does not state this type, so int has no effect here. Write it on the function',
-  ]);
+  // The function never reads the value of a parameter that it does not have.
+  expect(await check(code('(x: number, y: int) => number', '(x) => x'))).toEqual(ok('f'));
+  expect((await check(code('(x: number, y: int) => number', '(x, ...rest: number[]) => x'))).verified).toEqual([]);
+});
+
+const numeric = "import type { uint8 } from '@rattlescript/core';\n";
+const makers = `${numeric}type F<T> = (x: number) => T;\ninterface B<T> { (x: number): T }\n`;
+test.each([
+  ['an alias', 'type G = F<uint8>;'],
+  ['two aliases', 'type H<T> = F<T>;\ntype G = H<uint8>;'],
+  ['an alias of a type argument', 'type U = uint8;\ntype G = F<U>;'],
+  ['a base interface', 'interface G extends B<uint8> {}'],
+  ['a member', "interface M<T> { a: (x: number) => T }\ntype G = M<uint8>['a'];"],
+  ['a method', "declare class M<T> { a(x: number): T }\ntype G = M<uint8>['a'];"],
+  ['a type that is calculated', 'type G = NonNullable<F<uint8> | null>;'],
+  ['a result of a function', 'declare function make(): F<uint8>;\ntype G = ReturnType<typeof make>;'],
+  ['a constant', 'declare const g: F<uint8>;\ntype G = typeof g;'],
+])('a numeric type behind %s is not ignored', async (_, before) => {
+  const hidden = 'The function does not state this type, so uint8 has no effect here. Write it on the function';
+  const code = (result: string) => `${makers}${before}\nexport const f: G = (x): ${result} => x;`;
+  expect(await check(code('number'))).toEqual({ verified: [], messages: [hidden] });
+  expect((await check(code('number').replaceAll('uint8>', 'number>').replace('= uint8', '= number'))).verified).toEqual(
+    ['f'],
+  );
+  expect((await check(code('uint8'))).messages).toEqual(['Conversion to int requires a safe integer']);
+  const library = `${makers}${before}`.replaceAll(/^(?=type|interface|declare)/gm, 'export ');
+  expect(await check("import type { G } from 'LIB';\nexport const f: G = (x): number => x;", 'ts', library)).toEqual({
+    verified: [],
+    messages: [hidden],
+  });
+});
+
+test('a numeric type of a JavaScript function', async () => {
+  const code = (result: string) =>
+    `/** @param {number} x @returns {uint8} */\nfunction g(x) { return 1; }\n/**\n * @type {typeof g}${result} */\nexport const f = (x) => x;`;
+  expect((await check(code(''), 'js')).verified).toEqual(['g']);
+  expect(await check(code('\n * @param {number} x\n * @returns {number}'), 'js')).toEqual({
+    verified: ['g'],
+    messages: ['The function does not state this type, so uint8 has no effect here. Write it on the function'],
+  });
+});
+
+test('a function type of Closure', async () => {
+  const code = (type: string, post: string) =>
+    `/**\n * @type {${type}}\n * @ensures ${post}\n */\nexport const f = (x) => x;`;
+  for (const type of ['function(number): number', 'function(this:string, number): number']) {
+    expect(await check(code(type, 'Object.is(result, x)'), 'js')).toEqual(ok('f'));
+    expect((await check(code(type, 'result === 1'), 'js')).messages).toEqual(['Postcondition failed']);
+  }
 });
 
 test('an error for a type in another file is at the function', async () => {
@@ -240,6 +286,20 @@ test('contracts on the type, let and satisfies', async () => {
   expect((await check(alias)).messages).toEqual([
     'Expected a contract tag on a top-level function or const arrow function',
   ]);
+  const f = (type: string) => `import type { F } from 'LIB';\nexport const f: ${type} = (x) => x;`;
+  for (const library of [
+    '/** @ensures result > x */\nexport type F = (x: bigint) => bigint;',
+    'export type F = /** @ensures result > x */ (x: bigint) => bigint;',
+    'export interface F {\n  /** @ensures result > x */\n  (x: bigint): bigint;\n}',
+    '/** @ensures result > x */\ntype G = (x: bigint) => bigint;\nexport type F = G;',
+  ])
+    expect((await check(f('F'), 'ts', library)).messages).toContainEqual(
+      expect.stringMatching(/^The contract on the type [FG] has no effect here\. Write it on the function$/),
+    );
+  // The contract of a type that a parameter has is not one of the function.
+  const record =
+    '/** @ensures result > x */\ntype G = (x: bigint) => bigint;\nexport type F = (x: bigint, g?: G) => bigint;';
+  expect((await check(f('F'), 'ts', record)).verified).toEqual(['f']);
   expect((await check(`export let f: (x: bigint) => bigint = (x) => x;${beside}`)).verified).toEqual(['g']);
   const satisfies = `/** @satisfies {(x: bigint) => bigint} */\nexport const f = (x) => x;${beside}`;
   expect(await check(satisfies.replace('g(): bigint', 'g()'), 'js')).toEqual({

@@ -601,8 +601,8 @@ export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
 - For a generic alias or interface, a type such as `T` stands for the argument, so `Choose<uint8>` checks the range of the parameters and the result. A type that only contains `T`, such as `readonly T[]`, cannot be read. Write the types on the function too, as in `const count: Count<bigint> = (xs: readonly bigint[]): number => xs.length`.
 - A type on the function itself comes first. It must take every value that the type of the constant lets callers pass, also where TypeScript accepts less for a method. A type such as `uint8` or `int` on the constant must then also be on the function.
 - Callers see the result type of the constant, even if the function returns less, and know the rest from the contract. If the result is `void`, the function cannot return a value.
-- The function can have fewer parameters than its type. A checked call then passes only the ones that it has.
-- In JavaScript, `/** @type {F} */` before the constant does the same, except for a type with `@template`. A contract on the type itself is an error. `satisfies`, `let` and `.rts` files are not supported here.
+- The function can have fewer parameters than its type. A checked call then passes only the ones that it has, and the types of the others have no effect.
+- In JavaScript, `/** @type {F} */` before the constant does the same, except for a type with `@template` and for one from `@callback`. A contract on the type itself is an error, also in another file. `satisfies`, `let` and `.rts` files are not supported here.
 
 ### Powers of constants
 

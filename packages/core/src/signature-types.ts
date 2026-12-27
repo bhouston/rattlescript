@@ -5,7 +5,7 @@ import { isNative } from './syntax.js';
 const { Never, Undefined, Void } = ts.TypeFlags;
 
 /** The types that the type of a constant gives its arrow function. */
-interface Given {
+export interface Given {
   /** The type of each parameter, or undefined if no type in the code says it. */
   params: (ts.TypeNode | undefined)[];
   result: ts.TypeNode | undefined;
@@ -53,7 +53,7 @@ export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | unde
   const declarations = signature.parameters.map((p) => p.valueDeclaration);
   if (!declarations.every((at) => !!at && ts.isParameter(at))) return refuse('it does not write its parameters out');
   const types = signature.parameters.map((p) => checker.getTypeOfSymbol(p));
-  const params = declarations.map((at, i) => written(at.type, () => types[i] === checker.getTypeAtLocation(at)));
+  const params = declarations.map((at, i) => written(stated(at), () => types[i] === checker.getTypeAtLocation(at)));
   const last = declarations.at(-1);
   const rest = last && (last.dotDotDotToken ?? last.type?.kind === ts.SyntaxKind.JSDocVariadicType);
   for (const [i, own] of fn.parameters.entries()) {
@@ -73,7 +73,8 @@ export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | unde
   const returned = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!);
   if (result.flags & Void && !(returned.flags & (Void | Undefined | Never)))
     return refuse('its result is void, but the function returns a value');
-  const at = signature.declaration?.type as ts.TypeNode | undefined;
+  const { declaration } = signature;
+  const at = declaration && !ts.isJSDocSignature(declaration) ? stated(declaration) : undefined;
   const node = written(at, () => checker.getTypeFromTypeNode(at!) === result);
   if (!node && !stated(fn)) return refuse('it does not write the type of the result out');
   return { params, result: node, type };
