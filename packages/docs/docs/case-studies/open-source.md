@@ -6,13 +6,13 @@ title: 'Five open-source projects: 506 of 5,500 functions'
 
 We added contracts to forks of five TypeScript projects that were not written for a verifier, and checked each project as a whole. The projects were chosen by kind before we tried any of them: dates, utilities, graphics, a server and React components.
 
-**506 of the 5,500 functions and methods verify with a contract (9%), 396 of them with the original code.** These numbers describe these projects. They do not predict how much of your code will work. [Will it work on my code?](../supported.md) helps with that.
+**506 of the 5,500 functions and methods verify with a contract (9%), 396 of them with the original code.** These numbers describe these projects. They do not predict how much of your code will work. [Will it work on my code?](../supported.md) helps with that. Three.js is not one of the five projects. Its results are on [a page of their own](threejs.md), and not in these numbers.
 
 | Project                           | Functions | Verified, original code | Verified after a change | Time of the check |
 | --------------------------------- | --------: | ----------------------: | ----------------------: | ----------------: |
 | [date-fns](#date-fns) v4.4.0      |       360 |                     120 |                       0 |             444 s |
-| [es-toolkit](#es-toolkit) v1.54.0 |       643 |                     138 |                      16 |             107 s |
-| [PixiJS](#pixijs) v8.24.0         |     2,763 |                       0 |                      94 |              97 s |
+| [es-toolkit](#es-toolkit) v1.54.0 |       643 |                     138 |                      16 |              93 s |
+| [PixiJS](#pixijs) v8.24.0         |     2,763 |                       0 |                      94 |             100 s |
 | [Hono](#hono) v5.0.5              |       567 |                      28 |                       0 |              15 s |
 | [Recharts](#recharts) v3.11.3     |     1,167 |                     110 |                       0 |              98 s |
 | Total                             |     5,500 |                     396 |                     110 |                   |
