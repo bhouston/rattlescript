@@ -165,6 +165,60 @@ function leaves(node: ts.Node): boolean {
   return !!last && (ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isBreakOrContinueStatement(last));
 }
 
+/** Whether a `switch` has a `break` that ends it. One in a loop or a `switch` inside it ends that one. */
+const breaks = (node: ts.Node): boolean =>
+  (ts.isBreakStatement(node) && !node.label) ||
+  (!ts.isFunctionLike(node) &&
+    !ts.isClassLike(node) &&
+    !ts.isIterationStatement(node, false) &&
+    !ts.isSwitchStatement(node) &&
+    !!ts.forEachChild(node, breaks));
+
+/**
+ * Whether a statement always leaves, so that nothing gets to the statement after it. Only the form of the code
+ * decides: no condition is read, and a loop or a statement with a label counts as one that ends.
+ */
+export function alwaysLeaves(node: ts.Node): boolean {
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node) || ts.isBreakOrContinueStatement(node)) return true;
+  if (ts.isBlock(node)) return node.statements.some(alwaysLeaves);
+  if (ts.isIfStatement(node))
+    return !!node.elseStatement && alwaysLeaves(node.thenStatement) && alwaysLeaves(node.elseStatement);
+  if (ts.isTryStatement(node))
+    return (
+      (!!node.finallyBlock && alwaysLeaves(node.finallyBlock)) ||
+      (alwaysLeaves(node.tryBlock) && (!node.catchClause || alwaysLeaves(node.catchClause.block)))
+    );
+  // Each `case` falls into the next one, so the last one decides, and without a `default` no `case` may be taken.
+  if (ts.isSwitchStatement(node)) {
+    const { clauses } = node.caseBlock;
+    return (
+      clauses.some(ts.isDefaultClause) &&
+      clauses.at(-1)!.statements.some(alwaysLeaves) &&
+      !clauses.some((clause) => clause.statements.some(breaks))
+    );
+  }
+  return false;
+}
+
+/**
+ * Whether no path gets to a node, or to the end of a list of statements with `end`: a statement before it in a list
+ * around it always leaves. A function is judged alone, because a call of it can stand anywhere.
+ */
+export function unreached(node: ts.Node, end = false): boolean {
+  if (end && isList(node) && node.statements.some(alwaysLeaves)) return true;
+  for (let at = node; at.parent; at = at.parent) {
+    if (at !== node && (ts.isFunctionLike(at) || ts.isClassLike(at))) return false;
+    const list = at.parent;
+    if (isList(list) && list.statements.slice(0, list.statements.indexOf(at as ts.Statement)).some(alwaysLeaves))
+      return true;
+  }
+  return false;
+}
+
+/** For an assertion, a lemma or an invariant at a place that {@link unreached} names. */
+export const nothingGetsTo = (name: string) =>
+  `Nothing gets to this ${name}, because the code before it always leaves. Put it where the code can get to it`;
+
 /** Whether a node is the arrow function that a call of `reduce` gets first. The lowering reads its invariants. */
 const reduceCallback = (node: ts.Node): node is ts.ArrowFunction =>
   ts.isArrowFunction(node) &&
@@ -214,7 +268,7 @@ export function bodyComments(host: ts.Node): BodyComment[] {
     ts.forEachChild(node, visit);
     const last = endAssertions(node);
     // The tags stay unbound after a statement that leaves the block. An assertion that nothing reaches proves nothing.
-    if (last.length && !leaves(node)) found.push({ node, tags: last, end: true });
+    if (last.length && !unreached(node, true)) found.push({ node, tags: last, end: true });
   }
   if (body) visit(body);
   // The calls of a loop go into its body, after those of a callback in its head.
@@ -269,6 +323,7 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
         tag,
         message: `Nothing gets to this @${name}, because the statement before it leaves the block. Put the comment before that statement`,
       };
+    if (name !== 'decreases' && unreached(node, !before.includes(tag))) return { tag, message: nothingGetsTo('@' + name) };
     const clause = bodyClause(tag);
     // Only a space, a tab or a line break, which is blank here, ends the name of the tag for the rewrite.
     if (!/^[ \t]/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))

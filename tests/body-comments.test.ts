@@ -969,6 +969,78 @@ test.each([
   expect(problems.length).toBeGreaterThan(0);
 });
 
+// #1069: the place of the fact is HERE. The lemma has line 2, and the body starts on line 5.
+const reached = (body: string, fact: string) => `import { assert, decreases, invariant } from '@rattlescript/core';
+/** @lemma */
+export function known(n: bigint): void {}
+export function f(n: bigint, a: boolean): bigint {
+  ${body.replace('HERE', fact)}
+}`;
+const facts = [
+  ['@assert', '/** @assert n === n */'],
+  ['assert', 'assert(n === n);'],
+  ['@lemma', '/** @lemma known(n) */'],
+  ['@invariant', '/** @invariant true\n   * @decreases 0n */\n  while (false) {}'],
+  ['invariant', 'while (n < 0n) {\n    invariant(true);\n    decreases(0n);\n  }'],
+] as const;
+const places = (list: [string, string][]) =>
+  list.flatMap(([name, body]) => facts.map(([fact, text]): [string, string, string, string] => [fact, name, body, text]));
+
+test.each(
+  places([
+    ['after an if whose two branches return', 'if (a) return 1n;\n  else return 2n;\n  HERE\n  return n;'],
+    [
+      'after a switch that always returns',
+      'switch (n) {\n    case 1n:\n      return 1n;\n    default:\n      return 2n;\n  }\n  HERE\n  return n;',
+    ],
+    ['after a try that always returns', 'try {\n    return 1n;\n  } catch {\n    return 2n;\n  }\n  HERE\n  return n;'],
+    [
+      'in a case whose statements before it all leave',
+      'switch (n) {\n    case 1n:\n      if (a) return 1n;\n      else return 2n;\n      HERE\n      return 3n;\n    default:\n      return n;\n  }',
+    ],
+    [
+      'in a block after code that always leaves',
+      'if (a) return 1n;\n  else return 2n;\n  if (n > 0n) {\n    HERE\n    return 3n;\n  }\n  return n;',
+    ],
+  ]),
+)('%s gets a message %s', async (fact, _name, body, text) => {
+  const { verified, problems } = await check(reached(body, text));
+  expect(verified).not.toContain('f');
+  expect(problems.join('\n')).toContain(`Nothing gets to this ${fact}, because the code before it always leaves`);
+});
+
+test.each([
+  ['after an if whose two branches return', 'if (a) return 1n;\n  else return 2n;\n  HERE'],
+  [
+    'at the end of a case',
+    'switch (n) {\n    case 1n:\n      if (a) return 1n;\n      else return 2n;\n    HERE\n    default:\n      return n;\n  }',
+  ],
+])('an assertion before a brace or a case %s gets a message', async (_name, body) => {
+  for (const fact of ['@assert n === n', '@lemma known(n)']) {
+    const { verified, problems } = await check(reached(body, `/** ${fact} */`));
+    expect(verified).not.toContain('f');
+    expect(problems.join('\n')).toContain(`Nothing gets to this ${fact.split(' ')[0]}, because the code before it`);
+  }
+});
+
+test.each(
+  places([
+    ['after an if with one branch that returns', 'if (a) return 1n;\n  HERE\n  return n;'],
+    [
+      'in a case that a path gets through',
+      'switch (n) {\n    case 1n:\n      if (a) return 1n;\n      HERE\n      return 3n;\n    default:\n      return n;\n  }',
+    ],
+    ['after a try whose catch does not return', 'try {\n    return 1n;\n  } catch {\n  }\n  HERE\n  return n;'],
+    [
+      'after a switch with a break',
+      'switch (n) {\n    case 1n:\n      break;\n    default:\n      return 2n;\n  }\n  HERE\n  return n;',
+    ],
+    ['in a function declared after a return', 'return g();\n  function g(): bigint {\n    HERE\n    return n;\n  }'],
+  ]),
+)('%s is checked %s', async (_fact, _name, body, text) => {
+  expect(await check(reached(body, text))).toEqual({ verified: ['known', 'f'], problems: [] });
+});
+
 test('a .rts file rejects an assertion in a comment', async () => {
   const { problems } = await check(
     'function f(n: int): int\n  ensures result === n;\n{\n  /** @assert n > 1 */\n  return n;\n}',
