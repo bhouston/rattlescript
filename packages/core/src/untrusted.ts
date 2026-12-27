@@ -17,6 +17,9 @@ export type Distrust = ((name: string, at: ts.Node) => Diagnostic) & {
 };
 export type Untrusted = ReadonlyMap<ts.Node, Distrust>;
 
+/** Lists the accepted type errors of a run that a statement depends on. */
+export type ErrorsBehind = (statement: ts.Node) => Diagnostic[];
+
 /** The top-level statement that contains a node. */
 export function topLevel(givenNode: ts.Node): ts.Node {
   let node = givenNode;
@@ -65,6 +68,11 @@ const usedBy =
     if (problem) return { ...problem, message: `${name} uses code with a type error. ${problem.message}` };
     return suppression(source, pos, ` in code that ${name} uses${advice}`);
   };
+
+const errorsIn = (node: ts.Node) =>
+  (acceptedErrors.get(node.getSourceFile()) ?? []).flatMap(({ start, problem }) =>
+    node.getStart(undefined, true) <= start && start < node.end ? [problem] : [],
+  );
 
 // TypeScript's own list of the comments that hide an error on the next line of code.
 const directives = (source: ts.SourceFile) =>
@@ -497,7 +505,7 @@ export function untrustedStatements(
   overloads: ReadonlySet<ts.Declaration>,
   classes: ReadonlyMap<ts.Node, Diagnostic>,
   indexed?: ts.TypeChecker,
-): Untrusted {
+): { untrusted: Untrusted; errorsBehind: ErrorsBehind } {
   const checker = program.getTypeChecker();
   // What can be wrong: the statement itself, the types that it declares, or anything that its names lead to.
   // An error in a body with a declared result makes the function or class wrong, but not the types.
@@ -515,10 +523,14 @@ export function untrustedStatements(
     found.set(part, distrust);
     pending.push({ part, indirect });
   };
-  const add = (node: ts.Node, distrust: Distrust, indirect: Distrust, inTypes = true) => {
+  const causes = new Map<Part, Set<Diagnostic>>();
+  const add = (node: ts.Node, distrust: Distrust, indirect: Distrust, inTypes = true, errors: Diagnostic[] = []) => {
     for (const statement of [node, ...innerTypes(node)]) {
       const { types, reach } = partsOf(statement);
-      for (const part of inTypes ? [statement, types, reach] : [statement, reach]) mark(part, distrust, indirect);
+      for (const part of inTypes ? [statement, types, reach] : [statement, reach]) {
+        mark(part, distrust, indirect);
+        if (errors.length) causes.set(part, new Set([...(causes.get(part) ?? []), ...errors]));
+      }
     }
   };
   const files = program
@@ -529,7 +541,7 @@ export function untrustedStatements(
   const symbolOf = (node: ts.Node) => symbolAt(node, checker);
   for (const source of files) {
     for (const [node, pos] of suppressedStatements(source))
-      add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker));
+      add(node, within(source, pos), usedBy(source, pos), hidesType(node, checker), errorsIn(node));
     // TypeScript allows no assignment to a function and no conflicting field in a derived class, but a
     // hidden line may contain one. Then the function or the base class is not what its declaration says.
     const lines = suppressedLines(source);
@@ -545,7 +557,8 @@ export function untrustedStatements(
           if (pos < 0) return;
           const inTypes = hidesType(node, checker);
           for (const d of baseClasses(node, checker))
-            if (files.includes(d.getSourceFile())) add(topLevel(d), usedBy(source, pos), usedBy(source, pos), inTypes);
+            if (files.includes(d.getSourceFile()))
+              add(topLevel(d), usedBy(source, pos), usedBy(source, pos), inTypes, errorsIn(node));
         }
         if (!ts.isIdentifier(node) || !assigned(node)) return;
         const pos = hidden(node);
@@ -553,7 +566,8 @@ export function untrustedStatements(
         const symbol = symbolOf(node);
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
         for (const d of target?.declarations ?? [])
-          if (ts.isFunctionDeclaration(d)) add(topLevel(d), usedBy(source, pos), usedBy(source, pos));
+          if (ts.isFunctionDeclaration(d))
+            add(topLevel(d), usedBy(source, pos), usedBy(source, pos), true, errorsIn(topLevel(node)));
       });
   }
   for (const statement of indexed ? files.flatMap((file) => [...file.statements]) : []) {
@@ -711,5 +725,27 @@ export function untrustedStatements(
     add(topLevel(cls), distrust, distrust);
   }
   spread();
-  return new Map([...found].flatMap(([part, distrust]) => ('kind' in part ? [[part, distrust] as const] : [])));
+  let uses: Map<Part, Part[]> | undefined;
+  const errorsBehind = (statement: ts.Node) => {
+    if (!uses) {
+      uses = new Map();
+      for (const [part, all] of users)
+        for (const user of all) {
+          const known = uses.get(user);
+          if (known) known.push(part);
+          else uses.set(user, [part]);
+        }
+    }
+    const errors = new Set<Diagnostic>();
+    const seen = new Set<Part>([statement]);
+    for (const part of seen) {
+      for (const error of causes.get(part) ?? []) errors.add(error);
+      for (const used of uses.get(part) ?? []) seen.add(used);
+    }
+    return [...errors];
+  };
+  const untrusted = new Map(
+    [...found].flatMap(([part, distrust]) => ('kind' in part ? [[part, distrust] as const] : [])),
+  );
+  return { untrusted, errorsBehind };
 }
