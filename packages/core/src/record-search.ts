@@ -1,8 +1,8 @@
 import ts from 'typescript';
 import type { Expr } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { firstField, isElement, optionalPath, recordPath, withIndex } from './lower-records.js';
-import type { Lowering, Mode, RecordPath } from './lowering.js';
+import { elementPath, firstField, isElement, optionalPath, recordPath, withIndex } from './lower-records.js';
+import type { Lowering, Mode } from './lowering.js';
 import { samePaths } from './record-results.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -36,11 +36,7 @@ export function elementSearch(
     );
   const loc = location(node);
   const position = lowering.freshCallbackBinding();
-  const here: RecordPath = {
-    name: records.name + '[]',
-    sort: records.sort,
-    index: { kind: 'var', name: position, loc },
-  };
+  const here = elementPath(records, { kind: 'var', name: position, loc });
   // JavaScript evaluates the argument once, before it visits the array.
   return withIndex(lowering, wanted, (at) => {
     const expr: Expr = {

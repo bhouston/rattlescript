@@ -16,7 +16,17 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
-import { arrayName, elementName, elementSort, identities, isCollection, sortParts, sourceNames } from './ir.js';
+import {
+  arrayName,
+  elementName,
+  elementSort,
+  identities,
+  isArray,
+  isCollection,
+  presenceOf,
+  sortParts,
+  sourceNames,
+} from './ir.js';
 import type {
   ArraySort,
   Diagnostic,
@@ -742,11 +752,24 @@ export class Answering {
             for (const { name, when } of fn.params)
               if (when && (!(when.tag in counterexample) || !shows(when, counterexample[when.tag]!)))
                 delete counterexample[name];
+            // An array that is missing has no elements. One that is there shows them, so it needs no other line.
+            const without = new Set<string>();
+            for (const { name, sort } of fn.params) {
+              const array = arrayName(name);
+              const nil = isArray(sort) ? counterexample[presenceOf(array)] : undefined;
+              if (nil === 'null' || nil === 'undefined') without.add(array);
+            }
+            for (const array of without) {
+              counterexample[array] = counterexample[presenceOf(array)]!;
+              delete counterexample[array + '.length'];
+            }
+            for (const { name } of fn.params) if (name === presenceOf(sourceNames(name))) delete counterexample[name];
             for (const { name, object } of fn.params)
               if (object && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
             const records = new Map<string, Fields[]>();
             const objects: { at: string; id: string; fields: Fields }[] = [];
             for (const [array, name] of problem.inputs) {
+              if (without.has(arrayName(name))) continue;
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
               const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
               // Long arrays list only the cells read on the failing path. A quantifier in the path, such as the range
@@ -819,16 +842,24 @@ export class Answering {
             });
             for (const [key, value] of q.state ?? [])
               counterexample[sourceNames(key)] = display(this.ctx, model, value);
+            const whole = fn.object?.nil && q.result ? display(this.ctx, model, q.result) : undefined;
+            const none = whole === 'null' || whole === 'undefined';
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;
-              counterexample['$result.' + field.name] = display(this.ctx, model, value);
+              // Without an object, its fields have no values.
+              if (none) return;
+              const shown = display(this.ctx, model, value);
+              // Whether there is an array. Another result has no name for it.
+              if (fn.missing) {
+                if (!/^(?:true|false)$/.test(shown)) counterexample.$result = shown;
+              } else counterexample['$result.' + field.name] = shown;
             });
             // Identities say which object a method returns.
             if (q.result && q.result.sort !== 'object') {
               let key = '$result';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
-              counterexample[key] = display(this.ctx, model, q.result);
+              counterexample[key] = !fn.object || none ? display(this.ctx, model, q.result) : '{…}';
             }
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(

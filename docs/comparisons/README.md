@@ -21,7 +21,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 
 | Gap in RattleScript                                                                 | Tools that do it                                                     | Issue                                                         |
 | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `null` for whole arrays, and for objects in arrays and results                      | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525)   |
+| `null` for a whole `Map` or `Set`, their keys and tagged unions                     | LemmaScript                                                          | [#1025](https://github.com/bhouston/rattlescript/issues/1025) |
 | Arrays of objects in methods, and arrays inside such objects                        | LemmaScript, RefScript                                               | [#598](https://github.com/bhouston/rattlescript/issues/598)   |
 | Calls that give a type parameter a record                                           | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392)   |
 | Closures and function parameters                                                    | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491)   |
@@ -32,8 +32,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Dates, `parseAsync` and arrays that can be undefined in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910)   |
 | Lemmas about specification functions outside `.rts` files                           | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993)   |
 | Proofs checked by a small kernel                                                    | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503)   |
-
-The home page also links [#1049](https://github.com/bhouston/rattlescript/issues/1049), for the annotations that cannot be a comment: an `assert` in a branch without braces and at the end of a `case` without braces.
 
 ## Implementation progress
 

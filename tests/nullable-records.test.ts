@@ -92,7 +92,12 @@ describe('tests and reads', () => {
     ],
     ["v: { k: 'a' } | { k: 'b' } | null", 'return 0n;', 'without null and undefined'],
     ["v?: { k: 'a' } | { k: 'b' }", 'return 0n;', 'plain object parameter can be optional'],
-    ['v: (View | null)[]', 'return 0n;', 'Elements that are objects cannot be null or undefined'],
+    ["v: ({ k: 'a' } | { k: 'b' } | null)[]", 'return 0n;', 'null or undefined need the type of one plain object'],
+    [
+      'v: ({ a?: bigint } | null)[]',
+      'return v.some((x) => !x) ? 1n : 0n;',
+      "TypeScript accepts values such as '' and 0",
+    ],
     ['v: { at: View | null }', 'return v.at!.x;', 'v.at can be null'],
     ['v: HTMLElement | null', 'return 0n;', 'HTMLElement'],
   ])('rejects %s in %s', async (param, body, message) => {
@@ -186,6 +191,25 @@ describe('calls', () => {
     expect(verified).not.toContain('f');
     expect(messages.join('\n')).toContain(message);
   });
+});
+
+// The parameters need the fields that the called function reads, also through a choice.
+test.each([
+  ['c ? n : m', '(c && n.z ? result === n.z.x : true) && (!c && !m.z ? result === 0n : true)'],
+  ['n ?? m', '(n && n.z ? result === n.z.x : true) && (!n && !m.z ? result === 0n : true)'],
+])('passes the fields that can be missing of %s', async (arg, post) => {
+  const run = (ensures: string) =>
+    check(`interface N { z: { x: bigint } | null }
+/** @ensures result === (n.z ? n.z.x : 0n) */
+function at(n: N): bigint { return n.z ? n.z.x : 0n; }
+/** @ensures ${ensures} */
+export function f(c: boolean, n: N${arg === 'n ?? m' ? ' | null' : ''}, m: N): bigint { return at(${arg}); }`);
+  expect(await run(post)).toEqual({
+    verified: ['at', 'f'],
+    messages: [],
+  });
+  const wrong = await run('m.z ? result === m.z.x : true');
+  expect(wrong).toEqual({ verified: ['at'], messages: ['Postcondition failed'] });
 });
 
 test('JSDoc types', async () => {
