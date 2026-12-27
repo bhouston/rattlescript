@@ -165,7 +165,7 @@ export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectB
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
   ts.isObjectBindingPattern(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
 
-/** The name of a parameter. One of a function can have a default or be optional. */
+/** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
   if (!ts.isIdentifier(param.name))
     fail(
@@ -173,7 +173,7 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
       'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
     );
   if (param.name.text === 'this') fail(param, thisUnsupported);
-  if (param.dotDotDotToken || ((param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
+  if (((param.dotDotDotToken || param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
     return fail(param, 'Only simple required parameters are supported');
   }
   return param.name;
@@ -269,8 +269,8 @@ export interface RecordPath {
 export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
 
 /** The receiver and the method of `x.keys()`, `x.values()` and `x.entries()`, or the expression itself. */
-export function listed(node: ts.Expression): { of: ts.Expression; part?: 'keys' | 'values' | 'entries' } {
-  if (ts.isParenthesizedExpression(node)) return listed(node.expression);
+export function visitedPart(node: ts.Expression): { of: ts.Expression; part?: 'keys' | 'values' | 'entries' } {
+  if (ts.isParenthesizedExpression(node)) return visitedPart(node.expression);
   if (!ts.isCallExpression(node) || node.arguments.length || ts.isOptionalChain(node)) return { of: node };
   const { expression: callee } = node;
   if (!ts.isPropertyAccessExpression(callee) || !['keys', 'values', 'entries'].includes(callee.name.text))
@@ -280,7 +280,7 @@ export function listed(node: ts.Expression): { of: ts.Expression; part?: 'keys' 
 
 /** The keys and the values of a local Map or Set that `x`, `x.keys()`, `x.values()` or `x.entries()` visits. */
 export function localLists(lowering: Lowering, node: ts.Expression, scope: Scope) {
-  const { of, part } = listed(node);
+  const { of, part } = visitedPart(node);
   const name = ts.isIdentifier(of) ? lowering.irName(of) : '';
   const sort = scope.get(name);
   if (!isCollection(sort) || !lowering.collections.has(name)) return;
@@ -483,6 +483,23 @@ export class Lowering {
     ts.forEachChild(node, (child) => this.scan(child));
   }
 
+  /** The values that the function assigns to a local with `=`. */
+  assigned(local: ts.Symbol): ts.Expression[] {
+    const values: ts.Expression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(node.left) &&
+        this.checker.getSymbolAtLocation(node.left) === local
+      )
+        values.push(node.right);
+      ts.forEachChild(node, visit);
+    };
+    visit(this.declaration);
+    return values;
+  }
+
   noteQuotient(name: ts.Identifier, { expr }: Typed) {
     // Division converts each safe-integer operand to binary64.
     if (expr.kind !== 'binary' || expr.op !== '/') return;
@@ -568,13 +585,13 @@ export class Lowering {
 
   /** The entries that `map`, `map.entries()` or `[...map]` gives. */
   entriesOf(node: ts.Expression) {
-    const { of, part } = listed(this.spreadSet(node) ?? node);
+    const { of, part } = visitedPart(this.spreadSet(node) ?? node);
     return part === 'entries' || !part ? this.mapOf(of) : undefined;
   }
 
   /** The array of a Set or Map parameter that `set.values()`, `map.keys()` or `map.values()` visits. */
   listName(node: ts.Expression): string | undefined {
-    const { of, part } = listed(node);
+    const { of, part } = visitedPart(node);
     if (!part) return;
     if (this.isSet(of)) return part === 'entries' ? fail(node, pairsOfSet) : this.irName(of);
     const map = this.mapOf(of);
@@ -590,7 +607,7 @@ export class Lowering {
     return part &&
       !more.length &&
       ts.isSpreadElement(part) &&
-      (this.isSet(part.expression) || this.mapOf(listed(part.expression).of) || this.listName(part.expression))
+      (this.isSet(part.expression) || this.mapOf(visitedPart(part.expression).of) || this.listName(part.expression))
       ? part.expression
       : undefined;
   }

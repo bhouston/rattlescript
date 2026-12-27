@@ -294,6 +294,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'count'; array: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
+  // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
+  // If one is NaN, nothing is known about the order.
+  | { kind: 'sorted'; name: string; descending: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
@@ -337,6 +340,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'length':
     case 'array':
     case 'pick':
+    case 'sorted':
     case 'size':
     case 'collection':
     case 'null':
@@ -443,7 +447,7 @@ export function children(e: Expr): Expr[] {
   return found;
 }
 
-export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'filter';
+export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'findLast' | 'findLastIndex' | 'map' | 'filter';
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall

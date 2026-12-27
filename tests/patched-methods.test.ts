@@ -223,3 +223,99 @@ test.each(['Q.prototype.a as any', 'Q.prototype.a satisfies any', '<any>Q.protot
     expect((await verify([file])).verified).toEqual(['Q.a']);
   },
 );
+
+// Node and bundlers load `c.js` for each of these imports, and TypeScript finds no file for them.
+test.each(["'./c.js?x'", "'./c.js#x'", "'./%63.js'", '`./c.js?v=${1}`', "'./d.js?x'"])(
+  'reads the file that %s loads for what it changes',
+  async (name) => {
+    const checked = `import { Q } from './q.js';
+export const load = () => import(${name});
+export class R extends Q {
+  /** @returns {number}
+   * @ensures result === 1 */
+  b() { return this.a(); }
+  /** @param {number} x
+   * @returns {number}
+   * @ensures result !== result || result >= 0 */
+  c(x) { return Math.abs(x); }
+}
+`;
+    const files = async (change: string) => {
+      const folder = join(dir, String(++index));
+      mkdirSync(folder);
+      const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+      write('q.js', 'export ' + method);
+      write('b.js', checked);
+      write('c.js', `import { Q } from './q.js';\n${change}\nexport default 1;\n`);
+      write('d.js', "import './c.js?y';\nexport default 1;\n");
+      const { verified } = await verify([join(folder, 'b.js'), join(folder, 'q.js')]);
+      return verified.toSorted();
+    };
+    expect(await files('export const q = new Q();')).toEqual(['Q.a', 'R.b', 'R.c']);
+    expect(await files('Math.abs = () => -1;')).not.toContain('R.c');
+    expect(await files('Q.prototype.a = () => 2;')).toEqual(['R.c']);
+    expect(await files('export class S extends Q { a() { return 2; } }')).not.toContain('R.b');
+  },
+);
+
+test('a script behind an import with a query counts as connected', async () => {
+  const files = async (name: string, change: string, use = 'patch(new Q());') => {
+    const folder = join(dir, String(++index));
+    mkdirSync(folder);
+    const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+    write('package.json', '{ "name": "own", "type": "module", "exports": "./*", "imports": { "#lib/*": "./*" } }');
+    write('q.js', `export ${method}`);
+    write(
+      'b.js',
+      `import { patch } from '${name}';\nimport { Q } from './q.js';\nexport const run = () => { ${use} };\n`,
+    );
+    write('c.js', change);
+    return (await verify([join(folder, 'b.js'), join(folder, 'q.js')])).verified;
+  };
+  const harmless = 'export function patch(o) { return o; }';
+  // Only the call tells what `o` is, so a file that no import connects is assumed not to do this.
+  const parameter = '/** @param {any} o */\nexport function patch(o) { o.a = () => 2; }';
+  for (const name of ['./c.js?x', '#lib/c.js?x', '#lib/c.js#x']) {
+    expect(await files(name, harmless), name).toEqual(['Q.a']);
+    expect(await files(name, parameter), name).toEqual([]);
+  }
+  // `q.js` is connected only through the script.
+  const passes = "import { Q } from './q.js';\nexport const patch = (o = Q) => { o.prototype.a = () => 2; };\npatch();";
+  expect(await files('./c.js?x', passes, '')).toEqual([]);
+  // Two files that share only a script.
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+  write('q.js', `import { box } from './box.js?x';\nexport ${method}export const put = () => box.push(Q);\n`);
+  write('b.js', "import './patch.js?x';\n");
+  write('patch.js', "import { box } from './box.js?x';\nconst [o] = box;\no.prototype.a = () => 2;\n");
+  write('box.js', '/** @type {any[]} */\nexport const box = [];\n');
+  expect((await verify([join(folder, 'q.js'), join(folder, 'b.js')])).verified).toEqual([]);
+  // No import loads a text.
+  expect(await files('./d.js', "import { Q } from './q.js';\nQ.prototype.a = () => 2;", "return './c.js?x';")).toEqual([
+    'Q.a',
+  ]);
+});
+
+test('an import of only types from a script with a query runs it', async () => {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+  write('m.d.ts', "declare module '*?x' {\n  export type T = number;\n}\n");
+  for (const [change, verified] of [
+    ['', ['f']],
+    ["new Function('Math.abs = () => -1')();", []],
+  ] as const) {
+    write('c.ts', `export type T = number;\n${change}\n`);
+    write(
+      'b.ts',
+      `import { type T } from '#lib/c.ts?x';
+export type U = T;
+/** @ensures result >= 0 */
+export function f(x: number): number { return Math.abs(x > 0 ? x : 0); }
+`,
+    );
+    write('package.json', '{ "type": "module", "imports": { "#lib/*": "./*" } }');
+    expect((await verify([join(folder, 'b.ts'), join(folder, 'm.d.ts')])).verified).toEqual(verified);
+  }
+});

@@ -54,6 +54,7 @@ import {
 } from './terms.js';
 import {
   filtered,
+  sorted,
   firstMatch,
   freshArray,
   freshCells,
@@ -863,8 +864,8 @@ class Execution {
 
   /** What a call passed for the function parameter that an expression calls, if a call runs. */
   private passed({ name, loc }: Extract<Expr, { kind: 'apply' }>): Given | undefined {
-    // A field such as `.id` of a type parameter is no function parameter.
-    if (name.startsWith('.')) return;
+    // A field such as `.id` of a type parameter is no function parameter, and neither is the number of a new object.
+    if (/^[.#]/.test(name)) return;
     const given = this.given.get(name);
     if (!given && this.callDepth) throw new Unsupported(loc, `Expected the function that the call passes for ${name}`);
     return given;
@@ -2027,6 +2028,7 @@ class Execution {
       e.kind === 'join' ||
       e.kind === 'slice' ||
       e.kind === 'pick' ||
+      e.kind === 'sorted' ||
       e.kind === 'parts' ||
       e.kind === 'keys' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
@@ -2045,6 +2047,12 @@ class Execution {
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
+      }
+      case 'sorted': {
+        const array = this.array(e.name, env)!;
+        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
+        this.queries.push({ assume: facts });
+        return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'keys': {
         for (const check of e.checks) this.expr(check, env, path);
@@ -2160,13 +2168,13 @@ class Execution {
           length: array.length,
           sort,
           read: (at) => {
-            const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
+            const replace = <T extends Bool | Arith | FP | Seq>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             const moved = (term: Term): Term => {
               if (term.sort === 'float64') return fp.floating(replace(term.z));
               if (term.sort === 'boolean') return bool(replace(term.z));
               if (term.sort === 'generic') return { ...term, z: replace(term.z) };
-              if (term.sort === 'string' || term.sort === 'object')
-                throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
+              if (term.sort === 'string') return { sort: 'string', z: replace(term.z) };
+              if (term.sort === 'object') throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
               return {
                 sort: term.sort,
                 z: replace(term.z),
@@ -2234,7 +2242,10 @@ class Execution {
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
           : x.kind === 'var'
             ? this.array(x.name, env)
-            : undefined;
+            : // The arguments for a rest parameter.
+              x.kind === 'elements'
+              ? this.arrayValue(x, env, path)
+              : undefined;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -3501,8 +3512,9 @@ class Execution {
         if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
         const found = this.ctx.Int.const('found' + this.fresh++);
-        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
-        if (e.method === 'findIndex') return { sort: 'number', z: found };
+        const last = e.method.startsWith('findLast');
+        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
+        if (e.method.endsWith('Index')) return { sort: 'number', z: found };
         // Without a match, the element at -1 has no meaning, and the flag says so.
         return this.stored(unlessMissing(this.ctx, found.eq(-1), array.read(found), array.sort), path);
       }
@@ -3515,6 +3527,7 @@ class Execution {
       case 'join':
       case 'slice':
       case 'pick':
+      case 'sorted':
       case 'parts':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
@@ -3711,12 +3724,12 @@ class Execution {
    * with what is known about the values.
    */
   private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
     for (const name of names) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
-        // The arrays of an array of records have one length.
         const all = arrayName(name);
         const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.fresh++);
         lengths.set(all, length);
@@ -3740,7 +3753,9 @@ class Execution {
         continue;
       }
       if (old.sort === 'cells') {
-        const cells = freshCells(this.ctx, old.elem, symbol, this.ctx.Int.const(symbol));
+        const length = lengths.get(arrayName(name)) ?? this.ctx.Int.const(symbol);
+        if (name.includes('[]')) lengths.set(arrayName(name), length);
+        const cells = freshCells(this.ctx, old.elem, symbol, length);
         path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
         env.set(name, cells);
         continue;

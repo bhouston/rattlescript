@@ -778,7 +778,7 @@ test('a JavaScript file takes the types of a function with statements from JSDoc
   expect(run(source('true')).f(12n)).toBe(9n);
 });
 
-test('a function with statements has no contract and no loop comment of its own', async () => {
+test('a function with statements has no contract of its own', async () => {
   const contract = await check(`
     /** @ensures result === x */
     export function f(x: bigint): bigint {
@@ -797,18 +797,355 @@ test('a function with statements has no contract and no loop comment of its own'
     }`);
   expect(marker.verified).toEqual([]);
   expect(marker.messages).toContain(`${inside} cannot have a contract`);
-  const loop = await check(`
-    /** @ensures result === 0n */
-    export function f(x: bigint): bigint {
-      function g(k: bigint): bigint {
-        /** @invariant i >= 0n */
-        for (let i = 0n; i < k; i++) {}
-        return 0n;
-      }
-      return g(x);
-    }`);
-  expect(loop.verified).toEqual([]);
-  expect(loop.messages).toContain('Expected @invariant on its own line directly before a loop of a checked function');
+});
+
+// A comment in a function with statements means the call that could stand in its place (issue #1027). `@@` is the place
+// of the annotation. Node runs the form with calls, where a false condition throws.
+const stubs = `function assert(c: boolean) { if (!c) throw new Error('false'); }
+const invariant = assert;
+function decreases(m: bigint) {}
+`;
+const marks = "import { assert, decreases, invariant } from '@rattlescript/core';\n";
+const head = `/** @requires 0n <= n && n <= 10n
+ * @ensures result >= 0n */
+export function f(n: bigint): bigint {`;
+type Stated = [title: string, kind: 'assert' | 'invariant', code: string, right: string, wrong: string, arg: bigint];
+const stated: Stated[] = [
+  [
+    'an assertion before the closing brace of a block',
+    'assert',
+    `${head}
+  const g = (k: bigint): bigint => {
+    let r = k;
+    if (k > 3n) {
+      r = k - 1n;
+      @@
+    }
+    return r;
+  };
+  return g(n);
+}`,
+    'r >= 3n',
+    'r > 5n',
+    4n,
+  ],
+  [
+    'an assertion before the only statement of a function declaration',
+    'assert',
+    `${head}
+  function g(k: bigint): bigint {
+    @@
+    return k;
+  }
+  return g(n);
+}`,
+    'k >= 0n',
+    'k >= 1n',
+    0n,
+  ],
+  [
+    'an assertion before a statement after a case',
+    'assert',
+    `${head}
+  const g = (k: bigint): bigint => {
+    let r = 0n;
+    switch (k) {
+      case 1n:
+        r = 1n;
+        break;
+      default:
+        @@
+        r = 3n;
+    }
+    return r;
+  };
+  return g(n);
+}`,
+    'k !== 1n',
+    'k > 1n',
+    0n,
+  ],
+  [
+    'an assertion that holds at the first call only',
+    'assert',
+    `${head}
+  const g = (k: bigint): bigint => {
+    const r = k * 2n;
+    @@
+    return r;
+  };
+  const a = g(n + 1n);
+  const b = g(n);
+  return a + b;
+}`,
+    'r >= 0n',
+    'r > 0n',
+    0n,
+  ],
+  [
+    'an assertion about a variable of the function around it, which has changed between two calls',
+    'assert',
+    `${head}
+  let t = 5n;
+  const g = (k: bigint): bigint => {
+    const r = k + t;
+    @@
+    return r;
+  };
+  const a = g(n);
+  t = 0n;
+  const b = g(n);
+  return a + b;
+}`,
+    'r === k + t && t >= 0n',
+    't === 5n',
+    1n,
+  ],
+  [
+    'an assertion about a local that hides a name of the function around it and of the module',
+    'assert',
+    `const LIMIT: bigint = 100n;
+${head}
+  const t: bigint = 100n;
+  const g = (k: bigint): bigint => {
+    const t = k;
+    const LIMIT = k;
+    @@
+    return t + LIMIT;
+  };
+  return g(n) + t + LIMIT;
+}`,
+    't <= 10n && LIMIT <= 10n',
+    't === 100n || LIMIT === 100n',
+    1n,
+  ],
+  [
+    'an assertion in a function that is called where it is written',
+    'assert',
+    `${head}
+  return ((k: bigint): bigint => {
+    const r = k + 1n;
+    @@
+    return r;
+  })(n);
+}`,
+    'r >= 1n',
+    'r >= 2n',
+    0n,
+  ],
+  [
+    'an assertion in a function inside a function inside a function',
+    'assert',
+    `${head}
+  const g = (k: bigint): bigint => {
+    const h = (j: bigint): bigint => {
+      const r = j + k;
+      @@
+      return r;
+    };
+    const x = h(1n);
+    return x;
+  };
+  return g(n);
+}`,
+    'r >= 1n',
+    'r >= 2n',
+    0n,
+  ],
+  [
+    'an invariant and a measure of a loop',
+    'invariant',
+    `${head}
+  const g = (k: bigint): bigint => {
+    let i = 0n;
+    @@
+    while (i < k) {
+      i = i + 1n;
+    }
+    return i;
+  };
+  return g(n);
+}`,
+    '0n <= i && i <= k',
+    'i === 0n',
+    2n,
+  ],
+];
+/** The comment form and the call form of a case. An invariant has its measure with it, and its calls in the loop. */
+function forms([, kind, code, , , ,]: Stated, condition: string, measure = 'k - i') {
+  if (kind === 'assert')
+    return {
+      comment: code.replace('@@', `/** @assert ${condition} */`),
+      call: code.replace('@@', `assert(${condition});`),
+    };
+  return {
+    comment: code.replace('@@', `/** @invariant ${condition}\n * @decreases ${measure} */`),
+    call: code
+      .replace('@@', '')
+      .replace('{\n      i =', `{ invariant(${condition}); decreases(${measure});\n      i =`),
+  };
+}
+
+test.each(stated)('a comment in a function with statements: %s', async (...c) => {
+  const [, , , right, wrong, arg] = c;
+  const good = forms(c, right);
+  const bad = forms(c, wrong);
+  expect(() => run(stubs + good.call).f(arg)).not.toThrow();
+  expect(() => run(stubs + bad.call).f(arg)).toThrow('false');
+  for (const source of [good.comment, marks + good.call]) expect((await check(source)).verified).toEqual(['f']);
+  for (const source of [bad.comment, marks + bad.call]) {
+    const { verified, messages } = await check(source);
+    expect(verified).toEqual([]);
+    expect(messages).toMatch(/^(Assertion failed|Loop invariant not preserved)$/);
+  }
+});
+
+test('a wrong measure in a comment before a loop of a function with statements fails like the call', async () => {
+  const loop = stated.at(-1)!;
+  for (const source of Object.values(forms(loop, '0n <= i && i <= k', 'i'))) {
+    const { verified, messages } = await check(marks + source);
+    expect(verified).toEqual([]);
+    expect(messages).toBe('Loop measure did not strictly decrease');
+  }
+});
+
+test('a comment before a loop of a function with statements means the names outside the loop', async () => {
+  const source = (condition: string) => `${head}
+  const t: bigint = 7n;
+  const g = (k: bigint): bigint => {
+    let i = 0n;
+    /** @invariant ${condition} && 0n <= i && i <= k
+     * @decreases k - i */
+    while (i < k) {
+      const t: bigint = 1n;
+      i = i + t;
+    }
+    return i;
+  };
+  return g(n);
+}`;
+  expect((await check(source('t === 7n'))).verified).toEqual(['f']);
+  const wrong = await check(source('t === 1n'));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toBe('Loop invariant failed on entry');
+});
+
+test('a lemma in a comment of a function with statements is used there, with its requirement', async () => {
+  const source = (argument: string) => `/** @lemma
+ * @requires x >= 0n
+ * @ensures x * x >= 0n */
+function square(x: bigint): void {}
+${head}
+  const g = (k: bigint): bigint => {
+    /** @lemma square(${argument}) */
+    return k * k;
+  };
+  return g(n);
+}`;
+  expect((await check(source('k'))).verified).toContain('f');
+  const wrong = await check(source('k - 20n'));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toBe('Precondition failed calling square');
+});
+
+test('a comment that nothing reads in a function inside a function is an error', async () => {
+  const inner = (body: string) => `${head}
+  const g = (k: bigint): bigint => {
+${body}
+  };
+  return g(n);
+}`;
+  const refused = async (source: string, message: string, ext = 'ts', isolated = false) => {
+    const { verified, messages } = await check(source, ext, isolated);
+    expect(verified).not.toContain('f');
+    expect(verified).not.toContain('C.m');
+    expect(messages).toContain(message);
+  };
+  await refused(inner('const r = k;\nreturn r;\n/** @assert false */'), 'Nothing gets to this @assert');
+  // A function that nothing calls, or that only such a function calls, has a body that nothing lowers.
+  const uncalled = 'Nothing calls the function that this comment is in, so nothing checks it';
+  const g = 'const g = (k: bigint): bigint => {\n/** @assert false */\nreturn k;\n};';
+  await refused(`${head}\n${g}\nreturn n;\n}`, uncalled);
+  await refused(`${head}\n${g}\nconst h = (k: bigint): bigint => g(k);\nreturn n;\n}`, uncalled);
+  await refused(inner('const h = (j: bigint): bigint => {\n/** @assert false */\nreturn j;\n};\nreturn k;'), uncalled);
+  await refused(
+    `${head}\nfunction g(k: bigint): bigint {\nlet i = 0n;\n/** @invariant false */\nwhile (i < k) i++;\nreturn i;\n}\nreturn n;\n}`,
+    uncalled,
+  );
+  await refused(
+    `export class C {\n/** @ensures result === n */\nm(n: bigint): bigint {\n${g}\nreturn n;\n}\n}`,
+    uncalled,
+  );
+  await refused(inner('const r = k; /** @assert false */\nreturn r;'), 'Expected @assert on its own line');
+  await refused(inner('/** @assert k > */\nreturn k;'), 'Expected one expression after @assert');
+  await refused(inner('/** @invariant false */\nconst r = k;\nreturn r;'), 'Expected @invariant on its own line');
+  await refused(inner('/** @decreases k */\nconst r = k;\nreturn r;'), 'Expected @decreases on its own line');
+  await refused(
+    `/** @ensures result >= 0 */
+export function f(xs: readonly number[]): number {
+  const ys = xs.map((x) => {
+    /** @assert false */
+    return x;
+  });
+  return ys.length;
+}`,
+    '@assert in a comment is unsupported in the callback of an array method',
+  );
+  await refused(
+    `${apply}
+/** @ensures result === n */
+export function f(n: bigint): bigint {
+  return apply((k: bigint): bigint => {
+    /** @assert false */
+    return k;
+  }, n);
+}`,
+    'has to be one expression',
+  );
+  await refused(
+    `export class C {
+  /** @requires 0n <= n
+   * @ensures result >= 0n */
+  m(n: bigint): bigint {
+    const g = (k: bigint): bigint => {
+      /** @assert false */
+      return k;
+    };
+    return g(n);
+  }
+}`,
+    'A function with statements inside a method is unsupported',
+  );
+  await refused(
+    `${head}
+  const K = class {
+    m(): bigint {
+      /** @assert false */
+      return 1n;
+    }
+  };
+  return n;
+}`,
+    'Expected @assert on its own line',
+  );
+  await refused(
+    `/**
+ * @param {bigint} n
+ * @returns {bigint}
+ * @ensures result === n
+ */
+export function f(n) {
+  /** @param {bigint} k */
+  const g = (k) => {
+    /** @assert false */
+    return k;
+  };
+  return g(n);
+}`,
+    'checked with --isolated is unsupported',
+    'js',
+    true,
+  );
 });
 
 test('a method has no functions with statements inside it', async () => {

@@ -32,6 +32,7 @@ import { resolveSymbol } from './module-scope.js';
 import {
   convert,
   executable,
+  generated,
   marker,
   once,
   parameterName,
@@ -75,10 +76,15 @@ function callbackBody(
   /** Whether only the truth of the result matters. */
   tests = false,
   callbackStatements?: readonly ts.Statement[],
+  make?: (node: ts.Expression, mode: Mode) => Typed,
 ): Typed {
   const { checker, projected, policy } = lowering;
-  const result = (node: ts.Expression, inner: Mode): Typed =>
-    tests ? { sort: 'boolean', expr: lowering.condition(node, scope, inner) } : lowering.expression(node, scope, inner);
+  const result = (node: ts.Expression, inner: Mode): Typed => {
+    if (make) return make(node, inner);
+    return tests
+      ? { sort: 'boolean', expr: lowering.condition(node, scope, inner) }
+      : lowering.expression(node, scope, inner);
+  };
   if (!ts.isBlock(body)) return result(body, mode);
   // Branch lowering duplicates continuations, so bound the expression tree.
   let complexity = 0;
@@ -164,7 +170,9 @@ function callbackBody(
       }
       return bind(0, locals);
     }
-    if (ts.isExpressionStatement(first))
+    if (ts.isExpressionStatement(first)) {
+      const call = ts.isCallExpression(first.expression) && generated(first.expression) && first.expression;
+      if (call) fail(first, `@${marker(checker, call)} in a comment is unsupported in the callback of an array method`);
       return fail(
         first,
         'Unsupported statement or write in array callback: ' +
@@ -173,6 +181,7 @@ function callbackBody(
             ? '. ' + invariantFirst
             : ''),
       );
+    }
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
@@ -257,7 +266,7 @@ function numericPart(node: ts.Node, checker: ts.TypeChecker, seen = new Set<ts.N
 }
 
 /** Reject a numeric type in the type of a record, unless that is the type that the array gives its elements. */
-function checkRecordType(lowering: Lowering, param: ts.ParameterDeclaration, array: ts.Expression) {
+export function checkRecordType(lowering: Lowering, param: ts.ParameterDeclaration, array: ts.Expression) {
   const { checker } = lowering;
   const type = typeOf(param);
   if (!type) return;
@@ -278,6 +287,7 @@ function visited(
   scope: Scope,
   sort: ArraySort,
   records?: RecordPath,
+  placed = !!records,
 ) {
   const pattern =
     !!records &&
@@ -287,7 +297,7 @@ function visited(
   const name = pattern ? item!.name : parameterName(item!);
   const element = records ? lowering.freshCallbackBinding() : lowering.introduce(name as ts.Identifier, scope);
   // The position of an object is read wherever its fields are, also where an inner name hides the one in the source.
-  const unique = records && lowering.freshCallbackBinding();
+  const unique = placed ? lowering.freshCallbackBinding() : undefined;
   const named = index && lowering.introduce(parameterName(index), scope, false, unique);
   const position = unique ?? named;
   if (position) scope.set(position, 'number');
@@ -321,9 +331,9 @@ export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: S
   if (method === 'map') fail(node, 'Bind a map result directly to a const or return it');
   if (method === 'reduce') return reduce(lowering, node, scope, mode, name, sort, records);
   // The element that `find` gives is a way to its fields, so only its position is a value. See `recordPath`.
-  const found = method === 'find' ? 'findIndex' : method;
+  const found = /^find(?:Last)?$/.test(method) ? method + 'Index' : method;
   const { expr } = iterate(lowering, node, scope, mode, name, sort, found, undefined, records);
-  return { sort: found === 'findIndex' ? 'number' : 'boolean', expr };
+  return { sort: found.endsWith('Index') ? 'number' : 'boolean', expr };
 }
 
 // Lower an inline pure arrow over a readonly dense array. The body is a
@@ -339,15 +349,18 @@ export function iterate(
   method: string,
   target?: Sort,
   records?: RecordPath,
+  /** Gives one scalar of the new object that the callback of `map` returns, where `place` is the position. */
+  make?: (node: ts.Expression, scope: Scope, mode: Mode, place: Expr) => Typed,
 ) {
   const { mutable } = lowering;
   const loc = location(node);
-  if (method === 'find' && !lowering.nullable)
-    fail(node, 'Array find is unsupported in a method. Use findIndex and an indexed read');
+  if (/^find(?:Last)?$/.test(method) && !lowering.nullable)
+    fail(node, `Array ${method} is unsupported in a method. Use ${method}Index and an indexed read`);
   if (method === 'reduceRight') fail(node, 'Array reduceRight is unsupported. Use reduce');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
-  if (!['every', 'some', 'find', 'findIndex', 'map', 'filter'].includes(method)) fail(node, unsupportedMethod(method));
+  if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'filter'].includes(method))
+    fail(node, unsupportedMethod(method));
   const arrow = callbackArgument(lowering, node.arguments[0], scope);
   if (
     node.typeArguments ||
@@ -366,15 +379,35 @@ export function iterate(
   const body = arrow.body;
   const inner = new Map(scope);
   const array = (node.expression as ts.PropertyAccessExpression).expression;
-  const { element, position, enter, check } = visited(lowering, array, arrow.parameters, inner, sort, records);
+  const { element, position, enter, check } = visited(
+    lowering,
+    array,
+    arrow.parameters,
+    inner,
+    sort,
+    records,
+    !!records || !!make,
+  );
+  const inside = enter();
   const wanted = method === 'map' ? target : 'boolean';
-  let value = callbackBody(lowering, body, enter(), { ...mode, quantified: true, inCallback: true }, method !== 'map');
+  const type = arrow.type ?? ts.getJSDocReturnType(arrow);
+  if (make && type)
+    fail(type, 'Leave out this type, and give the type of the new array to the const or the result of the function');
+  let value = callbackBody(
+    lowering,
+    body,
+    inside,
+    { ...mode, quantified: true, inCallback: true },
+    method !== 'map',
+    undefined,
+    make && ((node, own) => make(node, inside, own, { kind: 'var', name: position!, loc: location(node) })),
+  );
   value = typedResult(lowering, arrow, value);
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
-  // The array of the results is a constant, so nothing writes other values to it.
+  // The array of the results is a constant, so nothing writes other values to it. The same holds for new objects.
   const { sort: made } = value;
-  const awaited = lowering.started.has(body) && made !== 'object' && made !== 'unknown';
-  const result = awaited
+  const constant = (!!make || lowering.started.has(body)) && made !== 'object' && made !== 'unknown';
+  const result = constant
     ? arrayOf(made)
     : method === 'map'
       ? newArrayOf(made, body)
@@ -638,7 +671,7 @@ export interface Source {
 export type Naming = (node: ts.Expression, target?: ArraySort) => Source | undefined;
 
 /** The array that a method runs on. */
-function receiver(
+export function receiver(
   lowering: Lowering,
   node: ts.Expression,
   scope: Scope,
@@ -763,7 +796,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
     default:
-      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
   }
 }
 

@@ -206,9 +206,45 @@ export function filtered(
   return { length, at, facts: ctx.And(...facts) };
 }
 
-// find and findIndex: the least matching index, or -1. This definition has
-// exactly one solution for every array, so it can be assumed outright.
-export function firstMatch(ctx: Context, { array, index, range }: Visit, test: Bool, found: Arith): Bool {
+// The positions of the numbers in an array after a stable sort. Every sort gives each position once. JavaScript says
+// what the order is only for a comparison without contradictions, and a difference is one if no number is NaN.
+export function sorted(
+  ctx: Context,
+  { length, read }: ArrayValue,
+  id: number,
+  descending: boolean,
+): { at: (i: Arith) => Arith; facts: Bool } {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const intSort = ctx.Int.sort();
+  const [source, rank] = ['sorted', 'rank'].map((name) => ctx.Array.const(name + id, intSort, intSort));
+  const at = (i: Arith) => source!.select(i) as Arith;
+  const place = (i: Arith) => rank!.select(i) as Arith;
+  const [i, j] = ['i', 'j'].map((name) => ctx.Int.const(`bound ${name}${id}`)) as [Arith, Arith];
+  const inside = (index: Arith) => index.ge(0).and(index.lt(length));
+  const value = (index: Arith) => (read(index) as Term).z as FP;
+  const [low, high] = descending ? [j, i] : [i, j];
+  const [a, b] = [value(at(low)), value(at(high))];
+  const known =
+    read(i).sort === 'number' ? ctx.Bool.val(true) : ctx.ForAll([i], inside(i).implies(value(i).isNaN().not()));
+  const ordered = a.le(b).and(b.le(a).implies(at(i).lt(at(j))));
+  const facts = ctx.And(
+    ctx.ForAll([i], inside(i).implies(inside(at(i)).and(place(at(i)).eq(i)))),
+    // The second value adds nothing, but the solver uses the fact for each object whose number it meets.
+    ctx.ForAll([i], inside(i).implies(ctx.And(inside(place(i)), at(place(i)).eq(i), value(at(place(i))).eq(value(i))))),
+    known.implies(ctx.ForAll([i, j], ctx.And(i.ge(0), i.lt(j), j.lt(length)).implies(ordered))),
+  );
+  return { at, facts };
+}
+
+// find and findIndex: the least matching index, or -1. findLast and findLastIndex: the greatest one. This definition
+// has exactly one solution for every array, so it can be assumed outright.
+export function firstMatch(
+  ctx: Context,
+  { array, index, range }: Visit,
+  test: Bool,
+  found: Arith,
+  last: boolean,
+): Bool {
   const missing = found.eq(-1).and(ctx.ForAll([index], range.implies(test.not())));
   const first = found
     .ge(0)
@@ -216,10 +252,9 @@ export function firstMatch(ctx: Context, { array, index, range }: Visit, test: B
     .and(
       ctx.ForAll(
         [index],
-        index
-          .ge(0)
-          .and(index.le(found))
-          .implies(test.eq(index.eq(found))),
+        (last ? index.ge(found).and(index.lt(array.length)) : index.ge(0).and(index.le(found))).implies(
+          test.eq(index.eq(found)),
+        ),
       ),
     );
   return missing.or(first);
