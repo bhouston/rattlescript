@@ -3,6 +3,7 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
+import { isPattern, memberKey } from './module-writes.js';
 import { baseOf, classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
 
 /**
@@ -23,6 +24,8 @@ export interface ClassStandIn {
   node: ts.Expression;
   own: ts.Type;
   classes: ts.ClassLikeDeclaration[];
+  /** Whether it is an object literal in place of the object, and not one that holds such a value. */
+  literal?: true;
 }
 
 /** Whether a cast gives the expression its type. */
@@ -84,48 +87,138 @@ function openBase(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolea
   return classesOf(checker.getTypeAtLocation(base), checker).some((c) => c !== cls && openBase(c, checker));
 }
 
-/** The part of a type that fits a declared type only by its shape, with the classes that the declared type names there. */
-function misplaced(
+/** The arguments of a generic type. The type of a function in one has a target too, but no arguments. */
+const typeArguments = (type: ts.Type, checker: ts.TypeChecker): readonly ts.Type[] =>
+  (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference
+    ? checker.getTypeArguments(type as ts.TypeReference)
+    : [];
+
+type Misplaced = Set<Omit<ClassStandIn, 'node'>>;
+
+type Misfits = 'none' | 'classes' | 'all';
+const misplacements = new WeakMap<ts.TypeChecker, Record<Misfits, Map<ts.Type, Map<ts.Type, Misplaced>>>>();
+
+/** An interface or a class of a library names no class of the checked code, unless its type arguments do. */
+const ofLibrary = (type: ts.Type) =>
+  type.isClassOrInterface() &&
+  !type.typeParameters &&
+  !!type.symbol.declarations?.every((d) => d.getSourceFile().isDeclarationFile);
+
+/**
+ * The parts of a type that fit a declared type only by their shape, with the classes that the declared type names there.
+ * They can be deep inside: `{ shape: Square }` fits `{ shape: Shape }`, and so does a function that returns one.
+ */
+export function misplaced(
   own: ts.Type,
   declared: ts.Type,
   checker: ts.TypeChecker,
-  /** Whether a value that fits nowhere is no mistake, as below a cast. */
-  trusted: boolean,
+  /** Which values count if they fit nowhere: none below a cast, a class in an isolated run, all for a cast itself. */
+  misfits: Misfits,
+): Misplaced {
   // A type can contain itself, as in `type Tree = Tree[]`.
-  compared = new Map<ts.Type, Set<ts.Type>>(),
-): Omit<ClassStandIn, 'node'> | undefined {
-  const known = compared.get(own) ?? new Set();
-  if (own === declared || known.has(declared)) return;
-  compared.set(own, known.add(declared));
-  for (const part of partsOf(own, checker)) {
-    // A value of type `any` is assumed to fit.
-    if (!(part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) continue;
-    const named = partsOf(declared, checker);
-    const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
-    // An isolated run reports no type error, so a class can fit nowhere.
-    const open = classesOf(part, checker).some((c) => openBase(c, checker));
-    const places = fitting.length || trusted ? fitting : open ? named : madeBy(part) ? named.filter(madeBy) : [];
-    const found = places.map((where) => {
-      // `const C: typeof Shape = Other` gives each object that `new C()` makes the type Shape.
-      const [made, as] = [madeBy(part), madeBy(where)];
-      const [value, place] = made && as ? [made, as] : [part, where];
-      // RattleScript checks no class of a package.
-      const classes = classesOf(place, checker).filter((c) => !c.getSourceFile().isDeclarationFile);
-      if (classes.length)
-        return classes.some((c) => isInstance(value, c, checker)) ? undefined : { own: value, classes };
-      // An array, or another object with the same generic type, such as a `Map`.
-      const [from, to] = [value, place].map((type) => type.getNumberIndexType());
-      if (from && to) return misplaced(from, to, checker, trusted, compared);
-      const [a, b] = [value, place] as ts.TypeReference[];
-      if (!a!.target || a!.target !== b!.target) return;
-      const types = checker.getTypeArguments(b!);
-      return checker
-        .getTypeArguments(a!)
-        .map((type, i) => misplaced(type, types[i]!, checker, trusted, compared))
-        .find(Boolean);
-    });
-    if (found.length && found.every(Boolean)) return found[0];
+  const compared = new Map<ts.Type, Map<ts.Type, Misplaced>>();
+  const typeOf = (symbol: ts.Symbol) => checker.getTypeOfSymbol(symbol);
+  // ponytail: a generic type can grow without end, as in `interface Box<T> { boxes: Box<Box<T>> }`, so this stops at 12.
+  const compare = (own: ts.Type, declared: ts.Type, misfits: Misfits, depth: number): Misplaced => {
+    const known = compared.get(own) ?? new Map<ts.Type, Misplaced>();
+    if (own === declared || depth > 12 || known.has(declared)) return known.get(declared) ?? new Set();
+    const all: Misplaced = new Set();
+    compared.set(own, known.set(declared, all));
+    const next = (a: ts.Type, b: ts.Type, what = misfits) => compare(a, b, what, depth + 1);
+    const inside = (part: ts.Type, place: ts.Type) => {
+      const found: Misplaced[] = [];
+      const [from, made] = [part, place].map((type) => type.getStringIndexType());
+      if (from && made) found.push(next(from, made));
+      // `getProperty` does not find a symbol, such as `Symbol.iterator`.
+      const properties = new Map(place.getProperties().map((p) => [p.escapedName, p]));
+      for (const value of part.getProperties()) {
+        const property = properties.get(value.escapedName);
+        const to = property ? typeOf(property) : made;
+        if (to && property !== value) found.push(next(typeOf(value), to));
+      }
+      for (const wanted of place.getCallSignatures()) {
+        const calls = part.getCallSignatures().map((signature) => [
+          next(signature.getReturnType(), wanted.getReturnType()),
+          // The function gets what the declared type gives. TypeScript accepts a parameter that takes less.
+          ...signature.parameters.flatMap((parameter, i) => {
+            const given = wanted.parameters[i];
+            return given ? [next(typeOf(given), typeOf(parameter), 'none')] : [];
+          }),
+        ]);
+        if (calls.every((call) => call.some(({ size }) => size))) found.push(...calls.flat());
+      }
+      return found;
+    };
+    for (const part of partsOf(own, checker)) {
+      // A value of type `any` is assumed to fit.
+      if (!(part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) continue;
+      const named = partsOf(declared, checker);
+      const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
+      const open = () => classesOf(part, checker).some((c) => openBase(c, checker));
+      // An isolated run reports no type error.
+      const other = misfits === 'all' || open() ? named : madeBy(part) ? named.filter(madeBy) : [];
+      const near = fitting.length || misfits === 'none' ? fitting : other;
+      const places = near.map((place): Misplaced[] => {
+        if (part === place || ofLibrary(place)) return [];
+        // `const C: typeof Shape = Other` gives each object that `new C()` makes the type Shape.
+        const [made, as] = [madeBy(part), madeBy(place)];
+        // RattleScript checks no class of a package.
+        const classes = classesOf(made && as ? as : place, checker).filter((c) => !c.getSourceFile().isDeclarationFile);
+        const value = made && as ? made : part;
+        const wrong = classes.length && !classes.some((c) => isInstance(value, c, checker));
+        const found = wrong ? [new Set([{ own: value, classes }])] : [];
+        if (made && as) return [...found, next(made, as), ...inside(part, place)];
+        if (wrong) return [...found, ...inside(part, place)];
+        // An array, or another object with the same generic type, such as a `Map`.
+        const [from, to] = [part, place].map((type) => type.getNumberIndexType());
+        if (from && to) return [next(from, to)];
+        const [a, b] = [part, place] as ts.TypeReference[];
+        if (!(a!.objectFlags & ts.ObjectFlags.Reference) || a!.target !== b!.target) return inside(part, place);
+        const types = checker.getTypeArguments(b!);
+        return checker.getTypeArguments(a!).map((type, i) => next(type, types[i]!));
+      });
+      if (places.every((place) => place.some(({ size }) => size)))
+        for (const wrong of places.flat()) for (const one of wrong) all.add(one);
+    }
+    return all;
+  };
+  const caches = misplacements.get(checker) ?? { none: new Map(), classes: new Map(), all: new Map() };
+  misplacements.set(checker, caches);
+  const cache = caches[misfits];
+  const results = cache.get(own) ?? new Map<ts.Type, Misplaced>();
+  cache.set(own, results);
+  if (!results.has(declared)) results.set(declared, compare(own, declared, misfits, 0));
+  return results.get(declared)!;
+}
+
+/**
+ * The type of a choice, a list or a function that gives this value. Of two classes with the same shape, TypeScript
+ * leaves one out of `[new Square(), new Shape()]`.
+ */
+function joined(node: ts.Expression, checker: ts.TypeChecker) {
+  const { parent } = node;
+  if (ts.isConditionalExpression(parent))
+    return node === parent.condition ? undefined : checker.getTypeAtLocation(parent);
+  if (ts.isBinaryExpression(parent))
+    return /^(\|\||&&|\?\?)$/.test(parent.operatorToken.getText()) ? checker.getTypeAtLocation(parent) : undefined;
+  if (ts.isArrayLiteralExpression(parent))
+    return isPattern(parent) ? undefined : checker.getTypeAtLocation(parent).getNumberIndexType();
+  if (ts.isYieldExpression(parent)) {
+    const generator = ts.findAncestor(parent, ts.isFunctionLike);
+    const made = generator && !generator.type && checker.getSignatureFromDeclaration(generator)?.getReturnType();
+    return made && !parent.asteriskToken ? typeArguments(made, checker)[0] : undefined;
   }
+  const fn = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : parent;
+  if (!ts.isFunctionLike(fn) || fn.type || !(fn === parent ? ts.isArrowFunction(fn) : true)) return;
+  const result = checker.getSignatureFromDeclaration(fn)?.getReturnType();
+  return result && checker.getAwaitedType(result);
+}
+
+/** The type of the items of an array, a Map, a generator and the like. */
+function itemsOf(type: ts.Type, checker: ts.TypeChecker) {
+  const iterator = type.getProperties().find((p) => p.name.startsWith('__@iterator'));
+  const made = iterator && checker.getTypeOfSymbol(iterator).getCallSignatures()[0]?.getReturnType();
+  return type.getNumberIndexType() ?? (made && typeArguments(made, checker)[0]);
 }
 
 const standIns = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, ClassStandIn[]>>();
@@ -142,8 +235,57 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
   if (cached) return cached;
   const found: ClassStandIn[] = [];
   cache.set(file, found);
+  const compare = (node: ts.Expression, own: ts.Type, declared: ts.Type | undefined, misfits: Misfits = 'none') => {
+    for (const wrong of declared ? misplaced(own, declared, checker, misfits) : []) found.push({ node, ...wrong });
+  };
+  /** What a loop stores in a variable or a pattern of the code before it, as in `for (shape of squares)`. */
+  const store = (target: ts.Expression, given: ts.Type | undefined): void => {
+    if (!given) return;
+    if (ts.isArrayLiteralExpression(target)) {
+      for (const [i, item] of target.elements.entries()) {
+        const at = given.getProperty(String(i));
+        store(item, at ? checker.getTypeOfSymbol(at) : itemsOf(given, checker));
+      }
+    } else if (ts.isObjectLiteralExpression(target)) {
+      for (const property of target.properties) {
+        const key = property.name && memberKey(property.name);
+        const value = key !== undefined && given.getProperty(key);
+        const to = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+        if (value && ts.isExpression(to!)) store(to, checker.getTypeOfSymbol(value));
+      }
+    } else if (ts.isBinaryExpression(target)) store(target.left, given);
+    else compare(target, given, checker.getTypeAtLocation(target));
+  };
+  /** A call can give a type parameter a type that fits `T extends Shape` only by its shape. */
+  const constraints = (node: ts.CallExpression | ts.NewExpression) => {
+    const signature = ts.isCallExpression(node) && checker.getResolvedSignature(node);
+    const declaration = signature && signature.getDeclaration();
+    const made = checker.getTypeAtLocation(node) as ts.TypeReference;
+    const parameters: readonly ts.Type[] = declaration
+      ? ts.getEffectiveTypeParameterDeclarations(declaration).map((p) => checker.getTypeAtLocation(p))
+      : (!signature && made.target?.typeParameters) || [];
+    const given = signature ? checker.getTypeArgumentsForResolvedSignature(signature) : typeArguments(made, checker);
+    for (const [i, parameter] of parameters.entries())
+      if (given?.[i]) compare(node, given[i], checker.getBaseConstraintOfType(parameter));
+  };
+  /** `this` in a base class has the members that a subclass declares again. */
+  const overrides = (cls: ts.ClassLikeDeclaration) => {
+    const base = baseOf(cls);
+    if (!base) return;
+    for (const { name } of cls.members) {
+      const member = name && checker.getSymbolAtLocation(name);
+      if (!member || !ts.isExpression(name)) continue;
+      const fixed = ts.getCombinedModifierFlags(member.valueDeclaration!) & ts.ModifierFlags.Static;
+      const inherited = checker.getTypeAtLocation(fixed ? base.expression : base).getProperty(member.name);
+      if (inherited) compare(name, checker.getTypeOfSymbol(member), checker.getTypeOfSymbol(inherited));
+    }
+  };
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
+    if (ts.isClassLike(node)) overrides(node);
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) constraints(node);
+    if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer))
+      store(node.initializer, itemsOf(checker.getTypeAtLocation(node.expression), checker));
     if (!ts.isExpression(node)) return;
     // The type of `new (test ? Shape : Other)()` and of `new (Other as typeof Shape)()` names only Shape.
     if (ts.isNewExpression(node)) {
@@ -158,23 +300,30 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
       if (classes.length && other) found.push({ node, own: checker.getTypeAtLocation(other as ts.Node), classes });
     }
     if (!ts.isObjectLiteralExpression(node)) {
-      const declared = !cast(node) && checker.getContextualType(node);
+      if (cast(node)) return;
+      const own = checker.getTypeAtLocation(node);
       // `{ x: 3, ...rest }` gives only a part of the object.
-      const trusted = inCast(node) || ts.isSpreadAssignment(node.parent);
-      const wrong = declared && misplaced(checker.getTypeAtLocation(node), declared, checker, trusted);
-      if (wrong) found.push({ node, ...wrong });
+      const partial = inCast(node) || ts.isSpreadAssignment(node.parent);
+      compare(node, own, checker.getContextualType(node), partial ? 'none' : 'classes');
+      compare(node, own, joined(node, checker));
       return;
     }
     const { parent } = node;
     // The type of an entry of `Object.defineProperties` describes its value.
     if (ts.isPropertyAssignment(parent) && placeValue({ node: parent, object: node }) !== node) return;
+    const own = checker.getTypeAtLocation(node);
     const declared = checker.getContextualType(node);
-    if (!declared) return;
-    const members = declared.isUnion() ? declared.types : [declared];
+    const members = declared?.isUnion() ? declared.types : declared ? [declared] : [];
     const classes = members.flatMap((type) => classesOf(type, checker));
-    const own = classes.length && checker.getTypeAtLocation(node);
-    if (own && !members.some((type) => !classesOf(type, checker).length && checker.isTypeAssignableTo(own, type)))
-      found.push({ node, own, classes });
+    if (
+      classes.length &&
+      !members.some((type) => !classesOf(type, checker).length && checker.isTypeAssignableTo(own, type))
+    )
+      found.push({ node, own, classes, literal: true });
+    if (cast(node)) return;
+    compare(node, own, joined(node, checker));
+    // The other values are expressions of their own.
+    if (!classes.length && node.properties.some(ts.isSpreadAssignment)) compare(node, own, declared);
   };
   visit(file);
   return found;
@@ -201,8 +350,7 @@ const collectionSize = (d: ts.Declaration) =>
  * matters if the value can hold that method.
  */
 export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], checker: ts.TypeChecker) {
-  for (const { node, own, classes } of standIns) {
-    const literal = ts.isObjectLiteralExpression(node);
+  for (const { node, own, classes, literal } of standIns) {
     const holdsMethod = borrows(own, checker);
     for (const { cls, key, data, self } of members) {
       if (self && !holdsMethod) continue;
@@ -221,14 +369,15 @@ export function standInForClass(standIns: ClassStandIn[], members: MemberUse[], 
         const name = classes[0]!.name?.text ?? 'The type';
         const advice = data ? '. If plain objects are meant, declare an interface' : '';
         const type = checker.typeToString(own);
-        const wanted = checker.getTypeAtLocation(node).getConstructSignatures().length
-          ? `that class or one that extends it, not ${type}`
-          : `an object made with new, not ${literal ? 'an object literal' : 'a value of type ' + type}`;
+        const given = checker.getTypeAtLocation(node);
+        const wanted = given.getConstructSignatures().length
+          ? `this must be that class or one that extends it, not ${type}`
+          : `${literal || partsOf(given, checker).includes(own) ? 'this' : 'what this holds or returns'} must be an object made with new, not ${literal ? 'an object literal' : 'a value of type ' + type}`;
         const unseen = classesOf(own, checker).map((c) => {
           const other = replaced(c);
           return other ? '. ' + other : unseenBase(c, checker);
         });
-        const message = `${name} is a class, and a checked method uses its member ${key}, so this must be ${wanted}${unseen.find(Boolean) ?? advice}`;
+        const message = `${name} is a class, and a checked method uses its member ${key}, so ${wanted}${unseen.find(Boolean) ?? advice}`;
         return { node, message };
       }
     }

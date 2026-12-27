@@ -284,7 +284,7 @@ If you know that the value is an object of the class, test it with `priced insta
 
 A literal or another value is accepted if no checked method relies on the class, or if the checked methods only read fields that it gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and a `Pick` that leaves out a member do not fit where a `Rate` is expected, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file of the check, and a project check also at [the other project files](tsconfig.md#which-files-are-checked), and `--isolated` only at the checked file.
 
-Some ways to pass an object that the class did not make are not found: a value of type `any`, as from `JSON.parse`, an object with a property of the other type, as in `const line: { rate: Rate } = other`, a function that returns the other type, and an array given for an `Iterable<Rate>`. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+RattleScript also finds an object inside another value, as in `const line: { rate: Rate } = other`, a function that returns the other type, and a field that a subclass declares again with another class. A value of type `any`, as from `JSON.parse`, and `Reflect.construct` are not found, and neither is a cast of a larger value, as in `other as { rate: Rate }`. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
 
 ### Read an instance in a function
 

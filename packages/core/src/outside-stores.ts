@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { changed, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
-import { classStandIns } from './class-types.js';
+import { classStandIns, misplaced } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
@@ -305,9 +305,9 @@ export function outsideStores(
     for (const file of files) {
       for (const { node, own, classes } of classStandIns(file, checker))
         for (const cls of classes) {
-          // The value can be of more than one class, as with `Square | Circle`.
-          add(node, checker.getTypeAtLocation(cls));
           convert(constraint(own), checker.getTypeAtLocation(cls), named);
+          // A value with the type `{ count: number }` can be an object of any class with that shape.
+          if (!literal(node)) convert(constraint(own), checker.getTypeAtLocation(cls), shapes);
         }
       const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
       const visit = (node: ts.Node): void => {
@@ -325,7 +325,11 @@ export function outsideStores(
           for (let value: ts.Expression = node; wrapper(value);) {
             value = value.expression;
             if (stored) convert(to, typeOf(value), named);
-            if (!target) add(value, to);
+            if (target) continue;
+            add(value, to);
+            // `boxes as Other[]` gives the objects in an array another type.
+            for (const { own, classes } of misplaced(typeOf(value), to, checker, 'all'))
+              for (const cls of classes) convert(constraint(own), checker.getTypeAtLocation(cls), named);
           }
         }
         // TypeScript reports a wrong value at the value, or where the statement or the declaration of it starts.

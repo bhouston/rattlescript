@@ -946,19 +946,7 @@ export class H {
 }
 `;
   const other = 'class Other { x: number = -1; constructor() {} v(): number { return -7; } }\n';
-  test.each([
-    ['a constant', 'const E: typeof B = <<Other|||B>>;', 'new E()'],
-    ['a constant with the type of a constructor', 'const E: new () => B = <<Other|||B>>;', 'new E()'],
-    ['a constant of a subclass', 'class D extends B {}\nconst E: typeof D = <<Other|||D>>;', 'new E()'],
-    ['a constant of a namespace', 'namespace S { export const E: typeof B = <<Other|||B>>; }', 'new S.E()'],
-    ['a cast', 'const E = <<Other|||B>> as unknown as typeof B;', 'new E()'],
-    ['a conditional', '', 'new (Date.now() > 0 ? <<Other|||B>> : B)()'],
-    ['a variable', 'let E: typeof B = B;\nE = <<Other|||B>>;', 'new E()'],
-    ['a parameter', 'const make = (E: typeof B): B => new E();', 'make(<<Other|||B>>)'],
-    ['a property', 'const o: { E: typeof B } = { E: <<Other|||B>> };', 'new o.E()'],
-    ['a result', 'const e = (): typeof B => <<Other|||B>>;', 'new (e())()'],
-    ['a Map', "const m = new Map<string, typeof B>([['e', <<Other|||B>>]]);", "new (m.get('e')!)()"],
-  ])('%s', async (_, code, made) => {
+  const refuses = async (_: string, code: string, made: string) => {
     const use = `\nexport const f = () => new H().f(${made});\nexport const g = () => new H().g(${made});\n`;
     const [wrong, right] = twins(other + code + use);
     const node = run(classes + wrong, 'f', 'g');
@@ -981,6 +969,125 @@ export class H {
         ),
       });
     expect((await uses({ 'a.ts': classes, 'b.ts': load + right })).verified).toEqual(['H.f', 'H.g']);
+  };
+
+  test.each([
+    ['a constant', 'const E: typeof B = <<Other|||B>>;', 'new E()'],
+    ['a constant with the type of a constructor', 'const E: new () => B = <<Other|||B>>;', 'new E()'],
+    ['a constant of a subclass', 'class D extends B {}\nconst E: typeof D = <<Other|||D>>;', 'new E()'],
+    ['a constant of a namespace', 'namespace S { export const E: typeof B = <<Other|||B>>; }', 'new S.E()'],
+    ['a cast', 'const E = <<Other|||B>> as unknown as typeof B;', 'new E()'],
+    ['a conditional', '', 'new (Date.now() > 0 ? <<Other|||B>> : B)()'],
+    ['a variable', 'let E: typeof B = B;\nE = <<Other|||B>>;', 'new E()'],
+    ['a parameter', 'const make = (E: typeof B): B => new E();', 'make(<<Other|||B>>)'],
+    ['a property', 'const o: { E: typeof B } = { E: <<Other|||B>> };', 'new o.E()'],
+    ['a result', 'const e = (): typeof B => <<Other|||B>>;', 'new (e())()'],
+    ['a Map', "const m = new Map<string, typeof B>([['e', <<Other|||B>>]]);", "new (m.get('e')!)()"],
+  ])('%s', refuses);
+
+  const q = 'const q = { b: new <<Other|||B>>() };';
+  test.each([
+    ['a property', `${q}\nconst p: { b: B } = q;`, 'p.b'],
+    ['a property of an argument', `${q}\nconst read = (p: { b: B }) => p.b;`, 'read(q)'],
+    [
+      'a property of a property',
+      'const q = { a: { b: new <<Other|||B>>() } };\nconst p: { a: { b: B } } = q;',
+      'p.a.b',
+    ],
+    [
+      'a second property',
+      `class Y { y = 1; m() {} }\nclass Z { y = 1; m() {} }
+const q = { a: new Z(), b: new <<Other|||B>>() };\nconst p: { a: Y; b: B } = q;`,
+      'p.b',
+    ],
+    [
+      'a property of an object of another class',
+      `class Y { b = new B(); y = 1; }
+class Z { b = new <<Other|||B>>(); y = 1; }\nconst p: Y = new Z();`,
+      'p.b',
+    ],
+    ['a union', `${q}\nconst p: { b: B } | { c: B } = q;`, '(p as { b: B }).b'],
+    ['a dictionary', `${q}\nconst p: Record<string, B> = q;`, "p['b']!"],
+    ['a spread', `${q}\nconst p: { b: B; n: number } = { n: 1, ...q };`, 'p.b'],
+    [
+      'a type that contains itself',
+      `interface L { next: L | null; b: B }
+interface M { next: M | null; b: <<Other|||B>> }
+const q: M = { next: null, b: new <<Other|||B>>() };\nconst p: L = q;`,
+      'p.b',
+    ],
+    ['a pattern', `${q}\nconst { b }: { b: B } = q;`, 'b'],
+    ['an assigned pattern', `${q}\nlet b = new B();\n({ b } = q);`, 'b'],
+    ['a loop', 'let b = new B();\nfor (b of [new <<Other|||B>>()]) {}', 'b'],
+    ['a loop over a Set', 'let b = new B();\nfor (b of new Set([new <<Other|||B>>()])) {}', 'b'],
+    ['a loop with a pattern', `${q}\nlet b = new B();\nfor ({ b } of [q]) {}`, 'b'],
+    ['a function', 'const q = () => new <<Other|||B>>();\nconst p: () => B = q;', 'p()'],
+    ['a function that returns a class', 'const q = () => <<Other|||B>>;\nconst p: () => typeof B = q;', 'new (p())()'],
+    ['a callback', 'let b = new B();\n[new <<Other|||B>>()].forEach((x: B) => { b = x; });', 'b'],
+    ['an iterable', 'const q = [new <<Other|||B>>()];\nconst p: Iterable<B> = q;', '[...p][0]!'],
+    [
+      'a type argument',
+      `class X<T> { constructor(public v: T) {} }
+const q = new X(new <<Other|||B>>());\nconst p: X<B> = q;`,
+      'p.v',
+    ],
+    ['a class for a type parameter', 'const id = <T extends B>(b: T): B => b;', 'id(new <<Other|||B>>())'],
+    ['an object for a type parameter', `const id = <T extends { b: B }>(o: T): B => o.b;\n${q}`, 'id(q)'],
+    [
+      'a type parameter of a class',
+      `class X<T extends B> { v: T[] = []; get(): B { return this.v[0]!; } }
+const x = new X< <<Other|||B>> >();\nx.v.push(new <<Other|||B>>());`,
+      'x.get()',
+    ],
+    ['a list of classes', 'const E = [B, <<Other|||B>>][1]!;', 'new E()'],
+    ['a list of objects', 'const q = [{ b: new B() }, { b: new <<Other|||B>>() }];', 'q[1]!.b'],
+    [
+      'a function without a result type',
+      'const p = (n: number) => { if (n) return <<Other|||B>>; return B; };',
+      'new (p(1))()',
+    ],
+    ['a generator', 'function* all() { yield B; yield <<Other|||B>>; }', 'new ([...all()][1]!)()'],
+    [
+      'a field that a subclass declares again',
+      `class X { b: B = new B(); get(): B { return this.b; } }
+class Y extends X { override b: <<Other|||B>> = new <<Other|||B>>(); }`,
+      'new Y().get()',
+    ],
+    [
+      'a static method of a subclass',
+      `class X { static b(): B { return new B(); } static get(): B { return this.b(); } }
+class Y extends X { static override b(): <<Other|||B>> { return new <<Other|||B>>(); } }`,
+      'Y.get()',
+    ],
+  ])('%s with an object of another class', refuses);
+
+  test.each([
+    ['a property', 'const q = { b };\nconst p: { b: Z } = q;', 'p.b'],
+    ['a function', 'const q = () => b;\nconst p: () => Z = q;', 'p()'],
+    ['a cast', 'const q = { b };\nconst p = q as { b: Z };', 'p.b'],
+    ['a cast of an array', 'const p = [b] as unknown as Z[];', 'p[0]!'],
+    ['a variable with its shape', 'let s = { x: 1, v: () => 1 };\ns = b;\nconst z: Z = s;', 'z'],
+  ])('a store against an invariant through %s', async (_, code, place) => {
+    const store = (b: string) => `import { B, H } from './a.js';
+class Z { x: number = 0; constructor() {} v(): number { return 1; } }
+const b = new ${b}();
+${code}
+${place}.x = -9;
+export const g = () => new H().g(new B());
+export const x = () => b.x;
+`;
+    expect(run(classes + store('B').replace(/^import.*/, ''), 'x')['x']()).toBe(-9);
+    expect((await check({ 'a.ts': classes, 'b.ts': store('B') })).verified).not.toContain('H.g');
+  });
+
+  test('a store in an object of its own class', async () => {
+    const store = `class Z { x: number = 0; constructor() {} v(): number { return 1; } }
+const p: { z: Z } = { z: new Z() };
+p.z.x = -9;
+const list: Z[] = [new Z()];
+list[0]!.x = -9;
+`;
+    expect((await check({ 'a.ts': classes, 'b.ts': "import './a.js';\n" + store })).verified).toContain('H.g');
   });
 
   test.each([
