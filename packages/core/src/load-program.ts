@@ -55,6 +55,8 @@ export interface ClassInputs {
   wrongStore: WrongStore;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  /** The classes in other files that override a method of a class and have a contract there. */
+  overridden: (cls: ts.ClassDeclaration, key: string) => readonly { file: string; name: string }[];
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
   /** What the code of that run can store in place of a built-in collection. */
@@ -289,6 +291,7 @@ function rewriteProgram(
     classes?.running ?? inputs.files,
     classes?.otherMap,
     classes?.replaced,
+    classes?.overridden,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

@@ -1067,14 +1067,9 @@ export class User {
       'a calculated name',
       `${load}const k = 'get';\nexport class Loud extends Counter { [k](): number { return -7; } }`,
     ],
-    [
-      'the same contract',
-      `${load}export class Loud extends Counter {\n  /** @ensures result === 1 */\n  get(): number { return 1; }\n}`,
-    ],
-  ])('%s', async (name, other) => {
+  ])('%s', async (_, other) => {
     const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${other}\n` });
-    // The method of the subclass keeps its own contract. The caller of the base class is still rejected.
-    expect(verified).toEqual(name === 'the same contract' ? ['Loud.get'] : []);
+    expect(verified).toEqual([]);
     expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
   });
 
@@ -1107,6 +1102,19 @@ export class User {
     expect((await run({ 'a.ts': counter, 'b.ts': `${code}\n` })).verified).toEqual(['Counter.get', 'User.use']);
   });
 
+  test('accepts an override that keeps the contract', async () => {
+    const loud = (get: string) =>
+      `${load}export class Loud extends Counter {\n  constructor() { super(); }\n  /** @ensures result === ${get} */\n  get(): number { return ${get}; }\n}\n`;
+    expect((await run({ 'a.ts': counter, 'b.ts': loud('1') })).verified).toEqual([
+      'Counter.get',
+      'Loud.get',
+      'User.use',
+    ]);
+    const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': loud('2') });
+    expect(verified).toEqual(['Counter.get']);
+    expect(messages).toContain('Loud.get overrides Counter.get, but does not keep its @ensures result === 1');
+  });
+
   test('of the object itself, and of a getter or a field that a contract reads', async () => {
     const own = `export class Counter {\n  get(): number { return 1; }\n  /** @ensures result === 1 */\n  twice(): number { return this.get(); }\n}\n`;
     expect((await run({ 'a.ts': own })).verified).toEqual(['Counter.twice']);
@@ -1128,13 +1136,13 @@ export class User {
     }
   });
 
-  test('isolated mode sees a subclass in the same file only', async () => {
+  test('isolated mode sees a subclass in the files that it checks', async () => {
     const js =
       'export class Counter {\n get() { return 1; }\n /**\n  * @returns {number}\n  * @ensures result === 1 */\n twice() { return this.get(); }\n}\n';
     const loud = 'export const Loud = class extends Counter { get() { return -7; } };\n';
     const isolated = { isolated: true };
     expect((await run({ 'a.js': js + loud }, isolated)).verified).toEqual([]);
-    expect((await run({ 'a.js': js, 'b.js': load + loud }, isolated)).verified).toEqual(['Counter.twice']);
+    expect((await run({ 'a.js': js, 'b.js': load + loud }, isolated)).verified).toEqual([]);
     expect((await run({ 'a.js': js, 'b.js': load + loud })).verified).toEqual([]);
   });
 });

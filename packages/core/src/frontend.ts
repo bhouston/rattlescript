@@ -43,6 +43,7 @@ import {
   mayDerive,
   mayReplace,
   memberPlace,
+  comparable,
   overrides,
   readable,
   usedClasses,
@@ -238,7 +239,7 @@ import {
   promiseType,
   resultAnnotation,
 } from './lower-await.js';
-import { basename, relative } from 'node:path';
+import { basename, relative, resolve } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
 import {
@@ -1343,6 +1344,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (inPrologue && methods && ts.isVariableStatement(node)) {
       const { initializer } = node.declarationList.declarations[0]!;
       if (initializer && ts.isCallExpression(initializer) && marker(checker, initializer) === 'snapshot') {
+        if (methods.instead && fn.expanded)
+          fail(node, 'A snapshot is unsupported in the contract of a method that a subclass overrides. Use old(...)');
         // Only postconditions use snapshots, and a call runs the body without them.
         if (fn.expanded) continue;
         for (const stmt of variables(lowering, node.declarationList, params, true)) {
@@ -1360,7 +1363,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         const clause = generated(call);
         if (methods && !clause) fail(call, 'Write the contract of a method as JSDoc tags');
         // A call of the method runs its body, so nothing relies on its guarantees.
-        if (fn.expanded && kind !== 'requires') continue;
+        if (fn.expanded && !fn.relies && kind !== 'requires') continue;
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
@@ -1438,10 +1441,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     }
     inPrologue = false;
     // The rest of the body is trusted, or only checks the types in the tags of a package.
-    if (fn.trusted) break;
+    if (fn.trusted || methods?.instead) break;
     fn.body.push(...lowering.statement(node, locals));
   }
   checkNarrow(lowering);
+  if (methods?.instead) fn.body.push(...methods.instead(lowering));
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (returnsVoid) fn.body.push(complete(fn.loc));
@@ -1538,6 +1542,8 @@ export function lower(
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
+  /** The classes in other files that override a method, by its `memberPlace`. Their check compares the contracts. */
+  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
@@ -2402,6 +2408,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
+  const overriders = new Map<string, { file: string; name: string }[]>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
   // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
@@ -2462,12 +2469,21 @@ export function lower(
         fail(at ?? node, message);
       };
       for (const member of members) {
-        const other = subclasses.find(
+        const others = subclasses.filter(
           (c) =>
             ![own, member.cls.getSourceFile()].includes(c.getSourceFile()) &&
             overrides(c, member) &&
             mayDerive(c, member.cls, checker),
         );
+        // The check of the classes compares the two contracts.
+        const compared = (c: ts.ClassLikeDeclaration) =>
+          !member.data && sources.includes(c.getSourceFile()) && comparable(c, member);
+        const other = others.find((c) => !compared(c));
+        if (!other && others.length)
+          overriders.set(
+            memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
+            others.map((c) => ({ file: resolve(c.getSourceFile().fileName), name: c.name!.text })),
+          );
         if (other)
           reject(
             cls,
@@ -2608,6 +2624,7 @@ export function lower(
     skipped: contractsOnly ? 0 : components.length + skipped,
     patchedClasses,
     replacedMembers,
+    overriders,
     builtinWrites,
     ...rest,
   };
