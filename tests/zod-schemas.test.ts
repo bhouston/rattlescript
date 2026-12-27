@@ -333,7 +333,11 @@ const unsupported: [schema: string, message: string][] = [
   ['z.object({ x: z.array(z.number().min(1)).refine((v) => v.push(0)) })', 'and can change the elements'],
   ['z.object({ x: z.array(z.array(z.number())) })', 'An array in the elements of another array is unsupported'],
   ['z.object({ x: z.array(z.number()).optional() })', 'An array that can be null or undefined is unsupported'],
-  ['z.object({ x: z.object({ a: z.number() }).nullable() })', 'An object that can be null or undefined is unsupported'],
+  ['z.object({ x: z.array(z.object({ a: z.number() }).nullable()) })', 'supported in a schema only as a field'],
+  [
+    'z.object({ x: z.object({ a: z.number().min(1) }).nullable().refine((o) => !!o) })',
+    'Its function gets the object and can change the fields',
+  ],
   ['z.object({ x: z.optional(z.number()) })', 'z.optional is unsupported in a schema'],
   ['z.object({ x: z.preprocess((v) => v, z.number()) })', 'z.preprocess is unsupported in a schema'],
   ['z.object({ x: z.tuple([z.number()]) })', 'z.tuple is unsupported in a schema'],
@@ -491,6 +495,97 @@ export function caught(input: unknown): number { try { const r = S.safeParse(inp
   });
   for (const z of [zod4, zod3 as unknown as typeof zod4])
     expect(() => z.object({ a: z.number() }).safeParse(input)).toThrow('read');
+});
+
+test('an array that a parse made keeps its facts over an await, and a parsed object is refused', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const S = z.object({ n: z.number().min(1), tags: z.array(z.number().min(1)).min(1), kind: z.enum(['a', 'b']), at: z.object({ m: z.number().min(1) }).nullable() });
+const Tags = z.array(z.number().min(1)).min(1);
+type S = z.infer<typeof S>;
+async function pause(): Promise<void> {}
+/** @ensures result >= 1 */
+export async function picked(x: string): Promise<number> { const { tags } = S.parse(x); await pause(); return tags[0]!; }
+/** @ensures result >= 1 */
+export async function whole(x: string): Promise<number> { const tags = Tags.parse(x); await pause(); return tags.length; }
+/** @ensures result >= 1 */
+export async function last(x: string): Promise<number> { await pause(); const s = S.parse(x); return s.n; }
+/** @ensures result >= 1 */
+export async function first(s: S): Promise<number> { const n = s.n; await pause(); return n; }
+/** @ensures result >= 1 */
+export async function wrongObject(s: S): Promise<number> { await pause(); return s.at ? s.at.m : 1; }
+/** @ensures result >= 1 */
+export async function wrongField(s: S): Promise<number> { await pause(); return s.n; }
+/** @ensures result >= 1 */
+export async function wrongLength(s: S): Promise<number> { await pause(); return s.tags.length; }
+/** @ensures result >= 1 */
+export async function wrongArray(tags: z.infer<typeof Tags>): Promise<number> { await pause(); return tags.length; }
+export async function object(x: string): Promise<number> { const s = S.parse(x); await pause(); return s.n; }
+export async function safe(x: string): Promise<number> { const r = S.safeParse(x); await pause(); return r.success ? r.data.n : 1; }
+export async function scalar(x: string): Promise<number> { const { n } = S.parse(x); await pause(); return n; }`);
+  expect(verified.toSorted()).toEqual(['first', 'last', 'pause', 'picked', 'whole']);
+  const refused = (name: string) => expect.stringContaining(`so ${name} is unsupported here`);
+  expect(messages.toSorted()).toEqual([
+    expect.stringMatching(/Declare each field on its own, as in const n = value\.n$/),
+    refused('r'),
+    refused('s'),
+    ...Array(4).fill('Postcondition failed'),
+  ]);
+  // Node: no other value has the array, not even another result of the same input.
+  for (const z of [zod4, zod3 as unknown as typeof zod4]) {
+    const Tags = z.object({ tags: z.array(z.number()) });
+    const input = { tags: [1] };
+    const one = Tags.parse(input).tags;
+    expect(new Set([input.tags, one, Tags.parse(input).tags, Tags.safeParse(input).data!.tags]).size).toBe(4);
+  }
+});
+
+test('an object in a field can be null or undefined, and its rules hold if it is there', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const S = z.object({
+  a: z.object({ n: z.number().min(1), in: z.object({ k: z.number().min(5) }).nullish() }).nullable(),
+  b: z.object({ m: z.number().max(3) }).optional(),
+});
+type S = z.infer<typeof S>;
+/** @ensures result >= 5 */
+export function deep(x: unknown): number { const s = S.parse(x); return s.a?.in?.k ?? 5; }
+/** @ensures result <= 3 */
+export function given(s: S): number { return s.b ? s.b.m : 0; }
+/** @ensures result <= 3 */
+export function safe(x: unknown): number { const r = S.safeParse(x); return r.success && r.data.b ? r.data.b.m : 0; }
+/** @ensures result <= 3 */
+export function named(x: unknown): number { const { b } = S.parse(x); return b === undefined ? 0 : b.m; }
+/** @ensures result <= 3 */
+export function maybe(s: S | null): number { return s?.b?.m ?? 0; }
+export function calls(x: unknown): number { return given(S.parse(x)) + given({ a: null }) + given({ a: { n: 1 }, b: { m: 3 } }); }
+/** @ensures result >= 6 */
+export function wrongDeep(s: S): number { return s.a?.in?.k ?? 6; }
+/** @ensures result === 1 */
+export function wrongNull(x: unknown): number { const s = S.parse(x); return s.a === null ? 2 : 1; }
+/** @ensures result === 1 */
+export function wrongObject(x: unknown): number { const s = S.parse(x); return s.a === null ? 1 : 2; }
+export function wrongRead(s: S): number { return s.a!.n; }
+export function wrongCall(): number { return given({ a: null, b: { m: 4 } }); }
+export function wrongDeepCall(): number { return given({ a: { n: 1, in: { k: 4 } } }); }`);
+  expect(verified.toSorted()).toEqual(['calls', 'deep', 'given', 'maybe', 'named', 'safe']);
+  expect(messages.toSorted()).toEqual([
+    ...Array(3).fill('Postcondition failed'),
+    ...Array(2).fill('Precondition failed calling given'),
+    's.a can be null',
+  ]);
+  const others = await check(`import { z } from 'zod';
+const Whole = z.object({ a: z.number() }).nullable();
+const Holder = z.object({ a: z.object({ t: z.array(z.number()) }).optional() });
+/** @ensures result === 1 */
+export function whole(s: z.infer<typeof Whole>): number { return 1; }
+/** @ensures result >= 0 */
+export function holder(s: z.infer<typeof Holder>): number { return s.a ? s.a.t.length : 0; }
+export function result(): z.infer<typeof Holder> { return {}; }`);
+  expect(others.verified).toEqual([]);
+  expect(others.messages.toSorted()).toEqual([
+    expect.stringMatching(/^A result needs a schema whose fields can all be read/),
+    'An array in an object that can be null or undefined is unsupported in a schema',
+    expect.stringMatching(/^An object that can be null or undefined is supported in a schema only as a field/),
+  ]);
 });
 
 test('a checked export tests the arrays in the fields of a schema', async () => {

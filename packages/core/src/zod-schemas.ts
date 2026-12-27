@@ -3,9 +3,9 @@ import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
 import { arrayType, literalText, nilOf, type Policy } from './declared-sorts.js';
 import { isNullable, nullable } from './ir.js';
-import type { Expr, Location, Nullable, Scalar, Shape, Sort, When } from './ir.js';
+import type { Expr, Location, Nullable, Scalar, Shape, Sort } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
-import { arraysOf, explain, inputsOf, mixedElement, refuseKey } from './records.js';
+import { arraysOf, explain, inputsOf, mixedElement, refuseKey, whenThere } from './records.js';
 import { ifPresent, onlyObject } from './tagged-unions.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
@@ -552,10 +552,10 @@ function agrees(schema: Schema, type: ts.Type, checker: ts.TypeChecker, optional
 }
 
 /** What a value of a schema is for the checker, as in the entry of a field in a `Shape`. */
-type Part = Pick<Shape[number], 'sort' | 'array' | 'optional'>;
+type Part = Pick<Shape[number], 'sort' | 'array' | 'optional' | 'nil'>;
 
 /** `within` is what holds the value, where that leaves out some kinds of them. */
-type Within = 'array' | 'nullable';
+type Within = 'array' | 'nullable' | 'field';
 
 function partOf(schema: Schema, policy: Policy, within?: Within): Part {
   const { node, nil, scalars, fields, element } = schema;
@@ -567,13 +567,22 @@ function partOf(schema: Schema, policy: Policy, within?: Within): Part {
     if (within === 'array' && sort === 'unknown') fail(node, mixedElement);
     return { sort, ...(nil.undefined && { optional: true }) };
   }
-  if (nil.null || nil.undefined)
+  if (nil.null || nil.undefined) {
+    if (fields && (within === 'field' || within === 'nullable'))
+      return {
+        sort: shapeOf(fields, policy, 'nullable'),
+        nil: nullable('boolean', nil) as Nullable,
+        ...(nil.undefined && { optional: true }),
+      };
     fail(
       node,
-      `An ${fields ? 'object' : 'array'} that can be null or undefined is unsupported in a schema. Only a scalar can`,
+      fields
+        ? 'An object that can be null or undefined is supported in a schema only as a field, and not in an array or a result'
+        : 'An array that can be null or undefined is unsupported in a schema',
     );
+  }
   if (fields) return { sort: shapeOf(fields, policy, within) };
-  if (within)
+  if (within && within !== 'field')
     fail(
       node,
       within === 'nullable'
@@ -590,7 +599,7 @@ function shapeOf(fields: NonNullable<Schema['fields']>, policy: Policy, within: 
   const shape: Shape = [];
   const reasons = new Map<string, string>();
   for (const [name, field] of fields) {
-    const part = field instanceof Unsupported ? field : attempt(() => partOf(field, policy, within));
+    const part = field instanceof Unsupported ? field : attempt(() => partOf(field, policy, within ?? 'field'));
     if (part instanceof Unsupported) reasons.set(name, part.message);
     else shape.push({ name, ...part });
   }
@@ -621,7 +630,8 @@ function sizeFacts({ least, most, empty }: Size = {}, size: Expr): Expr[] {
 }
 
 /** What the schema says of the value `name`, or of its element at `index`. */
-function factsOf(schema: Schema, { sort, array }: Part, name: string, loc: Location, index?: Expr): Expr[] {
+function factsOf(schema: Schema, { sort, array, nil }: Part, name: string, loc: Location, index?: Expr): Expr[] {
+  if (nil) return factsOf(schema, { sort }, name, loc).map((fact) => ifPresent(whenThere(name, nil), fact));
   if (array) {
     const upper: Expr = { kind: 'length', name: arraysOf(name, sort)[0]!.name, loc };
     const at: Expr = { kind: 'var', name: '#element', loc };
@@ -809,10 +819,7 @@ export function schemaFacts(
   const schema = schemaOfType(object ?? type, checker);
   if (!schema) return [];
   const loc = location(type!);
-  if (nil) {
-    const there: When = { tag: name, sort: nil, values: '' };
-    return factsOf(schema, partOf(schema, policy, 'nullable'), name, loc).map((fact) => ifPresent(there, fact));
-  }
+  if (nil) return factsOf(schema, { ...partOf(schema, policy, 'nullable'), nil }, name, loc);
   if (!single) return factsOf(schema, partOf(schema, policy), name, loc);
   const { sort } = partOf(schema, policy, 'array');
   if (single === 'always') return factsOf(schema, { sort }, name + '[]', loc, { kind: 'literal', value: 0, loc });
