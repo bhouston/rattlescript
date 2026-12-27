@@ -4,11 +4,22 @@ title: 'Checkout: money that has to add up'
 
 # Checkout: money that has to add up
 
-**This is a constructed example.** We wrote the functions and planted one bug in each. The counterexamples are real output from RattleScript 0.0.11.
+**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract.
 
-A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. The five functions here are each one to three lines long. Each buggy version passes the unit tests shown beside it.
+**We planted five bugs,** one in each of five functions that we wrote for this page. This is a constructed example. The counterexamples are real output from RattleScript 0.0.11.
 
-The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout), with the buggy versions in `failing/`. To try one, [install the CLI](../tutorial.md#1-install), save the file and run the command shown. The solver may print different inputs from the ones below. The line numbers are those of the files in `failing/`, which start with a comment.
+A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. The functions are each one to three lines long. Each buggy version passes the unit tests shown beside it.
+
+The split comes first. Then pick the rule closest to your own code:
+
+| Business rule                                                           | Example                                                         |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------- |
+| A discount is the exact percentage, rounded down to a cent              | [Take a percentage off](#take-a-percentage-off)                 |
+| A line gets its share of an order discount, also when the order is free | [Share a discount across lines](#share-a-discount-across-lines) |
+| A refund never exceeds what was paid and not yet refunded               | [Refund a payment](#refund-a-payment)                           |
+| A reservation is never negative and never oversells                     | [Reserve stock](#reserve-stock)                                 |
+
+The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout), with the buggy versions in `failing/`. To try one, [install the CLI](../tutorial.md#1-install), save the file and run the command shown. The solver may print different inputs from the ones below. The line numbers are those of the files in `failing/`, which start with a comment. After the five examples, [all five fixes verify](#check-the-fixes), and the page ends with [what this does not show](#what-this-does-not-show).
 
 Money is held in whole cents as `bigint`, so nothing here is about floating-point rounding.
 

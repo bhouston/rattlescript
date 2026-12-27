@@ -1,6 +1,12 @@
 # Library contracts
 
-RattleScript reads the contracts of the packages you import, in the same way that TypeScript reads their types. For built-in APIs such as `Math`, the DOM and Node's `Buffer`, there are [contract packs](#contract-packs).
+RattleScript reads the contracts of the packages you import, in the same way that TypeScript reads their types. This page covers three tasks:
+
+- **[Use a package that has contracts](#contracts-of-packages),** and choose which packages to trust.
+- **[Read the rules of a Zod schema](#zod-schemas),** so that they need no second copy in a contract.
+- **[Publish contracts](#publish-contracts)** in the type declarations of your own package.
+
+For built-in APIs such as `Math`, the DOM and Node's `Buffer`, there are [contract packs](#contract-packs). For a function of your project that cannot be proved, there is [`@trusted`](#trust-a-function-of-your-own).
 
 ## Contracts of packages
 
@@ -44,11 +50,27 @@ boxes.ts:12:10  Precondition failed calling acme.boxes
 1 verified, 1 diagnostics
 ```
 
-The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. It also includes that the function does not run forever. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+RattleScript assumes that this package keeps its promise. The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. It also includes that the function does not run forever. See [what you still have to trust](verification.md#what-you-still-have-to-trust). Every package is trusted by default, and the next section shows how to choose.
+
+### Limit what is trusted
+
+Use `--approved-contracts` to choose which declarations to trust. It names the only contracts to trust: `es`, `dom` or `node` for a [pack](#contract-packs), the name of a package or ambient module, the path of a `.d.ts` file, or the path of a file with [`@trusted` functions](#trust-a-function-of-your-own). Use `none` to trust nothing.
+
+```sh
+rts check --approved-contracts es,acme boxes.ts
+```
+
+Using a function of any other package is an error:
+
+```text
+Cannot use boxes from 'acme': the contracts of acme are not approved
+```
+
+Approve the package that contains the declaration. If `acme` exports a function of `acme-core`, that is `acme-core`, and the message names it. A package that is itself called `es`, `dom` or `node` can be approved only by the path of its declaration file.
 
 ### A package function may throw
 
-A contract says which results are possible, not that there is one. The checker therefore treats a call to a package function like a call to a [function that may throw](supported.md#functions-that-throw):
+A contract says which results are possible, not that there is one. The checker therefore treats a call to a package function like a call to a [function that may throw](supported/statements.md#functions-that-throw):
 
 - The guarantees hold after the call, for the case that it returns. The code before the call and on other paths cannot rely on them.
 - The report says `May throw` for each function that calls it, directly or through other functions.
@@ -89,7 +111,7 @@ export async function withShipping(id: string): Promise<bigint> {
 ? loadPrice is trusted, not checked
 ```
 
-- **Only an [async function](supported.md#async-functions) can call it,** with `await`, `return` or [`Promise.all`](supported.md#promiseall). A rejection throws at the `await`.
+- **Only an [async function](supported/async.md) can call it,** with `await`, `return` or [`Promise.all`](supported/async.md#promiseall). A rejection throws at the `await`.
 - **The objects that its caller got from outside can change while it runs,** by code that nothing checks. The caller forgets their contents at each `await`. A body that itself writes to a parameter is rejected. You trust that it does not change an array that the caller made, such as `ids` after `const ids = [1n, 2n]`.
 - **In `Promise.all`, nothing after the call can read such an object,** because the call can change it at once. Read what you need into constants before. This also holds after the call of a checked function that calls it, and for `xs` and `o` in `Promise.all(xs.map((x) => load(x, o.id)))`.
 - **`@ensures` of a package function reads the arguments as they are at the call.** For a function with `@trusted`, write `old(o.x)` for a field or an element.
@@ -110,63 +132,13 @@ declare module 'acme' {
 }
 ```
 
-The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `rts check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it. As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package.
+The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `rts check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it. As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package. [What is supported](#what-is-supported) lists what such a declaration can contain.
 
 Functions of Node.js modules have no contracts, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
-
-### Publish contracts
-
-A function that [may throw](#a-package-function-may-throw) can have a contract like any other.
-
-- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
-- `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
-
-Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
-
-In a declaration, `int` and the other [numeric types](numbers.md) can appear in `@param` and `@returns`, or in `@type {int}` on the line before a record field. A `@type` with such a type in any other place of the declaration, or of a type that it uses, is an error. Plain `number` always means any number, whichever mode your project uses.
-
-### What is supported
-
-| Declaration                                                                      | Status                                                                                                                                                            |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                                                                           |
-| Parameters                                                                       | Scalars (also optional or nullable), readonly records, readonly arrays of scalars, of `unknown` or of such records, `ReadonlyMap`, `ReadonlySet`.                 |
-| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`, and [promises](#a-function-that-gives-a-promise) of these. |
-| Readonly record types                                                            | Supported, with `import type`.                                                                                                                                    |
-| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                                                                    |
-| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                                                                         |
-| Mutable array, `Set` and record parameters                                       | Rejected, because the function could change them.                                                                                                                 |
-| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`.                                                   |
-| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                                                                   |
-| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                                                                         |
-
-If a function needs nothing, and you know that it changes nothing and does not run forever, say so with `@requires true`.
-
-A misspelled tag or a contract that the checker cannot read is an error where a checked function uses the import. So is a call for which no result could satisfy the contract, if the solver finds that out:
-
-```text
-No result can satisfy the contract of acme.pick for this call
-```
 
 ### Your own code is not trusted
 
 Only declaration files outside the code being checked are trusted, and the functions that you [mark with `@trusted`](#trust-a-function-of-your-own). The checker rejects an import that reaches the checked package by its own name or a `#` import, and a package that resolves to TypeScript source, as in some workspaces. Import such code by its relative path. A workspace package with built declarations is trusted like any other package, unless the same run checks files of that package.
-
-### Limit what is trusted
-
-`--approved-contracts` names the only contracts to trust: `es`, `dom` or `node` for a [pack](#contract-packs), the name of a package or ambient module, the path of a `.d.ts` file, or the path of a file with [`@trusted` functions](#trust-a-function-of-your-own). Use `none` to trust nothing.
-
-```sh
-rts check --approved-contracts es,acme boxes.ts
-```
-
-Using a function of any other package is an error:
-
-```text
-Cannot use boxes from 'acme': the contracts of acme are not approved
-```
-
-Approve the package that contains the declaration. If `acme` exports a function of `acme-core`, that is `acme-core`, and the message names it. A package that is itself called `es`, `dom` or `node` can be approved only by the path of its declaration file.
 
 ## Zod schemas
 
@@ -194,7 +166,7 @@ A schema gives its rules in these places:
 
 - **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too.
 - **`Order.safeParse(input)`.** The rules hold for `data` where `success` is true, so a use of `data` needs that check. The report says that the function may throw, because a function in the schema or an accessor of the input can.
-- **`await Order.parseAsync(input)`** and **`await Order.safeParseAsync(input)`** in an [async function](supported.md#async-functions). They give the same facts as `parse` and `safeParse`, and a rejection is a throw. Here the function of a `.refine` can be `async`. Other code can change the objects of the caller during the `await`, but not the result. `parseAsync` of a schema with a field `then` is rejected, because a promise calls `then` if it is a function. Zod 4 needs version 4.0.6 or later here: earlier ones accept a wrong value of an optional field if other code removes the field from the input during the `await`.
+- **`await Order.parseAsync(input)`** and **`await Order.safeParseAsync(input)`** in an [async function](supported/async.md). They give the same facts as `parse` and `safeParse`, and a rejection is a throw. Here the function of a `.refine` can be `async`. Other code can change the objects of the caller during the `await`, but not the result. `parseAsync` of a schema with a field `then` is rejected, because a promise calls `then` if it is a function. Zod 4 needs version 4.0.6 or later here: earlier ones accept a wrong value of an optional field if other code removes the field from the input during the `await`.
 - **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias, as an optional parameter and as the element of an array such as `readonly Order[]`. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
 - **A result of such a type.** The rules are postconditions. The function has to prove the [facts](#rules-that-give-facts) that they give, and its callers rely on them.
 
@@ -267,7 +239,7 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.record`, `z.
 - `z.literal(0)` is rejected, because Zod accepts `-0` for it.
 - An object in an array cannot be optional or nullable. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
 - `.default(...)` with another value than a literal, `null` or `[]` is rejected, because Zod 4 does not check it. `.default([])` is rejected for Zod 4 before 4.1.7, which gives the same array at each parse, so code that changes one result changes the next.
-- An element of an array from a parse, as in `const item = order.items[0]`, cannot be in use at an `await`, like [any other object that a local names](supported.md#async-functions). The result of the parse and an object in it can, as in `const order = parsed.data`.
+- An element of an array from a parse, as in `const item = order.items[0]`, cannot be in use at an `await`, like [any other object that a local names](supported/async.md). The result of the parse and an object in it can, as in `const order = parsed.data`.
 - The other methods of a schema, such as `.keyof()`, are unsupported. Name the data of `safeParse` before you use an array in it: `const order = parsed.data`, then `order.items`.
 - A parameter of the type of a schema cannot be a pattern. A function cannot return an object of a schema with an array, a nullable object or an unread field. For an array of scalars, declare the result as `readonly number[]`.
 - A field of another type, as in `{ order: Order }`, cannot have the type of a schema. Put that object in a schema too.
@@ -292,6 +264,42 @@ For `parse` and the methods like it, RattleScript trusts that the installed libr
 A parameter needs no such trust, because each checked caller proves the rules. Like any precondition, they are an assumption about callers that are not checked. With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the rules of its parameter when it is called.
 
 RattleScript reads the schema as it is written. Code that changes a schema object after it is made, or that replaces `parse`, invalidates the proofs that use it.
+
+## Publish contracts
+
+To give the users of your package contracts, put them in its type declarations. Users then [import the package](#contracts-of-packages) and need no other setup.
+
+A function that [may throw](#a-package-function-may-throw) can have a contract like any other.
+
+- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
+- `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
+
+Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
+
+In a declaration, `int` and the other [numeric types](numbers.md) can appear in `@param` and `@returns`, or in `@type {int}` on the line before a record field. A `@type` with such a type in any other place of the declaration, or of a type that it uses, is an error. Plain `number` always means any number, whichever mode your project uses.
+
+### What is supported
+
+| Declaration                                                                      | Status                                                                                                                                                            |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exported functions                                                               | Supported, with every [form of import and re-export](supported/files.md#imports-and-exports).                                                                     |
+| Parameters                                                                       | Scalars (also optional or nullable), readonly records, readonly arrays of scalars, of `unknown` or of such records, `ReadonlyMap`, `ReadonlySet`.                 |
+| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`, and [promises](#a-function-that-gives-a-promise) of these. |
+| Readonly record types                                                            | Supported, with `import type`.                                                                                                                                    |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                                                                    |
+| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                                                                         |
+| Mutable array, `Set` and record parameters                                       | Rejected, because the function could change them.                                                                                                                 |
+| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`.                                                   |
+| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                                                                   |
+| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                                                                         |
+
+If a function needs nothing, and you know that it changes nothing and does not run forever, say so with `@requires true`.
+
+A misspelled tag or a contract that the checker cannot read is an error where a checked function uses the import. So is a call for which no result could satisfy the contract, if the solver finds that out:
+
+```text
+No result can satisfy the contract of acme.pick for this call
+```
 
 ## Trust a function of your own
 
@@ -338,10 +346,10 @@ RattleScript still proves each `@requires` at every call, and reports a call for
 The function has to be a top-level function declaration with a body, or a `const` with an arrow function, in a TypeScript or JavaScript file. These are the rules:
 
 - It needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
-- Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
-- A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported.md#dates).
+- Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported/values.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported/dates.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
+- A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported/dates.md).
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
-- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function). A function that the caller makes is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function). A function that the caller makes is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts/records.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
