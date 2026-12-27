@@ -35,7 +35,7 @@ import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { outsideStores } from './outside-stores.js';
-import { memberPlace, type Overrider } from './patches.js';
+import { memberPlace, namedBase, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
@@ -945,6 +945,12 @@ function classInputs(
   }
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
+  const inProgram = ({ name, parent }: ts.ClassLikeDeclaration) =>
+    ts.isSourceFile(parent)
+      ? program
+          .getSourceFile(written(resolve(parent.fileName)))
+          ?.statements.find((s) => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text)
+      : undefined;
   const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(program, sources, written, original, generated, others, (...field) =>
@@ -962,6 +968,10 @@ function classInputs(
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
       overridden: (cls, key) =>
         overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
+      mayDerive: (...classes) => {
+        const [cls, from] = classes.map(inProgram) as (ts.ClassDeclaration | undefined)[];
+        return !cls || !from || namedBase(cls, from, checker);
+      },
       seenAs: seenAs(sources, checker),
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),

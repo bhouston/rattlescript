@@ -153,12 +153,7 @@ function proofKey(method: ts.Node, base?: ts.Node) {
 }
 
 /** Stands for the proof that `method` keeps the contract of `base`, if it cannot be lowered. */
-export function refusedOverride(
-  method: Overridable,
-  base: Overridable,
-  loc: Location,
-  reason: string,
-): LoweredMethod {
+export function refusedOverride(method: Overridable, base: Overridable, loc: Location, reason: string): LoweredMethod {
   const refused = reason.startsWith(labelOf(method) + ' overrides')
     ? reason
     : `Cannot check ${labelOf(method)} against ${labelOf(base)}. ${reason}`;
@@ -2589,12 +2584,7 @@ const clausesOf = (method: Callable, kind: 'requires' | 'ensures') =>
  * Check `@reads` and `@writes` against the paths that a body and its callees use. The accesses can be those of an
  * `override`, for which a method without `@writes` allows no write.
  */
-function checkAccess(
-  method: Callable,
-  accesses: Access[],
-  replaced: ReadonlySet<string>,
-  override?: Overridable,
-) {
+function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet<string>, override?: Overridable) {
   for (const kind of ['read', 'write'] as const) {
     const allowed = permissionOf(method, `${kind}s`) ?? (override && kind === 'write' ? [] : undefined);
     if (!allowed) continue;

@@ -1,7 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { hasContractTag } from './contract-expression.js';
-import { memberKey, wrapper } from './module-writes.js';
+import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
 import { location, Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
@@ -196,6 +196,20 @@ export function mayDerive(
     if (d.getSourceFile().isDeclarationFile) return false;
     return !ts.isClassLike(d) || d === from || mayDerive(d, from, checker);
   });
+}
+
+/** Like `mayDerive`, but by names instead of types: with `const X: typeof Z = B`, the type of a base class `X` is wrong. */
+export function namedBase(
+  cls: ts.ClassLikeDeclaration,
+  from: ts.ClassLikeDeclaration,
+  checker: ts.TypeChecker,
+): boolean {
+  const base = baseOf(cls);
+  if (!base) return false;
+  const d = resolveSymbol(base.expression, checker)?.valueDeclaration;
+  if (!d || !ts.isClassDeclaration(d) || d === from) return true;
+  // Another class can be assigned to the name.
+  return (!!d.name && moduleWrites(d.getSourceFile()).bindings.has(d.name.text)) || namedBase(d, from, checker);
 }
 
 /** Whether a class and its base class both have a contract for a method or a getter, so that the two can be compared. */

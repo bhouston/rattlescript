@@ -2518,7 +2518,8 @@ export class Methods {
     while (root && ts.isPropertyAccessExpression(root)) root = root.expression;
     // The generated form of a TypeScript file does not say what the names of the omitted code mean.
     const file = this.checked?.generated?.get(resolve(last.getSourceFile().fileName))?.source ?? last.getSourceFile();
-    return !!root && !(ts.isIdentifier(root) && foreignName(file, root.text));
+    if (!root || (ts.isIdentifier(root) && foreignName(file, root.text))) return false;
+    return this.checked?.mayDerive?.(last, cls) ?? true;
   }
 
   // A class and those of its base classes that can be found, most derived first.

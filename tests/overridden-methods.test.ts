@@ -589,6 +589,26 @@ test('a private method does not override another one', async () => {
   expect(verified).toEqual(expect.arrayContaining(['B.#m', 'B.t', 'D.#m', 'D.u', 'H.f']));
 });
 
+// The value fits the types in each case, and only the last two have a subclass of `B`.
+test.each([
+  ['another class', 'export class Z { constructor() {} }', true],
+  [
+    'a class of a third file',
+    "import * as b from './b.js';\nexport class Y { constructor() {} }\nexport class Z extends Y { constructor() { super(); } }\nexport const k = b;",
+    true,
+  ],
+  ['the class', "export { B as Z } from './b.js';", false],
+  ['a subclass', "import * as b from './b.js';\nexport class Z extends b.B { constructor() { super(); } }", false],
+])('a class whose base is %s in a module can have a field of the same name: %#', async (_, code, verifies) => {
+  const { verified } = await check({
+    'b.ts':
+      '/** @invariant this.x >= 0 */\nexport class B {\n  x: number;\n  constructor() { this.x = 0; }\n  /** @ensures result >= 0 */\n  m(): number { return this.x; }\n}\n',
+    'z.ts': code,
+    'e.ts': `import * as z from './z.js';\nexport class E extends z.Z {\n  ${verifies ? "x: string = 'a'" : 'x: number = -1'};\n  constructor() { super(); }\n  /** @ensures result === 1 */\n  k(): number { return 1; }\n}\n`,
+  });
+  expect(verified.includes('B.m')).toBe(verifies);
+});
+
 test('an assumption of a base method counts for its callers', async () => {
   const [, right] = twins(shapes + holder);
   const { verified, assumptions } = await verifyWithAssumptions(write({ 'shape.js': right }));

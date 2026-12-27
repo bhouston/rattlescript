@@ -394,7 +394,10 @@ function project(
       try {
         lower(name, member, base);
       } catch (e) {
-        const { message: _, ...at } = inSource({ ...location(e instanceof Unsupported ? e.node : member), message: '' });
+        const { message: _, ...at } = inSource({
+          ...location(e instanceof Unsupported ? e.node : member),
+          message: '',
+        });
         lowered.push(refusedOverride(member, base, at, (e as Error).message));
       }
   }
