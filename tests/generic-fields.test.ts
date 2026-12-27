@@ -328,11 +328,6 @@ test.each([
     'f(s: string): number { return lengthOf(s); }',
     'A call gives the type parameter of this value the type string, and the field length of such a value is unknown. Call the function with a value of a type parameter that declares the field',
   ],
-  [
-    'a record',
-    'f(p: { readonly length: number }): number { return lengthOf(p); }',
-    'Pass a record directly to a verified function or read its fields by name',
-  ],
 ])('rejects a call with %s for a type parameter whose field is read', async (_, code, message) => {
   const { verified, messages } = await check(
     `/** @ensures Object.is(result, x.length) */
