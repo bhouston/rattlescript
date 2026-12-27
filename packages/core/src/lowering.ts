@@ -478,8 +478,7 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
-      const { array } = entry;
-      for (const [id, { sort, nil }] of bound)
+      for (const [id, { sort, nil, array }] of bound)
         if (typeof sort !== 'string')
           this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
             name: id.getText(),
@@ -587,7 +586,8 @@ export class Lowering {
   }
 
   /** The array that a field of an object holds, as in `order.items`. */
-  fieldArray(node: ts.Expression): RecordPath | undefined {
+  fieldArray(given: ts.Expression): RecordPath | undefined {
+    const node = plainName(given);
     if (!ts.isPropertyAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
       if (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at)) return pathOf(at.expression);
