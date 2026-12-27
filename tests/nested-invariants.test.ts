@@ -117,7 +117,11 @@ describe('an invariant that reads a field of another object', () => {
     for (const isolated of [true, false]) {
       const { verified, diagnostics } = await check(text, isolated);
       expect(verified).not.toContain(name);
-      expect(diagnostics.map(({ message }) => message)).toContainEqual(broken);
+      // The method `low` has no contract, so in a check of the file its store stops the use of the invariant.
+      const outside = !isolated && text.includes('low(v)');
+      expect(diagnostics.map(({ message }) => message)).toContainEqual(
+        outside ? expect.stringContaining('Cannot use the invariant of Outer, because field n is changed') : broken,
+      );
     }
   });
 
