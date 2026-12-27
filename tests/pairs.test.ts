@@ -183,7 +183,7 @@ test.each([
   ['number', '[1, 2, x]', 'Expected a new array such as [a, b]'],
   ['readonly number[]', 'x', 'does not declare 0 as a plain field'],
   ['ReadonlySet<number>', 'x', 'Expected a new array such as [a, b]'],
-  ['{ x: number }', 'x', 'does not declare 0 as a plain field'],
+  ['{ x: number }', 'x', 'needs the length that its type has here'],
 ])('rejects a cast of %s in size(%s)', async (type, value, message) => {
   const { verified, diagnostics } = await verify([
     save(

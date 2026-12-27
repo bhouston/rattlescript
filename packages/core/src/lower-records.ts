@@ -1187,7 +1187,6 @@ export function recordArgument(
     });
   }
   const pair = isPair(all) && ts.isArrayLiteralExpression(arg);
-  if (pair && arg.elements.length !== all.length) fail(arg, otherLength);
   if (!pair && !ts.isObjectLiteralExpression(arg))
     return fail(
       arg,
@@ -1195,9 +1194,11 @@ export function recordArgument(
         ? 'Expected a new array such as [a, b], or the name of a parameter or a result with a fixed length'
         : 'Expected a record parameter or a fresh record literal',
     );
+  const given = pair ? pairValues(arg) : dataFields(arg as ts.ObjectLiteralExpression);
+  if (pair && given.length !== all.length) fail(arg, otherLength);
   const values = new Map<string, Expr[]>();
-  for (const [name, given] of pair ? pairValues(arg) : dataFields(arg as ts.ObjectLiteralExpression)) {
-    const value = armOf(lowering, given);
+  for (const [name, part] of given) {
+    const value = armOf(lowering, part);
     const field = shape.find((f) => f.name === name);
     // The default also replaces undefined.
     if (element(name)?.initializer && isUndefined(lowering, value, scope)) continue;
