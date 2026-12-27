@@ -538,10 +538,8 @@ export class Answering {
         // long: quantified array facts are much cheaper to model at small
         // lengths. Then try strings of one character. Keep the original query and
         // all assumptions, leaving alias choices symbolic. Restricted unsat proves
-        // nothing. Finally retry binary64 queries without restrictions in a
-        // fresh solver: after push() Z3 solves incrementally, which can be far
-        // slower than bit-blasting the query once. Only this last retry can
-        // prove the goal.
+        // nothing. Finally retry binary64 queries without restrictions and with
+        // more steps than above. Of these, only the last retry can prove the goal.
         if (status === 'unknown' && !q.expectSat) {
           const restrictions: Bool[][] = [];
           const floating = args.some((arg) => arg.sort === 'float64');
