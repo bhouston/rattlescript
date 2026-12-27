@@ -215,6 +215,17 @@ export function printReport(
         report.withoutContract === 1 ? ['has no contract and was', 'it'] : ['have no contract and were', 'them'];
       console.log(`${count(report.withoutContract, 'function')} ${verb} not checked (--all checks ${them} too)`);
     }
+    const errors = report.typeErrors ?? [];
+    if (errors.length) {
+      console.log(`${count(errors.length, 'type error')} ${errors.length === 1 ? 'stops' : 'stop'} contracts:`);
+      for (const { file, line, message, contracts } of errors.slice(0, 10))
+        console.log(
+          `  ${relative(process.cwd(), file)}:${line} stops ${count(contracts, 'contract')}. ${message.split('\n')[0]}`,
+        );
+      if (errors.length > 10) console.log(`  and ${errors.length - 10} more`);
+      if (report.strictNullChecks === false)
+        console.log('  RattleScript checks with strictNullChecks, so tsc may not report these errors in this project');
+    }
     if (report.warnings)
       console.log(
         report.warnings.length

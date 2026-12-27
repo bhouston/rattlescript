@@ -92,18 +92,18 @@ In a declaration, `int` and the other [numeric types](numbers.md) can appear in 
 
 ### What is supported
 
-| Declaration                                                                      | Status                                                                                                          |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                         |
-| Parameters                                                                       | Scalars (also optional or nullable), readonly records and arrays of scalars, `ReadonlyMap`, `ReadonlySet`.      |
-| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`.          |
-| Readonly record types                                                            | Supported, with `import type`.                                                                                  |
-| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                  |
-| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                       |
-| Mutable array and record parameters                                              | Rejected, because the function could change them.                                                               |
-| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`. |
-| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                 |
-| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                       |
+| Declaration                                                                      | Status                                                                                                                              |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                                             |
+| Parameters                                                                       | Scalars (also optional or nullable), readonly records, readonly arrays of scalars or of such records, `ReadonlyMap`, `ReadonlySet`. |
+| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`.                              |
+| Readonly record types                                                            | Supported, with `import type`.                                                                                                      |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                                      |
+| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                                           |
+| Mutable array and record parameters                                              | Rejected, because the function could change them.                                                                                   |
+| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`.                     |
+| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                                     |
+| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                                           |
 
 If a function needs nothing, and you know that it changes nothing and does not run forever, say so with `@requires true`.
 
