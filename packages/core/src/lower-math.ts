@@ -70,6 +70,9 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   const { sort, expr } = value;
   if (method === 'Boolean') return { sort: 'boolean', expr: truth(value, arg!, fail) };
   if (sort === 'unknown' && method === 'Number') return { sort: 'float64', expr: convertAny(expr, 'float64') };
+  // The text decides the number, and the engine knows only that it is one. Nothing else runs.
+  if (sort === 'string' && method === 'Number')
+    return { sort: 'float64', expr: { kind: 'coerce', loc: location(node), to: 'float64', operand: expr, text: true } };
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   // A value of the type stays as it is, also NaN and -0.
   if (method === 'Number' ? numeric(sort) : !test && sort === 'bigint') return value;
@@ -89,9 +92,11 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   return method === 'BigInt' ? { sort: 'bigint', expr: call } : integer(lowering, call);
 }
 
-/** A call of a constant that names a function of Math or Number, as in `const nativeMax = Math.max`. */
+/** A call of the global `parseFloat` or `parseInt`, or of a constant that names a function of Math or Number, as in `const nativeMax = Math.max`. */
 export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
   const { checker, constants, fn } = lowering;
+  const parsed = ts.isIdentifier(node.expression) && external(lowering, node, scope, mode);
+  if (parsed) return { sort: parsed.spec.sort as Sort, expr: parsed };
   let member = ts.isIdentifier(node.expression)
     ? namedConstant(node.expression, checker, constants)?.initializer
     : undefined;
