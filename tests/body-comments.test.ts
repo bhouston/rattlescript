@@ -969,25 +969,28 @@ test.each([
   expect(problems.length).toBeGreaterThan(0);
 });
 
-// #1069: the place of the fact is HERE. The lemma has line 2, and the body starts on line 5.
-const reached = (body: string, fact: string) => `import { assert, decreases, invariant } from '@rattlescript/core';
-/** @lemma */
+// #1069: the place of the fact is HERE. The body starts on line 6.
+const withFact = (body: string, fact: string) => `import { assert, decreases, invariant } from '@rattlescript/core';
+/** @lemma
+ * @ensures n === n */
 export function known(n: bigint): void {}
 export function f(n: bigint, a: boolean): bigint {
   ${body.replace('HERE', fact)}
 }`;
-const facts = [
+const stated = [
   ['@assert', '/** @assert n === n */'],
   ['assert', 'assert(n === n);'],
   ['@lemma', '/** @lemma known(n) */'],
   ['@invariant', '/** @invariant true\n   * @decreases 0n */\n  while (false) {}'],
-  ['invariant', 'while (n < 0n) {\n    invariant(true);\n    decreases(0n);\n  }'],
+  ['invariant', 'while (false) {\n    invariant(true);\n    decreases(0n);\n  }'],
 ] as const;
-const places = (list: [string, string][]) =>
-  list.flatMap(([name, body]) => facts.map(([fact, text]): [string, string, string, string] => [fact, name, body, text]));
+const eachFact = (list: [string, string][]) =>
+  list.flatMap(([name, body]) =>
+    stated.map(([fact, text]): [string, string, string, string] => [fact, name, body, text]),
+  );
 
 test.each(
-  places([
+  eachFact([
     ['after an if whose two branches return', 'if (a) return 1n;\n  else return 2n;\n  HERE\n  return n;'],
     [
       'after a switch that always returns',
@@ -1004,7 +1007,7 @@ test.each(
     ],
   ]),
 )('%s gets a message %s', async (fact, _name, body, text) => {
-  const { verified, problems } = await check(reached(body, text));
+  const { verified, problems } = await check(withFact(body, text));
   expect(verified).not.toContain('f');
   expect(problems.join('\n')).toContain(`Nothing gets to this ${fact}, because the code before it always leaves`);
 });
@@ -1017,14 +1020,14 @@ test.each([
   ],
 ])('an assertion before a brace or a case %s gets a message', async (_name, body) => {
   for (const fact of ['@assert n === n', '@lemma known(n)']) {
-    const { verified, problems } = await check(reached(body, `/** ${fact} */`));
+    const { verified, problems } = await check(withFact(body, `/** ${fact} */`));
     expect(verified).not.toContain('f');
     expect(problems.join('\n')).toContain(`Nothing gets to this ${fact.split(' ')[0]}, because the code before it`);
   }
 });
 
 test.each(
-  places([
+  eachFact([
     ['after an if with one branch that returns', 'if (a) return 1n;\n  HERE\n  return n;'],
     [
       'in a case that a path gets through',
@@ -1038,7 +1041,7 @@ test.each(
     ['in a function declared after a return', 'return g();\n  function g(): bigint {\n    HERE\n    return n;\n  }'],
   ]),
 )('%s is checked %s', async (_fact, _name, body, text) => {
-  expect(await check(reached(body, text))).toEqual({ verified: ['known', 'f'], problems: [] });
+  expect(await check(withFact(body, text))).toEqual({ verified: ['known', 'f'], problems: [] });
 });
 
 test('a .rts file rejects an assertion in a comment', async () => {

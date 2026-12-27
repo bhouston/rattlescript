@@ -323,7 +323,8 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
         tag,
         message: `Nothing gets to this @${name}, because the statement before it leaves the block. Put the comment before that statement`,
       };
-    if (name !== 'decreases' && unreached(node, !before.includes(tag))) return { tag, message: nothingGetsTo('@' + name) };
+    if (name !== 'decreases' && unreached(node, !before.includes(tag)))
+      return { tag, message: nothingGetsTo('@' + name) };
     const clause = bodyClause(tag);
     // Only a space, a tab or a line break, which is blank here, ends the name of the tag for the rewrite.
     if (!/^[ \t]/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))
