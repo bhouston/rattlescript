@@ -1829,3 +1829,58 @@ test('an unknown value gets no more after an await than was known before it', as
   expect(messages).toContain('Postcondition failed');
   expect(await run(text(4), 'f').f(3.5)).toBe(false);
 });
+
+const nullable = (param: string, body: string) => `
+type S = { readonly kind: 'a'; readonly v: bigint } | { readonly kind: 'b'; readonly w: string };
+/** @ensures result */
+export async function f(${param}): Promise<boolean> { ${body} }`;
+test.each([
+  [
+    'x: ReadonlyMap<string, bigint> | null',
+    'x?.size',
+    () => new Map(),
+    (x: Map<string, bigint>) => void x.set('a', 1n),
+  ],
+  [
+    'x?: ReadonlyMap<string, bigint>',
+    "x?.get('a')",
+    () => new Map([['a', 0n]]),
+    (x: Map<string, bigint>) => void x.set('a', 1n),
+  ],
+  ['x?: ReadonlySet<string>', "x?.has('a')", () => new Set(['a']), (x: Set<string>) => x.clear()],
+  ['x: S | null', 'x?.kind', () => ({ kind: 'a', v: 1n }), (x: { kind: string }) => void (x.kind = 'b')],
+  ['x?: readonly bigint[] | null', 'x?.length', () => [], (x: bigint[]) => void x.push(1n)],
+  ['x?: readonly S[]', 'x?.length', () => [], (x: unknown[]) => void x.push({ kind: 'b', w: '' })],
+  ['x: { readonly id: bigint } | null', 'x?.id', () => ({ id: 0n }), (x: { id: bigint }) => void (x.id = 1n)],
+] as const)('an await forgets the contents of %s, not whether it is there', async (param, read, make, change) => {
+  const text = (value: string, wait = 'await null;') =>
+    nullable(param, `const before = ${value}; ${wait} return ${value} === before;`);
+  expect(await check(text(read, ''))).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(text('(x == null)'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(text(read))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const x = make();
+  const [contents, presence] = [run(text(read), 'f').f(x), run(text('(x == null)'), 'f').f(x)];
+  (change as (x: unknown) => void)(x);
+  expect(await contents).toBe(false);
+  expect(await presence).toBe(true);
+});
+
+test('a copy of an array that can be missing keeps its values while the function waits', async () => {
+  const text = (body: string) => nullable('xs?: readonly bigint[]', body);
+  const own = 'const ys = xs?.slice(0); const n = ys?.length; await null;';
+  expect(await check(text(`${own} return ys?.length === n;`))).toMatchObject({ verified: ['f'], messages: [] });
+  const wrong = text(`${own} return ys?.length === xs?.length;`);
+  expect(await check(wrong)).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const xs = [1n];
+  const result = run(wrong, 'f').f(xs);
+  xs.push(2n);
+  expect(await result).toBe(false);
+  // The caller has these arrays too.
+  for (const value of ['xs', 'xs ?? []']) {
+    const { verified, messages } = await check(
+      text(`const ys = ${value}; const n = ys?.length; await null; return ys?.length === n;`),
+    );
+    expect(verified).toEqual([]);
+    expect(messages.join('\n')).toContain('Other code can run while an async function waits, so ys is unsupported');
+  }
+});

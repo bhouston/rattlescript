@@ -991,8 +991,9 @@ class Execution {
   }
 
   private notNull(value: ObjectTerm, message: string, loc: Location, path: Bool) {
-    // Only a field or a result that can be null leads to null.
-    if ([...this.heap!.fields, ...this.functions].some(({ nullable }) => nullable))
+    // Only a field, a result or a parameter that can be null leads to null.
+    const places = [...this.heap!.fields, ...this.functions, ...this.functions.flatMap((fn) => fn.params)];
+    if (places.some(({ nullable }) => nullable))
       this.queries.push({ loc, message, formula: path.and(this.heap!.isNull(value)) });
   }
 
@@ -4693,7 +4694,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
-    const args = fn.params.map(({ name, sort, range, class: type, set }, i): AnyTerm | Coll => {
+    const args = fn.params.map(({ name, sort, range, class: type, set, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol, true);
@@ -4701,7 +4702,8 @@ class Execution {
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
-      if (sort === 'object' && this.heap) return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type);
+      if (sort === 'object' && this.heap)
+        return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);
