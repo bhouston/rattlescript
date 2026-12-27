@@ -814,14 +814,15 @@ Nothing else is known of the function, so a proof holds for each one that caller
 
 ## Classes
 
-| Feature                                    | Status      | Notes                                                                                                                      |
-| ------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                   |
-| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                 |
-| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module). |
-| `extends`                                  | Partial     | Rejected by default. `--isolated` can check a subclass if it can resolve every base class.                                 |
-| Private `#fields` and static methods       | Unsupported | `Unsupported method expression: this.#balance`.                                                                            |
-| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                        |
+| Feature                                    | Status      | Notes                                                                                                                       |
+| ------------------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                    |
+| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                  |
+| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).  |
+| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. Overridden methods that a checked method calls are rejected. |
+| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                       |
+| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                         |
 
 ## Common rejections and what to do
 

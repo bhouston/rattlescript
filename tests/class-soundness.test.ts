@@ -498,7 +498,7 @@ export const D = class extends A {
     return this.a / this.b;
   }
 }`,
-    message: 'Unsupported type of the field a',
+    message: 'Expected bigint, got float64',
   },
   {
     name: 'ts bigint field',
@@ -511,7 +511,7 @@ export const D = class extends A {
     return this.a / this.b;
   }
 }`,
-    message: 'Unsupported type of the field a',
+    message: 'Expected bigint, got float64',
   },
   {
     name: 'ts uint8 alias',
@@ -2246,7 +2246,7 @@ export class D extends P {
     return 2;
   }
 }`,
-    message: 'Cannot resolve P, the base class of D$, which may redefine its members',
+    message: 'A.h is overridden in D',
   },
   {
     name: 'ts sub getter',
@@ -2770,7 +2770,7 @@ export class C {
 }`,
     verified: ['d'],
     message:
-      'Cannot resolve I, so c may be an accessor. In TypeScript, a method can only use a class without extends, decorators, computed names, static blocks, parameter properties and optional fields',
+      'Cannot resolve I, so c may be an accessor. In TypeScript, a method can only use a class without decorators, computed names, static blocks, parameter properties and optional fields',
   },
   {
     name: 'ts default and namespace',
@@ -2878,7 +2878,7 @@ export class D extends N.B {
   }
 }`,
     extra: { 'o.ts': `export class B {}` },
-    message: 'Cannot resolve this.base, the base class of D$, which may redefine its members',
+    message: 'Cannot resolve N.B, the base class of D, which may redefine its members',
   },
   {
     name: 'union pure getter',

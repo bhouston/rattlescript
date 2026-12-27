@@ -206,9 +206,11 @@ test('a constructor that cannot be checked is reported and the methods are still
     { file: thrown, line: 7, message: expect.stringContaining(unchecked + 'Throw a new standard error') },
   ]);
   expect(report.verified).toEqual(['Base.one', 'Floor.get']);
-  const derived = await verify([save(floor('super();\n    ' + declared + '1;', '', ' extends Base'))]);
-  expect(derived.diagnostics.map((d) => d.message)).toContain(
-    unchecked + 'Expected a class with one constructor and no base class: Floor',
+  const derived = await verify([save(floor('super();\n    ' + declared + '1;', 'v', ' extends Base'))]);
+  expect(derived).toMatchObject({ verified: ['Base.one', 'Floor.constructor', 'Floor.get'], diagnostics: [] });
+  const late = await verify([save(floor('const k = 1;\n    super();\n    ' + declared + 'k;', 'v', ' extends Base'))]);
+  expect(late.diagnostics.map((d) => d.message)).toContain(
+    unchecked + 'Expected super(...) as the first statement of the constructor of Floor',
   );
   // Nothing else in the file is checked.
   const alone = await verify([
