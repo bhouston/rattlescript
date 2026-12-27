@@ -132,9 +132,11 @@ export function checkArrayReads(
         while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
         if (ts.isCallExpression(argument.parent) && argument.parent.expression !== argument) return;
       }
+      // `Array` alone in a comment has elements of type any.
+      const text = element.getText().replace(/^Array$/, 'any');
       fail(
         node,
-        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare it as readonly ${ts.isUnionTypeNode(element) ? `(${element.getText()})` : element.getText()}[]`,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare it as readonly ${ts.isUnionTypeNode(element) ? `(${text})` : text}[]`,
       );
     };
     visit(declaration.body!);

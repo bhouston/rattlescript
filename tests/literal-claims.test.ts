@@ -72,9 +72,9 @@ test.each([
   // Callbacks.
   ['xs: readonly number[]', 'const ys = xs.map((v): any => v); return xs.length > 0 ? bit(ys[0]) : 0;', anyArray],
   ['xs: readonly number[]', 'const ys: readonly (0 | 1)[] = xs.map((v): any => v); return bit(ys[0]);', anyArray],
-  ['xs: readonly number[]', 'const ys: readonly any[] = xs.slice(); return xs.length > 0 ? bit(ys[0]) : 0;', anyArray],
+  ['xs: readonly number[]', 'const ys: readonly any[] = xs; return xs.length > 0 ? bit(ys[0]) : 0;', anyValue],
   ['xs: readonly number[]', 'const ys = rest<any>(xs); return ys.length > 0 ? bit(ys[0]) : 0;', typeArgument],
-  ['n: number', 'const ys: any[] = [n]; return bit(ys[0]);', anyArray],
+  ['n: number', 'const ys: any[] = [n]; return bit(ys[0]);', anyValue],
   ['xs: readonly number[]', 'return bit(xs.reduce((a: any, v: number) => a, 5.5));', anyValue],
   // Objects.
   ['rs: readonly A[]', 'if (rs.length === 0) return 0; const r: { a: any } = rs[0]; return record(r);', anyField],

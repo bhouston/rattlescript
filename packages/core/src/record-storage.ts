@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { interfaceForm } from './class-fields.js';
-import { hasDate, nilOf } from './declared-sorts.js';
+import { anything, hasDate, nilOf } from './declared-sorts.js';
 import {
   byPlace,
   elementSort,
@@ -86,8 +86,8 @@ export function holdsObjects(lowering: Lowering, node: ts.Expression): boolean {
   // Behind `xs?.` there is an `xs`.
   const type = ts.isOptionalChain(node) && !lowering.chains(node) ? checker.getNonNullableType(whole) : whole;
   const element = checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
-  if (!element || !isObject(checker.getNonNullableType(element), checker)) return false;
-  return true;
+  // TypeScript gives `unknown` without null the type `{}`.
+  return !!element && !anything(element) && isObject(checker.getNonNullableType(element), checker);
 }
 
 /** The fields of a new object without a declared type, or of an object that has a name. */

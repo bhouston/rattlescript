@@ -39,6 +39,7 @@ import type {
   Stmt,
   When,
 } from './ir.js';
+import { forms, valuesOf, type Limit } from './loop-limits.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
@@ -127,6 +128,11 @@ function modelOf(solver: Solver): Model | undefined {
     solver.numScopes();
   }
 }
+
+type Answer = 'sat' | 'unsat' | 'unknown';
+
+/** How many numbers of a calculated limit are tried as an infinite one. */
+const maxLarge = 3;
 
 /** The float64 constants of some formulas that no term defines. */
 function unknownFloats(...formulas: Z3Expr[]): FP[] {
@@ -223,6 +229,9 @@ export interface Problem {
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
+  limits: Limit[];
+  /** Whether to use the limits before the solver, for a loop that no written invariant helps with. */
+  eager: boolean;
   /** What is true of the Set parameters. */
   sets?: Bool;
   /** Some query uses a square root or a trigonometric function. */
@@ -448,22 +457,59 @@ export class Answering {
           if (goals) await record(q);
           continue;
         }
+        const search = async (facts: Bool[], resources: number, seed = 0) => {
+          const other = new this.ctx.Solver();
+          limitSolver(other, resources, timeoutMs);
+          if (seed) other.set('random_seed', seed);
+          other.add(...facts);
+          const outcome = await attempt('retry', resources, () => other.check(), other);
+          if (outcome === 'sat') retry = other;
+          else other.release();
+          return outcome;
+        };
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
         // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
-        if (problem.relaxed.length && !requireCertificates && !q.expectSat) {
-          const relaxed = this.ctx.substitute(this.ctx.And(...solver.assertions(), q.formula), ...problem.relaxed);
+        // The limits of loops are the same kind of term, but a model gives values that can be tried.
+        const relax = async (limits: Limit[]): Promise<Answer> => {
+          const all = this.ctx.And(...solver.assertions(), q.formula, ...limits.map(({ facts }) => facts));
+          const tests = limits.flatMap(({ tests: each }) => each);
+          const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
           const unit = new this.ctx.Solver();
           try {
             limitSolver(unit, resourceLimits.unit, timeoutMs);
             unit.add(relaxed as Bool);
-            if ((await attempt('boolean', resourceLimits.unit, () => unit.check(), unit)) === 'unsat') {
-              if (goals) await record(q);
-              continue;
+            const outcome = await attempt('boolean', resourceLimits.unit, () => unit.check(), unit);
+            if (outcome === 'unsat') return outcome;
+            const model = outcome === 'sat' && limits.length && !tape ? modelOf(unit) : undefined;
+            if (!model) return 'unknown';
+            // The numbers in a calculated limit take the values of the model, and then one after the other is infinite.
+            const inputs = unknownFloats(...limits.flatMap(({ x }) => (this.ctx.isConst(x) ? [] : x)));
+            let found: Answer = 'unknown';
+            for (const large of [undefined, ...inputs.slice(0, maxLarge)]) {
+              if (found === 'sat') break;
+              const { chosen, tests: known } = await valuesOf(limits, inputs, model, large);
+              const same = chosen.map(([term, value]) => term.eq(value) as Bool);
+              const facts = this.ctx.substitute(this.ctx.substitute(all, ...forms(known)), ...chosen) as Bool;
+              found = await search(
+                [facts, ...same, ...(problem.sets ? [problem.sets] : [])],
+                resourceLimits.restricted,
+              );
             }
+            model.release();
+            return found === 'sat' ? found : 'unknown';
           } finally {
             unit.release();
           }
+        };
+        const { eager, limits } = problem;
+        const first =
+          (problem.relaxed.length || eager) && !requireCertificates && !q.expectSat
+            ? await relax(eager ? limits : [])
+            : 'unknown';
+        if (first === 'unsat') {
+          if (goals) await record(q);
+          continue;
         }
         solver.push();
         // Simplify repeated FP expressions before bit-blasting. Certificate
@@ -563,33 +609,25 @@ export class Answering {
           }
         }
         const guessed = this.houdini && !!q.candidate;
-        const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
+        // Rounded sums in a guess about such a loop can take all steps.
+        const filled = guessed && (eager || q.candidate![1].filled?.has(q.candidate![0]));
         // If a length is not known to be short enough, another proof uses the limit, and no counterexample is needed.
         const brief = q.brief || q.kind === 'too-long';
         const allowed = Math.min(budget, filled ? resourceLimits.filled : brief ? resourceLimits.fresh : budget);
         if (allowed < budget) limitSolver(solver, allowed, timeoutMs);
-        const search = async (facts: Bool[], resources: number, seed = 0) => {
-          const other = new this.ctx.Solver();
-          limitSolver(other, resources, timeoutMs);
-          if (seed) other.set('random_seed', seed);
-          other.add(...facts);
-          const outcome = await attempt('retry', resources, () => other.check(), other);
-          if (outcome === 'sat') retry = other;
-          else other.release();
-          return outcome;
-        };
         const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
         const few = fn.params.flatMap(({ name }, i) =>
           problem.arrays.has(name) ? [(args[i] as IntegerTerm).z.le(3)] : [],
         );
         // The length of such a string is a constant, so nothing is hard about it.
         const short =
-          problem.relaxed.length && texts.length && !tape && !q.expectSat && !brief
+          first !== 'sat' && problem.relaxed.length && texts.length && !tape && !q.expectSat && !brief
             ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
-        let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
+        let status =
+          first === 'sat' || short === 'sat' ? 'sat' : await attempt('solver', allowed, () => solver.check());
         // Most goals need nothing of this, and the solver takes two or three times as many steps with it.
-        if (status !== 'unsat' && problem.sets && !guessed && !requireCertificates) {
+        if (status !== 'unsat' && first !== 'sat' && problem.sets && !guessed && !requireCertificates) {
           solver.add(problem.sets);
           (retry as typeof solver | undefined)?.release();
           retry = undefined;
@@ -636,6 +674,8 @@ export class Answering {
         // nothing. These small ones come first: a main solver that took all its
         // steps can hold 700 MB of the 1000 MB for Z3, and a larger retry that
         // needs the rest can crash it.
+        if (status === 'unknown' && !q.expectSat && !eager && !requireCertificates && limits.length)
+          status = await relax(limits);
         if (status === 'unknown' && !q.expectSat && !brief) {
           const all = [...solver.assertions()];
           const restrictions: Bool[][] = [];

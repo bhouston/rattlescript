@@ -131,9 +131,9 @@ export function holds(
  */
 export const holdsAny = (type: ts.Type, checker: ts.TypeChecker) => holds(type, checker, isAny);
 
-/** Reject an array whose elements have the type any, although their sort is known. */
-export function refuseAny(node: ts.Node, checker: ts.TypeChecker) {
-  if (holdsAny(checker.getTypeAtLocation(node), checker))
+/** Reject an array whose elements have the type any, unless the checker knows no more of them either. */
+export function refuseAny(node: ts.Node, checker: ts.TypeChecker, sort?: ArraySort) {
+  if (sort !== 'unknown[]' && holdsAny(checker.getTypeAtLocation(node), checker))
     fail(
       node,
       'The type of this array contains any, which TypeScript accepts for every other type. Write the type of its elements',
@@ -250,7 +250,7 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
   if (anything(type))
     fail(
       written(node),
-      `A value of type ${type.flags & ts.TypeFlags.Any ? 'any' : 'unknown'} is unsupported here. Only the parameters, results and locals of top-level functions can have this type. Give a scalar type, such as number | null`,
+      `A value of type ${type.flags & ts.TypeFlags.Any ? 'any' : 'unknown'} is unsupported here. Only the parameters, results and locals of top-level functions, and the elements of arrays there, can have this type. Give a scalar type, such as number | null`,
     );
   refuseObjects(type, written(node));
   if (type.isUnion()) {
@@ -835,6 +835,13 @@ export function arrayType(
     return name === 'Readonly'
       ? frozen(argument)
       : { type, element: plain(argument), readonly: name === 'ReadonlyArray' };
+  // In a comment of a .js file, `Array` alone is an array of any.
+  if (
+    name === 'Array' &&
+    !(type as ts.TypeReferenceNode).typeArguments &&
+    checker.isArrayType(checker.getTypeFromTypeNode(type))
+  )
+    return { type, element: type, readonly: false };
   return arrayType(aliased(type, checker), checker);
 }
 
@@ -849,6 +856,8 @@ export function arraySort(
   const array = arrayType(annotation, checker);
   if (array && (array.readonly || plain)) {
     const { element } = array;
+    if (!policy.method && (element === array.type || anything(checker.getTypeFromTypeNode(element))))
+      return 'unknown[]';
     if (policy.method) refuseNil(element, checker, 'Array elements in a method');
     const nil = nilIn(element, checker);
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);

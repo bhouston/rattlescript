@@ -87,33 +87,65 @@ export function timeOf({ tag: { ctx }, identity = ctx.Int.val(0), wholeTimes }: 
   return fromWhole({ valid: valid.and(inRange(z)), z, limit: maxTime });
 }
 
+/** Any value, made of a term for each of its parts. A number that is no tag stands for undefined. */
+export function unknownOf(ctx: Context, part: (name: string, sort: Sort) => Expr): UnknownTerm {
+  const { Int, Bool, Float, String } = ctx;
+  const tag = part('tag', Int.sort()) as Arith;
+  return {
+    sort: 'unknown',
+    tag: ctx.If(tag.ge(0).and(tag.lt(tags.length)), tag, Int.val(tags.indexOf('undefined'))),
+    views: {
+      boolean: bool(part('boolean', Bool.sort()) as Bool),
+      number: { sort: 'float64', z: part('number', Float.sort64()) as FP },
+      bigint: { sort: 'bigint', z: part('bigint', Int.sort()) as Arith },
+      string: { sort: 'string', z: part('string', String.sort()) as Seq },
+    },
+    identity: part('identity', Int.sort()) as Arith,
+  };
+}
+
+/**
+ * The value as one that can be anything. Equal values have equal parts. Of any other value than the special ones, the
+ * parts say nothing, not even that they differ from those of another value.
+ */
+export function anyValue(value: GenericTerm): UnknownTerm {
+  const { z } = value;
+  const { ctx } = z;
+  const { Int, Float } = ctx;
+  const own = unknownOf(ctx, (part, sort) => ctx.Array.const('#generic ' + part, Int.sort(), sort).select(z));
+  const is = (special: Parameters<typeof isValue>[1]) => isValue(value, special);
+  const tag = (name: string) => Int.val(tags.indexOf(name));
+  const float = (x: number) => Float.val(x, Float.sort64());
+  const zero = ctx.If(is(0), float(0), ctx.If(is('-0'), float(-0), own.views.number!.z as FP));
+  const number = ctx.Or(is('NaN'), is(0), is('-0'));
+  return {
+    ...own,
+    tag: ctx.If(
+      is('undefined'),
+      tag('undefined'),
+      ctx.If(is('null'), tag('null'), ctx.If(number, tag('number'), own.tag)),
+    ),
+    views: { ...own.views, number: { sort: 'float64', z: ctx.If(is('NaN'), float(NaN), zero) } },
+  };
+}
+
 /**
  * What `x.length` gives. It can be any value for an object or a function, but one object always gives the same: checked
  * code cannot write to a field with this name. A string gives a number, and other values have no such property.
  */
 export function lengthOf(value: UnknownTerm): UnknownTerm {
   const { ctx } = value.tag;
-  const { Int, Bool, Float, String } = ctx;
+  const { Int, String } = ctx;
   const text = value.views.string?.z as Seq | undefined;
   const isText = hasTag(value, 'string');
   const identity = value.identity ?? Int.val(0);
   const key = text && (ctx.Function.declare('#text', String.sort(), Int.sort()).call(text) as Arith);
   const at = key ? ctx.If(isText, key, identity) : identity;
   const own = (part: string, sort: Sort) => ctx.Array.const('#length ' + part, Int.sort(), sort).select(at);
-  const tag = own('tag', Int.sort()) as Arith;
-  const has = hasTag(value, 'object', 'function').and(tag.ge(0)).and(tag.lt(tags.length));
+  const held = unknownOf(ctx, own);
   const [none, number] = ['undefined', 'number'].map((name) => Int.val(tags.indexOf(name)));
-  return {
-    sort: 'unknown',
-    tag: ctx.If(isText, number!, ctx.If(has, tag, none!)),
-    views: {
-      boolean: bool(own('boolean', Bool.sort()) as Bool),
-      number: { sort: 'float64', z: own('number', Float.sort64()) as FP },
-      bigint: { sort: 'bigint', z: own('bigint', Int.sort()) as Arith },
-      string: { sort: 'string', z: own('string', String.sort()) as Seq },
-    },
-    identity: own('identity', Int.sort()) as Arith,
-  };
+  const tag = ctx.If(isText, number!, ctx.If(hasTag(value, 'object', 'function'), held.tag, none!));
+  return { ...held, tag };
 }
 
 export type AnyTerm = Term | NullableTerm | UnknownTerm;
