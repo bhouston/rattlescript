@@ -493,15 +493,29 @@ function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node
   return found;
 }
 
+/** The given files with every file that they import, directly or not, also only for a type. */
+function withImports(program: ts.Program, paths: readonly string[]): Set<ts.SourceFile> {
+  const checker = program.getTypeChecker();
+  const all = new Set(paths.flatMap((path) => program.getSourceFile(path) ?? []));
+  for (const file of all)
+    for (const name of (file as ts.SourceFile & { imports?: readonly ts.StringLiteralLike[] }).imports ?? []) {
+      const target = checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
+      if (target) all.add(target);
+    }
+  return all;
+}
+
 /**
  * Every top-level statement that no proof may rely on, because it can contain a hidden type error, uses one
  * of the overloads that the project adds to built-in methods, is one of the given classes with a problem, or uses such a
  * statement through any name.
  * With `noUncheckedIndexedAccess` in the project, `indexed` has the types of the project. A contract could not read
  * `xs[0].x` with them, so the proofs use the types without the option, except where an inferred type differs.
+ * The result has the statements of `inputs` and of all that these files import or name, and every module augmentation.
  */
 export function untrustedStatements(
   program: ts.Program,
+  inputs: readonly string[],
   overloads: ReadonlySet<ts.Declaration>,
   classes: ReadonlyMap<ts.Node, Diagnostic>,
   indexed?: ts.TypeChecker,
@@ -648,11 +662,15 @@ export function untrustedStatements(
       distrust(error, code === 6200 ? source.statements : [innerTypes(statement).find(around) ?? statement]);
     }
   };
+  // An augmentation changes the types of other files without a name.
+  const near = withImports(program, inputs);
   const queue = files.flatMap((source) => [
-    ...source.statements.filter((s) => !ts.isExportDeclaration(s)).flatMap((s) => [s, ...innerTypes(s)]),
-    source.endOfFileToken,
+    ...source.statements
+      .filter((s) => (near.has(source) ? !ts.isExportDeclaration(s) : ts.isModuleDeclaration(s)))
+      .flatMap((s) => [s, ...innerTypes(s)]),
+    ...(near.has(source) ? [source.endOfFileToken] : []),
   ]);
-  // A package, and an export of other names, is followed only where a name leads to it.
+  // A package, an export of other names and a file apart from the inputs are followed only where a name leads to them.
   const queued = new Set<ts.Node>(queue);
   for (const user of queue) {
     readErrors(user.getSourceFile());

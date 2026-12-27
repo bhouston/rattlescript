@@ -7,12 +7,15 @@ import type { ProofPass } from './incremental.js';
 import { aliasProblem } from './project.js';
 import { libraryImports, type LibraryImports } from './library-imports.js';
 import {
+  assetDeclaration,
   declarationFile,
   implementationFile,
   javascriptFile,
   relativePath,
   sourceOfMethod,
   typescriptFile,
+  urlPaths,
+  urlScripts,
 } from './extensions.js';
 import { contracted, lower } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
@@ -95,6 +98,8 @@ function connectedFiles(
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
+      // It describes a file that is not code, which `checkModule` tests.
+      if (assetDeclaration(target.fileName)) continue;
       yield {
         dependency: resolve(target.fileName),
         typesOnly: loadsNothing(node, verbatim),
@@ -102,6 +107,24 @@ function connectedFiles(
         erased: loadsNothing(node, direct || typescriptFile.test(specifier.text) || verbatim),
       };
     }
+  }
+  /** The scripts that imports such as `./c.js?x` load. TypeScript does not find them, so they are no part of a group. */
+  const urlImports = (file: string) =>
+    (program.getSourceFile(file)?.statements ?? []).flatMap((node) => {
+      const name = moduleSpecifier(node)?.text;
+      if (!name || loadsNothing(node, direct || verbatim || urlPaths(name).some((path) => typescriptFile.test(path))))
+        return [];
+      return urlScripts(name, file, program.getCompilerOptions()).filter((path) => program.getSourceFile(path));
+    });
+  /** These files with all that they load. */
+  function running(files: string[], later = false) {
+    const all = new Set(files);
+    for (const file of all) {
+      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
+      for (const dependency of urlImports(file)) all.add(dependency);
+      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
+    }
+    return all;
   }
   function visit(givenFile: string) {
     let file = givenFile;
@@ -122,6 +145,13 @@ function connectedFiles(
   for (const file of files) visit(file);
   for (const [file, links] of edges)
     for (const other of proofs(file)) if (edges.get(other)?.add(file)) links.add(other);
+  // Such a script also connects the files that load it with each other and with those that it loads.
+  const checked = new Set(edges.keys());
+  for (const file of checked)
+    for (const other of running(urlImports(file))) {
+      edges.set(other, (edges.get(other) ?? new Set()).add(file));
+      edges.get(file)!.add(other);
+    }
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
   const components: string[][] = [];
@@ -131,7 +161,7 @@ function connectedFiles(
       for (const link of edges.get(file)!) component.add(link);
       edges.delete(file);
     }
-    components.push([...component]);
+    components.push([...component].filter((file) => checked.has(file)));
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
@@ -143,14 +173,7 @@ function connectedFiles(
       },
     );
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
-  function loaded(group: string[], later = false) {
-    const all = new Set(group);
-    for (const file of all) {
-      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
-      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
-    }
-    return [...all].filter((file) => !group.includes(file));
-  }
+  const loaded = (group: string[], later = false) => [...running(group, later)].filter((file) => !group.includes(file));
   return { groups: components, types: [...types], loaded };
 }
 

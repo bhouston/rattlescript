@@ -177,7 +177,13 @@ export function recordFields(
             ? numeric
             : value.kind === ts.SyntaxKind.BooleanKeyword
               ? 'boolean'
-              : (numericSort(numericType) ?? fail(prop, 'Expected a scalar field type'));
+              : (numericSort(numericType) ??
+                fail(
+                  prop,
+                  isObject(checker.getTypeFromTypeNode(value), checker)
+                    ? 'A field with an object needs a result type with a name, as in type Result = { readonly item: Item }'
+                    : 'Expected a scalar field type',
+                ));
       if (fields.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
       fields.push({
         name,
@@ -724,15 +730,23 @@ export function missingField(
     declaration && isMember(declaration)
       ? { ...declaredMember(declaration), optional, ...(type && { type, from: [], changed }) }
       : undefined;
+  let scalar = false;
   if (member)
     try {
-      const { nil } = recordField(member, checker, { mixed: false, floating: true, defaultSort: 'float64' });
+      const { nil, sort } = recordField(member, checker, { mixed: false, floating: true, defaultSort: 'float64' });
       if (nil) unsupported(node, 'This object can be null or undefined. Give it a name and test it first');
+      scalar = typeof sort === 'string';
     } catch (e) {
       if (e instanceof Unsupported) unsupported(node, e.message);
       throw e;
     }
-  const other = given ?? (member && filled(member, checker) ? hiddenNumeric : 'Recursive record types are unsupported');
+  const other =
+    given ??
+    (member && filled(member, checker)
+      ? hiddenNumeric
+      : scalar
+        ? 'The object comes from a value whose type does not declare this field, so nothing is known about it. Declare the field there too'
+        : 'Recursive record types are unsupported');
   return unsupported(
     node,
     member ? other : 'Nothing declares this field by name, as in { x: number }, so it cannot be read',
@@ -945,6 +959,12 @@ export function elementFields(shape: Shape, element: ts.Node): Shape {
   return left.length ? left : unsupported(element, mixedElement);
 }
 
+/** Whether each value of a type is an object other than an array. */
+export const isObject = (type: ts.Type, checker: ts.TypeChecker): boolean =>
+  type.isUnionOrIntersection()
+    ? type.types.every((t) => isObject(t, checker))
+    : !!(type.flags & ts.TypeFlags.Object) && !checker.isArrayType(type) && !checker.isTupleType(type);
+
 /** The object type of the elements of an array parameter. The function only reads them, like a record. */
 export function elementShape(
   type: ts.TypeNode | undefined,
@@ -957,11 +977,7 @@ export function elementShape(
   if (!element) return;
   if (shape) return elementFields(shape, element);
   const given = checker.getTypeFromTypeNode(element);
-  const isObject = (t: ts.Type): boolean =>
-    t.isUnionOrIntersection()
-      ? t.types.every(isObject)
-      : !!(t.flags & ts.TypeFlags.Object) && !checker.isArrayType(t) && !checker.isTupleType(t);
-  if (anything(given) || !isObject(checker.getNonNullableType(given))) return;
+  if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;
   const nil = nilOf(given);
   if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
   refuseObjects(given, element);

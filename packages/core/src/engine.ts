@@ -54,6 +54,7 @@ import {
 } from './terms.js';
 import {
   filtered,
+  sorted,
   firstMatch,
   freshArray,
   freshCells,
@@ -691,6 +692,8 @@ class Execution {
   private guessed = { quantifiers: 0, nodes: 0 };
   private callDepth = 0;
   private quantifierDepth = 0;
+  /** Set for a call that `Promise.all` starts. In a callback, `made` has the results, of which the facts hold. */
+  private starting?: { name?: string; made?: ArrayValue; facts: Bool[] };
   /** The variables of the quantifiers and callbacks around the expression. */
   private bounds: Arith[] = [];
   private quantifiers = 0;
@@ -861,8 +864,8 @@ class Execution {
 
   /** What a call passed for the function parameter that an expression calls, if a call runs. */
   private passed({ name, loc }: Extract<Expr, { kind: 'apply' }>): Given | undefined {
-    // A field such as `.id` of a type parameter is no function parameter.
-    if (name.startsWith('.')) return;
+    // A field such as `.id` of a type parameter is no function parameter, and neither is the number of a new object.
+    if (/^[.#]/.test(name)) return;
     const given = this.given.get(name);
     if (!given && this.callDepth) throw new Unsupported(loc, `Expected the function that the call passes for ${name}`);
     return given;
@@ -1858,7 +1861,12 @@ class Execution {
     this.quantifierDepth--;
     for (let i = first; i < this.queries.length; i++) {
       if (impure(this.queries[i]!))
-        throw new Unsupported(e.loc, 'Impure array callback. Call find, filter and reduce outside of it');
+        throw new Unsupported(
+          e.loc,
+          e.waits
+            ? 'The contract of the function that this map calls has a part that is unsupported in a callback. Await the calls in a loop'
+            : 'Impure array callback. Call find, filter and reduce outside of it',
+        );
     }
     return { array, index, range, body };
   }
@@ -2020,6 +2028,7 @@ class Execution {
       e.kind === 'join' ||
       e.kind === 'slice' ||
       e.kind === 'pick' ||
+      e.kind === 'sorted' ||
       e.kind === 'parts' ||
       e.kind === 'keys' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
@@ -2038,6 +2047,12 @@ class Execution {
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
+      }
+      case 'sorted': {
+        const array = this.array(e.name, env)!;
+        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
+        this.queries.push({ assume: facts });
+        return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'keys': {
         for (const check of e.checks) this.expr(check, env, path);
@@ -2132,23 +2147,35 @@ class Execution {
       case 'iterate': {
         if (e.method === 'filter') return this.filter(e, env, path);
         if (e.method !== 'map' || !e.sort) break;
-        const { array, index, body } = this.callback(e, env, path);
+        const starting: typeof this.starting = e.waits && { facts: [] };
+        this.starting = starting;
+        const { array, index, range, body } = this.callback(e, env, path);
         const sort = elementSort(e.sort);
         if (body.sort === 'unknown' || !this.fits(body, sort))
           throw new Unsupported(e.loc, 'Incorrect map element type');
+        if (starting) {
+          const { name, made, facts } = starting;
+          const known = path.and(range).implies(this.ctx.And(...facts));
+          if (facts.length)
+            this.queries.push({
+              source: { kind: 'callee', name: name! },
+              assume: this.ctx.ForAll([index], known) as Bool,
+            });
+          if (e.body.kind === 'call') return { ...made!, length: array.length };
+        }
         // Each element is the callback body at that index. Substitution keeps
         // reads quantifier-free and exact for every in-bounds index.
         return {
           length: array.length,
           sort,
           read: (at) => {
-            const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
+            const replace = <T extends Bool | Arith | FP | Seq>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             const moved = (term: Term): Term => {
               if (term.sort === 'float64') return fp.floating(replace(term.z));
               if (term.sort === 'boolean') return bool(replace(term.z));
               if (term.sort === 'generic') return { ...term, z: replace(term.z) };
-              if (term.sort === 'string' || term.sort === 'object')
-                throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
+              if (term.sort === 'string') return { sort: 'string', z: replace(term.z) };
+              if (term.sort === 'object') throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
               return {
                 sort: term.sort,
                 z: replace(term.z),
@@ -2184,6 +2211,9 @@ class Execution {
 
   private call(e: Extract<Expr, { kind: 'call' }>, env: Env, path: Bool): { result: AnyTerm; array?: ArrayValue } {
     const { loc } = e;
+    const { starting } = this;
+    // The calls in its arguments return before it starts.
+    this.starting = undefined;
     const evaluate = (x: Expr) => this.anyExpr(x, env, path);
     let fn = this.functions.find((f) => f.name === e.name);
     if (!fn) throw new Unsupported(loc, 'Unknown function ' + e.name);
@@ -2213,7 +2243,10 @@ class Execution {
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
           : x.kind === 'var'
             ? this.array(x.name, env)
-            : undefined;
+            : // The arguments for a rest parameter.
+              x.kind === 'elements'
+              ? this.arrayValue(x, env, path)
+              : undefined;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -2241,7 +2274,7 @@ class Execution {
         const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
         return { result: this.executingIn(undefined, () => this.anyExpr(statement.expr, scope, path)) };
       }
-      if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
+      if (this.quantifierDepth && !starting) throw new Unsupported(loc, 'Expected a specification function');
       if (this.converting.has(fn.name))
         fn.params.forEach(({ name }, i) => {
           const arg = args[i]!;
@@ -2252,6 +2285,7 @@ class Execution {
             formula: path.and(hasTag(arg, 'object', 'function')),
           });
         });
+      this.starting = starting;
       const { result, output, arrays: made } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
@@ -3479,8 +3513,9 @@ class Execution {
         if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
         const found = this.ctx.Int.const('found' + this.fresh++);
-        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
-        if (e.method === 'findIndex') return { sort: 'number', z: found };
+        const last = e.method.startsWith('findLast');
+        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
+        if (e.method.endsWith('Index')) return { sort: 'number', z: found };
         // Without a match, the element at -1 has no meaning, and the flag says so.
         return this.stored(unlessMissing(this.ctx, found.eq(-1), array.read(found), array.sort), path);
       }
@@ -3493,6 +3528,7 @@ class Execution {
       case 'join':
       case 'slice':
       case 'pick':
+      case 'sorted':
       case 'parts':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
@@ -3689,12 +3725,12 @@ class Execution {
    * with what is known about the values.
    */
   private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
     for (const name of names) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
-        // The arrays of an array of records have one length.
         const all = arrayName(name);
         const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.fresh++);
         lengths.set(all, length);
@@ -3718,7 +3754,9 @@ class Execution {
         continue;
       }
       if (old.sort === 'cells') {
-        const cells = freshCells(this.ctx, old.elem, symbol, this.ctx.Int.const(symbol));
+        const length = lengths.get(arrayName(name)) ?? this.ctx.Int.const(symbol);
+        if (name.includes('[]')) lengths.set(arrayName(name), length);
+        const cells = freshCells(this.ctx, old.elem, symbol, length);
         path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
         env.set(name, cells);
         continue;
@@ -3801,6 +3839,15 @@ class Execution {
       }
       if (stmt.kind === 'wait') {
         path = this.forget(stmt.names, env, path, [stmt]);
+        continue;
+      }
+      if (stmt.kind === 'start') {
+        for (const value of stmt.values) {
+          if (value.kind === 'call') {
+            this.starting = { facts: [] };
+            this.call(value, env, path);
+          } else this.anyExpr(value, env, path);
+        }
         continue;
       }
       if (stmt.kind === 'write') {
@@ -4071,6 +4118,8 @@ class Execution {
   ): { result: AnyTerm; output: AnyTerm[]; arrays: ArrayValue[]; path: Bool } {
     const output: AnyTerm[] = [];
     let arrays: ArrayValue[] = [];
+    const { starting } = this;
+    this.starting = undefined;
     const parts = resultArrays(fn);
     const loc = call ?? fn.loc;
     const entry = path;
@@ -4148,7 +4197,20 @@ class Execution {
           message: 'Recursive call did not strictly decrease',
           formula: path.and(rank.z.ge(previous)),
         });
-      } else this.measures.set(group, rank.z);
+      } else if (!starting) this.measures.set(group, rank.z);
+    }
+    if (starting) {
+      const index = this.bounds.at(-1);
+      if (!index) return { result: bool(this.ctx.Bool.val(true)), output, arrays, path };
+      const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.fresh++, this.ctx.Int.val(0));
+      Object.assign(starting, { name: fn.name, made });
+      const result = made.read(index);
+      if (previous || summary)
+        for (const post of fn.ensures)
+          starting.facts.push(
+            predicate(this.clause(post.expr, postScope(post.result, result), this.ctx.Bool.val(false)), post.expr.loc),
+          );
+      return { result, output, arrays, path };
     }
     // A proven callee, or a smaller legal recursive call by induction,
     // supplies exactly its declared guarantees. Assumptions enter the solver
