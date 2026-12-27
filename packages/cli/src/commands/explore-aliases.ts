@@ -6,12 +6,20 @@ import { exploreAliases, aliasTests } from '../explore-aliases.js';
 
 export const command = defineCommand({
   command: 'explore-aliases <fixture>',
-  describe: 'Execute a trusted JavaScript fixture with pairwise object sharing',
+  describe:
+    'Run a fixture in Node with each pair of its objects made the same object. Executes the fixture, so use trusted code only',
   builder: (parser) =>
-    parser.positional('fixture', { type: 'string', demandOption: true }).options({
-      budget: { type: 'number', default: 64, describe: 'Maximum configurations including fresh and rejected inputs' },
-      'gen-tests': { type: 'string', requiresArg: true, describe: 'Write concrete failures to a new .mjs Node test' },
-    } as const),
+    parser
+      .positional('fixture', {
+        type: 'string',
+        demandOption: true,
+        describe:
+          'A JavaScript module that exports create, snapshot, invoke and check, and optionally requires. It is imported and run',
+      })
+      .options({
+        budget: { type: 'number', default: 64, describe: 'Maximum configurations including fresh and rejected inputs' },
+        'gen-tests': { type: 'string', requiresArg: true, describe: 'Write concrete failures to a new .mjs Node test' },
+      } as const),
   async handler({ fixture, budget, genTests }) {
     const file = resolve(fixture);
     const report = exploreAliases(await import(pathToFileURL(file).href), budget);
