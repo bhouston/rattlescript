@@ -77,14 +77,14 @@ The report includes the usual `verified` names and `diagnostics`. The `checked` 
 
 Every solver attempt has two limits. Reaching either one can make a check inconclusive, never verified, and the diagnostic says which one it was.
 
-| Option               | Default                                   | Unit                    | Depends on the machine |
-| -------------------- | ----------------------------------------- | ----------------------- | ---------------------- |
-| `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units       | No                     |
-| `queryTimeoutMs`     | 60,000                                    | Wall-clock milliseconds | Yes                    |
+| Option               | Default                                   | Unit                           | Depends on the machine |
+| -------------------- | ----------------------------------------- | ------------------------------ | ---------------------- |
+| `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units              | No                     |
+| `queryTimeoutMs`     | 60,000                                    | Milliseconds of processor time | Only on its speed      |
 
 Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling, retries and the [search for a simple counterexample](diagnostics.md#read-a-model) have fixed limits. Z3 counts a resource unit for each internal step, so checking the same function with the same options stops at the same point, however fast or busy the machine is and whatever else is checked. The count for a query can change with another Z3 version.
 
-`queryTimeoutMs` applies to every attempt. A low value makes the result depend on the machine. Some steps of Z3 look at neither limit. If an attempt runs on for half the time limit more, but at least five seconds, the checker stops the solver. That function is then inconclusive, with `The solver did not stop at its time limit`, and the others are still checked.
+`queryTimeoutMs` applies to every attempt. It counts the processor time of the whole process, so other programs on the machine do not use it up. A browser cannot measure that, so there it is time on the clock. A low value makes the result depend on the speed of the machine. Some steps of Z3 look at neither limit. If an attempt uses half the time limit more, but at least five seconds, the checker stops the solver. It also does so after ten times the limit on the clock. That function is then inconclusive, with `The solver did not stop at its time limit`, and the others are still checked.
 
 The solver can also run out of memory, at 1 GB. That function is then inconclusive, and the others are still checked. Counterexamples found before that point are reported without the search for simpler values.
 

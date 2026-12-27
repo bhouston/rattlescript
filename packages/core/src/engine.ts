@@ -142,7 +142,7 @@ import {
 } from './dates.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { patienceMs } from './solver-limits.js';
+import { watch } from './solver-limits.js';
 import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
@@ -223,8 +223,12 @@ export function getContext() {
         };
     // Without memory the answer is unknown, and only the error tells why.
     const { solver_check_assumptions: solverCheck } = Z3;
-    Z3.solver_check_assumptions = (c, ...rest) => {
-      const answer = solverCheck(c, ...rest).then((result) => {
+    const nothing = () => {};
+    let interrupt = nothing;
+    Z3.solver_check_assumptions = (c, solver, ...rest) => {
+      // Z3.interrupt would also cancel the calls after a check that has just ended.
+      interrupt = () => Z3.solver_interrupt(c, solver);
+      const answer = solverCheck(c, solver, ...rest).then((result) => {
         check(c, Z3_error_code.Z3_MEMOUT_FAIL);
         return result;
       });
@@ -259,9 +263,8 @@ export function getContext() {
           em.async_cancel(error);
         }
       });
-      // Z3 can run on past both of its limits, and then only stopping its thread ends the call.
-      const timer = setTimeout(() => crash(endless), patienceMs());
-      const done = () => clearTimeout(timer);
+      const done = watch(interrupt, () => crash(endless));
+      interrupt = nothing;
       answer.then(done, done);
       return answer;
     };

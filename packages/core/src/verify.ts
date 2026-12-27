@@ -40,7 +40,7 @@ export interface QueryTiming extends Location {
   resourceLimit: number;
   /** Z3 resource units used. Includes the work of other checks running in this process. */
   resources: number;
-  /** Wall-clock limit in milliseconds, a backstop for a solver that hangs. */
+  /** Limit of processor time in milliseconds, a backstop for a solver that hangs. */
   timeoutMs: number;
   /** Elapsed time in milliseconds. */
   elapsedMs: number;
@@ -75,8 +75,8 @@ export interface Options {
    */
   queryResourceLimit?: number;
   /**
-   * Wall-clock limit per solver attempt in milliseconds. Defaults to 60000. This is a backstop for a solver that
-   * hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
+   * Limit of processor time per solver attempt in milliseconds. Defaults to 60000. This is a backstop for a solver
+   * that hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
    */
   queryTimeoutMs?: number;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
