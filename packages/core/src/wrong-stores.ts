@@ -11,7 +11,7 @@ import { classPlace, misfitOf } from './methods.js';
 import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
-import { mayDerive } from './patches.js';
+import { derivedClasses, mayDerive } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { hiddenIn, typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
@@ -35,7 +35,13 @@ const otherCodes = new Set([2540, 2542, 2704, 2416]);
 const typescriptCodes = new Set([2339, 2352, 2551, 7053]);
 
 /** Whether the object of a store may be an instance of a class or share its fields. */
-function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checker: ts.TypeChecker): boolean {
+function mayHold(
+  object: FieldChange['object'],
+  cls: ts.ClassDeclaration,
+  /** The classes that extend this one. An object of one of them may have members that an interface asks for. */
+  derived: ts.ClassLikeDeclaration[],
+  checker: ts.TypeChecker,
+): boolean {
   const related = (other: ts.ClassLikeDeclaration) =>
     other === cls || mayDerive(other, cls, checker) || mayDerive(cls, other, checker);
   if (ts.isClassLike(object)) return related(object);
@@ -48,7 +54,7 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
     const other = declarations.find(ts.isClassLike);
     if (other) return related(other);
     // Any object of its shape may stand for an interface.
-    return checker.isTypeAssignableTo(anyArguments(cls, checker), type);
+    return [cls, ...derived].some((c) => checker.isTypeAssignableTo(anyArguments(c, checker), type));
   };
   const type = checker.getTypeAtLocation(object);
   return holds(checker.getBaseConstraintOfType(type) ?? type);
@@ -68,10 +74,13 @@ function reflections(source: ts.SourceFile) {
   return calls;
 }
 
-/** Whether an object is a prototype. Each object has the fields itself, so a value on the prototype does not change them. */
-const isPrototype = (object: ts.Expression) => {
+/** Whether an object is the prototype of a class. Each object has the fields itself, so a value there does not change them. */
+const isPrototype = (object: ts.Expression, checker: ts.TypeChecker) => {
   const node = unwrap(object);
-  return isAccess(node) && keyOf(node) === 'prototype';
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    !!((checker.getSymbolAtLocation(node.name)?.flags ?? 0) & ts.SymbolFlags.Prototype)
+  );
 };
 
 /** Whether an object is a constant that starts as an object literal, which is no instance of a class. */
@@ -121,7 +130,7 @@ export function wrongStores(
     const value = placeValue(store);
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
   };
-  /** The problem of a store in a base class that gives the field a wider type than the class of the reader. */
+  /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
   const widerStore = (store: FieldChange, key: string, target: ts.Type) => {
     const value = placeValue(store);
     if (!value || !ts.isExpression(store.node) || ts.isClassLike(store.object)) return;
@@ -129,9 +138,8 @@ export function wrongStores(
     const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
     if (code && ts.isConstructorDeclaration(code)) return;
     const field = checker.getPropertyOfType(checker.getTypeAtLocation(store.object), key);
-    const inClass = field?.valueDeclaration && ts.isClassLike(field.valueDeclaration.parent);
     const type = checker.getTypeAtLocation(value);
-    if (!inClass || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
+    if (!field || checker.isTypeAssignableTo(checker.getTypeOfSymbol(field), target)) return;
     return checker.isTypeAssignableTo(type, target)
       ? undefined
       : { message: `Type ${checker.typeToString(type)} is not assignable to type ${checker.typeToString(target)}` };
@@ -152,7 +160,7 @@ export function wrongStores(
       const value = placeValue(place);
       const call = ts.isCallExpression(place.node) || (ts.isObjectLiteralElementLike(place.node) && place.node.parent);
       const object = place.object as ts.Expression;
-      if (!call || (reflected(place.node.parent.parent) === 'assign' && isPrototype(object))) continue;
+      if (!call || (reflected(place.node.parent.parent) === 'assign' && isPrototype(object, checker))) continue;
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
         const [hidden] = hiddenIn(place.node, value, target, { checker, unset });
@@ -163,7 +171,7 @@ export function wrongStores(
       const name = reflected(call);
       const [object, at, value, receiver] = call.arguments;
       if (!object || !at) continue;
-      if (name === 'assign' && !isPrototype(object))
+      if (name === 'assign' && !isPrototype(object, checker))
         for (const given of call.arguments.slice(1)) {
           // The names in a literal are found above, but a spread after such a name replaces its value.
           const entries = ts.isObjectLiteralExpression(given) ? [...given.properties] : [];
@@ -196,6 +204,7 @@ export function wrongStores(
     return found.filter(({ object }) => !writtenHere(object, checker));
   };
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
+  let extending: ts.ClassLikeDeclaration[] | undefined;
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
   const isApart = new Set(apart);
@@ -228,10 +237,12 @@ export function wrongStores(
     const property = checker.getTypeAtLocation(cls).getProperty(key);
     const target = property && checker.getTypeOfSymbol(property);
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
+    extending ??= [...files, ...apart].flatMap(derivedClasses);
+    const subclasses = extending.filter((sub) => sub !== cls && mayDerive(sub, cls, checker));
     for (const found of all)
       for (const store of found.stores) {
         const { source } = found;
-        if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
+        if (!changes(store, key, checker) || !mayHold(store.object, cls, subclasses, checker)) continue;
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
         const misfits = (found.misfits ??= find(source));
         // The type of the object is taken as it is in a file apart, so only a wrong value counts.
@@ -251,7 +262,8 @@ export function wrongStores(
       }
     for (const { source } of target ? all : [])
       for (const { node, object, message } of reflectedStores(source, key, target!)) {
-        if (!mayHold(object, cls, checker) || (isApart.has(source) && !elsewhere!.holds(object, cls))) continue;
+        if (!mayHold(object, cls, subclasses, checker) || (isApart.has(source) && !elsewhere!.holds(object, cls)))
+          continue;
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }

@@ -3,8 +3,8 @@ import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn } from './extensions.js';
-import { changed, changers } from './field-types.js';
-import { memberKey, storing, wrapper } from './module-writes.js';
+import { changed, changers, reassigned } from './field-types.js';
+import { memberKey, storing, unwrap, wrapper } from './module-writes.js';
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
@@ -205,6 +205,78 @@ function unsetField(read: ts.Expression, { checker, unset }: Context): string | 
   return unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name);
 }
 
+/** The results of `typeof` for the values of a type, or undefined if any is possible. */
+function typeofs(type: ts.Type): Set<string> | undefined {
+  const found = new Set<string>();
+  for (const part of type.isUnion() ? type.types : [type]) {
+    const name = [
+      [ts.TypeFlags.NumberLike, 'number'],
+      [ts.TypeFlags.StringLike, 'string'],
+      [ts.TypeFlags.BooleanLike, 'boolean'],
+      [ts.TypeFlags.BigIntLike, 'bigint'],
+      [ts.TypeFlags.ESSymbolLike, 'symbol'],
+      [ts.TypeFlags.Undefined, 'undefined'],
+      [ts.TypeFlags.Null, 'object'],
+    ].find(([flag]) => part.flags & (flag as ts.TypeFlags))?.[1] as string | undefined;
+    if (name) found.add(name);
+    // An object type such as `{}` or `{ length: number }` also accepts a number or a string.
+    else return;
+  }
+  return found;
+}
+
+const exits = (node: ts.Statement): boolean =>
+  ts.isBlock(node) ? node.statements.some(exits) : ts.isReturnStatement(node) || ts.isThrowStatement(node);
+
+/**
+ * Whether a call by an overload never gets to a place in the function, because of a check such as `typeof a === 'number'`
+ * before it. Without a place, it is the end of the function.
+ */
+function unreachable(
+  fn: ts.SignatureDeclaration & { body?: ts.Node },
+  declared: ts.SignatureDeclaration,
+  checker: ts.TypeChecker,
+  place?: ts.Node,
+) {
+  if (fn === declared) return false;
+  const kinds = (name: ts.Identifier) => {
+    const at = checker.getSymbolAtLocation(name)?.valueDeclaration;
+    const index = fn.parameters.findIndex((p) => p === at);
+    const [own, given] = [fn.parameters[index], declared.parameters[index]];
+    if (!own || !given || own.initializer || own.dotDotDotToken || given.dotDotDotToken || reassigned(name)) return;
+    // The type of an optional parameter includes undefined.
+    return typeofs(checker.getTypeAtLocation(given.name));
+  };
+  /** Whether the types of the overload exclude that a test has a result. */
+  const excludes = (given: ts.Expression, holds: boolean): boolean => {
+    const test = unwrap(given);
+    if (ts.isPrefixUnaryExpression(test))
+      return test.operator === ts.SyntaxKind.ExclamationToken && excludes(test.operand, !holds);
+    if (!ts.isBinaryExpression(test)) return false;
+    const operator = test.operatorToken.getText();
+    if (operator === (holds ? '&&' : '||')) return excludes(test.left, holds) || excludes(test.right, holds);
+    if (!['===', '==', '!==', '!='].includes(operator)) return false;
+    if (!ts.isTypeOfExpression(test.left) || !ts.isStringLiteralLike(test.right)) return false;
+    const name = unwrap(test.left.expression);
+    const found = ts.isIdentifier(name) && kinds(name);
+    if (!found) return false;
+    const has = found.has(test.right.text);
+    return operator.startsWith('=') === holds ? !has : has && found.size === 1;
+  };
+  const passed = (statements: readonly ts.Statement[]) =>
+    statements.some((s) => ts.isIfStatement(s) && exits(s.thenStatement) && excludes(s.expression, false));
+  if (!place) return !!fn.body && ts.isBlock(fn.body) && passed(fn.body.statements);
+  for (let at = place; at !== fn; at = at.parent) {
+    const { parent } = at;
+    if (ts.isIfStatement(parent) && at !== parent.expression)
+      if (excludes(parent.expression, at === parent.thenStatement)) return true;
+    if (ts.isConditionalExpression(parent) && at !== parent.condition)
+      if (excludes(parent.condition, at === parent.whenTrue)) return true;
+    if (ts.isBlock(parent) && passed(parent.statements.filter((s) => s.end <= at.pos))) return true;
+  }
+  return false;
+}
+
 /** The type of a value that a function returns although its declared type says something else. */
 function wrongResult(
   { value, defined }: Result,
@@ -230,7 +302,11 @@ function wrongResult(
           (part) => !(part.flags & (primitive | nil)) || checker.isTypeAssignableTo(part, target),
         )
       : checker.isTypeAssignableTo(type, target);
-  const wrong = (result: ts.Expression | undefined) => {
+  const wrong = (result: ts.Expression | undefined, at: ts.Node): string | undefined => {
+    if (unreachable(fn, declared!, checker, at)) return;
+    const arms = result && unwrap(result);
+    if (arms && ts.isConditionalExpression(arms) && declared !== fn)
+      return wrong(arms.whenTrue, arms.whenTrue) ?? wrong(arms.whenFalse, arms.whenFalse);
     if (!result && defined) return;
     const given = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
     const type = defined ? checker.getNonNullableType(given) : given;
@@ -246,18 +322,22 @@ function wrongResult(
   };
   const visit = (node: ts.Node): string | undefined =>
     ts.isReturnStatement(node)
-      ? wrong(node.expression)
+      ? wrong(node.expression, node)
       : ts.isFunctionLike(node)
         ? undefined
         : ts.forEachChild(node, visit);
-  if (!ts.isBlock(fn.body)) return wrong(fn.body);
+  if (!ts.isBlock(fn.body)) return wrong(fn.body, fn.body);
   // TypeScript also asks for a `return` if the declared result includes undefined.
   const allows = (type: ts.Type) => !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
   // It does not ask if only the function itself allows undefined, and not its overload or the type of its variable.
   const own = declared !== fn && checker.getSignatureFromDeclaration(fn as ts.SignatureDeclaration);
   const empty = (type: ts.Type) => checker.isTypeAssignableTo(checker.getUndefinedType(), typeOf(type));
   const silent =
-    own && fn.flags & ts.NodeFlags.HasImplicitReturn && empty(checker.getReturnTypeOfSignature(own)) && !empty(target);
+    own &&
+    !unreachable(fn, declared!, checker) &&
+    fn.flags & ts.NodeFlags.HasImplicitReturn &&
+    empty(checker.getReturnTypeOfSignature(own)) &&
+    !empty(target);
   const ends = !defined && (silent || (!allows(target) && endsWithout(fn, checker)));
   return visit(fn.body) ?? (ends ? 'undefined' : undefined);
 }
