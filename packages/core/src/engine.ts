@@ -651,7 +651,7 @@ class Execution {
   /** Whether the function makes an array that can be too long for JavaScript, which its own code can still read. */
   private long = false;
   /** The strings of the parameters, which exist. A clause that calls the function proves {@link lengthBound} first. */
-  private readonly given = new Set<number>();
+  private readonly parameters = new Set<number>();
   /** Whether each fact that a proof uses has to be named. */
   private evidence = false;
   /** The strings of {@link stored}. */
@@ -1518,7 +1518,7 @@ class Execution {
   }
 
   private give(term: StringTerm): Bool {
-    this.given.add(term.z.id());
+    this.parameters.add(term.z.id());
     return lengthBound(term);
   }
 
@@ -1527,7 +1527,7 @@ class Execution {
    * A part of a string is not longer than the string, wherever it starts and ends, and an `if` is one of its two arms.
    */
   private short(z: Seq): boolean {
-    if (this.given.has(z.id())) return true;
+    if (this.parameters.has(z.id())) return true;
     if (!this.ctx.isApp(z)) return false;
     const kind = z.decl().kind();
     // Z3 has no kind for a literal.

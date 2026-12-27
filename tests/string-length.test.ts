@@ -298,6 +298,45 @@ describe('a string that is too long', () => {
       expect(messages).toEqual([expect.stringMatching(/^Only code that runs can call f, which throws/)]);
     }
   });
+  test('says nothing where an assertion calls a closure that makes it', async () => {
+    const { verified, messages } = await check(
+      `import type { int } from '@rattlescript/core';
+      /** @pure g
+       * @ensures result === g(s).length */
+      export function size(g: (s: string) => string, s: string): int { return g(s).length; }
+      /** @requires n >= 0
+       * @ensures n <= 4503599627370495 */
+      export function called(n: int): int {
+        const make = (k: int): string => 'ab'.repeat(k);
+        /** @assert make(n).length >= 0 */
+        return 1;
+      }
+      /** @requires n >= 0
+       * @ensures n <= 4503599627370495 */
+      export function runs(n: int): int {
+        const make = (k: int): string => 'ab'.repeat(k);
+        return make(n).length >= 0 ? 1 : 0;
+      }
+      /** @ensures s.length <= 4503599627370495 */
+      export function passed(s: string): int {
+        /** @assert size((t) => t + s, s) >= 0 */
+        return 1;
+      }
+      /** @ensures s.length <= 4503599627370495 */
+      export function kept(s: string): int {
+        const twice = (t: string): string => t + s;
+        const n = size(twice, s);
+        return n >= 0 ? 1 : 0;
+      }`,
+      'ts',
+      quick,
+    );
+    expect(verified).toEqual(['size', 'runs', 'kept']);
+    expect(messages).toEqual([
+      expect.stringMatching(/^Inconclusive solver result for Postcondition failed/),
+      expect.stringMatching(/^Only code that runs can call size, which throws/),
+    ]);
+  });
   test('is not needed for what holds without the limit', async () => {
     const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
       /** @requires n >= 0\n * @ensures result.length === n */

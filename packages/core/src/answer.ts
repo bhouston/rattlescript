@@ -569,6 +569,11 @@ export class Answering {
           // bit-blasting the query once. Only this retry and the one with fewer facts can prove the goal.
           if (status === 'unknown')
             status = await search(all, floating ? Math.min(budget, resourceLimits.retry) : fresh);
+          // An empty string says at once what each operation on it gives. This is last, as its terms could change the
+          // retries above. It can only find a violation.
+          const empty = args.flatMap((arg) => stringIn(arg)?.z.eq(this.ctx.String.val('')) ?? []);
+          if (status === 'unknown' && empty.length && (await search([...all, ...empty], fresh)) === 'sat')
+            status = 'sat';
         }
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {

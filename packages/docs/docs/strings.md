@@ -86,7 +86,7 @@ export function yellow(text: string): string {
 
 A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
 
-A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. This applies to nearly every function that copies an array with a spread or keeps the parts of a `split`, because JavaScript throws for an array that is too long as well. Store the result in a `const` and use that in the assertion:
+A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. This also applies to a function that returns a spread of a parameter or the parts of a `split`, or passes them to another function, because JavaScript throws for an array that is too long as well. Store the result in a `const` and use that in the assertion:
 
 ```text
 Only code that runs can call label, which throws if a string or an array gets too long. An assertion can use a const with the result
