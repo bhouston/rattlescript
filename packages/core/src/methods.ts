@@ -1,4 +1,5 @@
 import type { MethodSources, Misfit } from './method-source.js';
+import { setsField } from './class-fields.js';
 import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
@@ -653,6 +654,26 @@ export const classPlace = (cls: ts.ClassLikeDeclaration) =>
   (ts.isClassDeclaration(cls) && cls.name && ts.isSourceFile(cls.parent) ? cls.name.text : cls.pos);
 const includesClass = (classes: ts.ClassLikeDeclaration[], cls: ts.ClassLikeDeclaration) =>
   classes.some((c) => c === cls || classPlace(c) === classPlace(cls));
+
+const given = new WeakMap<ts.SourceFile, Map<string, number>>();
+// How often a file says each name, other than to read a property. It says `...` if it may merge two objects.
+function givenNames(file: ts.SourceFile) {
+  const names = given.get(file) ?? new Map<string, number>();
+  if (given.has(file)) return names;
+  given.set(file, names);
+  const add = (name: string) => names.set(name, (names.get(name) ?? 0) + 1);
+  const visit = (node: ts.Node) => {
+    ts.forEachChild(node, visit);
+    if (ts.isSpreadAssignment(node)) add('...');
+    if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return;
+    const access = ts.isPropertyAccessExpression(node.parent) ? node.parent : undefined;
+    if (node.text === 'Object' && (access?.expression !== node || access.name.text === 'assign')) add('...');
+    const change = access && ts.isBinaryExpression(access.parent) && access.parent.left === access && access.parent;
+    if (access?.name !== node || (change && change.operatorToken.kind === ts.SyntaxKind.EqualsToken)) add(node.text);
+  };
+  visit(file);
+  return names;
+}
 
 /** The key of an element whose index the code calculates. It is no name of a field. */
 export const anyIndex = '[]';
@@ -1406,7 +1427,8 @@ export class Methods {
     for (const other of this.subclasses(cls, match, below)) return other;
   }
 
-  private *subclasses(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean, below = cls) {
+  private *subclasses(base: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean, below = base) {
+    const cls = base !== below && this.marked(below, base) ? below : base;
     for (const file of this.filesOf(below))
       for (const other of derivedClasses(file))
         if (
@@ -1423,6 +1445,28 @@ export class Methods {
       if (!known.has(resolve(path)) && ts.sys.fileExists(path))
         for (const other of derivedClasses(this.read(resolve(path))))
           if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
+  }
+
+  // Whether only `cls` and its subclasses can have some member that `cls` adds to its base class `base`, because the
+  // files say its name once, other than to read it. Then no other subclass of `base`, no class below that one and no
+  // object merged from two fits the type `cls`. An ordinary check does not read all files here, so it takes them all.
+  private marked(cls: ts.ClassDeclaration, base: ts.ClassDeclaration) {
+    if (!this.checked || this.checked.generated) return false;
+    const files = new Map([...this.filesOf(cls)].map((file) => [resolve(file.fileName), file]));
+    for (const path of this.checked.inputs.map((input) => resolve(input)))
+      if (!files.has(path) && ts.sys.fileExists(path)) files.set(path, this.read(path));
+    const names = [...files.values()].map(givenNames);
+    if (names.some((said) => said.has('...'))) return false;
+    const once = (key: string) => names.reduce((count, said) => count + (said.get(key) ?? 0), 0) === 1;
+    const chain = [...this.chain(cls)];
+    return chain.slice(0, Math.max(0, chain.indexOf(base))).some(({ members }) =>
+      members.some((m) => {
+        if (ts.isConstructorDeclaration(m))
+          return names.some((said) => [...said.keys()].some((key) => setsField(m.body, key) && once(key)));
+        const optional = 'questionToken' in m && m.questionToken;
+        return m.name && ts.isIdentifier(m.name) && !isStaticMember(m) && !optional && once(m.name.text);
+      }),
+    );
   }
 
   /**
