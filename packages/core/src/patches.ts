@@ -107,6 +107,38 @@ export interface MemberUse {
 }
 
 /**
+ * Tags of other tools, with prose, an example or a type. No contract is in their text. The text of any other tag counts
+ * as code, so a new contract tag is read here without a change to this list.
+ */
+const proseTags = new Set(
+  (
+    'arg argument author category default defaultValue deprecated description document example link memberof param ' +
+    'prop property remarks return returns see since summary template throws todo'
+  ).split(' '),
+);
+
+const clauseTexts = new WeakMap<ts.ClassDeclaration, string>();
+/** What the JSDoc comments of a class say apart from prose. It has at least the text of each clause, at any place. */
+function clauseText(cls: ts.ClassDeclaration): string {
+  let found = clauseTexts.get(cls);
+  if (found === undefined) {
+    const comments = cls.getFullText().match(/\/\*\*[\s\S]*?\*\//g) ?? [];
+    const clauses = comments.flatMap((comment) => {
+      const [statement] = ts.createSourceFile('comment.ts', comment + ';', ts.ScriptTarget.ES2022).statements;
+      const doc = (statement as { jsDoc?: ts.JSDoc[] } | undefined)?.jsDoc?.[0];
+      // The first `/**` of two is in a string or in prose, and what TypeScript makes of the text is no guide.
+      if (!doc || comment.includes('/**', 1)) return comment;
+      const tags = doc.tags ?? [];
+      return tags.flatMap(({ pos, tagName }, i) =>
+        proseTags.has(tagName.text) ? [] : comment.slice(pos, tags[i + 1]?.pos),
+      );
+    });
+    clauseTexts.set(cls, (found = clauses.join('\n')));
+  }
+  return found;
+}
+
+/**
  * The other classes whose methods and accessors a checked class uses, also through another class, each with a place in
  * the checked class to report, and the members that it uses. A contract can only read a getter or a field. Comments have
  * no symbols, so that goes by name.
@@ -135,9 +167,8 @@ export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, 
       ts.forEachChild(node, visit);
     };
     visit(cls);
-    const comments = cls.getFullText().match(/\/\*\*[\s\S]*?\*\//g) ?? [];
     const read = new Map<string, boolean>();
-    for (const [, self, key] of comments.join('\n').matchAll(/(\bthis\s*)?\.\s*([\w$]+)/g))
+    for (const [, self, key] of clauseText(cls).matchAll(/(\bthis\s*)?\.\s*([\w$]+)/g))
       read.set(key!, !!self && read.get(key!) !== false);
     for (const [key, self] of read) members.push({ cls, key, data: true, self, at: at ?? cls });
     for (const file of read.size ? files : [])

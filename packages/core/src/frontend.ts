@@ -1015,6 +1015,34 @@ function readsDate({ requires, ensures, body }: Fn): boolean {
   return own.some(reads);
 }
 
+/** Refuse a clause that asks whether a parameter is undefined, although its default has replaced undefined. */
+function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
+  const { checker, declaration } = lowering;
+  if (ts.isBinaryExpression(node) && /^[!=]==$/.test(node.operatorToken.getText())) {
+    const [left, right] = [unwrap(node.left), unwrap(node.right)];
+    const asked = (side: ts.Expression, other: ts.Expression) =>
+      isUndefined(lowering, other, scope)
+        ? side
+        : ts.isTypeOfExpression(side) && ts.isStringLiteralLike(other) && other.text === 'undefined'
+          ? unwrap(side.expression)
+          : undefined;
+    let name = asked(left, right) ?? asked(right, left);
+    if (name && ts.isCallExpression(name) && name.expression.getText() === 'old') name = unwrap(name.arguments[0]!);
+    const d = name && ts.isIdentifier(name) && valueSymbol(name, checker)?.valueDeclaration;
+    if (
+      d &&
+      (ts.isParameter(d) || ts.isBindingElement(d)) &&
+      d.initializer &&
+      ts.findAncestor(d.parent, ts.isFunctionLike) === declaration
+    )
+      fail(
+        node,
+        `${name!.getText()} is never undefined here, because its default ${d.initializer.getText()} replaces undefined before the contract reads it`,
+      );
+  }
+  ts.forEachChild(node, (child) => refuseReplaced(lowering, child, scope));
+}
+
 /** The first use of a binding that passes the test. */
 function mention(
   node: ts.Node,
@@ -1569,6 +1597,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
         if (kind === 'requires') clauses.push([fn.requires.length, call.arguments[0]!]);
         const arg = call.arguments[0]!;
+        refuseReplaced(lowering, arg, params);
         if (kind === 'requires') {
           signature.preconditions++;
           const named = floating.length ? lastNamed(arg) : -1;
