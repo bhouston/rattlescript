@@ -597,6 +597,7 @@ export class B {
 }
 `;
 const importB = "import { B } from './b.js';\n";
+const importUp = "import { B } from '../b.js';\n";
 const derived = (member: string) => importB + `export class D extends B { constructor() { super(); } ${member} }\n`;
 const largest = `import type { uint8 } from '@rattlescript/core';
 /** @ensures result >= a */
@@ -619,6 +620,51 @@ test.each<[string, Record<string, string>, string[], RegExp]>([
     { 'b.ts': base, 'd.ts': derived('bad(): void { this.x = -1; }') },
     [],
     /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a subclass that breaks the invariant and that only a type import reaches',
+    {
+      'b.ts': "import type { D } from './d.js';\nexport type Sub = D;\n" + base,
+      'd.ts': derived('bad(): void { this.x = -1; }'),
+    },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a subclass that breaks the invariant and that only a dynamic import reaches',
+    {
+      'b.ts': "export const load = () => import('./d.js');\n" + base,
+      'd.ts': derived('bad(): void { this.x = -1; }'),
+    },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a test that a dynamic import of another file reaches',
+    {
+      'b.ts': "export const load = () => import('./d.test.js');\n" + base,
+      'd.test.ts': derived('bad(): void { this.x = -1; }'),
+    },
+    [],
+    /field x is changed in line 2 of d\.test\.ts by code that is not checked/,
+  ],
+  [
+    'a test that a file without a contract imports',
+    { 'b.ts': base, 'c.ts': "import './tests/d.js';", 'tests/d.ts': importUp + 'B.prototype.get = () => -1;' },
+    [],
+    /^The method get may be replaced by code in d\.ts$/,
+  ],
+  [
+    'a write to an object of type any in a file that names the class',
+    { 'b.ts': base, 'd.ts': importB + 'const b: any = new B();\nb.x = -1;' },
+    [],
+    /field x is changed in line 3 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a method of an object literal that writes the field',
+    { 'b.ts': base, 'd.ts': 'export const mixin = { bad() { (this as any).x = -1; } };' },
+    [],
+    /field x is changed in line 1 of d\.ts by code that is not checked/,
   ],
   [
     'a function that writes the field',
@@ -684,6 +730,11 @@ test.each<[string, string]>([
   ['a method of another class', 'export class Q { get = () => -1; }\nexport const q = new Q();\nq.get = () => -2;'],
   ['a type error', "import { gone } from 'nowhere';\nexport const n: number = 'a';\ngone(n);"],
   ['unsupported code', 'export enum E { A }\nconsole.log(E.A);'],
+  ['code in a text', "export const f = new Function('a', 'return a');\neval('f(1)');"],
+  [
+    'a write to an object of type any in a file that does not name the class',
+    'export const f = (o: any) => { o.x = -1; };',
+  ],
 ])('a project check accepts %s in a file without a contract', async (_, code) => {
   const files = { 'a.ts': largest, 'b.ts': base, 'd.ts': code, 'tsconfig.json': config() };
   for (const contractsOnly of [true, false])
@@ -695,4 +746,85 @@ test('a trusted body in another file of the project is no reason to refuse a fun
     "/** @trusted @ensures result === 1 */\nexport function one(): number { return eval('1') as number; }\n";
   const files = { 'a.ts': largest, 'z.ts': trusted, 'tsconfig.json': config() };
   expect(await check(files, {}, { contractsOnly: true })).toEqual({ verified: ['largest'], messages: [] });
+});
+
+test('a project check looks for writes in a file without a contract that break a numeric type', async () => {
+  const pixel =
+    "import type { uint8 } from '@rattlescript/core';\nexport class P {\n  a: uint8 = 0;\n  /** @ensures result <= 255 */\n  get(): number { return this.a; }\n}\n";
+  const write = (value: string) => `import { P } from './p.js';\nexport const f = (p: P) => { p.a = ${value}; };`;
+  const run = (value: string) => check({ 'p.ts': pixel, 'd.ts': write(value), 'tsconfig.json': config() });
+  expect((await run('256')).messages).toEqual([expect.stringMatching(/Field a is changed in line 2 of d\.ts/)]);
+  expect(await run('1')).toEqual({ verified: ['P.get'], messages: [] });
+});
+
+test('a wrong value in a file without a contract counts for the fields that can get it', async () => {
+  const label =
+    'export class L {\n  x: string = "a";\n  /** @ensures result.length >= 0 */\n  get(): string { return this.x; }\n}\n';
+  const run = (code: string) =>
+    check({
+      'l.ts': label,
+      'd.ts': `import { L } from './l.js';\ntype D = { p: string; q: string };\nexport function f(l: L) {\n  const d: D = { p: null, q: 'b' };\n  ${code}\n}`,
+      'tsconfig.json': config(),
+    });
+  const wrong = {
+    verified: [],
+    messages: [expect.stringMatching(/^Field x is given a value of another type in line/)],
+  };
+  expect(await run('l.x = d.q;')).toEqual({ verified: ['L.get'], messages: [] });
+  for (const code of [
+    'l.x = d.p;',
+    'd.q = d.p; l.x = d.q;',
+    'const e = d; e.q = e.p; l.x = d.q;',
+    'const { p } = d; l.x = p;',
+    'const k = "p" as string as "q"; l.x = d[k];',
+    'Object.assign(d, { q: d.p }); l.x = d.q;',
+    'const h = { d }; h.d.q = h.d.p; l.x = d.q;',
+  ])
+    expect(await run(code), code).toEqual(wrong);
+});
+
+test('a method that a file without a contract replaces counts for the methods that use it', async () => {
+  const cls = `export class R {
+  /** @ensures result === 1 */
+  a(): number { return 1; }
+  /** @ensures result === 1 */
+  usesA(): number { return this.a(); }
+  /** @ensures result === 2 */
+  free(): number { return 2; }
+}
+`;
+  const run = (mixin: string) =>
+    check({
+      'r.ts': cls,
+      'd.ts': `import { R } from './r.js';\nconst mixin${mixin};\nObject.assign(R.prototype, mixin);`,
+      'tsconfig.json': config(),
+    });
+  expect(await run(' = { a: () => -1 }')).toEqual({
+    verified: ['R.free'],
+    messages: ['R.a may be replaced by code in d.ts', 'R.a may be replaced by code in d.ts'],
+  });
+  expect(await run(' = { b: () => -1 }')).toEqual({ verified: ['R.a', 'R.free', 'R.usesA'], messages: [] });
+  expect((await run(": object = JSON.parse('{}')")).verified).toEqual([]);
+});
+
+test('a project check leaves out the tests without a contract', async () => {
+  const bad = importUp + 'B.prototype.get = () => -1;';
+  const names = ['src/d.test.ts', 'src/d.spec.js', 'test/d.ts', 'tests/d.ts', 'src/__tests__/d.ts', '__mocks__/d.ts'];
+  const files = Object.fromEntries(
+    names.map((name) => [name, name.includes('__tests__') ? bad.replace('../', '../../') : bad]),
+  );
+  const dir = write({
+    'package.json': pkg,
+    'tsconfig.json': config({ allowJs: true }),
+    'b.ts': base,
+    'latest.ts': 'export const latest = 1;',
+    'tests/checked.ts': unit,
+    ...files,
+  });
+  const { files: checked, skipped, tests } = loadProject([], { project: dir });
+  const shown = (paths: string[]) => paths.map((path) => path.slice(dir.length + 1).replaceAll('\\', '/')).toSorted();
+  expect(shown(checked)).toEqual(['b.ts', 'tests/checked.ts']);
+  expect(shown(skipped)).toEqual(['latest.ts']);
+  expect(shown(tests)).toEqual(names.toSorted());
+  expect((await check({ 'tsconfig.json': config(), 'b.ts': base, ...files })).verified).toEqual(methods);
 });
