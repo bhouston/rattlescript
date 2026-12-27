@@ -552,7 +552,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
-    methods?.expression(lowering, node, scope, mode, use.condition) ??
+    methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
