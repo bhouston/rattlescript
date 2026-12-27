@@ -5,13 +5,20 @@ import { defineCommand } from 'yargs-file-commands';
 import { exploreNumerics, numericTests } from '../explore-numerics.js';
 export const command = defineCommand({
   command: 'explore-numerics <fixture>',
-  describe: 'Run bounded numeric comparisons in a trusted JavaScript fixture',
+  describe:
+    'Run the numeric properties of a fixture in Node on generated numbers. Executes the fixture, so use trusted code only',
   builder: (parser) =>
-    parser.positional('fixture', { type: 'string', demandOption: true }).options({
-      seed: { type: 'number', default: 114 },
-      budget: { type: 'number', default: 128, describe: 'Trials per property before shrinking' },
-      'gen-tests': { type: 'string', requiresArg: true, describe: 'Write replayable failures to a new .mjs test' },
-    } as const),
+    parser
+      .positional('fixture', {
+        type: 'string',
+        demandOption: true,
+        describe: 'A JavaScript module that exports a properties array. It is imported and run',
+      })
+      .options({
+        seed: { type: 'number', default: 114, describe: 'Seed of the number generator, a uint32' },
+        budget: { type: 'number', default: 128, describe: 'Trials per property before shrinking' },
+        'gen-tests': { type: 'string', requiresArg: true, describe: 'Write replayable failures to a new .mjs test' },
+      } as const),
   async handler({ fixture, seed, budget, genTests }) {
     const file = resolve(fixture);
     const report = await exploreNumerics((await import(pathToFileURL(file).href)).properties, seed, budget);

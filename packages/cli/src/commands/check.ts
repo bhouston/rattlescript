@@ -12,7 +12,8 @@ import {
 
 export const command = defineCommand({
   command: 'check [files..]',
-  describe: 'Verify JavaScript, TypeScript and RattleScript contracts',
+  describe:
+    'Check the contracts in JavaScript, TypeScript and .rts files, and print an input for each one that can fail',
   builder: (parser) =>
     sourceOptions(
       parser,

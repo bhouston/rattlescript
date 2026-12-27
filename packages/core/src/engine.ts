@@ -94,6 +94,7 @@ import {
   children,
   collectionParts,
   declaredName,
+  needsProof,
   displayName,
   elementSort,
   expressions,
@@ -5028,6 +5029,8 @@ async function solveAlone(
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
   const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
+  for (const [fn, names] of calls)
+    for (const { name, loc, called } of fn.passes ?? []) if (called) names.set(name, loc);
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
@@ -5186,8 +5189,11 @@ async function solveAlone(
         if (throws.size)
           for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert')))
             if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
-        for (const { name, loc } of fn.passes ?? [])
-          if (!groups.has(name)) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
+        for (const { name, loc, called } of fn.passes ?? []) {
+          const target = groups.get(name)?.find((other) => other.name === name);
+          if (!target) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
+          if (called && target.requires.length) throw new Unsupported(loc, needsProof(declaredName(name)));
+        }
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
           // The method that is not verified has a message, and so do the callers of `fn`.
