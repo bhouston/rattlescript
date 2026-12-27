@@ -122,7 +122,7 @@ export class MethodSources {
   private readonly shared = new Map<string, ts.SourceFile | undefined>();
 
   constructor(
-    private readonly options: ts.CompilerOptions,
+    readonly options: ts.CompilerOptions,
     /** Resolves `@rattlescript/core`. */
     private readonly host: ts.CompilerHost,
     /** Reads a file as it was written. */

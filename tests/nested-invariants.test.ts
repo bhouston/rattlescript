@@ -219,6 +219,54 @@ export class User {
     },
   );
 
+  test.each([
+    ["import(new URL('outer.js', import.meta.url))", {}],
+    ["import('#outer')", { imports: { '#outer': './outer.js' } }],
+    ["import('own')", { name: 'own', exports: './outer.js' }],
+  ])('looks for the class in the file that %s loads', async (load, pack) => {
+    const files = (value: number) => ({
+      'package.json': JSON.stringify({ type: 'module', ...pack }),
+      'inner.js': inner(),
+      'outer.js': "import { Inner } from './inner.js';\n" + outer(),
+      'user.js':
+        "import { Inner } from './inner.js';\n" +
+        user({ params: b, body: `b.n = ${value};` }) +
+        `export const load = () => ${load};\n`,
+    });
+    expect((await checkFiles(files(100), ['user.js'])).verified).not.toContain('User.m');
+    expect((await checkFiles(files(5), ['user.js'])).verified).toContain('User.m');
+    expect((await checkFiles(files(100), ['user.js'], false)).verified).not.toContain('User.m');
+    expect((await checkFiles(files(5), ['user.js', 'outer.js'], false)).verified).toContain('User.m');
+  });
+
+  test.each([
+    "export const load = () => import('./outer.ts');",
+    "export const load = () => import('./outer.js');",
+    "export const load = () => import(new URL('./outer.ts', import.meta.url).href);",
+    "export type { Outer } from './outer.js';",
+    "export type O = import('./outer.js').Outer;",
+  ])('looks for the class in the TypeScript file of: %s', async (line) => {
+    const files = (value: number) => ({
+      'inner.ts': 'export class Inner {\n  n: number = 0;\n}\n',
+      'outer.ts': `import { Inner } from './inner.js';
+/** @invariant this.k.n <= 5 */
+export class Outer {
+  k: Inner = new Inner();
+}
+`,
+      'user.ts': `import { Inner } from './inner.js';
+export class User {
+  u: number = 0;
+  /** @ensures true */
+  m(b: Inner): number { b.n = ${value}; return 1; }
+}
+${line}
+`,
+    });
+    expect((await checkFiles(files(100), ['user.ts'], false)).verified).not.toContain('User.m');
+    expect((await checkFiles(files(5), ['user.ts', 'outer.ts'], false)).verified).toContain('User.m');
+  });
+
   test('can be broken in a loop that reaches other objects', async () => {
     const code = (value: string) => `/** @invariant this.n !== null */
 export class Node {
