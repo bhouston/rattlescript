@@ -6,6 +6,7 @@ import {
   nullable,
   sortParts,
   sourceNames,
+  withIndexes,
   type Expr,
   type Location,
   type Nullable,
@@ -255,7 +256,7 @@ export const shows = ({ sort, values }: When, tag: string) =>
       (tag === '-0' && listed(values)!.includes(0));
 
 /** The text for the name of a field, without that of an array which has none in the source. */
-export const shown = (name: string) => sourceNames(name).replace(/^#[^.]*\./, '');
+export const shown = (name: string) => withIndexes(sourceNames(name).replace(/^#[^.]*\./, ''));
 
 /** The message for a read of a value that can be missing. */
 export const canBe = (name: string, sort: Sort) => {

@@ -1,0 +1,209 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-pairs-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let count = 0;
+function save(source: string, extension = '.ts') {
+  const file = join(root, `m${count++}${extension}`);
+  writeFileSync(file, source);
+  return file;
+}
+
+const callees = `type R = readonly [number, number];
+type M = [min: number, max: number];
+type D = readonly [number | null, 'auto' | 'dataMin', string | number];
+/** @ensures Object.is(result[0], r[1]) && Object.is(result[1], r[0]) */
+export function swap(r: R): R { return [r[1], r[0]]; }
+/** @ensures r === null ? result === null : result !== null && Object.is(result[0], r[1]) && Object.is(result[1], r[0]) */
+export function flip(r: R | null): R | null { return r ? [r[1], r[0]] : null; }
+/** @requires r[0] <= r[1] */
+export function ordered(r: R): number { return 0; }
+/** @ensures result === xs.length */
+export function sizeOf(xs: readonly number[]): number { return xs.length; }
+export function size(o: { readonly length?: number }): number { return 0; }
+/** @ensures Object.is(result[0], r[0]) && Object.is(result[1], r[1]) */
+export function same(r: M): M { return r; }
+`;
+const source = (param: string, result: string, body: string, post: string) =>
+  `${callees}/** @ensures ${post} */\nexport function f(${param}): ${result} { ${body} }`;
+const one = async (param: string, result: string, body: string, post = 'true') => {
+  const { verified, diagnostics } = await verify([save(source(param, result, body, post))]);
+  return { ok: verified.includes('f'), messages: diagnostics.map((d) => d.message) };
+};
+const numbers = [0, -0, 1, -2.5, NaN, Infinity];
+const pairs = numbers.flatMap((a) => numbers.map((b) => [a, b]));
+/** Values for a parameter with this type. */
+const samples: Record<string, unknown[]> = {
+  'r: R': pairs,
+  'r: M': pairs,
+  'r?: R': [undefined, ...pairs],
+  'r?: R | null': [undefined, null, ...pairs],
+  'r: R | null': [null, ...pairs],
+  'r: R | undefined': [undefined, ...pairs],
+  'x: number': numbers,
+  'y: string': ['', 'a'],
+  'b: boolean': [true, false],
+  'xs: readonly number[]': [[], [1, 2], [NaN]],
+  'd: D': [null, 3].flatMap((a) => ['a', 7].map((b) => [a, 'auto', b])),
+  '': [undefined],
+};
+
+test.each([
+  ['r: R', 'boolean', 'const [a, b] = r; return a > b;', 'result === (r[0] > r[1])'],
+  ['r: R', 'number', 'const [, b] = r; return b;', 'Object.is(result, r[1])'],
+  ['r: M', 'number', 'const s = r; return s[1];', 'Object.is(result, r[1])'],
+  ['r: M', 'number', 'return r.length;', 'result === 2'],
+  ['r: R', 'R', 'return r;', 'Object.is(result[0], r[0])'],
+  ['x: number, y: string', '[number, string]', 'return [x, y];', 'Object.is(result[0], x) && result[1] === y'],
+  ['b: boolean', 'readonly [bigint, bigint]', 'return b ? [2n, 1n] : [1n, 2n];', 'result[0] === (b ? 2n : 1n)'],
+  ['x: number', 'M', 'const d: M = [x, 1]; return d;', 'Object.is(result[0], x) && result[1] === 1'],
+  ['r: R', 'number', 'const s = swap(r); return s[0];', 'Object.is(result, r[1])'],
+  ['r: R', 'number', 'const [a] = swap(r); return a;', 'Object.is(result, r[1])'],
+  ['', 'number', 'const s = swap([1, 2]); return s[0];', 'result === 2'],
+  ['r: R | null', 'number', 'return r?.[0] ?? -1;', 'Object.is(result, r === null ? -1 : r[0])'],
+  ['r?: R', 'number', 'if (!r) return 0; const [a] = r; return a;', 'r !== undefined || result === 0'],
+  ['r?: R | null', 'number', 'return r ? r.length : 0;', 'result === (r == null ? 0 : 2)'],
+  ['r: R | null', 'number', 'const s = flip(r); return s === null ? -1 : s[0];', 'r !== null || result === -1'],
+  ['r: R | null', 'R', 'return r ?? [0, 0];', 'r !== null || result[0] === 0'],
+  [
+    'r: R | undefined',
+    'R | undefined',
+    'if (!r) return undefined; return [r[1], r[0]];',
+    'result === undefined || r !== undefined',
+  ],
+  ['r: R', 'number', 'const g = (): number => r[0]; return g();', 'Object.is(result, r[0])'],
+  ['xs: readonly number[], r: R', 'boolean', 'return xs.every((x) => x >= r[0]);', 'xs.length > 0 || result'],
+  ['d: D', 'boolean', 'return d[0] === null;', 'result === (d[0] === null)'],
+  ['d: D', 'number', "return typeof d[2] === 'number' ? 1 : 2;", "result === (typeof d[2] === 'number' ? 1 : 2)"],
+])('f(%s): %s { %s }', async (param, result, body, post) => {
+  // Node gives what the postcondition says.
+  const file = save(
+    `${source(param, result, body, post)}\nexport const holds = (result: ${result}, ${param}): boolean => ${post};`,
+  );
+  const { f, holds } = await import(file);
+  const inputs = param
+    .split(', ')
+    .reduce<unknown[][]>((all, p) => all.flatMap((given) => samples[p]!.map((value) => [...given, value])), [[]]);
+  for (const input of inputs) expect(holds(f(...input), ...input)).toBe(true);
+  expect(await one(param, result, body, post)).toEqual({ ok: true, messages: [] });
+  expect(await one(param, result, body, `!(${post})`)).toEqual({ ok: false, messages: ['Postcondition failed'] });
+});
+
+const uses = 'An array with a fixed length supports only a read by a literal index';
+test.each([
+  // Null and undefined.
+  ['r: R | null', 'number', 'return r!.length;', 'r can be null'],
+  ['r?: R', 'number', 'const [a] = r!; return a;', 'r can be undefined'],
+  ['r?: R', 'number', 'return r![0];', 'r can be undefined'],
+  ['r: R | null', 'number', 'return swap(r!)[0];', 'r'],
+  ['d: D', 'number', 'return d[0]!;', 'd[0] can be null'],
+  // Contracts of other functions.
+  ['', 'number', 'return ordered([2, 1]);', 'Precondition failed calling ordered'],
+  ['r: R', 'number', 'return ordered(r);', 'Precondition failed calling ordered'],
+  // Changes, also by another name.
+  ['r: M', 'number', 'r[0] = 1; return r[0];', 'a checked function can only read it'],
+  ['r: M', 'number', 'r[0]++; return r[0];', 'a checked function can only read it'],
+  ['r: M', 'number', 'const s = r; s[0] = 1; return r[0];', 'a checked function can only read it'],
+  ['r: R', 'number', 'r = [1, 2]; return r[0];', 'a checked function can only read it'],
+  ['r: M', 'number', '[r[0], r[1]] = [r[1], r[0]]; return r[0];', 'Assignment only supported'],
+  ['r: M', 'number', 'r.sort(); return r[0];', 'whose behavior is unknown'],
+  ['r: M', 'number', 'r.reverse(); return r[0];', 'whose behavior is unknown'],
+  ['r: R', 'number', '(r as unknown as number[])[0] = 1; return r[0];', 'may be aliased'],
+  ['r: R', 'number', '(r as unknown as number[]).push(1); return r.length;', 'may be aliased'],
+  ['r: R', 'number', 'const q = r as unknown as number[]; q.push(1); return r.length;', 'Only an array literal'],
+  ['x: number', 'number', 'const d: M = [x, x]; const e = same(d); d[0] = 5; return e[0];', 'A mutable local array'],
+  ['x: number', 'M', 'const d: M = [x, x]; d[0] = 5; return d;', 'A mutable local array'],
+  // The array as a whole.
+  ['r: R, s: R', 'boolean', 'return r === s;', uses],
+  ['r: R', 'string', 'return `${r}`;', uses],
+  ['r: R', 'boolean', 'return Array.isArray(r);', uses],
+  ['r: R, i: 0 | 1', 'number', 'return r[i];', uses],
+  ['r: R', 'number', 'const { length } = r; return length;', uses],
+  ['r: R', 'number', 'const { 0: a } = r; return a;', uses],
+  ['r: R', 'number', 'const [a, ...b] = r; return a;', uses],
+  ['r: R', 'number', 'const [a = 1] = r; return a;', uses],
+  ['r: R', 'R', 'return [...r];', 'Write each element'],
+  ['r: R', 'number[]', 'return [...r];', 'Expected to spread'],
+  ['r: R', 'number', 'return Math.max(...r);', 'SpreadElement'],
+  ['r: R', 'number', 'for (const x of r) return x; return 0;', 'for...of is only supported over'],
+  ['r: R', 'number', 'return sizeOf(r);', 'Expected the name of a float64[] array'],
+  ['r: R', 'number', 'return size(r);', 'needs a field length'],
+  ['x: any', 'R', 'return [x, 1];', 'can have another type'],
+  ['x: any', 'R', 'return x;', 'Expected a new array such as [a, b]'],
+  ['x: number', 'readonly [number | undefined, number]', 'return [, x];', 'Arrays with holes'],
+  // Other types.
+  ['r: readonly [number, number?]', 'number', 'return r[0];', 'an optional or a rest element'],
+  ['r: readonly [a: number, b?: number]', 'number', 'return r[0];', 'an optional or a rest element'],
+  ['r: readonly [number, ...number[]]', 'number', 'return r[0];', 'an optional or a rest element'],
+  ['r: readonly []', 'number', 'return r.length;', 'always empty'],
+  ['r: readonly [R, R]', 'number', 'return r[0][0];', 'must be a number'],
+  ['r: readonly [Date, Date]', 'number', 'return r[0].getTime();', 'Date'],
+  ['r: readonly [number] | R', 'number', 'return r.length;', 'Expected bigint, number, boolean or string'],
+])('rejects f(%s): %s { %s }', async (param, result, body, message) => {
+  const { ok, messages } = await one(param, result, body);
+  expect(ok).toBe(false);
+  expect(messages.join('\n')).toContain(message);
+});
+
+test('the elements of a numeric type', async () => {
+  const run = async (body: string) => {
+    const { verified, diagnostics } = await verify([
+      save(`import type { uint8 } from '@rattlescript/core';
+/** @ensures result[0] <= 255 */
+export function f(r: readonly [uint8, uint8], x: number): readonly [uint8, uint8] { return ${body}; }`),
+    ]);
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  expect(await run('[r[1], r[0]]')).toEqual({ verified: ['f'], messages: [] });
+  expect((await run('[r[1], x]')).verified).toEqual([]);
+});
+
+test('JSDoc types', async () => {
+  const run = async (post: string) =>
+    verify([
+      save(
+        `/** @param {readonly [number, string]} r
+ * @returns {[string, number]}
+ * @ensures ${post} */
+export function f(r) { return [r[1], r[0]]; }`,
+        '.js',
+      ),
+    ]);
+  expect(await run('result[0] === r[1]')).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await run("result[0] === 'a'")).diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
+});
+
+// Other code can change the elements while the function waits.
+test.each([
+  ['r: R', 'const a = r[0]; await null; return a;', 'Object.is(result, old(r[0]))', true],
+  ['r: R', 'await null; return r[0];', 'Object.is(result, old(r[0]))', false],
+  ['r: R', 'const s = r; await null; return s[0];', 'true', false],
+  ['r: R', 'const [a] = r; await null; return a;', 'Object.is(result, old(r[0]))', false],
+  ['r: R | null', 'await null; return r === null ? 0 : 1;', 'result === old(r === null ? 0 : 1)', true],
+])('async f(%s) { %s } with %s', async (param, body, post, ok) => {
+  const { verified } = await verify([
+    save(`${callees}/** @ensures ${post} */\nexport async function f(${param}): Promise<number> { ${body} }`),
+  ]);
+  expect(verified.includes('f')).toBe(ok);
+});
+
+test('a counterexample shows the elements by their index', async () => {
+  const { diagnostics } = await verify([
+    save(`/** @ensures result[0] === 'a' */
+export function f(r: readonly [string, boolean]): [string, boolean] { return ['b', true]; }`),
+  ]);
+  expect(diagnostics.map((d) => Object.keys(d.counterexample!))).toEqual([
+    ['r[0]', 'r[1]', '$result[0]', '$result[1]', '$result'],
+  ]);
+});
+
+test('checked exports refuse a pair', async () => {
+  const { diagnostics } = await compile([save(`${callees}`)], { checkedExports: true });
+  expect(diagnostics.map((d) => d.message)).toContain(
+    'Checked exports cannot check an array with a fixed length. Pass and return its elements by name',
+  );
+});

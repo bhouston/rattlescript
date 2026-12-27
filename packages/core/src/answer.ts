@@ -26,6 +26,7 @@ import {
   presenceOf,
   sortParts,
   sourceNames,
+  withIndexes,
 } from './ir.js';
 import type {
   ArraySort,
@@ -725,6 +726,12 @@ export class Answering {
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
         if (found) {
+          const inSource = <T extends { counterexample: Record<string, string> }>(given: T): T => ({
+            ...given,
+            counterexample: Object.fromEntries(
+              Object.entries(given.counterexample).map(([name, value]) => [withIndexes(name), value]),
+            ),
+          });
           const describe = (model: Model) => {
             // Objects are different unless a line says otherwise.
             const distinct = (name: string, i: number) =>
@@ -926,8 +933,8 @@ export class Answering {
             );
             try {
               return {
-                ...(model ? describe(model) : shown),
-                ...(irrelevant.length ? { irrelevant } : {}),
+                ...inSource(model ? describe(model) : shown),
+                ...(irrelevant.length ? { irrelevant: irrelevant.map(withIndexes) } : {}),
                 ...(special && !q.hint ? { hint: this.specialHint(special, model, q.clause) } : {}),
               };
             } finally {
@@ -935,7 +942,7 @@ export class Answering {
             }
           };
           this.simplify = simplify;
-          return { ...failure(q, q.message + this.foldHint(q)), ...shown };
+          return { ...failure(q, q.message + this.foldHint(q)), ...inSource(shown) };
         }
         if (status === 'unsat' && q.expectSat) return failure(q, q.message);
         if (tape && !tape.replay) {

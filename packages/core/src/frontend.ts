@@ -13,6 +13,7 @@ import {
   whenThere,
   classFieldTypes,
   packageRecord,
+  pairShape,
   patternInputs,
   patternShape,
   reading,
@@ -2286,6 +2287,7 @@ export function lower(
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
+                  pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
           // The checker does not know the type of a library object.
@@ -2308,6 +2310,7 @@ export function lower(
                     : elementsShape(array, checker, numericPolicy)));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
+              pairShape(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, reading(keys)) ??
               taggedShape(type, checker, numericPolicy, true))
             : undefined;

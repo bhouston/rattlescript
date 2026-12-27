@@ -106,6 +106,7 @@ import {
   nullable,
   sortParts,
   sourceNames,
+  withIndexes,
   statements,
   resultField,
 } from './ir.js';
@@ -617,7 +618,7 @@ function select(
 }
 
 const named = (e: Expr) =>
-  e.kind === 'var' && !/^(?:#|__rattlescript)/.test(e.name) ? sourceNames(e.name) : 'The value';
+  e.kind === 'var' && !/^(?:#|__rattlescript)/.test(e.name) ? withIndexes(sourceNames(e.name)) : 'The value';
 
 interface Live {
   object: ObjectTerm;
