@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
-// `@invariant` and `@decreases` before a loop, and `@assert` before a statement.
+// `@invariant` and `@decreases` before a loop, and `@assert` before a statement or the closing brace of a block.
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-body-comments-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
@@ -84,6 +84,7 @@ export function count(xs: readonly number[]): number {
 });
 
 const own = 'on its own line directly before';
+const closing = `${own} a statement or the closing brace of a block of a checked function`;
 test.each([
   [
     'a false invariant, at its line',
@@ -115,6 +116,17 @@ test.each([
   ['no annotation', count(''), '7:3 Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it'],
   ['a precondition', count('/** @requires n > 0n */'), '6:7 @requires belongs to a function. Use @invariant'],
   ['prose', count('/** @invariant i is small */'), '6:7 Expected one expression after @invariant'],
+  [
+    'a call that is not at the start of the body',
+    helpers + count(proof, 'while (i !== n) { i++; invariant(k === i - 1n); k++; }'),
+    '9:26 Unsupported statement: ExpressionStatement. Put invariant first in the body of a loop',
+  ],
+  [
+    'a no-break space after the tag',
+    count('/** @invariant\u00a00n <= i */'),
+    '6:7 Expected one expression after @invariant',
+  ],
+  ['a form feed after the tag', count('/** @decreases\fn - i */'), '6:7 Expected one expression after @decreases'],
   ['a typo', count('/** @invarient 0n <= i */'), '6:7 Unknown contract tag @invarient. Did you mean @invariant?'],
   ['an ordinary comment', count('// @invariant 0n <= i'), '6:6 Contract tag @invariant is ignored'],
   ['another statement', count('/** @invariant k === 0n */\n  k = 0n;'), `6:7 Expected @invariant ${own} a loop`],
@@ -216,7 +228,7 @@ export function f(n) {
     (await isolated(measured.replace('return i;', 'return forall(0, 1, (k) => true) ? i : i;'))).problems[0],
   ).toContain("Cannot find name 'forall'");
   expect((await isolated(measured + 'function g(n) {\n  /** @assert n > 1 */\n  return n;\n}')).problems).toEqual([
-    `15:7 Expected @assert ${own} a statement in a block of a checked function`,
+    `15:7 Expected @assert ${closing}`,
   ]);
 });
 
@@ -236,7 +248,6 @@ test('an assertion in a comment is checked, and later code can use it', async ()
 });
 
 test.each([
-  ['at the end of a block', '{\n    /** @assert n > 4n */\n  }\n  return n;', `4:9 Expected @assert ${own}`],
   [
     'before a branch without braces',
     'if (n > 5n)\n    /** @assert n > 4n */\n    return n;\n  return n;',
@@ -260,6 +271,16 @@ test.each([
     '3:7 Expected one expression after @assert',
   ],
   ['with a link', '/** @assert n === {@link n} */\n  return n;', '3:7 Expected one expression after @assert'],
+  [
+    'with a no-break space after the tag',
+    '/** @assert\u00a0n === n */\n  return n;',
+    '3:7 Expected one expression after @assert',
+  ],
+  [
+    'with a form feed after the tag',
+    '/** @assert\fn === n */\n  return n;',
+    '3:7 Expected one expression after @assert',
+  ],
   ['with a typo', '/** @asert n > 4n */\n  return n;', '3:7 Unknown contract tag @asert. Did you mean @assert?'],
   ['in an ordinary comment', '// @assert n > 4n\n  return n;', '3:6 Contract tag @assert is ignored'],
   ['about a later local', '/** @assert a === n */\n  const a = n;\n  return a;', "'a' used before its declaration"],
@@ -272,10 +293,284 @@ test.each([
   expect(problems.join('\n')).toContain(message);
 });
 
+// The last thing in a block has no statement after it, so the comment stands before the closing brace.
+const last = `const LIMIT = 10n;
+/** @requires 0n <= n && n <= LIMIT
+ * @ensures result === n */
+export function count(n: bigint): bigint {
+  let i = 0n;
+  let k = 0n;
+  /** @invariant 0n <= i && i <= n && k === i
+   * @decreases n - i */
+  while (i !== n) {
+    i += 1n;
+    k += 1n;
+    /** @assert k === i && k <= LIMIT */
+  }
+  if (k > 5n) {
+    /** @assert n > 5n */
+  } else {
+    k = n;
+    /**
+     * @assert k
+     *   <= 5n
+     */
+  }
+  {
+    const LIMIT = k;
+    /** @assert LIMIT === n */
+  }
+  return k;
+}
+/** @requires n > 0 */
+export function nothing(n: number): void {
+  const m = n + 1;
+  /** @assert m >= 1 */
+}
+/** @requires n > 0 */
+export const arrow = (n: number): void => {
+  /** @assert n > 0 */
+};`;
+test('an assertion before the closing brace of a block is checked there', async () => {
+  expect(await check(last)).toEqual({ verified: ['count', 'nothing', 'arrow'], problems: [] });
+  const broken = async (from: string, to: string) => {
+    const { verified, problems } = await check(last.replace(from, to));
+    return [verified.join(' '), ...problems];
+  };
+  // After the step, before the test of the loop.
+  expect(await broken('@assert k === i &&', '@assert k === i - 1n &&')).toEqual([
+    'nothing arrow',
+    '12:17 Assertion failed',
+  ]);
+  expect(await broken('k <= LIMIT */', 'k < LIMIT */')).toEqual(['nothing arrow', '12:17 Assertion failed']);
+  expect(await broken('@assert n > 5n', '@assert n > 6n')).toEqual(['nothing arrow', '15:17 Assertion failed']);
+  expect(await broken('*   <= 5n', '*   < 5n')).toEqual(['nothing arrow', '19:16 Assertion failed']);
+  // The local of the block, not the constant of the module.
+  expect(await broken('@assert LIMIT === n', '@assert LIMIT === 10n')).toEqual([
+    'nothing arrow',
+    '25:17 Assertion failed',
+  ]);
+  expect(await broken('@assert m >= 1', '@assert m > 1')).toEqual(['count arrow', '32:15 Assertion failed']);
+  expect(await broken('@assert n > 0 */\n};', '@assert n > 1 */\n};')).toEqual([
+    'count nothing',
+    '36:15 Assertion failed',
+  ]);
+});
+
+// Without the lemma the check is inconclusive. A use at the end of a block holds after the block.
+const lastLemma = (block: string) => `import type { int } from '@rattlescript/core';
+/**
+ * @lemma
+ * @requires 0 <= i && i <= j && j < a.length
+ * @requires forall(0, a.length - 1, (k) => a[k] <= a[k + 1])
+ * @ensures a[i] <= a[j]
+ * @decreases j - i
+ */
+function ordered(a: readonly bigint[], i: int, j: int): void {
+  if (i < j) ordered(a, i, j - 1);
+}
+/**
+ * @requires xs.length > 0 && forall(0, xs.length - 1, (k) => xs[k] <= xs[k + 1])
+ * @ensures result >= 0n
+ */
+export function spread(xs: readonly bigint[]): bigint {
+  ${block}
+  return xs[xs.length - 1]! - xs[0]!;
+}`;
+test('a lemma before the closing brace of a block is used there', async () => {
+  const use = '@lemma ordered(xs, 0, xs.length - 1)';
+  expect((await check(lastLemma(`{\n    /** ${use} */\n  }`))).verified).toEqual(['ordered', 'spread']);
+  const without = await check(lastLemma('{\n  }'));
+  expect(without.verified).toEqual(['ordered']);
+  expect(without.problems.join('\n')).toContain('Postcondition');
+  // Its precondition is proved at the brace.
+  const early = await check(lastLemma(`{\n    /** ${use.replace('0,', '1,')} */\n  }`));
+  expect(early.verified).toEqual(['ordered']);
+  expect(early.problems.join('\n')).toContain('18:16 Precondition failed calling ordered');
+});
+
+test.each([
+  ['after a statement on its line', 'const a = n; /** @assert a > 4n */\n  return a;', '3:20 Expected @assert'],
+  ['after a statement on the line of the brace', '{\n    const a = n; /** @assert a > 4n */ }\n  return n;', '4:22'],
+  ['in a block of one line', '{ /** @assert n > 4n */ }\n  return n;', '3:9 Expected @assert'],
+  ['before a line comment', '{\n    /** @assert n > 4n */\n    // The end.\n  }\n  return n;', '4:9 Expected'],
+  ['before another comment', '{\n    /** @assert n > 4n */\n    /** Notes. */\n  }\n  return n;', '4:9 Expected'],
+  ['before else', 'if (n > 4n) {\n  }\n  /** @assert n > 4n */\n  else {\n  }\n  return n;', '5:7 Expected @assert'],
+  [
+    'at the end of an object',
+    'const o = {\n    a: n,\n    /** @assert n > 4n */\n  };\n  return o.a;',
+    '5:9 Expected @assert',
+  ],
+  [
+    'at the end of a switch',
+    'switch (n) {\n    case 1n:\n      break;\n    /** @assert n > 4n */\n  }\n  return n;',
+    '6:9 Expected @assert',
+  ],
+  [
+    'at the end of a function inside the function',
+    'const g = () => {\n    /** @assert n > 4n */\n  };\n  return n;',
+    '4:9 Expected @assert',
+  ],
+  [
+    'at the end of a callback',
+    '[1n].forEach((x) => {\n    /** @assert n > 4n */\n  });\n  return n;',
+    '4:9 Expected @assert',
+  ],
+  ['with an invariant', '{\n    /** @invariant n > 4n */\n  }\n  return n;', '4:9 Expected @invariant'],
+  ['with a precondition', '{\n    /** @requires n > 4n */\n  }\n  return n;', '4:9 @requires has no meaning'],
+  ['with prose', '{\n    /** @assert n is big */\n  }\n  return n;', '4:9 Expected one expression after @assert'],
+  ['without an expression', '{\n    /** @assert */\n  }\n  return n;', '4:9 Expected one expression after @assert'],
+  ['with a typo', '{\n    /** @asert n > 4n */\n  }\n  return n;', '4:9 Unknown contract tag @asert'],
+  ['in an ordinary comment', '{\n    /* @assert n > 4n */\n  }\n  return n;', '4:8 Contract tag @assert is ignored'],
+  [
+    'about a local of an inner block',
+    '{\n    {\n      const a = n;\n    }\n    /** @assert a === n */\n  }\n  return n;',
+    "Cannot find name 'a'",
+  ],
+])('a comment at the end of a block is never ignored %s', async (_name, body, message) => {
+  const { verified, problems } = await check(identity(body));
+  expect(verified).toEqual([]);
+  expect(problems.join('\n')).toContain(message);
+});
+
+test('an assertion before a statement after a case is checked there', async () => {
+  const text = identity(
+    'switch (n) {\n    case 1n:\n      /** @assert n === 1n */\n      return 1n;\n    default:\n      /** @assert n !== 1n */\n      return n;\n  }',
+  );
+  expect(await check(text)).toEqual({ verified: ['f'], problems: [] });
+  expect((await check(text.replace('@assert n === 1n', '@assert n > 1n'))).problems).toEqual(['5:19 Assertion failed']);
+  expect((await check(text.replace('@assert n !== 1n', '@assert n !== 2n'))).problems).toEqual([
+    '8:19 Assertion failed',
+  ]);
+  // Before a case, the comment is before no statement.
+  expect((await check(text.replace('    default:', '    /** @assert n === 1n */\n    default:'))).problems).toEqual([
+    `7:9 Expected @assert ${closing}`,
+  ]);
+});
+
+// The clauses of the contract go before braces that are added around the body. The assertion stays inside them.
+const hiding = `const LIMIT = 10n;
+/** @requires 0n <= n && n <= LIMIT */
+export function f(n: bigint): void {
+  const LIMIT = n + 1n;
+  let i = 0n;
+  /** @invariant 0n <= i && i <= n
+   * @decreases n - i */
+  while (i < n) {
+    const n = i;
+    i += 1n;
+    /** @assert n === i - 1n */
+  }
+  /** @assert LIMIT > n */
+}`;
+test('an assertion at the end of a body means the local that hides a name of the contract', async () => {
+  expect(await check(hiding)).toEqual({ verified: ['f'], problems: [] });
+  // The constant of the module is 10n, and n can be 10n.
+  expect((await check(hiding.replace('const LIMIT = n + 1n', 'const M = n + 1n'))).problems).toEqual([
+    '13:15 Assertion failed',
+  ]);
+  expect((await check(hiding.replace('@assert n === i - 1n', '@assert n === i'))).problems).toEqual([
+    '11:17 Assertion failed',
+  ]);
+});
+
+const lastInClass = `export class Counter {
+  /** @type {int} */
+  total = 0;
+  /** @param {int} n
+   * @returns {void}
+   * @requires n >= 0 && n <= 100 && this.total >= 0 && this.total <= 1000
+   * @ensures this.total === old(this.total) + n */
+  add(n) {
+    const start = this.total;
+    if (n > 0) {
+      this.total += n;
+      /** @assert this.total > start */
+    }
+    /** @assert this.total >= start */
+  }
+}
+/** @param {int} n
+ * @returns {void}
+ * @requires 0 < n && n < 100 */
+export function f(n) {
+  const m = n + 1;
+  /** @assert m > 1 */
+}`;
+test.each([{}, { isolated: true }])(
+  'an assertion before a closing brace works in a class and with %o',
+  async (options) => {
+    const run = async (from = '', to = '') => {
+      const { verified, problems } = await check(lastInClass.replace(from, to), 'js', options);
+      return [
+        verified
+          .filter((name) => name !== 'Counter.constructor')
+          .toSorted()
+          .join(' '),
+        ...problems,
+      ];
+    };
+    expect(await run()).toEqual(['Counter.add f']);
+    expect(await run('this.total > start */', 'this.total > start + 1 */')).toEqual(['f', '12:19 Assertion failed']);
+    expect(await run('this.total >= start */', 'this.total > start */')).toEqual(['f', '14:17 Assertion failed']);
+    expect(await run('@assert m > 1', '@assert m > 2')).toEqual(['Counter.add', '22:15 Assertion failed']);
+  },
+);
+
+test('only the last comment before the brace is read, and an earlier one is an error', async () => {
+  const body = '{\n    /** @assert n > 4n */\n    /** @assert n === n */\n  }\n  return n;';
+  expect(await check(identity(body))).toEqual({ verified: [], problems: [`4:9 Expected @assert ${closing}`] });
+});
+
+test('a comment at the end of a class or of a module is an error', async () => {
+  const cls = await check(
+    'export class A {\n  /** @ensures result === 1 */\n  m(): number {\n    return 1;\n  }\n  /** @assert 1 > 2 */\n}',
+  );
+  expect(cls.problems.join('\n')).toContain('6:7 Expected @assert');
+  const mod = await check(identity('return n;') + '\n/** @assert 1 > 2 */\n');
+  expect(mod).toEqual({ verified: [], problems: [`5:5 Expected @assert ${closing}`] });
+});
+
+test.each([
+  ['return n;', 'return n;'],
+  ['throw new RangeError();', 'return n;'],
+  ['while (true) {\n    break;', '}\n  return n;'],
+  ['while (true) {\n    continue;', '}\n  return n;'],
+])('an assertion after %s is refused, because nothing gets to it', async (before, after) => {
+  const { verified, problems } = await check(
+    identity(`${before}\n  /** @assert n > 4n */\n${after === 'return n;' ? '' : after}`),
+  );
+  expect(verified).toEqual([]);
+  expect(problems.join('\n')).toContain(
+    'Nothing gets to this @assert, because the statement before it leaves the block. Put the comment before that statement',
+  );
+});
+
 test('an assertion on a declaration is an error', async () => {
   const { problems } = await check('/** @assert true */\nexport function f(n: bigint): bigint { return n; }');
-  expect(problems).toEqual([`1:5 Expected @assert ${own} a statement in a block of a checked function`]);
+  expect(problems).toEqual([`1:5 Expected @assert ${closing}`]);
 });
+
+// The byte order mark is no character of the first line.
+test.each([{}, { isolated: true }])(
+  'a file with a byte order mark is read like one without with %o',
+  async (options) => {
+    const text = `/** @param {bigint} n @returns {bigint} @requires n >= 0n @ensures result === n */ export function f(n) { let i = 0n;
+  /** @invariant i <= n
+   * @decreases n - i */
+  while (i < n) i++;
+  /** @assert i === n */
+  return i;
+}`;
+    for (const mark of ['', '\ufeff']) {
+      const run = async (from = '', to = '') => (await check(mark + text.replace(from, to), 'js', options)).problems;
+      expect(await check(mark + text, 'js', options)).toEqual({ verified: ['f'], problems: [] });
+      expect(await run('@invariant i <= n', '@invariant i < n')).toEqual(['2:18 Loop invariant failed on entry']);
+      expect(await run('@assert i === n', '@assert i > n')).toEqual(['5:15 Assertion failed']);
+      expect(await run('@ensures result === n', '@ensures result > n')).toEqual(['1:68 Postcondition failed']);
+    }
+  },
+);
 
 test('an assertion does not narrow a type', async () => {
   const { problems } = await check(
