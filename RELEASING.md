@@ -24,4 +24,4 @@ gh workflow run release.yml --ref main
 
 The workflow reruns CI and checks that `main` still points to the selected commit. It publishes core first, then the CLI and the TypeScript plugin with an exact dependency on the matching core version. GitHub receives a version tag, release notes and the tarballs. The source manifests retain development versions.
 
-A successful release calls the Pages workflow with the new tag. The site uses the tag version in the generated CLI reference. Dry runs and runs without a new release skip deployment. To retry Pages alone, dispatch `pages.yml` on the release tag.
+A successful release calls the Pages workflow with the new tag. The site uses the tag version in the generated CLI reference. To publish documentation changes between releases, dispatch `pages.yml` on `main`; the CLI reference then shows the latest version on npm. Dry runs and runs without a new release skip deployment. To retry Pages alone, dispatch `pages.yml` on the release tag.
