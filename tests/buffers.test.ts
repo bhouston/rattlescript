@@ -706,7 +706,7 @@ export class P {
    */
   m(a) { a[0] = 1; }
 }`,
-    'Cannot name the object in a write of #cells',
+    'Cannot name the object in a write of #view cells',
   ],
   [
     'a write to the view of another field',

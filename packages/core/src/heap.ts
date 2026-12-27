@@ -1,4 +1,5 @@
 import type { Arith, BitVec, Bool, Context, Expr } from 'z3-solver';
+import { isHidden } from './ir.js';
 import type { HeapField, Sort } from './ir.js';
 import { difference, reference, type Apart, type ObjectTerm, type Place, type Term, type AnyTerm } from './terms.js';
 
@@ -128,7 +129,7 @@ export class Heap {
   }
 
   private start(view: ObjectTerm) {
-    return this.entry.get('#start')!.read({ sort: 'object', z: view.z }).z as Arith;
+    return this.entry.get('#view start')!.read({ sort: 'object', z: view.z }).z as Arith;
   }
 
   /** Where no element of one view is an element of the other. */
@@ -244,9 +245,7 @@ export class Heap {
       if (known) return known.value;
       // The name of a field that the lowering made up means nothing to the reader.
       const key = object.index && host.ctx.isIntVal(object.index) ? String(object.index.value()) : field.name;
-      const owner = key.startsWith('#')
-        ? undefined
-        : this.objects.find(({ value }) => value.z.eqIdentity(object.z))?.name;
+      const owner = isHidden(key) ? undefined : this.objects.find(({ value }) => value.z.eqIdentity(object.z))?.name;
       const name = (owner ?? 'object') + '.' + key;
       const value =
         field.sort === 'object'

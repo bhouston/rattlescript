@@ -580,6 +580,8 @@ export interface HeapField {
   /** The sort of the key, if each object has a value for every key, as the entries of a map. */
   keys?: Sort;
 }
+/** Whether the lowering made up the name of a field, such as `#map size`. The name of a private field has no space. */
+export const isHidden = (field: string) => field.startsWith('#') && field.includes(' ');
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
 // An `optional` one can be absent, which reads as undefined.
