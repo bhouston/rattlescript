@@ -925,7 +925,7 @@ export async function before(o: { balance: bigint }): Promise<bigint> {
 }
 ```
 
-- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map`, a `Set` or a value of type `unknown`. A scalar, an object with fields or an array can be `null` or `undefined`. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `any` are rejected.
+- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map`, a `Set` or a value of type `unknown`. All of them except a promise can be `null` or `undefined`, and after an `await` the check still knows whether there is a value. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `any` are rejected.
 - **Values of type `unknown`.** After an `await`, the check still knows a scalar and what `typeof x` gives, but nothing that can change in an object, such as the `length` of an array or the time of a `Date`. Parse the value with a [Zod schema](contracts.md#zod-schemas) to use its fields, as in `async (x: unknown) => S.parse(x).q`.
 - **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/rattlescript/issues/1017)).
 - **Read what you need into constants.** A check such as `if (o.x === null) return 0n;` or `if (s.kind === 'circle')` says nothing about `o.x` or `s.kind` after an `await`. Read the field into a `const` first, or repeat the check.
