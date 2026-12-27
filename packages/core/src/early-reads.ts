@@ -869,8 +869,23 @@ function walk(
     );
   }
 
-  function assign(target: ts.Expression, self: boolean, value?: Known) {
+  function assign(target: ts.Expression, self: boolean, value?: Known, from?: ts.Type) {
     const node = unwrap(target);
+    /** Store a part of the value, as in `[t] = [this]` and `({ g } = { g: () => this.x })`. */
+    const give = (to: ts.Expression, key?: string, otherwise?: ts.Expression) => {
+      const part = key === undefined ? undefined : from?.getProperty(key);
+      const type = part ? checker.getTypeOfSymbol(part) : from?.getNumberIndexType();
+      const code = (type?.isUnion() ? type.types : [type])
+        .flatMap((one) => one?.getCallSignatures() ?? [])
+        .map((signature) => signature.declaration)
+        .find((d) => hasBody(d));
+      const fn = hasBody(code) && !platformFile(code.getSourceFile()) && code;
+      const near = value === 'near' ? value : undefined;
+      const given: Known | undefined = fn
+        ? { code: fn, self: ts.isArrowFunction(fn) && self && within(fn), guess: true }
+        : near;
+      assign(to, self, otherwise ? orElse(given, known(otherwise, self)) : given, type);
+    };
     const above =
       isAccess(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword
         ? chain.indexOf(ts.findAncestor(node, ts.isClassLike)!) + 1
@@ -905,20 +920,22 @@ function walk(
       const symbol = symbolOf(node);
       if (symbol) hold(symbol, value);
     } else if (ts.isArrayLiteralExpression(node))
-      for (const e of node.elements) assign(ts.isSpreadElement(e) ? e.expression : e, self);
+      for (const [i, e] of node.elements.entries())
+        if (ts.isSpreadElement(e)) assign(e.expression, self, value === 'near' ? value : undefined, from);
+        else give(e, String(i));
     else if (ts.isObjectLiteralExpression(node)) {
       for (const p of node.properties) {
         if (wide) readIn(p, node, value);
-        if (ts.isPropertyAssignment(p)) assign(p.initializer, self);
-        else if (ts.isSpreadAssignment(p)) assign(p.expression, self);
-        else if (wide && ts.isShorthandPropertyAssignment(p)) {
+        if (ts.isPropertyAssignment(p)) give(p.initializer, nameIn(p.name));
+        else if (ts.isSpreadAssignment(p)) assign(p.expression, self, value === 'near' ? value : undefined, from);
+        else if (ts.isShorthandPropertyAssignment(p)) {
           if (p.objectAssignmentInitializer) maybe(() => visit(p.objectAssignmentInitializer!, self));
-          assign(p.name, self);
+          give(p.name, p.name.text, p.objectAssignmentInitializer);
         }
       }
     } else if (ts.isBinaryExpression(node)) {
       maybe(() => visit(node.right, self));
-      assign(node.left, self);
+      assign(node.left, self, orElse(value, known(node.right, self)), from);
     } else visit(node, self);
   }
 
@@ -1153,7 +1170,7 @@ function walk(
           return;
         }
         next(node.right);
-        assign(node.left, self, known(node.right, self));
+        assign(node.left, self, known(node.right, self), checker.getTypeAtLocation(node.right));
       } else if (lazyStore.includes(op)) {
         next(node.left);
         maybe(() => next(node.right));
@@ -1217,7 +1234,10 @@ function walk(
               const of = leads([node.expression], self);
               if (!symbol) pattern(name as ts.BindingPattern, of);
               else if (of) names.set(symbol, of);
-            } else assign(node.initializer, self);
+            } else {
+              const items = checker.getTypeAtLocation(node.expression).getNumberIndexType();
+              assign(node.initializer, self, leads([node.expression], self), items);
+            }
           }
           next((node as ts.WhileStatement).statement);
         });

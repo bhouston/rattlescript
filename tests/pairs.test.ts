@@ -1,11 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const root = mkdtempSync(join(tmpdir(), 'rattlescript-pairs-'));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+// `zod` resolves only from the repository.
+const folder = resolve(mkdtempSync('pairs-'));
+afterAll(() => [root, folder].forEach((path) => rmSync(path, { recursive: true, force: true })));
 let count = 0;
 function save(source: string, extension = '.ts') {
   const file = join(root, `m${count++}${extension}`);
@@ -177,6 +179,44 @@ export function f(r) { return [r[1], r[0]]; }`,
   expect((await run("result[0] === 'a'")).diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
 
+// In a field of an object, in an array and in a Zod schema, an array with a fixed length has no inputs.
+test.each([
+  ['p: { readonly r: R }', 'return p.r[0];', 'Record fields must be'],
+  ['p: { readonly r: R }', 'const [a] = p.r; return a;', 'Record fields must be'],
+  ['p: { readonly r: R }', 'return p.r.length;', 'Record fields must be'],
+  ['p: { readonly r: R }', 'return ordered(p.r);', 'Record fields must be'],
+  ['p: { readonly r: R; readonly xs: readonly number[] }', 'return p.xs.length + p.r[0];', 'Record fields must be'],
+  ['{ r }: { readonly r: R }', 'return r[0];', 'Record fields must be'],
+  ['p: { readonly q: { readonly r: R } }', 'return p.q.r[0];', 'Record fields must be'],
+  ['rs: readonly R[]', 'return rs.length;', 'Expected bigint, number, boolean or string'],
+  [
+    'p: { readonly xs: readonly number[] }',
+    'return ordered(p.xs as unknown as R);',
+    'Expected a new array such as [a, b]',
+  ],
+  ['s: z.infer<typeof Pair>', 'return s[0];', 'z.tuple is unsupported in a schema'],
+  ['s: z.infer<typeof Held>', 'return s.r[0];', 'z.tuple is unsupported in a schema'],
+  ['s: unknown', 'const r = Pair.parse(s); return r[0];', 'z.tuple is unsupported in a schema'],
+  ['s: unknown', 'const { r } = Held.parse(s); return r[0];', 'z.tuple is unsupported in a schema'],
+  [
+    's: unknown',
+    'const r = Pair.safeParse(s); return r.success ? r.data[0] : 0;',
+    'z.tuple is unsupported in a schema',
+  ],
+])('rejects f(%s) { %s }', async (param, body, message) => {
+  const zod = /Pair|Held/.test(param + body)
+    ? `import { z } from 'zod';
+const Pair = z.tuple([z.number(), z.number()]);
+const Held = z.object({ r: Pair });
+`
+    : '';
+  const file = join(folder, `z${count++}.ts`);
+  writeFileSync(file, `${zod}${callees}/** @ensures true */\nexport function f(${param}): number { ${body} }`);
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).not.toContain('f');
+  expect(diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
 // A cast can give a value the type of an array with another length.
 test.each([
   ['readonly [number, number, number]', 'x', 'needs the length that its type has here'],
@@ -208,6 +248,11 @@ test.each([
   ['r: R', 'await null; return r[0];', 'Object.is(result, old(r[0]))', false],
   ['r: R', 'const s = r; await null; return s[0];', 'true', false],
   ['r: R', 'const [a] = r; await null; return a;', 'Object.is(result, old(r[0]))', false],
+  ['r: R', 'await null; const [a] = r; return a;', 'Object.is(result, old(r[0]))', false],
+  ['r: M', 'await null; return r[0];', 'Object.is(result, old(r[0]))', false],
+  ['r: R', 'await null; return r.length;', 'result === 2', true],
+  ['r: R | null', 'if (!r) return 0; await null; return r[0];', 'r === null || Object.is(result, old(r![0]))', false],
+  ['r: R', 'await null; return swap(r).length;', 'result === 2', false],
   ['r: R | null', 'await null; return r === null ? 0 : 1;', 'result === old(r === null ? 0 : 1)', true],
 ])('async f(%s) { %s } with %s', async (param, body, post, ok) => {
   const { verified } = await verify([

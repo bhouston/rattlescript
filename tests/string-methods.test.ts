@@ -103,7 +103,6 @@ test.each([
   ["s.split(',')[0.5]", split],
   ["s.split(',', 2)[0]", separator],
   ["s.split(',')", 'TS2322'],
-  ["s.split(',').join('')", split],
   ['s.split(/,|;/)[0]', 'Unsupported regular expression /,|;/: alternatives'],
   ["s.split('')[0]", "s.split('')[0] can be undefined"],
   ["s.split(',')[1]", "s.split(',')[1] can be undefined"],

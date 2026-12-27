@@ -22,7 +22,13 @@ import { bool, lifted, minusZero, safe, type AnyTerm, type NullableTerm, type Te
 export type Cells = { sort: 'cells'; z: Arith; elem: ArraySort; values: SMTArray; signs?: SMTArray; nils?: Nils };
 
 // A dense array value: its length and a pure read for any in-bounds index.
-export type ArrayValue = { length: Arith; sort: Sort; read: (index: Arith) => AnyTerm };
+export type ArrayValue = {
+  length: Arith;
+  sort: Sort;
+  read: (index: Arith) => AnyTerm;
+  /** For the parts of a string between the matches of a separator: which ones, as the arguments of `slice`. */
+  parts?: { of: Seq; separator: string; from: number; to?: number };
+};
 
 export const maxLength = 0xffffffff;
 

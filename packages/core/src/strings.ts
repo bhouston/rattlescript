@@ -1,4 +1,5 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
+import type { ArrayValue } from './arrays.js';
 import type { StringMethod } from './ir.js';
 import { coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
 import {
@@ -313,10 +314,15 @@ export function splitParts(
   s: Seq,
   { separator, regex }: { separator: string; regex?: string },
   assume: (fact: Bool) => void,
-): { length: Arith; sort: 'string'; read: (index: Arith) => StringTerm } {
+): ArrayValue {
   // The parts for an empty separator are the code units.
   if (!separator)
-    return { length: s.length(), sort: 'string', read: (index) => ({ sort: 'string', z: charAt(ctx, s, index) }) };
+    return {
+      length: s.length(),
+      sort: 'string',
+      read: (index) => ({ sort: 'string', z: charAt(ctx, s, index) }),
+      parts: { of: s, separator, from: 0 },
+    };
   const text = ctx.String.val(separator);
   const operands: Operand[] = [
     { sort: 'string', z: s },
@@ -353,5 +359,83 @@ export function splitParts(
         .implies(ctx.And(...facts)),
     ),
   );
-  return { length, sort: 'string', read: (index) => ({ sort: 'string', z: at(index) }) };
+  return {
+    length,
+    sort: 'string',
+    read: (index) => ({ sort: 'string', z: at(index) }),
+    ...(!regex && { parts: { of: s, separator, from: 0 } }),
+  };
+}
+
+/** The most elements of an array whose `join` is written out. */
+const maxJoin = 100;
+
+/** The parts of a string from `from` to `to`, with the separator between them. Undefined if this is not known. */
+function partsJoined(
+  ctx: Context,
+  { of: s, separator, from, to }: NonNullable<ArrayValue['parts']>,
+  lemma: (fact: Bool) => void,
+): Seq | undefined {
+  if (!separator) return from || to !== undefined ? undefined : s;
+  // Only the last match and the first ones are known.
+  if (from < 0 || from > 8 || (to !== undefined && (to < -1 || to > 8)) || (to === -1 && overlaps(separator))) return;
+  const text = ctx.String.val(separator);
+  const n = s.length();
+  /** Where the part starts, or a place after the end of the string if there is none. */
+  const start = (index: number) => {
+    let at: Arith = ctx.Int.val(0);
+    let missing: Bool = ctx.Bool.val(false);
+    for (let k = 0; k < index; k++) {
+      const found = s.indexOf(text, at);
+      missing = missing.or(found.lt(0));
+      at = found.add(separator.length);
+    }
+    return index ? ctx.If(missing, n.add(separator.length), at) : at;
+  };
+  const first = start(from);
+  // A part ends where the separator before the next one starts.
+  const last = s.lastIndexOf(text);
+  const end = to === undefined ? n : to < 0 ? last : start(to).sub(separator.length);
+  const result = s.extract(first, ctx.If(end.gt(first), end.sub(first), ctx.Int.val(0)));
+  // These follow from the result, but the solver needs long to find out.
+  if (!from) lemma(result.prefixOf(s));
+  if (!from && to === -1) lemma(last.lt(0).or(result.concat(text).prefixOf(s)));
+  return result;
+}
+
+/**
+ * §23.1.3.18: `array.join(separator)` for an array of strings. It is exact for a few elements and for the parts of a
+ * string with their own separator. For others it is `other`, about which `define` gets facts.
+ */
+export function joinedText(
+  ctx: Context,
+  array: ArrayValue,
+  separator: Seq,
+  other: () => { all: Seq; rest: Seq },
+  define: (fact: Bool) => void,
+  lemma: (fact: Bool) => void,
+): { z: Seq; exact: boolean } {
+  const { length, parts } = array;
+  const text = constant(separator);
+  const known = parts && parts.separator === text ? partsJoined(ctx, parts, lemma) : undefined;
+  if (known) return { z: known, exact: true };
+  const at = (index: Arith | number) =>
+    (array.read(typeof index === 'number' ? ctx.Int.val(index) : index) as StringTerm).z;
+  const upTo = (count: number) =>
+    Array.from({ length: count }, (_, k) => at(k)).reduce(
+      (all, next, k) => (k ? all.concat(separator).concat(next) : next),
+      ctx.String.val(''),
+    );
+  if (ctx.isIntVal(length) && Number(length.value()) <= maxJoin)
+    return { z: upTo(Number(length.value())), exact: true };
+  const { all, rest } = other();
+  for (const count of [0, 1, 2, 3]) define(length.eq(count).implies(all.eq(upTo(count))));
+  const more = length.gt(1);
+  define(more.implies(all.eq(at(0).concat(separator).concat(rest))));
+  define(more.implies(separator.concat(at(length.sub(1))).suffixOf(all)));
+  if (text) define(more.implies(all.length().ge(length.sub(1).mul(text.length))));
+  const k = ctx.Int.const('#joined');
+  const inside = k.ge(0).and(k.lt(length));
+  define(ctx.ForAll([k], inside.implies(all.contains(at(k)).and(at(k).length().le(all.length())))));
+  return { z: all, exact: false };
 }

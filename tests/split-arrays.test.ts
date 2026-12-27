@@ -155,7 +155,6 @@ test.each([
   ["return s.split(',').some((x) => x === 'a') ? 'a' : '';", 'give it a name, as in const parts'],
   ["const p = s.split(','); return p.at(i) ?? '';", 'test the length and use parts[index]'],
   ["const p = s.split(','); p.shift(); return p[i];", 'Unsupported array method shift'],
-  ["const p = s.split(','); return p.join('/');", 'Unsupported array method join'],
   ["const p = s.split(','); const q = p; q.push('a'); return p[i];", 'array literal'],
   ["const [a, ...rest] = s.split(','); return a;", 'const rest = parts.slice(1)'],
   ["const [[a]] = s.split(','); return a;", 'const rest = parts.slice(1)'],
