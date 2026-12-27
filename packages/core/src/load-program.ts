@@ -427,6 +427,7 @@ function rewriteProgram(
 function inspectProgram(
   program: ts.Program,
   options: ts.CompilerOptions,
+  files: string[],
   ambient: string[],
   { bundled, projectPacks }: Packs,
   taken: ts.Identifier[],
@@ -462,6 +463,7 @@ function inspectProgram(
   if (walked) registerMissing(program.getTypeChecker(), walked);
   const { untrusted, errorsBehind } = untrustedStatements(
     program,
+    [...files, ...ambient],
     walked ? overloads : new Set(),
     walked?.early ?? new Map(),
     indexed,
@@ -609,6 +611,7 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
     program,
     options,
+    files,
     ambient,
     packs,
     taken,
