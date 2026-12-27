@@ -329,7 +329,7 @@ test('rejects for...of over a string', async () => {
     `export function f(s: string): number { let n = 0; for (const c of s) { n += 1; } return n; }`,
   );
   expect(result.messages).toEqual([
-    'for...of is only supported over a readonly array parameter, a Map or Set parameter of a function or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
+    'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
   ]);
 });
 
