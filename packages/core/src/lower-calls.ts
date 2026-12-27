@@ -483,7 +483,7 @@ export function functionCall(
   } else if (started && !mode.inContract) {
     // The statement of the `await` checks what the call needs, for each element of an array.
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
-  else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
+  else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
   const functionTypes = target.fn.functions ?? {};

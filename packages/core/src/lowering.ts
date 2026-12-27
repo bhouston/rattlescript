@@ -52,7 +52,7 @@ export interface Mode {
   readonly inContract?: boolean;
   /** In `assert(...)`. Unlike a contract, it can call a verified function. */
   readonly inAssertion?: boolean;
-  /** In the test of a loop. It is as pure as a contract, but it runs, so nothing proof-only is allowed. */
+  /** In the test of a loop. It changes nothing, but it runs. So it can call functions, and nothing proof-only is allowed. */
   readonly loopTest?: boolean;
   /** Evaluated for every index of a range or an array. */
   readonly quantified?: boolean;
