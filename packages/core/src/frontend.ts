@@ -42,6 +42,7 @@ import {
   builtinUse,
   derivedClasses,
   mayDerive,
+  unseenBase,
   mayReplace,
   memberPlace,
   comparable,
@@ -2608,7 +2609,7 @@ export function lower(
             overriding.map((c) => {
               const { fileName } = c.getSourceFile();
               const name = c.name?.text ?? 'a class expression';
-              const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}`;
+              const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}${unseenBase(c, checker)}`;
               // Another class at the top level can have the name of a class inside a function.
               const top = ts.isClassDeclaration(c) && ts.isSourceFile(c.parent);
               return { file: resolve(fileName), name: top ? name : '', ...(!compared(c) && { problem }) };
