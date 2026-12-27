@@ -93,7 +93,7 @@ import {
   sortedPositions,
   type Declared,
 } from './record-storage.js';
-import { arrayKeys, givesElement } from './read-keys.js';
+import { arrayKeys, givesElement, readsResultArray } from './read-keys.js';
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape } from './tagged-unions.js';
@@ -144,12 +144,14 @@ const changeable = (checker: ts.TypeChecker, type: ts.Type, shape: Shape, path =
 
 /**
  * The type of a result that is one object, for a type that admits null, is an array with a fixed length or has an array
- * in a field. Other results are elements of an array, which keep their identity. See `recordResult`.
+ * that the contract of the function reads. Other results are elements of an array, which keep their identity. See
+ * `recordResult`. `claimed` asks what the type would be with a contract that reads an array.
  */
 export function objectResult(
   node: ts.SignatureDeclaration,
   checker: ts.TypeChecker,
   policy: Policy,
+  claimed = readsResultArray(node, checker),
 ): ObjectResult | undefined {
   const type = node.type ?? ts.getJSDocReturnType(node);
   if (!type) return;
@@ -159,11 +161,17 @@ export function objectResult(
   const own = missing ? presentType(type, checker) : type;
   const single = pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy) : undefined);
   if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
-  if (missing || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
+  if (missing || !claimed || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
   const sort = recordShape(type, checker, policy, { ...reading(), arrays: true });
   if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;
   return { sort, made: changeable(checker, whole, sort) };
 }
+
+/** Why a JSDoc function cannot return a new object. */
+export const literalProblem = (node: ts.SignatureDeclaration, checker: ts.TypeChecker, policy: Policy) =>
+  objectResult(node, checker, { ...policy, mixed: true }, true)
+    ? literalResult.replace(' yet', ' yet, unless the contract reads an array in it, such as result.rows.length')
+    : literalResult;
 
 /** The scalars of such a result, by the paths to them. */
 export const resultFields = (object: ObjectResult): NonNullable<Fn['fields']> =>
@@ -279,7 +287,7 @@ export function returnedObject(lowering: Lowering, given: ts.Expression, scope: 
     if (!isArray(sort)) return value;
     const array = asArray(value);
     if (object.made?.includes(arrayName(name)) && !isNewArray(lowering, array))
-      fail(given, sharedField(arrayName(name).slice(1)));
+      fail(given, sharedField(arrayName(name).slice(1), strip(given)));
     return array;
   });
   const expr: Expr = object.nil ? fields.shift()! : { kind: 'literal', value: true, loc };
@@ -296,8 +304,14 @@ const asArray = (e: Expr): Expr =>
       ? { ...e, yes: asArray(e.yes), else: asArray(e.else) }
       : e;
 
-const sharedField = (name: string) =>
-  `A caller can change the array in ${name}, but this function may not have made it. Return a copy, as in ${name}: xs.slice(), or declare the field as a readonly array`;
+const sharedField = (name: string, whole?: ts.Expression) => {
+  const object = whole && (ts.isIdentifier(whole) ? whole.text : 'p');
+  const copy =
+    !whole || ts.isObjectLiteralExpression(whole)
+      ? `Return a copy, as in ${name.split('.').at(-1)}: xs.slice()`
+      : `Return a new object that holds a copy, such as ${object}.${name}.slice()`;
+  return `A caller can change the array in ${name}, but this function may not have made it. ${copy}, or declare the field as a readonly array`;
+};
 
 /** Names for the arrays that a returned literal holds, such as `rows.slice(0, size)` or `[]`. */
 function namedArrays(
@@ -644,10 +658,16 @@ function inferredResult(
 }
 
 /** The way to the fields of a result that has this name. One element is the only one of an array. */
-export function resultPath(name: string, { sort, array }: RecordResult, node: ts.Node, scope: Scope): RecordPath {
+export function resultPath(
+  name: string,
+  { sort, array }: RecordResult,
+  node: ts.Node,
+  scope: Scope,
+  claimable = () => false,
+): RecordPath {
   for (const field of fieldArrays(name, sort)) scope.set(field.name, field.sort);
   if (array) return { name, sort, array };
-  return { name: name + '[]', sort, index: { kind: 'literal', value: 0, loc: location(node) }, result: true };
+  return { name: name + '[]', sort, index: { kind: 'literal', value: 0, loc: location(node) }, claimable };
 }
 
 /** Give the elements of an array at some of its positions a name. */
@@ -711,11 +731,18 @@ function created(
   const parse = parsed(lowering, call, name, scope);
   if (parse) return parse;
   if (!ts.isCallExpression(call)) return;
-  const { recordResult: result, object: one } = lowering.signatureOf(call.expression)?.fn ?? {};
+  const target = lowering.signatureOf(call.expression);
+  const { recordResult: result, object: one, trusted } = target?.fn ?? {};
   if (result || one) {
     const { expr } = lowering.expression(call, scope, executable, { bind: name });
     made.push({ kind: 'const', name, expr, loc: location(call) });
-    return { path: result ? resultPath(name, result, call, scope) : objectNamed(lowering, name, one!, scope), made };
+    const { checker } = lowering;
+    const claimable = () =>
+      !trusted && !lowering.methods && !!objectResult(target!.declaration, checker, target!.policy, true);
+    return {
+      path: result ? resultPath(name, result, call, scope, claimable) : objectNamed(lowering, name, one!, scope),
+      made,
+    };
   }
   if (!ts.isPropertyAccessExpression(call.expression)) return;
   const { expression, name: method } = call.expression;
@@ -1227,7 +1254,8 @@ export function returnedRecords(
   if (arms) return [...before, ...arms];
   if (ts.isAsExpression(node)) fail(node, 'Return an object of an array, or an array of them, without as');
   const tag = !lowering.declaration.type && ts.getJSDocReturnTag(lowering.declaration);
-  if (tag && ts.isObjectLiteralExpression(node)) fail(tag, literalResult);
+  if (tag && ts.isObjectLiteralExpression(node))
+    fail(tag, literalProblem(lowering.declaration, checker, lowering.policy));
   if (result.array && ts.isArrayLiteralExpression(node) && !node.elements.length) return [noElement(result, loc)];
   if (result.optional && ts.isIdentifier(node) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(node)!))
     return [noElement(result, loc)];
@@ -1251,7 +1279,8 @@ export function returnedRecords(
     return [...made, { kind: 'if', loc, test, yes, else: [noElement(result, loc)] }];
   }
   // A parameter, or an object inside another one, becomes an element of an array of its own.
-  if (!value && !result.array && path && !path.array && !path.index) {
+  if (!result.array && path && !path.array && !path.index && !(value && path.nil)) {
+    if (value) lowering.parts.set(node, { name, records: path });
     const { array: _, ...own } = listed(
       lowering,
       [node],

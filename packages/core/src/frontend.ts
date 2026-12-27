@@ -102,7 +102,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { lengthsRead, readKeys, unreadParameter } from './read-keys.js';
+import { lengthsRead, readKeys, readsResultArray, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
@@ -115,6 +115,7 @@ import {
   ofRecord,
   mapUses,
   recordValue,
+  refuseUnclaimed,
 } from './lower-records.js';
 import {
   arrayValue,
@@ -148,6 +149,7 @@ import {
   noElement,
   noObject,
   objectNamed,
+  literalProblem,
   objectResult,
   recordPush,
   recordResult,
@@ -835,11 +837,14 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !!lowering.fieldArray(node.expression.expression);
-  if (ts.isCallExpression(node) && !ofArray && ofRecord(lowering, node.expression))
+  if (ts.isCallExpression(node) && !ofArray && ofRecord(lowering, node.expression)) {
+    if (ts.isPropertyAccessExpression(node.expression))
+      refuseUnclaimed(lowering, node.expression.expression, scope, mode);
     fail(
       node,
       `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
     );
+  }
   if (
     !member &&
     ts.isCallExpression(node) &&
@@ -2210,7 +2215,8 @@ export function lower(
                   const type = parameterType(p, checker);
                   return array(type, 'parameter') || readsFieldArray(p, type, checker);
                 }) ||
-                  array(resultType(node, checker)))
+                  array(resultType(node, checker)) ||
+                  readsResultArray(node, checker))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -2481,7 +2487,7 @@ export function lower(
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
         const returnTag = !inline && !arrayResult && !recordsResult && !object && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
-          fail(returnTag, literalResult);
+          fail(returnTag, trusted ? literalResult : literalProblem(node, checker, numericPolicy));
         const sort =
           arrayResult || recordsResult
             ? 'number'

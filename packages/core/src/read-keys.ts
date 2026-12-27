@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { readParts, trustedBody } from './contract-expression.js';
+import { marker, readParts, trustedBody } from './contract-expression.js';
 import { hasDate, nilOf } from './declared-sorts.js';
 import { isFunctionValue } from './inner-functions.js';
 import { platformFile } from './library.js';
@@ -7,6 +7,7 @@ import { implementation, resolveSymbol, valueSymbol } from './module-scope.js';
 import { pureParameters } from './module-writes.js';
 import { hasNoGetter } from './property-origin.js';
 import { namesOf } from './scopes.js';
+import { returnType } from './signature-types.js';
 import { topLevel } from './untrusted.js';
 
 /** The names that code reads from an object by a literal key, and those that it reads from the value of each. */
@@ -231,6 +232,33 @@ export function arrayKeys(type: ts.Type, checker: ts.TypeChecker): Keys {
   return ofType(type, 0);
 }
 
+const readsResult = new WeakMap<ts.Node, boolean>();
+/**
+ * Whether the contract of a function reads an array in the object that the function returns. A read that this leaves
+ * out is an error, because the result then has no arrays. See `objectResult`.
+ */
+export function readsResultArray(fn: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
+  const known = readsResult.get(fn);
+  if (known !== undefined) return known;
+  const { body } = fn as ts.FunctionLikeDeclaration;
+  const arrays = arrayKeys(returnType(fn, checker), checker);
+  const reads = (all: Keys, read: Keys): boolean =>
+    [...all].some(([key, inner]) => read.has(key) && (!inner.size || reads(inner, read.get(key)!)));
+  const found =
+    arrays.size > 0 &&
+    !!body &&
+    ts.isBlock(body) &&
+    body.statements.some((clause) => {
+      const call = ts.isExpressionStatement(clause) ? clause.expression : undefined;
+      if (!call || !ts.isCallExpression(call) || marker(checker, call) !== 'ensures') return false;
+      const post = call.arguments[0];
+      const result = post && ts.isArrowFunction(post) ? post.parameters[0] : undefined;
+      return !!result && reads(arrays, readKeys(result.name, checker, false));
+    });
+  readsResult.set(fn, found);
+  return found;
+}
+
 /** The keys that the callers of a function can read from the object that it returns. See `objectResult`. */
 function returnedKeys(node: ts.Expression, checker: ts.TypeChecker): Keys {
   const { parent } = node;
@@ -238,8 +266,9 @@ function returnedKeys(node: ts.Expression, checker: ts.TypeChecker): Keys {
   const declared =
     fn && (ts.isFunctionDeclaration(fn) || (ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent)));
   if (!declared) return new Map();
-  const keys = arrayKeys(checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!), checker);
-  return keys.size && !givesElement(fn, checker) ? keys : new Map();
+  return readsResultArray(fn, checker) && !givesElement(fn, checker)
+    ? arrayKeys(returnType(fn, checker), checker)
+    : new Map();
 }
 
 /** Whether an expression is only part of an argument for a parameter that no check reads. */
@@ -314,9 +343,10 @@ export function lengthsRead(fn: ts.Node, checker: ts.TypeChecker): Set<string> {
 
 /**
  * The keys that a function reads from a parameter, also in its contracts, by other names and in the functions that it
- * passes the object to. A read that this leaves out is an error, because it has no input.
+ * passes the object to. A read that this leaves out is an error, because it has no input. `returned` says whether a
+ * return of the object reads what the callers can read. Without it, no answer depends on that of another function.
  */
-export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Keys {
+export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker, returned = true): Keys {
   // Functions can call each other in a cycle. The keys of each name grow until a pass adds none.
   const known = new Map<ts.Symbol, Keys>();
   let seen = new Set<ts.Symbol>();
@@ -375,7 +405,8 @@ export function readKeys(parameter: ts.BindingName, checker: ts.TypeChecker): Ke
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) return ofName(parent.name);
     if ((ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent))
       return (ts.isIdentifier(parent.name) && ofValue(parent.parent).get(parent.name.text)) || new Map();
-    if (ts.isReturnStatement(parent) || ts.isArrowFunction(parent)) return returnedKeys(node, checker);
+    if (ts.isReturnStatement(parent) || ts.isArrowFunction(parent))
+      return returned ? returnedKeys(node, checker) : new Map();
     const target = ts.isCallExpression(parent) ? called(parent, checker) : undefined;
     const taken = target?.parameters[(parent as ts.CallExpression).arguments.indexOf(node)];
     return taken ? ofName(taken.name) : new Map();

@@ -30,6 +30,7 @@ import {
   executable,
   isUndefined,
   narrowTo,
+  plainName,
   type Lowering,
   type Mode,
   type RecordPath,
@@ -56,7 +57,7 @@ import { platformFile, platformGlobal } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
 import { valueSymbol } from './module-scope.js';
-import { literalKey } from './read-keys.js';
+import { arrayKeys, literalKey } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -239,9 +240,11 @@ export function optionalPath(
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
   const type = symbol && checker.getTypeOfSymbol(symbol);
   if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
+  const unread = type && resultArray(parent, key, type, checker);
+  if (unread) return fail(node, unread);
   const tagged = parent.sort.some((f) => f.tag);
   if (parent.index && type && !tagged && checker.isArrayType(checker.getNonNullableType(type)))
-    return fail(node, parent.result ? resultArray : innerArray);
+    return fail(node, innerArray);
   const other =
     type && isObject(checker.getNonNullableType(type))
       ? 'An object in a field of a tagged union needs the same type in each member that has the field. Give the function the object as a parameter of its own'
@@ -249,8 +252,32 @@ export function optionalPath(
   return missing(node, symbol, checker, tagged ? other : undefined);
 }
 
-const resultArray =
-  'The arrays in this result cannot be read. That needs a result type that is one object, without null, undefined or a type parameter in it, and a function that gives a new object or an object parameter, and not an element of an array';
+/**
+ * Why an array in the result of a function cannot be read, or one in an object there. Undefined for any other value.
+ * Without a type, the field is known to have an array.
+ */
+function resultArray({ name, claimable }: RecordPath, key: string, type?: ts.Type, checker?: ts.TypeChecker) {
+  if (!claimable) return;
+  let read = `result${name.slice(name.lastIndexOf('[]') + 2)}.${key}`;
+  if (type && !checker!.isArrayType(checker!.getNonNullableType(type))) {
+    let [first] = arrayKeys(type, checker!);
+    if (!first) return;
+    for (; first; [first] = first[1]) read += '.' + first[0];
+  }
+  const nil = type && nilOf(type);
+  const claim = `${nil?.null || nil?.undefined ? `${read} == null || ` : ''}${read}.length >= 0`;
+  return claimable()
+    ? `The arrays in this result can be read only if the contract of the function reads one of them. Add a claim to it, such as @ensures ${claim}`
+    : 'The arrays in this result cannot be read. That needs a checked function that always returns one object, whose type has no type parameter, and that gives a new object or an object parameter, and not an element of an array';
+}
+
+/** Refuse a use of an array in the result of a function whose contract reads none. */
+export function refuseUnclaimed(lowering: Lowering, given: ts.Expression, scope: Scope, mode: Mode) {
+  const node = plainName(given);
+  if (ts.isPropertyAccessExpression(node) && optionalPath(lowering, node.expression, scope, mode)?.claimable)
+    optionalPath(lowering, node, scope, mode);
+}
+
 const innerArray =
   'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, or a filter, slice or spread of one';
 
@@ -272,13 +299,14 @@ const whenOf = ({ name, state = name, nil, when }: RecordPath): When | undefined
   nil ? whenThere(state, nil) : when;
 
 function fieldOf(object: RecordPath, field: Shape[number]): RecordPath {
-  const { name, index, optional } = object;
+  const { name, index, optional, claimable } = object;
   const when = field.when ? { ...field.when, tag: name + '.' + field.when.tag } : whenOf(object);
   return {
     name: name + '.' + field.name,
     sort: field.sort,
     ...(index && { index }),
     ...(optional && { optional }),
+    ...(claimable && { claimable }),
     ...(when && { when }),
     ...(field.array ? { array: field.array } : field.nil && { nil: field.nil }),
     ...(field.indexed && { indexed: field.indexed }),
@@ -648,7 +676,10 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
     if (!field) refuseKey(element, path.sort, propertyKey(element));
     if (!field) {
       const symbol = checker.getTypeAtLocation(name).getProperty(propertyKey(element));
-      if (path.index && symbol && scalarUnion(checker.getTypeOfSymbol(symbol))) return fail(element, mixedElement);
+      const type = symbol && checker.getTypeOfSymbol(symbol);
+      if (path.index && type && scalarUnion(type)) return fail(element, mixedElement);
+      const unread = type && resultArray(path, propertyKey(element), type, checker);
+      if (unread) return fail(element, unread);
       return missing(element, symbol, checker);
     }
     if (field.nil && !ts.isIdentifier(element.name))
@@ -1146,7 +1177,8 @@ export function recordArgument(
         if (!field?.array || whenOf(source))
           return fail(
             arg,
-            `The type of the argument needs an array ${name} of a supported type in an object that is always there`,
+            resultArray(source, name) ??
+              `The type of the argument needs an array ${name} of a supported type in an object that is always there`,
           );
         const from = fieldOf(source, field);
         const values = () => {

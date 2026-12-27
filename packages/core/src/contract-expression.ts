@@ -458,6 +458,23 @@ export function trustedBody(node: ts.Node): ts.ConciseBody | undefined {
 
 export const trustedBodies = (file: ts.SourceFile) => file.statements.flatMap((node) => trustedBody(node) ?? []);
 
+// Recognize the local binding (including import aliases), never the spelling
+// of a call. A shadowing parameter called "requires" is not a contract.
+export function marker(checker: ts.TypeChecker, call: ts.CallExpression) {
+  if (!ts.isIdentifier(call.expression)) return;
+  const binding = checker.getSymbolAtLocation(call.expression)?.declarations?.[0];
+  if (!binding || !ts.isImportSpecifier(binding) || binding.isTypeOnly) return;
+  const clause = binding.parent.parent;
+  const source = clause.parent.moduleSpecifier;
+  if (
+    clause.phaseModifier === ts.SyntaxKind.TypeKeyword ||
+    !ts.isStringLiteral(source) ||
+    source.text !== '@rattlescript/core'
+  )
+    return;
+  return (binding.propertyName ?? binding.name).text;
+}
+
 /** Whether a statement stands for a clause in a comment, which runs no code. No other code can use the name. */
 export const isClause = (node: ts.Node) =>
   ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');

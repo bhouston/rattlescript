@@ -47,7 +47,7 @@ const made: Case[] = [
   },
   { ...paged, name: 'wrong1', result: 'Items', ensures: 'r.rows.length === rows.length', body: cut, breaks: three },
   { ...paged, name: 'wrong2', result: 'Page<Item>', ensures: 'r.rows.length === r.total', body: cut, breaks: three },
-  { ...paged, name: 'wrong3', result: 'Page<Item>', ensures: 'false', body: cut, breaks: three },
+  { ...paged, name: 'wrong3', result: 'Page<Item>', ensures: 'false && r.rows.length >= 0', body: cut, breaks: three },
   {
     name: 'right2',
     params: xs,
@@ -216,7 +216,7 @@ test('a caller reads and passes on the arrays of a result', () => runCases(head,
 const refused: [params: string, result: string, body: string, message: string][] = [
   // A caller could change the array of this one.
   ['xs: number[]', 'Changed', 'return { a: xs.map((x) => x), b: xs };', 'copy it, as in [...xs]'],
-  ['p: Changed', 'Changed', 'return p;', 'A caller can change the array in a'],
+  ['p: Changed', 'Changed', 'return p;', 'Return a new object that holds a copy, such as p.a.slice()'],
   [xs, 'number', 'const p = copies(xs); p.a.push(1); return p.a.length;', 'push is supported only on a local array'],
   [
     xs,
@@ -262,8 +262,17 @@ const refused: [params: string, result: string, body: string, message: string][]
   ],
 ];
 test.each(refused)('%s: %s is rejected: %s', async (params, result, body, message) => {
+  // Only a contract that reads an array gives the callers the arrays.
+  const claim =
+    result === 'number'
+      ? 'true'
+      : result.includes('|')
+        ? 'r === null || r === undefined || r.a.length >= 0'
+        : /Page/.test(result)
+          ? 'r.rows.length >= 0'
+          : 'r.a.length >= 0';
   const { verified, diagnostics } = await verify([
-    save(`${head}export function f(${params}): ${result} { ensures((r: ${result}) => true); ${body} }`),
+    save(`${head}export function f(${params}): ${result} { ensures((r: ${result}) => ${claim}); ${body} }`),
   ]);
   expect(verified).not.toContain('f');
   expect(diagnostics.map((d) => d.message).join('\n')).toContain(message);
@@ -340,3 +349,141 @@ export function page(rows, size) { return { rows: rows.slice(0, size), total: ro
   expect(bad.verified).toEqual([]);
   expect(bad.diagnostics[0]).toHaveProperty('counterexample');
 });
+
+const orders = `interface Order { readonly id: number; readonly items: readonly number[] }
+interface MOrder { id: number; items: number[] }
+/** @ensures Object.is(result.id, id) */
+export function make(id: number): Order { return { id, items: [] }; }
+/** @ensures Object.is(result.id, id) && result.items.length === 1 */
+export function one(id: number): Order { return { id, items: [id] }; }
+`;
+const functions = async (code: string, ext?: string, options = {}) => {
+  const { verified, diagnostics } = await verify([save(code, ext)], options);
+  return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
+};
+
+// Such a result is like an element of an array.
+test('a result whose contract reads no array can be used like any other object', async () => {
+  const { verified, messages } = await functions(`${orders}
+/** @ensures orders.length > 0 || Object.is(result.id, id) */
+export function firstOr(orders: readonly Order[], id: number): Order { return orders.length > 0 ? orders[0] : make(id); }
+/** @ensures Object.is(result.id, id) */
+export function named(id: number): Order { const r: Order = { id, items: [] }; return r; }
+/** @ensures result === 2 */
+export function pair(id: number): number { const p = make(id); const all = [p, p]; return all.length; }
+/** @ensures Object.is(result.id, o.id) */
+export function same(o: MOrder): MOrder { return o; }
+/** @ensures Object.is(result.id, id) */
+export function rename(o: MOrder, id: number): MOrder { return { id, items: o.items }; }
+/** @ensures b || result === undefined */
+export function maybe(id: number, b: boolean): Order | undefined { if (!b) return undefined; return make(id); }
+/** @ensures Object.is(result, id) */
+export function later(id: number): number { let o: Order | null = null; o = make(id); return o.id; }
+/** @ensures result >= 0 || result !== result */
+export function best(orders: readonly Order[]): number { let b = make(0); for (const o of orders) if (o.id > b.id) b = o; return b.id * b.id; }`);
+  expect(messages).toBe('');
+  expect(verified).toEqual(
+    expect.arrayContaining(['firstOr', 'named', 'pair', 'same', 'rename', 'maybe', 'later', 'best']),
+  );
+}, 60_000);
+
+test('a function that reads no array of its result can return one from a function that does', async () => {
+  const { verified, messages } = await functions(`${orders}
+/** @ensures Object.is(result.id, id) */
+export function pass(id: number): Order { return one(id); }
+/** @ensures orders.length > 0 || Object.is(result.id, id) */
+export function firstOr(orders: readonly Order[], id: number): Order { return orders.length > 0 ? orders[0]! : one(id); }
+/** @ensures result === 2 */
+export function pair(id: number): number { const p = one(id); const all = [p, p]; return all.length; }
+/** @ensures orders.length === 0 || result !== orders[0] */
+export function wrong1(orders: readonly Order[], id: number): Order { return orders.length > 0 ? orders[0]! : one(id); }
+/** @ensures Object.is(result.id, id) */
+export function wrong2(orders: readonly Order[], id: number): Order { return orders.length > 0 ? orders[0]! : one(id); }
+/** @ensures result.items.length === 1 */
+export function wrong3(id: number): Order { return make(id); }
+/** @ensures result === 1 */
+export function wrong4(id: number): number { const p = one(id); const all = [p, p]; return all[0]!.items.length; }`);
+  expect(verified.toSorted()).toEqual(['firstOr', 'make', 'one', 'pair', 'pass']);
+  expect(messages).toContain('Add a claim to it, such as @ensures result.items.length >= 0');
+  expect(messages).toContain('Of an array inside an element, only the length can be read');
+}, 60_000);
+
+test('the contracts of functions that call each other decide on their own', async () => {
+  const { verified } = await functions(`${orders}
+/** @requires n >= 0n
+ * @decreases n
+ * @ensures result.items.length === 0 */
+export function reads(n: bigint): Order { if (n === 0n) return { id: 0, items: [] }; const p = reads(n - 1n); return { id: 1, items: p.items }; }
+/** @requires n >= 0n
+ * @decreases n
+ * @ensures result.id === 0 || result.id === 1 */
+export function either(n: bigint): Order { return n === 0n ? reads(0n) : either(n - 1n); }
+/** @requires n >= 0n
+ * @decreases n
+ * @ensures result.items.length === 0 */
+export function wrong(n: bigint): Order { return n === 0n ? { id: 0, items: [1] } : wrong(n - 1n); }`);
+  expect(verified).toContain('reads');
+  expect(verified).not.toContain('wrong');
+}, 60_000);
+
+test.each([
+  ['return p.items.length;', 'result.items.length >= 0'],
+  ['const { items } = p; return items.length;', 'result.items.length >= 0'],
+  ['let n = 0; for (const x of p.items) n = 1; return n;', 'result.items.length >= 0'],
+  ['const all = [...p.items]; return all.length;', 'result.items.length >= 0'],
+  ['const all = p.items.map((x) => x); return all.length;', 'result.items.length >= 0'],
+  ['return count(p);', 'result.items.length >= 0'],
+  ['return p.more ? p.more.length : 0;', 'result.more == null || result.more.length >= 0'],
+  ['return p.in.deep.length;', 'result.in.deep.length >= 0'],
+])(
+  'a caller that needs a claim gets one that helps: %s',
+  async (body, claim) => {
+    const code = (post: string) => `
+interface Big { readonly id: number; readonly items: readonly number[]; readonly more?: readonly number[]; readonly in: { readonly deep: readonly number[] } }
+/** @ensures ${post} */
+export function big(id: number): Big { return { id, items: [], in: { deep: [id] } }; }
+/** @ensures result === b.items.length */
+export function count(b: Big): number { return b.items.length; }
+/** @ensures result >= 0 */
+export function f(id: number): number { const p = big(id); ${body} }`;
+    const without = await functions(code('Object.is(result.id, id)'));
+    expect(without.verified).not.toContain('f');
+    expect(without.messages).toContain(`Add a claim to it, such as @ensures ${claim}`);
+    const { verified, messages } = await functions(code(claim));
+    expect(messages).toBe('');
+    expect(verified).toContain('f');
+  },
+  60_000,
+);
+
+test('the fields of a parameter with a mutable array need a new object', async () => {
+  const { messages } = await functions(
+    `${orders}/** @ensures result.items.length === o.items.length */ export function f(o: MOrder): MOrder { return o; }`,
+  );
+  expect(messages).toContain('Return a new object that holds a copy, such as o.items.slice()');
+});
+
+test('JavaScript functions with scalar parameters return an object with an array', async () => {
+  const code = (post: string) => `
+/**
+ * @param {number} id
+ * @returns {{ id: number, items: number[] }}
+ * @ensures ${post}
+ */
+export function make(id) { return { id, items: [id] }; }
+/**
+ * @param {number} id
+ * @returns {number}
+ * @ensures result === 1
+ */
+export function f(id) { const p = make(id); return p.items.length; }`;
+  for (const isolated of [true, false]) {
+    const good = await functions(code('Object.is(result.id, id) && result.items.length === 1'), 'js', { isolated });
+    expect(good).toEqual({ verified: ['make', 'f'], messages: '' });
+    const bad = await functions(code('result.id === id && result.items.length === 1'), 'js', { isolated });
+    expect(bad.verified).not.toContain('make');
+    expect(bad.messages).toContain('Postcondition failed');
+    const none = await functions(code('Object.is(result.id, id)'), 'js', { isolated });
+    expect(none.messages).toContain('unless the contract reads an array in it, such as result.rows.length');
+  }
+}, 60_000);
