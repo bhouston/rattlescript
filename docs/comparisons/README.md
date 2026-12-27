@@ -30,7 +30,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | `join` on strings, as in `path.split('/').slice(0, -1).join('')`                    | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637)   |
 | Loop invariants for steps that are not constant                                     | Theorem suggests them. RefScript infers refinements                  | [#997](https://github.com/bhouston/rattlescript/issues/997)   |
 | Dates, `parseAsync` and arrays that can be undefined in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910)   |
-| Lemmas about specification functions outside `.rts` files                           | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993)   |
+| Lemmas about specification functions outside `.rts` files, and lemmas in methods    | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993)   |
 | Proofs checked by a small kernel                                                    | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503)   |
 
 ## Implementation progress

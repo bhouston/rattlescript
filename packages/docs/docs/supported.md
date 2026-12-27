@@ -26,7 +26,7 @@ The difference matters. A default check fails if any function in the file is uns
 | Calling functions of a package           | Yes, if they have [contracts](contracts.md#contracts-of-packages)    | No                                                                         |
 | Array parameters                         | Yes                                                                  | Only in functions, and not with `--float64`                                |
 | Loop invariants                          | In comments, or as calls of `invariant(...)`                         | In [comments](jsdoc.md#loop-invariants-and-assertions)                     |
-| [Lemmas](jsdoc.md#state-and-use-a-lemma) | In comments of functions                                             | No                                                                         |
+| [Lemmas](jsdoc.md#state-and-use-a-lemma) | In comments of functions                                             | In comments of functions, for the lemmas of the same file                  |
 | `--gen-tests`                            | Exported functions                                                   | Exported class methods                                                     |
 | Solver time per query                    | 3 seconds                                                            | 10 seconds                                                                 |
 

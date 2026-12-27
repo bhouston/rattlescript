@@ -1138,7 +1138,12 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     const proved =
       use && ts.isCallExpression(use) && !use.questionDotToken && lowering.signatureOf(use.expression)?.fn.lemma;
     if (comment && (!proved || call.arguments.length !== 1))
-      fail(call, 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)');
+      fail(
+        call,
+        lowering.policy.method
+          ? 'A method cannot call a function that uses a lemma'
+          : 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)',
+      );
     if (proved && ts.isCallExpression(use)) {
       // Such a call would run, and the proof takes it for erased.
       if (!comment && !lowering.fn.lemma && !isNative(node.getSourceFile()))
