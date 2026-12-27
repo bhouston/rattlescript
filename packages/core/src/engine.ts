@@ -4890,6 +4890,8 @@ async function solveAlone(
         if (throws.size)
           for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert')))
             if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
+        for (const { name, loc } of fn.passes ?? [])
+          if (!groups.has(name)) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
           // The method that is not verified has a message, and so do the callers of `fn`.

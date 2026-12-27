@@ -601,6 +601,8 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
+  /** The functions that calls pass by name for a parameter that no check reads, and those that they reach. */
+  passes?: { name: string; loc: Location }[];
   // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
   // which have the fields `key` and `value`.
   records?: (Shape[number] & { array?: true; map?: true })[];

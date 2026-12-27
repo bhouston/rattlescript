@@ -367,7 +367,9 @@ export function trustedBody(node: ts.Node): ts.ConciseBody | undefined {
 
 export const trustedBodies = (file: ts.SourceFile) => file.statements.flatMap((node) => trustedBody(node) ?? []);
 
-const isClause = (node: ts.Node) => ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');
+/** Whether a statement stands for a clause in a comment, which runs no code. No other code can use the name. */
+export const isClause = (node: ts.Node) =>
+  ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');
 
 /** The code in the body of a trusted function. The clauses of its contract are read. */
 export function unreadCode(node: ts.Node): ts.Node[] {
