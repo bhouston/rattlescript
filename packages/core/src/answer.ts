@@ -214,11 +214,7 @@ export class Answering {
       formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
     const name = [...folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
     if (!name) return '';
-    // A projected function cannot import invariant.
-    const until = this.options.projected
-      ? 'between reduce steps'
-      : 'until the reduce callback starts with invariant(...)';
-    return `. Nothing is known about ${sourceNames(name)} ${until}`;
+    return `. Nothing is known about ${sourceNames(name)} until the reduce callback has an invariant`;
   }
 
   // The parameters whose value cannot matter to this violation. Every value
