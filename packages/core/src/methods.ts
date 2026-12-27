@@ -2523,10 +2523,10 @@ export class Methods {
     const file = this.checked?.generated?.get(resolve(last.getSourceFile().fileName))?.source ?? last.getSourceFile();
     if (!root) return false;
     if (ts.isIdentifier(root) && foreignName(file, root.text)) {
-      const names = namesOf(file).get(root.text)!.filter(bindingName);
-      const imported = names.length > 0;
+      const bindings = namesOf(file).get(root.text)!.filter(bindingName);
+      const imported = bindings.length > 0;
       // A project check follows such an import.
-      for (const name of this.checked?.mayDerive ? [] : names) {
+      for (const name of this.checked?.mayDerive ? [] : bindings) {
         const from = ts.findAncestor(name, ts.isImportDeclaration)!.moduleSpecifier as ts.StringLiteral;
         const problem = packageProblem(from.text, file.fileName);
         if (problem)
@@ -2538,8 +2538,14 @@ export class Methods {
       while (ts.isPropertyAccessExpression(global) && !globalObject(global.expression)) global = global.expression;
       const name = ts.isPropertyAccessExpression(global) ? global.name.text : root.text;
       const known = imported || intrinsics.has(name) || browserInterfaces(name).length;
-      // Code can add a class to the global object, and to an object of a package.
-      if (known && !keys.some((key) => this.program().some((other) => namedWrites(other).properties.has(key))))
+      // Code can add a class to the global object, and to an object of a package, or replace one there.
+      const names = imported ? keys : [name, ...keys];
+      if (
+        known &&
+        !this.program()
+          .map(namedWrites)
+          .some((w) => w.bindings.has(name) || names.some((key) => w.properties.has(key)))
+      )
         return false;
     }
     return this.checked?.mayDerive?.(last, cls) ?? true;

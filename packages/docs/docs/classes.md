@@ -280,7 +280,7 @@ function total(cart: Cart, priced: Priced) {
 }
 ```
 
-The code has to show the class that a subclass extends, because the type of `Base` in `const Base: typeof Rate = Other` can be wrong. An object of `class Fast extends Base` is then no `Rate`, and neither is one of a class that extends `registry.Rate` or `make()`.
+The code has to show the class that a subclass extends, because the type of `Base` in `const Base: typeof Rate = Other` can be wrong. An object of `class Fast extends Base` is then no `Rate`, and neither is one of a class that extends `registry.Rate` or `make()`. An object of a class with a class decorator does not count as one of its base class, because the decorator can replace the class.
 
 If you know that the value is an object of the class, test it with `priced instanceof Rate` or write `priced as Rate`. RattleScript trusts such a cast.
 
