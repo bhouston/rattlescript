@@ -674,7 +674,7 @@ type Items = z.infer<typeof Items>;
 
 test('an array of a schema that can be null or undefined has its rules where it is there', async () => {
   const uses: [name: string, code: string, claim: string, larger: string][] = [
-    ['if', '(o: List): number { if (o.tags) return o.tags[0]!; return 1; }', '>= 1', '>= 2'],
+    ['plain', '(o: List): number { if (o.tags) return o.tags[0]!; return 1; }', '>= 1', '>= 2'],
     ['chain', '(o: List): number { return o.tags?.length ?? 1; }', '>= 1', '>= 2'],
     ['objects', '(o: List): number { if (o.items == null) return 1; return o.items[0]!.q; }', '>= 1', '>= 2'],
     ['nested', '(o: List): number { return o.in.t?.[0] ?? 2; }', '>= 2', '>= 3'],
@@ -751,7 +751,7 @@ export function same(s: Small): number { return first(s) + firstItem(s.i) + one(
 export function made(s: Small): number { return first({ t: s.t, i: s.i }); }
 export function none(): number { return first({}) + first({ t: null }) + first({ t: undefined }) + firstItem(); }
 /** @requires xs.length > 0 && xs.every((x) => x >= 1) */
-export function given(xs: readonly number[]): number { return first({ t: xs as number[] }); }
+export function given(xs: number[]): number { return first({ t: xs }); }
 export function wrongElement(q: number): number { const i = [{ q }]; return first({ i }); }
 /** @requires xs.length > 0 */
 export function wrongScalar(xs: number[]): number { return first({ t: xs }); }

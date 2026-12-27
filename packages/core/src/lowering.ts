@@ -998,12 +998,12 @@ export class Lowering {
     const there = new Set(arrays.filter((name) => scope.has(known(name))));
     this.there = there;
     // One proof before the statement keeps its reads plain, so that the invariant of a loop can be found.
-    // Other code can change the field of an object while an async function waits, so each statement proves it again.
-    const waiting = isAsync(this.declaration);
-    const changes = (name: string) => waiting && name.includes('.');
-    const first = arrays.filter(
-      (name) => !there.has(name) && !(changes(name) && canWait(node)) && this.narrowed(node, name),
-    );
+    // Other code can change the field of a parameter while an async function waits, which TypeScript does not see. So each
+    // statement and each read has a proof of its own there, except in a loop that does not wait.
+    const changes = (name: string) =>
+      name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name));
+    const steady = ts.isIterationStatement(node, false) && !canWait(node);
+    const first = arrays.filter((name) => !there.has(name) && (steady || !changes(name)) && this.narrowed(node, name));
     for (const name of first) {
       there.add(name);
       // The clauses of a switch share a scope, but one can run without the others.
@@ -1013,7 +1013,7 @@ export class Lowering {
       return [...this.proofs(first, node), ...this.proved(node, lower)];
     } finally {
       this.there = before;
-      for (const name of first.filter(changes)) scope.delete(known(name));
+      for (const name of first) if (changes(name)) scope.delete(known(name));
     }
   }
 
