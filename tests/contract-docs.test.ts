@@ -477,4 +477,19 @@ export function g(a: bigint): bigint\n  ensures result > a;
     writeFileSync(file, text('<'));
     expect((await compile([file])).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   });
+
+  test('a literal type can hold the end of a comment or a tag', async () => {
+    const file = join(root, 'literal-type.rts');
+    const text = (claim: string) =>
+      `export function f(k: '*/' | '@trusted'): string\n  ensures ${claim};\n{ return k; }\n`;
+    writeFileSync(file, text('result === k'));
+    const { outputs, diagnostics } = await compile([file]);
+    expect(diagnostics).toEqual([]);
+    const built = join(root, 'literal-type.js');
+    writeFileSync(built, outputs[0]!.javascript);
+    expect((await import(/* @vite-ignore */ built)).f('*/')).toBe('*/');
+    expect(await verify([built])).toMatchObject({ verified: ['f'], diagnostics: [] });
+    writeFileSync(file, text("result === '*/'"));
+    expect((await compile([file])).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+  });
 });
