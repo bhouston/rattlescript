@@ -33,7 +33,18 @@ const reads = new Set([
   'entries',
   'reduceRight',
 ]);
-const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
+/** The methods that change an array in place. */
+export const arrayWrites = new Set([
+  'copyWithin',
+  'fill',
+  'pop',
+  'push',
+  'reverse',
+  'shift',
+  'sort',
+  'splice',
+  'unshift',
+]);
 
 // Whether an assignment, ++, -- or delete changes this expression.
 export function written(node: ts.Expression): boolean {
@@ -100,7 +111,7 @@ export function checkArrayReads(
         if (ts.isCallExpression(use.parent) && use.parent.expression === use) {
           const method = use.name.text;
           if (reads.has(method)) return;
-          if (writes.has(method)) changed(use.parent);
+          if (arrayWrites.has(method)) changed(use.parent);
           fail(use.parent, unsupportedMethod(method));
         }
       }

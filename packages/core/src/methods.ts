@@ -56,6 +56,7 @@ import {
   importedScript,
   javascriptFile,
   ownModule,
+  packageProblem,
   relativePath,
   sourceCandidates,
   urlPaths,
@@ -64,7 +65,7 @@ import { nullableDomain } from './null-guard.js';
 import { visitAll } from './untrusted.js';
 import { integerDomain } from './numeric-refinement.js';
 import { isEnumValue } from './refused-features.js';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
@@ -402,8 +403,12 @@ function containerOf(node: ts.Expression): string | undefined {
   return param ? containerType(ts.getJSDocType(param)) : undefined;
 }
 
+/** Whether a type is `X[]` or `readonly X[]`. */
+const arrayNode = (type: ts.TypeNode) =>
+  ts.isArrayTypeNode(ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type);
+
 function containerType(type: ts.TypeNode | undefined) {
-  if (type && ts.isArrayTypeNode(type)) return 'Array';
+  if (type && arrayNode(type)) return 'Array';
   const ref = namedType(type);
   return ref && container.test(ref.name) ? globalName(ref)?.replace('Readonly', '') : undefined;
 }
@@ -1967,7 +1972,7 @@ export class Methods {
   arrayField(type: ClassRef, key: string) {
     const declared = this.fieldTypeNode(type, key);
     const ref = namedType(declared);
-    if (declared) return ts.isArrayTypeNode(declared) || (!!ref && globalName(ref) === 'Array');
+    if (declared) return arrayNode(declared) || (!!ref && globalName(ref) === 'Array');
     const cls = this.classDeclaration(type);
     const value = cls && this.fieldDeclaration(cls, key)?.value;
     return !!value && ts.isArrayLiteralExpression(value);
@@ -2517,7 +2522,17 @@ export class Methods {
     const file = this.checked?.generated?.get(resolve(last.getSourceFile().fileName))?.source ?? last.getSourceFile();
     if (!root) return false;
     if (ts.isIdentifier(root) && foreignName(file, root.text)) {
-      const imported = namesOf(file).get(root.text)!.some(bindingName);
+      const bindings = namesOf(file).get(root.text)!.filter(bindingName);
+      const imported = bindings.length > 0;
+      // A project check follows such an import.
+      for (const name of this.checked?.mayDerive ? [] : bindings) {
+        const from = ts.findAncestor(name, ts.isImportDeclaration)!.moduleSpecifier as ts.StringLiteral;
+        const problem = packageProblem(from.text, file.fileName);
+        if (problem)
+          throw new Error(
+            `${last.name?.text ?? 'A class'} in ${basename(file.fileName)} may be a subclass of ${cls.name?.text}. ${problem}`,
+          );
+      }
       let global = base!;
       while (ts.isPropertyAccessExpression(global) && !globalObject(global.expression)) global = global.expression;
       const name = ts.isPropertyAccessExpression(global) ? global.name.text : root.text;

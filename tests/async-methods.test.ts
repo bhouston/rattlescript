@@ -358,6 +358,41 @@ async f(): Promise<void> { await null; this.b.w = 1; } }`,
   expect(messages.join('\n')).toContain(message);
 });
 
+// Other code can change such an array during the await. The same method without async is verified.
+test.each([
+  ['a field', '', 'this.items'],
+  ['a parameter', 'items: Item[]', 'items'],
+])('an array of plain objects in %s is rejected in an async method', async (_, params, items) => {
+  const text = (async: string, type: string, wait: string) => `
+export interface Item { price: number }
+export class Cart {
+  items: Item[] = [];
+  /** @requires ${items}.length > 0
+   * @ensures Object.is(result, old(${items}[0].price)) */
+  ${async}first(${params}): ${type} { ${wait}return ${items}[0]!.price; }
+  /** @requires ${items}.length > 0
+   * @ensures true */
+  ${async}other(${params}): ${type} { ${wait}return ${items}[0]!.price; }
+}`;
+  expect(await check(text('', 'number', ''))).toMatchObject({ verified: ['Cart.first', 'Cart.other'], messages: [] });
+  for (const wait of ['', 'await null; ']) {
+    const { verified, messages } = await check(text('async ', 'Promise<number>', wait));
+    expect(verified).toEqual([]);
+    expect(messages).toHaveLength(2);
+    for (const message of messages) expect(message).toContain('unsupported in an async method');
+  }
+
+  const cart = { items: [{ price: 1 }] };
+  const { Cart } = evaluate(
+    ts.transpile(text('async ', 'Promise<number>', 'await null; '), { target: ts.ScriptTarget.ES2022 }),
+    'Cart',
+  ) as { Cart: new () => typeof cart & { first: (items: typeof cart.items) => Promise<number> } };
+  const made = Object.assign(new Cart(), cart);
+  const result = made.first(made.items);
+  made.items[0]!.price = 2;
+  expect(await result).toBe(2);
+});
+
 test('private fields and objects of the same class can change during an await', async () => {
   const text = `/** @invariant this.#low <= this.#high */
 export class Node {
