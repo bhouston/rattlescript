@@ -444,14 +444,16 @@ export function f(${param}): bigint { ${call} }`;
   expect(diagnostics[0]!.message).toContain('Expected bigint, got bigint|undefined');
 });
 
-test.each([
-  ['{ s = undefined }: { s?: bigint }', 's ?? 0n', 'must be constant'],
-  ['p?: bigint[]', 'p === undefined ? 0n : 1n', 'can be optional'],
-])('rejects %s with a value that can be missing', async (param, value, message) => {
-  const report = await verify([save(`/** @ensures true */\nexport function f(${param}): bigint { return ${value}; }`)]);
-  expect(report.verified).toEqual([]);
-  expect(messages(report).join()).toContain(message);
-});
+test.each([['{ s = undefined }: { s?: bigint }', 's ?? 0n', 'must be constant']])(
+  'rejects %s with a value that can be missing',
+  async (param, value, message) => {
+    const report = await verify([
+      save(`/** @ensures true */\nexport function f(${param}): bigint { return ${value}; }`),
+    ]);
+    expect(report.verified).toEqual([]);
+    expect(messages(report).join()).toContain(message);
+  },
+);
 
 test('a field that is not read can be missing', async () => {
   const report = await verify([

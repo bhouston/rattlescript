@@ -67,7 +67,7 @@ const comparison = [
     [
       ['Source files', null, 'JS, TS', 'TS', 'TS', 'TS', 'JS', 'TS'],
       ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Every annotation can be a comment', 1049, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
+      ['Every annotation can be a comment', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes'],
       ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
       ['Runtime checks on exports', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
       ['Errors in the editor', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
@@ -96,7 +96,7 @@ const comparison = [
   [
     'Code it accepts',
     [
-      ['null and undefined', 525, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['null and undefined', 1025, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
       ['throw', null, 'Yes', 'Partial', 'No', 'No', 'No', 'Yes'],
       ['try, catch and finally', null, 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
       ['Arrays of objects', 598, 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],

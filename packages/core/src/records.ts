@@ -8,6 +8,7 @@ import {
   type ClassField,
 } from './class-fields.js';
 import {
+  aliased,
   anything,
   arrayType,
   declared,
@@ -735,7 +736,7 @@ export function missingField(
   if (member)
     try {
       const { nil, sort } = recordField(member, checker, { mixed: false, floating: true, defaultSort: 'float64' });
-      if (nil) unsupported(node, 'This object can be null or undefined. Give it a name and test it first');
+      if (nil) unsupported(node, given ?? 'This object can be null or undefined. Give it a name and test it first');
       scalar = typeof sort === 'string';
     } catch (e) {
       if (e instanceof Unsupported) unsupported(node, e.message);
@@ -974,13 +975,16 @@ export function elementShape(
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
-  const shape = recordShape(element, checker, policy);
   if (!element) return;
-  if (shape) return elementFields(shape, element);
   const given = checker.getTypeFromTypeNode(element);
-  if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;
   const nil = nilOf(given);
-  if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
+  const missing = nil.null || nil.undefined;
+  const present = missing ? presentType(element, checker) : element;
+  const shape = recordShape(present, checker, policy);
+  if (shape && missing) return maybeElement(elementFields(shape, element), nullable('boolean', nil) as Nullable);
+  if (shape) return elementFields(shape, element);
+  if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;
+  if (missing) unsupported(element, 'Elements that can be null or undefined need the type of one plain object');
   refuseObjects(given, element);
   if (given.isIntersection())
     unsupported(
@@ -989,6 +993,34 @@ export function elementShape(
     );
   return;
 }
+
+/** The members of a union type, also through aliases. A type that is no union is its own only member. */
+export function membersOf(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode[] {
+  if (ts.isParenthesizedTypeNode(type)) return membersOf(type.type, checker);
+  if (ts.isUnionTypeNode(type)) return type.types.flatMap((member) => membersOf(member, checker));
+  const alias = aliased(type, checker);
+  const types = alias ? membersOf(alias, checker) : [];
+  return types.length > 1 ? types : [type];
+}
+
+/** T for `T | null`, `?T` or an optional parameter of type T. Undefined for a union with several other members. */
+export function presentType(type: ts.TypeNode | undefined, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  let given = type;
+  while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
+    given = given.type;
+  const { Null, Undefined } = ts.TypeFlags;
+  const [object, ...others] = (given ? membersOf(given, checker) : []).filter(
+    (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
+  );
+  return others.length ? undefined : object;
+}
+
+/** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
+export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
+
+/** What an element that can be null or undefined is, for the shape of the elements of an array. */
+export const maybeOf = (shape: Shape) =>
+  shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
 
 /** The inputs for the fields of an object. `outer` says when there is an object. */
 export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
@@ -1006,7 +1038,7 @@ export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
             ...(cases && { cases: cases.map((one) => ({ ...one, when: at(one.when) })) }),
           },
         ]
-      : objectLeaves(prefix + '.' + name, { sort, ...(nil && { nil }) }, when);
+      : objectLeaves(name ? prefix + '.' + name : prefix, { sort, ...(nil && { nil }) }, when);
   });
 }
 

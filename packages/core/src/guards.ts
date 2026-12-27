@@ -13,6 +13,7 @@ import {
   isConversion,
   isGeneric,
   isNullable,
+  nullable,
   sortParts,
   sourceNames,
   type Diagnostic,
@@ -24,6 +25,7 @@ import {
   type Shape,
   type When,
 } from './ir.js';
+import { maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
 import type { Parsed } from './syntax.js';
@@ -197,11 +199,15 @@ function sortChecks(
   if (array) {
     const at = '__rattlescript_i';
     const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${at})`;
+    const maybe = typeof sort === 'string' ? undefined : maybeOf(sort as Shape);
+    const item = `${path}[${at}]`;
+    const found = sortChecks(item, maybe?.sort ?? sort, (inner) => fail(inner.replace(at, 'i')));
+    const element = maybe ? unlessMissing(item, maybe.nil, found) : found;
     return [
       `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
       `for (let ${at} = 0; ${at} < ${path}.length; ${at}++) {
         if (!${cell} || !globalThis.Object.hasOwn(${cell}, "value")) ${fail(path)}
-        ${sortChecks(`${path}[${at}]`, sort, (inner) => fail(inner.replace(at, 'i'))).join('\n        ')}
+        ${element.join('\n        ')}
     }`,
     ];
   }
@@ -373,7 +379,7 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
       continue;
     }
-    const root = (p: Param) => p.name.split(/[.[]/)[0]!;
+    const root = (p: Param) => p.name.split(/[.[#]/)[0]!;
     const inputs = parameters.map((p) => p.name.getText());
     // An object from which the function reads no key has no input.
     const known = new Set([...fn.params.map(root), ...(fn.records ?? []).map((r) => r.name)]);
@@ -407,7 +413,7 @@ export function guardExports(
     };
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
     const record = (input: string) => fn.records?.find((r) => r.name === input);
-    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name) && !record(p.name))];
+    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
     const checks = [
       ...values.flatMap((p) => {
         const set = sets.includes(p.name);
@@ -418,7 +424,8 @@ export function guardExports(
               `((${p.name}) => { ${checked.join('\n')} })(${listed(p.name)});`,
             ]
           : checked;
-        return 'nil' in p && p.nil ? unlessMissing(p.name, p.nil, found) : found;
+        const nil = 'nil' in p ? p.nil : 'when' in p ? (p.when?.sort as Nullable | undefined) : undefined;
+        return nil ? unlessMissing(p.name, nil, found) : found;
       }),
       ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
       // The checks of a default are those of the type of its parameter, which are above.
@@ -452,13 +459,16 @@ export function guardExports(
     if (fn.arrayResult ?? records?.array) scans.push(name + '.result');
     // The clauses read an element as the only one of an array.
     const read = records && !records.array ? `(${returned} === undefined ? [] : [${returned}])` : returned;
-    const guarantees = [
-      ...(records?.optional ? [`if (${returned} !== undefined) {`] : []),
-      ...(records ? sortChecks(returned, records.sort, fail, records.array) : []),
-      ...(records?.optional ? ['}'] : []),
-      ...(fn.void || fn.lemma || records
+    const { object, missing } = fn;
+    const nil = records?.optional ? nullable('boolean', { null: false, undefined: true }) : (missing ?? object?.nil);
+    const whole = object?.sort ?? (missing ? undefined : fn.fields?.filter((f) => !f.payload));
+    const valid = records
+      ? sortChecks(returned, records.sort, fail, records.array)
+      : fn.void || fn.lemma
         ? []
-        : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
+        : sortChecks(returned, whole ?? fn.arrayResult ?? fn.sort, fail);
+    const guarantees = [
+      ...(nil ? unlessMissing(returned, nil, valid) : valid),
       // Only the success arm of a tagged result has the other fields.
       ...(payload.length ? [`if (${returned}.ok) {`, ...sortChecks(returned, payload, fail), '}'] : []),
       ...fn.ensures.map(({ expr, refinement, result }) =>
