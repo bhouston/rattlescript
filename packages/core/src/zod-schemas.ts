@@ -796,7 +796,7 @@ export function schemaNames(node: ts.Node, checker: ts.TypeChecker, seen = new S
   if (ts.isIdentifier(node)) {
     const symbol = resolveSymbol(node, checker);
     const alias = symbol?.declarations?.find(ts.isTypeAliasDeclaration);
-    return schemaConst(node, checker) ||
+    return (schemaConst(node, checker) && fromZod(checker.getTypeAtLocation(node).getSymbol())) ||
       schemaTypeName(symbol, checker) ||
       (alias && !alias.getSourceFile().isDeclarationFile && schemaNames(alias.type, checker, seen).length)
       ? [node.text]

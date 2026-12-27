@@ -160,7 +160,7 @@ A schema gives its rules in these places:
 - **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too.
 - **`Order.safeParse(input)`.** The rules hold for `data` where `success` is true, so a use of `data` needs that check.
 - **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias, as an optional parameter and as the element of an array such as `readonly Order[]`. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
-- **A result of such a type.** The rules are postconditions. The function has to prove them, and its callers rely on them.
+- **A result of such a type.** The rules are postconditions. The function has to prove the [facts](#rules-that-give-facts) that they give, and its callers rely on them.
 
 ```ts
 /** @ensures result >= 0 */
@@ -230,7 +230,8 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.re
 - An object or an array inside a schema cannot be optional, nullable or a member of a union, and an array cannot hold arrays.
 - `.default(...)` with another value than a literal, `null` or `[]` is rejected, because Zod 4 does not check it.
 - `parseAsync` and the other methods of a schema are unsupported. Name the data of `safeParse` before you use an array in it: `const order = parsed.data`, then `order.items`.
-- A parameter of the type of a schema cannot be a pattern. A function cannot return an object of a schema with an array or an unread field.
+- A parameter of the type of a schema cannot be a pattern. A function cannot return an object of a schema with an array or an unread field. For an array of scalars, declare the result as `readonly number[]`.
+- A field of another type, as in `{ order: Order }`, cannot have the type of a schema. Put that object in a schema too.
 - A number of a schema is a `float64`. A function in [safe-integer mode](numbers.md) cannot use one.
 - Class methods and `--isolated` checks do not read schemas. Schemas of other libraries, such as Effect, are not read.
 
