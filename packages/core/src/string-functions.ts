@@ -233,6 +233,14 @@ export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume
   return { found, before, after };
 }
 
+/** The index of the first match for a pattern of which only the matching strings are known. */
+export function matchIndex(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const at = ctx.Function.declare('#string.search ' + literal, ctx.String.sort(), ctx.Int.sort()).call(s) as Arith;
+  assume(ctx.If(matches(s, literal), at.ge(0).and(at.le(s.length())), at.eq(-1)));
+  return at;
+}
+
 /** What comes after the last match, for a pattern whose matches are all the units of one set. */
 export function lastPart(ctx: Context, s: Seq, literal: string, assume: Assume): Seq {
   const set: Regex = { kind: 'units', units: parseMatch(literal).pivot[0]! };

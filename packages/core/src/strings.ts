@@ -1,11 +1,12 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
-import { coversSet, parseMatch, parseRegex, regexTerm, without } from './regex.js';
+import { coversSet, exactMatch, parseMatch, parseRegex, regexTerm, without } from './regex.js';
 import {
   cased,
   firstMatch,
   lastPart,
   matchCount,
+  matchIndex,
   padding,
   partCount,
   replaced,
@@ -288,6 +289,12 @@ export function stringOperation(
       return str(cased(ctx, { source: s, to: 'Lower' }, define));
     case 'toUpperCase':
       return str(cased(ctx, { source: s, to: 'Upper' }, define));
+    case 'search': {
+      // §22.1.3.21: the search starts at 0 and leaves lastIndex as it was, so the g flag changes nothing.
+      if (!exactMatch(regex!)) return num(matchIndex(ctx, s, regex!, define));
+      const { found, before } = firstMatch(ctx, s, regex!, define);
+      return num(ctx.If(found, before.length(), ctx.Int.val(-1)));
+    }
     case 'test':
       throw new Error('The engine evaluates RegExp tests with regexTerm');
   }

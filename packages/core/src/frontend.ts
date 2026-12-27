@@ -90,7 +90,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { optionalRead, text } from './lower-strings.js';
+import { matchTest, optionalRead, text } from './lower-strings.js';
 import { readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
@@ -466,6 +466,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     };
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken)
     fail(node, inexactPower(node, checker, constants)!);
+  const match = matchTest(lowering, node, scope, mode, use.condition);
+  if (match) return match;
   let inner: ts.Expression = node;
   while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
   if (
