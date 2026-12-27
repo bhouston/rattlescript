@@ -17,23 +17,8 @@ export function amountDue(price, coupon, credit) {
   return price - coupon - credit;
 }`;
 
-const fix = `export function amountDue(price, coupon, credit) {
-  const due = price - coupon - credit;
-  return due > 0n ? due : 0n;
-}`;
-
-const nativeModule = `export function amountDue(
-  price: bigint,
-  coupon: bigint,
-  credit: bigint,
-): bigint
-  requires coupon >= 0n && coupon <= price;
-  requires credit >= 0n && credit <= price;
-  ensures result >= 0n;
-{
-  const due = price - coupon - credit;
-  return due > 0n ? due : 0n;
-}`;
+const fix = `const due = price - coupon - credit;
+return due > 0n ? due : 0n;`;
 
 function Terminal({ label, command, children }) {
   return (
@@ -48,8 +33,6 @@ function Terminal({ label, command, children }) {
   );
 }
 
-const rattle = <a href="https://github.com/anthropics/rattle">Anthropic’s Rattle</a>;
-
 const comparedTools = [
   ['RattleScript', '/docs/supported'],
   ['LemmaScript', 'https://github.com/midspiral/LemmaScript'],
@@ -60,7 +43,8 @@ const comparedTools = [
 ];
 
 // Each row is a capability, the issue that tracks what RattleScript lacks, then one cell per tool in the order above.
-// docs/comparisons/README.md has the evidence. Update both together.
+// The page does not show the issue. docs/comparisons/README.md has the evidence and links each issue. Update both
+// together.
 const comparison = [
   [
     'Fit with your project',
@@ -146,14 +130,15 @@ export default function Home() {
             </CodeBlock>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to="/playground">
-                Try it in the browser
+                Try the checkout example
               </Link>
-              <Link className="button button--outline button--primary button--lg" to="/docs/tutorial">
-                Follow the tutorial
+              <Link className="button button--outline button--primary button--lg" to="/docs">
+                Check your own function
               </Link>
             </div>
             <p className={styles.status}>
-              Experimental. Covers <Link to="/docs/supported">a subset of the language</Link>. Runs locally with the Z3
+              Experimental. Works best on small functions such as price calculations, array lookups and geometry.{' '}
+              <Link to="/docs/supported">Check which language features are supported.</Link> Runs locally with the Z3
               solver.
             </p>
           </div>
@@ -169,75 +154,41 @@ export default function Home() {
               <strong>price = 1, coupon = 1, credit = 1, $result = -1</strong>
               {'\n0 verified, 1 diagnostics'}
             </Terminal>
-            <p className={styles.caption}>
-              The coupon and the credit are each valid alone. Used together, the shop owes the customer.
-            </p>
-          </div>
-        </section>
-
-        <section aria-labelledby="entry-points">
-          <h2 id="entry-points">Two ways to write a contract</h2>
-          <div className={styles.columns}>
-            <div>
-              <h3>JSDoc, on the code you have</h3>
-              <p>
-                Add <code>@requires</code> and <code>@ensures</code> to an existing function. There is no build step.
-                Some loops also need an invariant, which can be a comment too. Here is the fix, under the same comment:
-              </p>
-              <CodeBlock language="js" title="checkout.js">
-                {fix}
-              </CodeBlock>
-              <Terminal label="Passing check" command="rts check checkout.js">
-                <span className={styles.pass}>✓ amountDue</span>
-                {
-                  '\n  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64\n1 verified, 0 diagnostics'
-                }
-              </Terminal>
-              <Link to="/docs/jsdoc">Check JavaScript and TypeScript</Link>
-            </div>
-            <div>
-              <h3>.rts modules, for new code</h3>
-              <p>
-                Write contracts as part of the function signature. <code>rts build checkout.rts</code> checks them, then
-                emits plain JavaScript and a <code>.d.ts</code> file.
-              </p>
-              <CodeBlock language="ts" title="checkout.rts">
-                {nativeModule}
-              </CodeBlock>
-              <Link to="/docs/rts">Write a RattleScript module</Link>
-            </div>
           </div>
         </section>
 
         <section aria-labelledby="difference">
           <h2 id="difference">What types and tests miss here</h2>
-          <dl className={styles.difference}>
+          <div className={styles.columns}>
             <div>
-              <dt>Types</dt>
-              <dd>
-                <code>amountDue</code> returns a <code>bigint</code>. So is <code>-1n</code>. The type is right and the
-                total is wrong.
-              </dd>
+              <p>
+                The price is one cent. The customer has a one-cent coupon and one cent of credit. Each discount fits the
+                bill on its own. Together they push the total below zero.
+              </p>
+              <p>
+                TypeScript accepts the result because −1 is a valid bigint. A test such as{' '}
+                <code>amountDue(100n, 10n, 20n)</code> returns <code>70n</code>, as expected, and the bug stays hidden
+                until someone thinks to try a large coupon with a large credit. Add{' '}
+                <code>@ensures result &gt;= 0n</code> and RattleScript finds the combination that breaks the rule.
+              </p>
+              <p>
+                Keep your types and tests. A contract is also short enough to review when an AI wrote the function under
+                it. <Link to="/docs/ai-agents">Use RattleScript with coding agents</Link>
+              </p>
             </div>
             <div>
-              <dt>Tests</dt>
-              <dd>
-                <code>amountDue(100n, 10n, 20n)</code> returns <code>70n</code>, as expected. The bug stays hidden until
-                someone thinks to try a large coupon with a large credit.
-              </dd>
+              <h3>The fix</h3>
+              <p>Replace the last line of the function. The comment stays as it is, and there is no build step.</p>
+              <CodeBlock language="js" title="checkout.js">
+                {fix}
+              </CodeBlock>
+              <p>
+                <code>rts check checkout.js</code> then ends with <code>1 verified, 0 diagnostics</code>: no permitted
+                price, coupon and credit gives a negative total.
+              </p>
+              <Link to="/docs/tutorial">Follow the tutorial</Link>
             </div>
-            <div>
-              <dt>Contracts</dt>
-              <dd>
-                <code>result &gt;= 0n</code> covers every permitted price, coupon and credit. The solver looks for one
-                that breaks it.
-              </dd>
-            </div>
-          </dl>
-          <p>
-            Keep your types and tests. A contract is also short enough to review when an AI wrote the function under it.{' '}
-            <Link to="/docs/ai-agents">Use RattleScript with coding agents</Link>
-          </p>
+          </div>
         </section>
 
         <section aria-labelledby="case-studies">
@@ -265,6 +216,20 @@ export default function Home() {
           </div>
         </section>
 
+        <section aria-labelledby="entry-points">
+          <h2 id="entry-points">Two ways to write a contract</h2>
+          <p>
+            The example above uses JSDoc, on the code you have: add <code>@requires</code> and <code>@ensures</code> to
+            an existing function. Some loops also need an invariant, which can be a comment too.{' '}
+            <Link to="/docs/jsdoc">Check JavaScript and TypeScript</Link>
+          </p>
+          <p>
+            For new code, a <code>.rts</code> module makes the contract part of the function signature.{' '}
+            <code>rts build checkout.rts</code> checks it, then emits plain JavaScript and a <code>.d.ts</code> file.{' '}
+            <Link to="/docs/rts">Write a RattleScript module</Link>
+          </p>
+        </section>
+
         <section aria-labelledby="limits">
           <h2 id="limits">What it does not do</h2>
           <ul className={styles.limits}>
@@ -289,15 +254,10 @@ export default function Home() {
         </section>
 
         <section aria-labelledby="comparison">
-          <h2 id="comparison">How it compares</h2>
+          <h2 id="comparison">Which verifier can I use on my existing JavaScript?</h2>
           <p>
-            RattleScript is inspired by {rattle}, a research preview of a Rust-like language whose verified backend
-            carries proofs from its intermediate representation to x86-64 executables. RattleScript has no verified
-            backend. It is an independent project, not affiliated with or endorsed by Anthropic.
-          </p>
-          <p>
-            Other tools check contracts in JavaScript and TypeScript too. The goal is for RattleScript to do what each
-            of them does, in one tool. It does not yet, and each gap links to its issue.
+            Other tools check contracts in JavaScript and TypeScript too. The first rows show which of them read the
+            files you have. The rest show what a result tells you and which code each tool accepts.
           </p>
           <div className={styles.tableWrap} role="region" aria-labelledby="comparison" tabIndex={0}>
             <table className={styles.comparison}>
@@ -318,7 +278,7 @@ export default function Home() {
                       {group}
                     </th>
                   </tr>
-                  {rows.map(([capability, issue, ...cells]) => (
+                  {rows.map(([capability, , ...cells]) => (
                     <tr key={capability}>
                       <th scope="row">{capability}</th>
                       {cells.map((cell, i) => (
@@ -329,12 +289,6 @@ export default function Home() {
                             </span>
                           ) : (
                             cell
-                          )}
-                          {i === 0 && issue && (
-                            <>
-                              {' '}
-                              <a href={`https://github.com/bhouston/rattlescript/issues/${issue}`}>#{issue}</a>
-                            </>
                           )}
                         </td>
                       ))}
@@ -353,8 +307,8 @@ export default function Home() {
             <a href="https://github.com/bhouston/rattlescript/blob/main/docs/comparisons/README.md#how-the-javascript-and-typescript-tools-compare">
               See the evidence for each row
             </a>
+            , with what each partial answer leaves out.
           </p>
-          <Link to="/docs/verification#how-it-compares-with-rattle">Compare RattleScript and Rattle in detail</Link>
         </section>
       </main>
     </Layout>

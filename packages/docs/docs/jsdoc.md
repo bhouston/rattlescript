@@ -4,7 +4,7 @@ Write one contract expression per line. Use JSDoc types in JavaScript and ordina
 
 The commands below use the `rts` command from [`@rattlescript/cli`](tutorial.md#1-install). Save each example in a file with the name given. In a file that also has untyped or unsupported code, add [`--isolated`](supported.md#default-and-isolated-mode).
 
-Use the exact spelling and case of each tag. The CLI exits with code 1 and the Node API returns a diagnostic for likely typos such as `@ensure` at the start of a JSDoc line. This check catches missing letters, swapped adjacent letters, capitalization errors and `@invariants`. Unrelated custom tags remain available.
+The first two sections check one function, in JavaScript and in TypeScript. [Tag lookup](#tag-lookup) lists every tag in one table.
 
 ## Check a discount
 
@@ -32,6 +32,72 @@ rts check discount.js
 
 Try changing `? 0n` to `? price`. The first guarantee allows the original price, and the second is automatically true when `coupon >= price`. Only the final guarantee catches the mistake. For example, a 100-cent coupon on a 100-cent purchase must leave zero to pay.
 
+## Check a TypeScript function
+
+In TypeScript, the signature supplies the types of the parameters and of `result`. You can omit `@param` and `@returns`. The contract lines are those of the JavaScript version. Save this as `discount.ts`.
+
+```ts
+/**
+ * Apply a fixed discount to a price in cents.
+ * @requires price >= 0n && coupon >= 0n
+ * @ensures result >= 0n && result <= price
+ * @ensures coupon >= price || result + coupon === price
+ * @ensures coupon < price || result === 0n
+ */
+export function discount(price: bigint, coupon: bigint): bigint {
+  return coupon >= price ? 0n : price - coupon;
+}
+```
+
+```sh
+rts check discount.ts
+```
+
+When you name a file, `rts check` checks every function in it, so each one must be typed and supported. [`--isolated`](supported.md#default-and-isolated-mode), which checks only the functions with a contract, is for JavaScript files. For a whole project, see [which files are checked](tsconfig.md#which-files-are-checked).
+
+Here is a second function. Save it as `change.ts`.
+
+```ts
+/**
+ * @requires paid >= price && price >= 0n
+ * @ensures result >= 0n
+ * @ensures result + price === paid
+ */
+export function change(paid: bigint, price: bigint): bigint {
+  return paid - price;
+}
+```
+
+```sh
+rts check change.ts
+```
+
+The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. RattleScript reports the failure at the expression in the comment.
+
+## Tag lookup
+
+The links lead to the rules and an example.
+
+| Tag                                            | Where it goes                                         | What it means                                                                                                                                   |
+| ---------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@requires`                                    | The comment of a function or method                   | What callers must provide. The checker only considers inputs that satisfy it                                                                    |
+| `@ensures`                                     | The comment of a function or method                   | What the function promises. `result` is the return value                                                                                        |
+| `@decreases`                                   | The comment of a recursive function, or before a loop | A measure: an integer that stays at or above zero and shrinks in every call or [iteration](#loop-invariants-and-assertions)                     |
+| `@invariant`                                   | Before a loop or the callback of `reduce`             | What [holds before the loop and after every iteration](#loop-invariants-and-assertions). On a class, what [every method keeps true](classes.md) |
+| `@assert`                                      | Before a statement or a closing brace                 | What [must hold each time execution gets there](#loop-invariants-and-assertions). Later code can use it                                         |
+| `@lemma`                                       | Alone on a line of the comment of a function          | Makes the function a [lemma](#state-and-use-a-lemma): a fact with a proof of its own                                                            |
+| `@lemma name(a, b)`                            | Before a statement or a closing brace                 | [Uses the lemma](#state-and-use-a-lemma) there for these arguments                                                                              |
+| `@trusted`                                     | The comment of a function                             | Callers rely on its contract [without a check of its body](contracts.md#trust-a-function-of-your-own)                                           |
+| `@pure`                                        | The comment of a function that takes a function       | Names a [function parameter](supported/functions.md#function-parameters) without effects                                                        |
+| `@snapshot`, `@reads`, `@writes`, `@preserves` | The comment of a class or method                      | Contracts for fields. See [Class methods](classes.md)                                                                                           |
+
+- **Name a clause** with `@ensures inRange: low <= result`. A failure then prints [`Postcondition failed [inRange]`](diagnostics.md#name-individual-guarantees).
+- **Write a condition** with [`implies(condition, consequence)`](#state-a-conditional-guarantee).
+- **Talk about every element** with `every` and `some`, or with `forall` and `exists` over a range of indexes. [Prove an array access is in bounds](#prove-an-array-access-is-in-bounds) lists what a tag can contain.
+- **Give types** with `@param` and `@returns` in JavaScript, and with the signature in TypeScript.
+
+Use the exact spelling and case of each tag. The CLI exits with code 1 and the Node API returns a diagnostic for likely typos such as `@ensure` at the start of a JSDoc line. This check catches missing letters, swapped adjacent letters, capitalization errors and `@invariants`. Unrelated custom tags remain available.
+
 ## Add a contract to a documented function
 
 You can leave existing documentation as it is and write the contract in a second comment directly before the function. Save this as `empty.js`:
@@ -51,7 +117,7 @@ export function empty(array) {
 }
 ```
 
-As in TypeScript, only the last comment gives the function its parameter and result types, so it must have the type of every parameter. The `@param` and `@returns` types of an earlier comment can be generic types without type arguments, such as `{Array}`, or names that TypeScript does not know. TypeScript reports such a type in the last comment, and in an `@overload`, `@callback` or `@typedef` of any comment. Only `{Array}` is accepted there: it is an array of [values of any type](supported.md#arrays-of-any-values).
+As in TypeScript, only the last comment gives the function its parameter and result types, so it must have the type of every parameter. The `@param` and `@returns` types of an earlier comment can be generic types without type arguments, such as `{Array}`, or names that TypeScript does not know. TypeScript reports such a type in the last comment, and in an `@overload`, `@callback` or `@typedef` of any comment. Only `{Array}` is accepted there: it is an array of [values of any type](supported/values.md#arrays-of-any-values).
 
 ## State a conditional guarantee
 
@@ -94,13 +160,13 @@ export function lookup(samples, index) {
 rts check discount.js lookup.js
 ```
 
-Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body. In `.rts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, is `undefined` if a caller omits it, or takes its constant default, such as `b = 1`. A scalar type can include [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined), as in `{int | null}`. A parameter that takes [any value](supported.md#values-of-any-type) is `{unknown}`, `{any}` or `{*}`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing and the built-in `Math` and `Number` members listed there.
+Use `@requires` for caller obligations, `@ensures` for guarantees about `result`, and `@decreases` for a recursion measure. These tags work on top-level named JavaScript and TypeScript functions, including functions imported from other checked files. They are static specifications. Check external inputs separately. For a function that cannot be proved, [`@trusted`](contracts.md#trust-a-function-of-your-own) lets callers rely on its contract without a check of its body. In `.rts` files, use native clauses. JSDoc contract tags there are an error. Function bodies use the same subset as TypeScript: `x -= e`, `x++` and `a != b` between same-type primitives check exactly like `x = x - e`, `x = x + 1` and `a !== b`, so overflow and `@type` refinements such as `uint8` still apply. A parameter documented as optional, such as `@param {number} [b]`, is `undefined` if a caller omits it, or takes its constant default, such as `b = 1`. A scalar type can include [`null` or `undefined`](supported/values.md#values-that-can-be-null-or-undefined), as in `{int | null}`. A parameter that takes [any value](supported/values.md#values-of-any-type) is `{unknown}`, `{any}` or `{*}`. The [checked subset](verification.md#what-is-checked) also covers top-level constants, parameter reassignment, block shadowing and the built-in `Math` and `Number` members listed there.
 
-Contract tags can contain string, template and regular expression literals on one line, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. Tags can also use `forall`, `exists`, [`uintRange`](classes.md#check-bounded-integer-layout-calculations), the [array functions](classes.md#prove-dense-array-reductions) such as `noNaN` and the [error predicates](numbers.md#error-guarantees-on-methods) such as `withinAbsolute` without an import, in the default mode and with `--isolated`, as in `@ensures forall(0, result, (i) => a[i] !== 0n)`, unless the file has its own function with that name. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
+Contract tags can contain string, template and regular expression literals on one line, for example `@ensures result.startsWith("v")`. A literal cannot contain `@`. Tags can also use `forall`, `exists`, [`uintRange`](classes/recipes.md#check-bounded-integer-layout-calculations), the [array functions](classes/recipes.md#prove-dense-array-reductions) such as `noNaN` and the [error predicates](numbers-advanced.md#error-guarantees-on-methods) such as `withinAbsolute` without an import, in the default mode and with `--isolated`, as in `@ensures forall(0, result, (i) => a[i] !== 0n)`, unless the file has its own function with that name. See [Strings](strings.md) for the supported operations. For methods that read or write fields, see [Class methods](classes.md).
 
 ## Loop over an array
 
-A [counted `for` loop or `for...of`](rts.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `rts check count.js`.
+A [counted `for` loop or `for...of`](rts/loops.md#loop-with-for-and-forof) over a readonly array infers its index bounds and progress. Many simple loops need nothing else. Save this as `count.js` and check it with `rts check count.js`.
 
 ```js
 /**
@@ -118,9 +184,9 @@ export function countPositive(amounts) {
 }
 ```
 
-When the checker asks for a loop invariant, state what is true at the start of every iteration in a comment before the loop. [Loop invariants and assertions](#loop-invariants-and-assertions) describes the tags.
+When the checker asks for a loop invariant, state what is true at the start of every iteration in a comment before the loop. [Loop invariants](loop-invariants.md) has one example for each common kind of loop. [Loop invariants and assertions](#loop-invariants-and-assertions) describes the tags.
 
-To build an array in a loop, annotate the local and push to it. This function keeps the positive amounts. See [push](rts.md#build-an-array-with-push) for the rules. Here `xs.filter((x) => x > 0)` would verify without an invariant.
+To build an array in a loop, annotate the local and push to it. This function keeps the positive amounts. See [push](rts/collections.md#build-an-array-with-push) for the rules. Here `xs.filter((x) => x > 0)` would verify without an invariant.
 
 ```js
 /**
@@ -143,7 +209,7 @@ export function positives(xs) {
 }
 ```
 
-A `Map`, `ReadonlyMap`, `Set` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). JavaScript code has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback. A contract can use `m.get(k)!`:
+A `Map`, `ReadonlyMap`, `Set` or `ReadonlySet` parameter supports [the Map and Set subset](rts/collections.md#use-map-and-set). JavaScript code has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback. A contract can use `m.get(k)!`:
 
 ```js
 /**
@@ -159,7 +225,7 @@ export function stockOrZero(counts, item) {
 
 ## Loop invariants and assertions
 
-Comments for loops, `reduce` callbacks and assertions can stand inside a function or a [class method](classes.md) that is checked, and inside a [function with statements inside such a function](supported.md#functions-inside-functions). They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
+Comments for loops, `reduce` callbacks and assertions can stand inside a function or a [class method](classes.md) that is checked, and inside a [function with statements inside such a function](supported/functions.md#functions-inside-functions). They need no import and do nothing at runtime. This function finds the last element that reaches a limit. Save it as `reaches.js`. It verifies in the default mode and with `--isolated`.
 
 ```js
 /**
@@ -182,8 +248,8 @@ export function reaches(values, limit) {
 }
 ```
 
-- **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. In a loop such as `while (++i < n)`, that means [each time after the update](rts.md#update-the-counter-in-the-condition). The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](rts.md#infer-bounds-and-progress-for-an-integer-scan).
-- **`@invariant` before the callback of `reduce`** means the same as a call of the imported `invariant(...)` at the start of its body. Write the comment directly before the arrow function, as in `xs.reduce(/** @invariant sum >= 0 */ (sum, x) => sum + x, 0)`. The callback can have a block or a single expression as its body. The invariant can use the accumulator, the index and names from outside the callback, but not the element. See [fold an array with reduce](rts.md#fold-an-array-with-reduce) for what it must say.
+- **`@invariant` and `@decreases` before a loop** mean the same as calls of the imported `invariant(...)` and `decreases(...)` at the start of its body. An invariant must hold before the loop and after every iteration. In a loop such as `while (++i < n)`, that means [each time after the update](rts/loops.md#update-the-counter-in-the-condition). The measure is an integer that stays at or above zero and shrinks in every iteration. Both can use the counter of a `for` loop and the index of `for (const [i, x] of xs.entries())`, but not the element or a local of the body. Use as many `@invariant` tags as you need and at most one `@decreases`. Leave one out if the checker can [infer it](rts/loops.md#infer-bounds-and-progress-for-an-integer-scan).
+- **`@invariant` before the callback of `reduce`** means the same as a call of the imported `invariant(...)` at the start of its body. Write the comment directly before the arrow function, as in `xs.reduce(/** @invariant sum >= 0 */ (sum, x) => sum + x, 0)`. The callback can have a block or a single expression as its body. The invariant can use the accumulator, the index and names from outside the callback, but not the element. See [fold an array with reduce](rts/collections.md#fold-an-array-with-reduce) for what it must say.
 - **`@assert` before a statement** must hold each time execution gets there. Later code can use the fact. A false one fails with a counterexample. It does not narrow a TypeScript type.
 - **`@assert` before the closing brace of a block** must hold each time execution gets to the end of that block: the end of a loop body, of a branch or of a function. It means the same as a call of the imported `assert(...)` as the last statement there, so the last thing in a block needs no statement after it.
 - **`@assert` before a branch or a loop body without braces** must hold each time execution gets into that branch or starts that turn of the loop. In `if (c)`, then the comment on a line of its own, then `r = n;`, it means `if (c) { assert(...); r = n; }`. Before the `if` of an `else if` on its own line it holds only in the `else` branch.
@@ -249,7 +315,7 @@ export function spread(xs) {
 }
 ```
 
-- **`@lemma` alone on a line of the comment of a function** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. RattleScript checks it like any other function, even if nothing uses it. The body can call the lemma itself, which is a proof by induction and needs a `@decreases` measure, and other lemmas. The rules are those of a [`lemma function`](rts.md#reuse-a-proof-in-a-native-module) in a `.rts` module: the parameters are scalars or read-only arrays, the result is `void`, there is at least one `@ensures`, and the body cannot throw, change anything or call a function that is no lemma.
+- **`@lemma` alone on a line of the comment of a function** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. RattleScript checks it like any other function, even if nothing uses it. The body can call the lemma itself, which is a proof by induction and needs a `@decreases` measure, and other lemmas. The rules are those of a [`lemma function`](rts/proofs.md#reuse-a-proof-in-a-native-module) in a `.rts` module: the parameters are scalars or read-only arrays, the result is `void`, there is at least one `@ensures`, and the body cannot throw, change anything or call a function that is no lemma.
 - **`@lemma name(a, b)` before a statement, the closing brace of a block or the end of a `case`** uses the lemma there, in each place where `@assert` can stand. The checker proves the preconditions of the lemma for these arguments, and a use that does not meet them fails with a counterexample. Later code on that path can use its guarantees. The arguments are expressions without effects, as in `@assert`. The comment stands on its own line, can share a comment with `@assert` tags and can appear several times.
 
 Nothing calls the lemma when the program runs. A call such as `ordered(xs, 0, 0);` outside a lemma is an error, because it would run. The function itself stays in the file. A file can import a lemma from another checked `.ts` or `.js` file by name and use it in a comment. TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma or an import that only comments use. Exporting the lemma avoids that in its own file.
@@ -258,11 +324,11 @@ A lemma that fails its own proof proves nothing: each function that uses it is r
 
 A lemma must be a top-level function declaration with a body. `@lemma` is unsupported with `@trusted` and on a function that a declaration file of a package declares. A `.ts` or `.js` file cannot import a lemma from a `.rts` module.
 
-A use stands in a top-level function, or in a [function inside one](supported.md#functions-inside-functions) that has statements. A use in a method of a class, or in the callback of an array method, is an error, and so is a method that calls a function with a use. A use before a `case` belongs to the end of the case above it, so it holds only where that case falls through: after a `break` or a `return`, and before the first `case`, it is an error. With `--isolated`, a function uses the lemmas of its own file, and a lemma from an import is an error.
+A use stands in a top-level function, or in a [function inside one](supported/functions.md#functions-inside-functions) that has statements. A use in a method of a class, or in the callback of an array method, is an error, and so is a method that calls a function with a use. A use before a `case` belongs to the end of the case above it, so it holds only where that case falls through: after a `break` or a `return`, and before the first `case`, it is an error. With `--isolated`, a function uses the lemmas of its own file, and a lemma from an import is an error.
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
+JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts/collections.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts/collections.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
 
 ```js
 /**
@@ -278,29 +344,6 @@ export function curve(scores, bonus) {
   return scores.map((s) => s + bonus);
 }
 ```
-
-## Check a TypeScript function
-
-Save this as `change.ts`. The signature supplies the types of both parameters and of `result`. You can omit `@param` and `@returns`.
-
-```ts
-/**
- * @requires paid >= price && price >= 0n
- * @ensures result >= 0n
- * @ensures result + price === paid
- */
-export function change(paid: bigint, price: bigint): bigint {
-  return paid - price;
-}
-```
-
-```sh
-rts check change.ts
-```
-
-The caller must pay at least the price. Returning `0n` would satisfy the first guarantee but fail the second whenever the customer overpays. RattleScript reports the failure at the expression in the comment.
-
-You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop or a `reduce` callback before the clauses at the start of its body.
 
 ## Use helpers in TypeScript or JavaScript
 
@@ -319,6 +362,8 @@ export function increment(x: int): int {
 ```sh
 rts check increment.ts
 ```
+
+You can combine tags with imported helpers. The checker reads the tags before the clauses at the start of the body, and those before a loop or a `reduce` callback before the clauses at the start of its body.
 
 Remove the `requires` line and the check reports `Unsafe integer arithmetic` at `x = 9007199254740991`. In plain JavaScript, type the callback parameter with JSDoc, as in [refund.js](https://github.com/bhouston/rattlescript/blob/main/examples/refund.js). The repository has [more examples](https://github.com/bhouston/rattlescript/blob/main/examples/README.md).
 
@@ -340,7 +385,7 @@ The command verifies the file and writes `checked/discount.js` and `checked/disc
 
 An exported function in the copy checks each call in this order:
 
-1. Each argument has its declared type. A parameter of type `unknown` or `any`, or an element of an array of them, accepts everything. An `int` must be a safe integer, and a value of type `'up' | 'down'` must be one of the two. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](rts.md#pass-a-record), such as methods, are checked only if the function copies them into another object, as in `f({ x: o.tags })`. They must then be own data properties too. A parameter with a default is checked after the default applies.
+1. Each argument has its declared type. A parameter of type `unknown` or `any`, or an element of an array of them, accepts everything. An `int` must be a safe integer, and a value of type `'up' | 'down'` must be one of the two. An array must have no holes, and every element is checked. A field of a record must be an own data property. Fields that a checked function [cannot read](rts/records.md#pass-a-record), such as methods, are checked only if the function copies them into another object, as in `f({ x: o.tags })`. They must then be own data properties too. A parameter with a default is checked after the default applies.
 2. Each `@requires` clause is true.
 3. The body runs. If it throws, the caller gets that error and nothing else is checked.
 4. The result has its declared type and each `@ensures` clause is true. The clauses read scalar parameters and the fields of records as they were at entry. An array is not copied, so they read its elements after the body. The two differ only if a library changes the array. This check applies to functions with an `@ensures` clause or a result type such as `uint8`.

@@ -1,0 +1,111 @@
+# CLI guide
+
+The `rts` program has five commands. Three of them read your code and never run it. The other two run a fixture that you write.
+
+| Command                                               | What it does                                                               | Runs your code |
+| ----------------------------------------------------- | -------------------------------------------------------------------------- | -------------- |
+| [`rts check`](cli/rts-check.md)                       | Checks the contracts in JavaScript, TypeScript and `.rts` files.           | No             |
+| [`rts build`](cli/rts-build.md)                       | Checks `.rts` modules, then writes JavaScript and TypeScript declarations. | No             |
+| [`rts suggest`](cli/rts-suggest.md)                   | Suggests a `@requires` for functions that have no contract.                | No             |
+| [`rts explore-aliases`](cli/rts-explore-aliases.md)   | Runs a fixture with each pair of its objects made the same object.         | Yes            |
+| [`rts explore-numerics`](cli/rts-explore-numerics.md) | Runs the numeric properties of a fixture on generated numbers.             | Yes            |
+
+Each link opens the full list of flags, which is generated from the program. [Install the CLI](tutorial.md#1-install) first.
+
+## Commands that read your code
+
+### check
+
+Checks each contract and prints an input for each one that can fail.
+
+```sh
+rts check search.js
+```
+
+[search.js](https://github.com/bhouston/rattlescript/blob/main/examples/search.js) is a binary search from the repository that you can download.
+
+- With files, `check` checks those files. They can be JavaScript, TypeScript and `.rts` files together.
+- Without files, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
+- `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
+- `--json` prints the report as JSON.
+
+[Diagnostics](diagnostics.md) explains each kind of result.
+
+### build
+
+Checks `.rts` modules and writes a `.js` and a `.d.ts` file for each one.
+
+```sh
+rts build samples.rts
+```
+
+[samples.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/samples.rts) is in the repository too.
+
+- The files go to `build/` by default. Use `--outDir` for another folder.
+- Without files, `build` takes the `.rts` files of the nearest `tsconfig.json`.
+- **If any check fails, `build` writes nothing for that run.** Files from an earlier build stay on disk, so a `build/` folder can hold output that is older than the source. Look at the exit code before you use the output.
+
+See [RattleScript modules](rts.md).
+
+### suggest
+
+Checks functions that have no contract as they are. For each built-in check that can fail, such as a division by zero or an array index out of bounds, it prints the input and a `@requires` that rules it out, if a simple one exists.
+
+```ts title="average.ts"
+export function average(total: bigint, count: bigint): bigint {
+  return total / count;
+}
+```
+
+```console
+$ rts suggest average.ts
+average.ts:2:10  average: Division by zero
+  2 |   return total / count;
+    |          ^
+  Counterexample  count = 0
+  Suggestion  @requires count !== 0n
+1 suggestions, 0 not checked
+```
+
+`suggest` needs at least one file. It writes nothing to disk, and no suggestion is used in a proof. A guard can handle input that you mean to accept, so review each suggestion before you add it. See [suggest a first contract](diagnostics.md#suggest-a-first-contract).
+
+### Exit codes
+
+| Code | Meaning                                             |
+| ---- | --------------------------------------------------- |
+| 0    | Success.                                            |
+| 1    | `check` or `build` printed at least one diagnostic. |
+| 2    | The command line or the configuration is wrong.     |
+
+## Commands that run a fixture
+
+`explore-aliases` and `explore-numerics` import a JavaScript file and run it in Node. **Use them only on code that you trust.** They test concrete inputs at run time and prove nothing: a run that passes covers only the inputs that it tried. Both print a JSON report, exit with 1 if a case fails, and can save the failures as a Node test with `--gen-tests`.
+
+### explore-aliases
+
+Calls your function again and again, each time with two of its objects made the same object. This finds code that reads an input after it has written to the output, which goes wrong if both are one object.
+
+```sh
+rts explore-aliases fixture.mjs --budget 64 --gen-tests regression.mjs
+node --test regression.mjs
+```
+
+The repository has a complete fixture in `packages/three/scripts/box3-aliases.mjs`. [Explore aliases at runtime](verification.md#explore-aliases-at-runtime) says what a fixture exports and which pairs are tried.
+
+### explore-numerics
+
+Tries each property of the fixture on generated numbers and on boundary values, then shrinks each failure to a smaller number.
+
+```sh
+rts explore-numerics fixture.mjs --seed 114 --budget 128 --gen-tests repro.mjs
+node --test repro.mjs
+```
+
+The repository has a complete fixture in `packages/three/scripts/three-numerics.mjs`. A fixture follows these rules:
+
+- It exports a `properties` array. Each property has a unique `name` and two synchronous functions of one number: `accepts(x)` says whether the input is allowed, and `holds(x)` says whether the property holds for it.
+- One number can stand for several related inputs, such as two opposite endpoints.
+- Only a property with `nonfinite: true` gets NaN and the infinities.
+- `symbolic: { source, parameter }` is optional. It gives one isolated JavaScript contract and the name of its number parameter, and the checker looks for an input that breaks it.
+- `--budget` counts the inputs tried for each property, including the ones that `accepts` turns down. `--seed` is a `uint32`, and the same seed gives the same inputs.
+- Only a failure at run time becomes a test. Each test keeps one failing value for each property.
