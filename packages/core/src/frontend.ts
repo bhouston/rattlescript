@@ -1432,6 +1432,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     fn.body.push(...lowering.statement(body[0], params));
     return;
   }
+  const defaults: [number, Stmt[]][] = [];
   // A default runs only when the argument is omitted. Evaluate it once at
   // entry so its checks hold even when no verified caller omits it.
   // In a method, it can name the parameters before it.
@@ -1475,20 +1476,20 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       !(methods && (ts.isArrayLiteralExpression(parameter.initializer) || ts.isNewExpression(parameter.initializer)))
     ) {
       const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
-      fn.body.push(
-        ...lowering.write(
-          {
-            loc: location(parameter.initializer),
-            kind: 'const',
-            name: '#default:' + i,
-            expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
-          },
-          parameterType(parameter, checker),
-          '#default:' + i,
-          parameter.initializer,
-          sort,
-        ),
+      const checks = lowering.write(
+        {
+          loc: location(parameter.initializer),
+          kind: 'const',
+          name: '#default:' + i,
+          expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
+        },
+        parameterType(parameter, checker),
+        '#default:' + i,
+        parameter.initializer,
+        sort,
       );
+      defaults.push([i, checks]);
+      fn.body.push(...checks);
     }
   if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
   const locals = new Map(params);
@@ -1502,6 +1503,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     return;
   }
   let inPrologue = true;
+  // Each @requires with the number of requirements before it.
+  const clauses: [number, ts.Expression][] = [];
   for (const node of implementation.statements) {
     if (inPrologue && methods && ts.isVariableStatement(node)) {
       const { initializer } = node.declarationList.declarations[0]!;
@@ -1527,6 +1530,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         // A call of the method runs its body, so nothing relies on its guarantees.
         if (fn.expanded && !fn.relies && kind !== 'requires') continue;
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
+        if (kind === 'requires') clauses.push([fn.requires.length, call.arguments[0]!]);
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
           signature.preconditions++;
@@ -1618,6 +1622,21 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     fn.body.push(...lowering.statement(node, locals));
   }
   lowering.checkReads();
+  // A caller that leaves an argument out gives no value that a requirement could restrict. So the checks of a default
+  // assume only the requirements before the first one that names its parameter or a later one.
+  // ponytail: a name counts wherever it is written, also as a key or a local of the clause. Resolve symbols if a
+  // correct clause is refused for that.
+  const names = declaration.parameters.map((p) => p.name.getText());
+  const latest = (node: ts.Node): number => {
+    const member = ts.isIdentifier(node) && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
+    let last = ts.isIdentifier(node) && !member ? names.lastIndexOf(node.text) : -1;
+    ts.forEachChild(node, (child) => void (last = Math.max(last, latest(child))));
+    return last;
+  };
+  for (const [i, checks] of defaults) {
+    const [first = fn.requires.length] = clauses.find(([, clause]) => latest(clause) >= i) ?? [];
+    for (const check of checks) check.early = { after: fn.requires[first - 1] };
+  }
   checkNarrow(lowering);
   if (methods?.instead) fn.body.push(...methods.instead(lowering));
   // The engine checks direct induction for lemmas and executable functions alike.
