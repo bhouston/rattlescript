@@ -205,6 +205,8 @@ If no checked method calls `area` on a `Shape`, the two contracts can differ. Fo
 
 After a call, a field in `@writes` has an unknown value that fits the `@ensures`, where `old(this.x)` is the value before the call. The other fields keep theirs.
 
+If the result is an object, the call knows only what the `@ensures` says about it. It can be a new object, but also `this`, an argument or any other object, so after `const r = this.shape.copy()`, the store `r.x = 1` can change `this.shape.x`. `@ensures result === this` says which object it is.
+
 A call that runs one body for certain does not need this. Examples are `super.area()` and a call of a method that no subclass overrides. It [runs the code of the method](#follow-calls-between-methods).
 
 RattleScript rejects the calls, and not the base method itself, in these cases:
@@ -216,7 +218,7 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 - The base method or an override can throw.
 - The call leaves out an argument, because the default of an override can differ.
 - The call is in a constructor, or can lead back to the method that contains it, as in a tree whose nodes call the method of their children.
-- The result is an object, unless the contract has the clause `@ensures result === this` or names a parameter in this way, or the result is an array or can be `null` or `undefined`.
+- The result is an array or can be `undefined`.
 - `@writes` lists a field that holds an object or an array.
 
 The same rules hold for a getter. A read such as `this.shape.area` then knows only the `@ensures` of the getter in the class of `this.shape`. These are the differences:

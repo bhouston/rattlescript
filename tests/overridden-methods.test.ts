@@ -326,6 +326,165 @@ describe('the wrong twin is rejected', () => {
   ])('%s', differs);
 });
 
+// The result can be a new object, or one that the caller knows by another name.
+describe('an object as the result', () => {
+  const p = 'export class P {\n  x: number = 0;\n  n: P | null = null;\n  constructor() {}\n}\n';
+  const made = '/** @ensures true */\n  m(p: P): P { return new P(); }';
+  const given = (code: string) => `/** @ensures true */\n  m(p: P): P { ${code} }`;
+  const both = (code: string, sure: string, ...more: string[]) =>
+    `/** @ensures <<${sure}|||${[sure, ...more].join(' || ')}>> */\n  f(): number { const p = new P(); ${code} }`;
+  const at: Holds = ({ h }) => h.f() === 0;
+  const post = /Postcondition failed/;
+  // `w` is new, so the caller cannot name it, and it holds the object of the caller.
+  const holder = `/** @invariant this.p.x >= 0 */
+export class W {
+  p: P;
+  /** @requires p.x >= 0 */
+  constructor(p: P) { this.p = p; }
+}
+export class V {
+  w: W;
+  constructor(w: W) { this.w = w; }
+}
+`;
+  const wraps = (of: string) =>
+    `/** @requires p.x >= 0\n   * @ensures true */\n  m(p: P): V { return new V(new W(${of})); }`;
+  test.each<[string, string, Holds, RegExp]>([
+    [
+      'has only what the contract says',
+      classes(
+        '/** @ensures result.x >= 0 */\n  m(): P { return new P(); }',
+        '/** @ensures result.x >= 0 */\n  m(): P { const p = new P(); p.x = <<-5|||5>>; return p; }',
+        '/** @ensures result >= 0 */\n  f(): number { return this.b.m().x; }',
+        p,
+      ),
+      keeps,
+      /D\.m overrides B\.m, but does not keep its @ensures result\.x >= 0/,
+    ],
+    [
+      'can be an object of the caller',
+      classes(
+        made,
+        given('return p;'),
+        both('const r = this.b.m(p); r.x = 1; return p.x;', 'result === 0', 'result === 1'),
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'can be the same one again',
+      classes(
+        made,
+        given('return p;'),
+        both('const r = this.b.m(p); const s = this.b.m(p); r.x = 1; return s.x;', 'result === 0', 'result === 1'),
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'can lead to an object of the caller',
+      classes(
+        made,
+        given('const r = new P(); r.n = p; return r;'),
+        both('const n = this.b.m(p).n; if (n !== null) { n.x = 1; } return p.x;', 'result === 0', 'result === 1'),
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'can come from an earlier iteration',
+      classes(
+        made,
+        given('const r = new P(); r.n = p; return r;'),
+        `p: P = new P();\n  ${both(
+          `let i = 0;
+    /** @invariant i >= 0 && i <= 2
+     * @decreases 2 - i */
+    while (i < 2) { const n = this.p.n; if (n !== null) { n.x = 1; } this.p = this.b.m(p); i = i + 1; }
+    return p.x;`,
+          'result === 0',
+          'true',
+        )}`,
+        p,
+      ),
+      at,
+      post,
+    ],
+    [
+      'is no object that the caller makes later',
+      classes(
+        made,
+        given('const r = new P(); return r;'),
+        '/** @ensures result >= 0 */\n  f(): number { const r = this.b.m(new P()); const p = new P(); p.x = <<-1|||1>>; r.x = 5; return p.x; }',
+        p,
+      ),
+      keeps,
+      post,
+    ],
+    [
+      'can hold an object of the caller in one with an invariant',
+      classes(
+        wraps('new P()'),
+        wraps('p'),
+        '/** @ensures true */\n  f(): V { const p = new P(); const v = this.b.m(p); p.x = <<-1|||1>>; return v; }',
+        p + holder,
+      ),
+      ({ h }) => h.f().w.p.x >= 0,
+      /This can break the invariant of another W/,
+    ],
+    [
+      'can be null',
+      classes(
+        '/** @ensures true */\n  m(): P | null { return new P(); }',
+        '/** @ensures true */\n  m(): P | null { return null; }',
+        '/** @ensures true */\n  f(): number { const r = this.b.m(); return <<r!.x|||r === null ? 0 : r.x>>; }',
+        p,
+      ),
+      ({ h }) => h.f() === 0,
+      /null/,
+    ],
+    [
+      'can be the result of a getter',
+      classes(
+        'p: P = new P();\n  /** @ensures true */\n  get m(): P { return new P(); }',
+        '/** @ensures true */\n  get m(): P { return this.p; }',
+        '/** @ensures <<result === 0|||true>> */\n  f(): number { this.b.p.x = 0; const r = this.b.m; r.x = 1; return this.b.p.x; }',
+        p,
+      ),
+      at,
+      post,
+    ],
+  ])('%s', differs);
+
+  test('with isolated', async () => {
+    const js = (x: number) => `export class P {
+  constructor() { this.x = 0; }
+}
+export class B {
+  /** @ensures result.x >= 0
+   * @returns {P} */
+  m() { return new P(); }
+}
+export class D extends B {
+  /** @ensures result.x >= 0
+   * @returns {P} */
+  m() { const p = new P(); p.x = ${x}; return p; }
+}
+export class H {
+  /** @ensures result >= 0
+   * @param {B} b
+   * @returns {number} */
+  f(b) { return b.m().x; }
+}
+`;
+    expect((await check({ 'a.js': js(5) }, true)).verified).toEqual(['B.m', 'D.m', 'H.f']);
+    expect((await check({ 'a.js': js(-5) }, true)).verified).toEqual(['B.m']);
+  });
+});
+
 describe('a call that cannot rely on the contract is rejected', () => {
   test.each([
     [
@@ -349,13 +508,13 @@ describe('a call that cannot rely on the contract is rejected', () => {
       'A subclass overrides B.m and can have another default. Write every argument',
     ],
     [
-      'if the result is an object that the contract does not name',
+      'if the result can be undefined',
       classes(
-        '/** @ensures true */\n  m(): B { return this; }',
-        '/** @ensures true */\n  m(): B { return this; }',
-        '/** @ensures true */\n  f(): number { return this.b.m().x; }',
+        '/** @ensures true */\n  m(): B | undefined { return this; }',
+        '/** @ensures true */\n  m(): B | undefined { return undefined; }',
+        '/** @ensures true */\n  f(): boolean { return this.b.m() === undefined; }',
       ),
-      'Without `@ensures result === this`, an object as the result is unsupported in the contract of B.m, which a subclass overrides',
+      'This result type is unsupported in the contract of B.m, which a subclass overrides',
     ],
     [
       'if a method that it can run can throw',

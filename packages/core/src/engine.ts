@@ -787,6 +787,7 @@ class Execution {
       },
       fields,
       params,
+      this.functions.some((fn) => fn.someObject),
     );
   }
 
@@ -4083,6 +4084,9 @@ class Execution {
     // A block that returns leaves its fields in the exit.
     for (const { name: field } of exits.length ? this.heap!.fields : [])
       env.set('.' + field, exits[0]!.env.get('.' + field)!);
+    const known = this.live.length;
+    const made = fn.someObject && this.heap!.some({ ...fn.someObject, nullable: fn.nullable }, true);
+    for (const live of this.live.slice(known)) live.path = path;
     for (const { object, type, nullable, path: there } of this.live) {
       let holds = there ? path.and(there) : path;
       if (nullable) holds = holds.and(this.heap!.isNull(object).not());
@@ -4090,7 +4094,7 @@ class Execution {
       for (const { test } of this.invariantsOf(object, type, fields, holds))
         this.queries.push({ assume: holds.implies(test) });
     }
-    return { result: exits[0]?.result };
+    return { result: made ?? exits[0]?.result };
   }
 
   private invoke(
@@ -4531,7 +4535,11 @@ class Execution {
       );
     this.invariants = fn.invariants ?? [];
     this.others = new Map(
-      (fn.others ?? []).map((other) => [this.heap!.object('another ' + other.class, other.class), other]),
+      (fn.others ?? []).map((other) => {
+        // A call can also make such an object, around one that the method made.
+        const { foreign } = this.heap!;
+        return [foreign ? this.heap!.some(other) : this.heap!.object('another ' + other.class, other.class), other];
+      }),
     );
     // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
     // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in

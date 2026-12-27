@@ -1,4 +1,4 @@
-import type { Arith, BitVec, Bool, Context, Expr } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type BitVec, type Bool, type Context, type Expr } from 'z3-solver';
 import type { HeapField, Sort } from './ir.js';
 import { difference, reference, type Apart, type ObjectTerm, type Place, type Term, type AnyTerm } from './terms.js';
 
@@ -40,6 +40,8 @@ export class Heap {
   readonly null: ObjectTerm;
   /** The objects that are made while the method runs. */
   private readonly made: ObjectTerm[] = [];
+  /** The objects of {@link some} and those that their fields lead to. No object made after `now` is one of them. */
+  private readonly calls = new Map<number, { value: ObjectTerm; now: boolean }>();
   /** The private objects of the module. No reference outside the method leads to one. */
   readonly globals: { name: string; value: ObjectTerm; fixed: boolean }[] = [];
   /** The terms of {@link objects} and of null. */
@@ -59,6 +61,8 @@ export class Heap {
     readonly fields: HeapField[],
     /** How many parameters the method has. Counterexamples number the inputs after them. */
     private readonly params: number,
+    /** Whether a call can return an object that it made. Then a reference can lead to one that no list here has. */
+    readonly foreign = false,
   ) {
     this.null = this.reference('null');
     this.there.set(this.id(this.null), this.null);
@@ -88,11 +92,30 @@ export class Heap {
     this.host.assume((z as BitVec<32>).ult(half));
   }
 
+  /**
+   * One that is there at entry, one that the method makes, or a new one of a call. A call returns it `now`, or it can be
+   * from any time.
+   */
+  some(declared: Pick<HeapField, 'class' | 'nullable'>, now = false): ObjectTerm {
+    const value = this.reference('object' + ++this.count);
+    if (!declared.nullable) this.host.assume(this.isNull(value).not());
+    this.returned(value, declared, now);
+    return value;
+  }
+
+  // The entry map has the fields that a new object of a call got there.
+  private returned(value: ObjectTerm, declared: Pick<HeapField, 'class' | 'nullable'>, now: boolean) {
+    this.calls.set(this.id(value), { value, now });
+    for (const global of this.globals) this.host.assume(value.z.neq(global.value.z));
+    this.host.entered(value, declared);
+  }
+
   /** Make an object without any field. It is not one that is there at entry, whenever that one is first read. */
   make(): ObjectTerm {
     if (!this.made.length) for (const object of this.there.values()) this.older(object);
     const object: ObjectTerm = { sort: 'object', z: this.host.ctx.BitVec.val(half + this.made.length, 32) };
     this.made.push(object);
+    for (const { value, now } of this.calls.values()) if (now) this.host.assume(value.z.neq(object.z));
     return object;
   }
 
@@ -187,8 +210,17 @@ export class Heap {
   }
 
   /** Where a read of the field finds no value, or undefined if it always finds one. */
-  unset(map: FieldMap, object: ObjectTerm) {
-    return this.made.length && !this.there.has(this.id(object)) ? map.unset(object) : undefined;
+  unset(map: FieldMap, object: ObjectTerm): Bool | undefined {
+    const id = this.id(object);
+    // A result has its fields, like an object that is there at entry. The solver does not know that it is no object of
+    // another class, which lacks them.
+    if (!this.made.length || this.there.has(id) || this.calls.has(id)) return;
+    const { ctx } = this.host;
+    if (!this.foreign || !ctx.isApp(object.z) || object.z.decl().kind() !== Op.Z3_OP_ITE) return map.unset(object);
+    const [test, yes, no] = object.z.children() as [Bool, ObjectTerm['z'], ObjectTerm['z']];
+    const [a, b] = [yes, no].map((z) => this.unset(map, { sort: 'object', z }));
+    const never = ctx.Bool.val(false);
+    return a || b ? ctx.If(test, a ?? never, b ?? never) : undefined;
   }
 
   private id({ z }: { z: Expr }) {
@@ -262,7 +294,9 @@ export class Heap {
       seen.push({ object, value });
       if (value.sort === 'object') {
         if (!field.nullable) host.assume(this.isNull(value).not());
-        if (!shown) this.enter(name, value, field);
+        if (!shown && this.foreign && !this.there.has(this.id(object)))
+          this.returned(value, field, !!this.calls.get(this.id(object))?.now);
+        else if (!shown) this.enter(name, value, field);
       } else if (owner) {
         if (shown) shown.push([name + ' (iteration start)', value]);
         else this.inputs.push({ name, value });
