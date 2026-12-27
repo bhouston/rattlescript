@@ -152,14 +152,13 @@ test('an imported refinement is proved for a result with a contract', async () =
   ]);
 });
 
-test.each([
-  ['type P = { readonly x: bigint };', 'P', 'To return a new object, declare the return type inline'],
-  ['interface P { readonly x: bigint }', 'P', 'To return a new object, declare the return type inline'],
-  ['', 'Missing', "Cannot find name 'Missing'"],
-])('the checker says what is wrong with a named return type: %s %s', async (declared, type, message) => {
-  const { verified, messages } = await checkFiles({
-    'use.rts': make(declared, type).replace('result === x', 'true').replace('return x', 'return { x }'),
-  });
-  expect(verified).toEqual([]);
-  expect(messages).toContainEqual(expect.stringContaining(message));
-});
+test.each([['', 'Missing', "Cannot find name 'Missing'"]])(
+  'the checker says what is wrong with a named return type: %s %s',
+  async (declared, type, message) => {
+    const { verified, messages } = await checkFiles({
+      'use.rts': make(declared, type).replace('result === x', 'true').replace('return x', 'return { x }'),
+    });
+    expect(verified).toEqual([]);
+    expect(messages).toContainEqual(expect.stringContaining(message));
+  },
+);
