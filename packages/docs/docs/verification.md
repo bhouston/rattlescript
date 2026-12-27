@@ -59,7 +59,7 @@ A new name on a prototype changes no method, so `Vector.prototype.isVector = tru
 - **A prototype or a constructor that a value leads to,** as in `({}).__proto__.b = 7`, `Object.getPrototypeOf(value)[key] = f` and `xs.constructor = { [Symbol.species]: Other }`.
 - **A change in code that is not read,** such as a package or a file that is not loaded. A check of named files reads only these and the files that they import, and a project check reads [all source files of the project](tsconfig.md#which-files-are-checked). `--isolated` reads only the file and the classes that it names.
 
-The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. If you name files, name the file of a subclass together with that of the class. `--isolated` does not compare the files that you name.
+The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. If you name files, name the file of a subclass together with that of the class. `--isolated` compares the files that you name only to find subclasses.
 
 ### Hidden writes to a field
 

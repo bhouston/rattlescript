@@ -76,6 +76,8 @@ function connectedFiles(
   files: string[],
   aliased: (target: ts.SourceFile) => boolean,
   { verbatimModuleSyntax: verbatim = false, allowImportingTsExtensions: direct = false }: ts.CompilerOptions,
+  /** The files with proofs that the methods of a file need. A projection has no imports. */
+  proofs: (file: string) => readonly string[] = () => [],
 ): { groups: string[][]; types: string[]; loaded: (group: string[], later?: boolean) => string[] } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
@@ -118,6 +120,8 @@ function connectedFiles(
     }
   }
   for (const file of files) visit(file);
+  for (const [file, links] of edges)
+    for (const other of proofs(file)) if (edges.get(other)?.add(file)) links.add(other);
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
   const components: string[][] = [];
@@ -374,6 +378,8 @@ interface GroupResult {
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
+  /** The classes in other files that override a method and have a contract there, by its `memberPlace`. */
+  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -433,6 +439,7 @@ async function checkGroup(
   const untrusted: Untrusted = new Map([...loaded.untrusted, ...types.untrusted]);
   let patchedClasses: string[] = [];
   let replacedMembers: GroupResult['replacedMembers'] = new Map();
+  let overriders: GroupResult['overriders'] = new Map();
   const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
     diagnostics:
@@ -454,6 +461,7 @@ async function checkGroup(
     unmodeled,
     patchedClasses,
     replacedMembers,
+    overriders,
   });
   let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
@@ -481,7 +489,7 @@ async function checkGroup(
       const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
       const found = lowerAll(all, true);
       diagnostics.push(...found.diagnostics);
-      ({ patchedClasses, replacedMembers } = found);
+      ({ patchedClasses, replacedMembers, overriders } = found);
     }
     return rejected(diagnostics[0] ?? loaded.diagnostics.find((d) => files.includes(d.file)));
   }
@@ -493,21 +501,37 @@ async function checkGroup(
     }),
   );
   const { unsupported } = lowered;
-  ({ patchedClasses, replacedMembers } = lowered);
+  ({ patchedClasses, replacedMembers, overriders } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
-    for (const { declaration, functions: found, returnsVoid, policy, wider } of methods) {
-      const [method, ...callees] = found;
-      const fn = { ...method!, name: names.get(declaration)! };
+    const named = new Map(
+      methods.map(({ declaration, key, functions: [method] }) => {
+        const name = names.get(declaration)!;
+        return [key, method!.overrides ? `${name} as ${key}` : name] as const;
+      }),
+    );
+    // A proof that is missing belongs to a method that is not checked, or that was left out.
+    for (const name of methods.flatMap((method) => method.functions.flatMap(({ relies }) => relies ?? [])))
+      if (!named.has(name)) unsupported.add(name);
+    const linked = (fn: Fn): Fn => ({
+      ...fn,
+      ...(fn.relies && { relies: fn.relies.map((name) => named.get(name) ?? name) }),
+      ...(fn.overrides && { overrides: named.get(fn.overrides)! }),
+    });
+    for (const { declaration, key, functions: found, returnsVoid, policy, wider } of methods) {
+      const [method, ...callees] = found.map(linked);
+      const fn = { ...method!, name: named.get(key) ?? names.get(declaration)! };
       for (const each of [fn, ...callees])
         signatures.set(each.name, { fn: each, policy, returnsVoid, preconditions: 0, objects: new Map() });
       functions.push(fn);
       expanded.push(...callees);
       lowered.wider.set(fn, () =>
-        wider()?.map((version, i) => (i ? [callees[i - 1]!, version] : [fn, { ...version, name: fn.name }])),
+        wider()?.map((version, i) =>
+          i ? [callees[i - 1]!, linked(version)] : [fn, { ...linked(version), name: fn.name }],
+        ),
       );
     }
     // Report in the order of the source.
@@ -566,6 +590,7 @@ async function checkGroup(
     throws: mayThrow(functions),
     patchedClasses,
     replacedMembers,
+    overriders,
     unmodeled,
     goals,
   };
@@ -694,8 +719,8 @@ async function checkProgram(
 ): Promise<Checked> {
   const { pass, tests } = collectors;
   const describe = !!(collectors.assumptions ?? collectors.evidence);
-  const connect = (program: ts.Program, files: string[]) =>
-    connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {});
+  const connect = (program: ts.Program, files: string[], proofs?: (file: string) => readonly string[]) =>
+    connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs);
   let connection: ReturnType<typeof connect> | undefined;
   const loaded = loadProgram(paths, config, {
     classes,
@@ -731,7 +756,12 @@ async function checkProgram(
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
-  const { groups: connected, types, loaded: runs } = connection ?? connect(program, loaded.files);
+  const {
+    groups: connected,
+    types,
+    loaded: runs,
+  } = connection ??
+  connect(program, loaded.files, (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? []);
   const names = functionNames(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
@@ -819,6 +849,8 @@ function classInputs(
   apart: string[],
   /** Why these can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>,
+  /** The classes in other files that override a method, in the same way. */
+  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -905,6 +937,8 @@ function classInputs(
       wrongStore,
       replaced: (cls, key) =>
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
+      overridden: (cls, key) =>
+        overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
       seenAs: seenAs(sources, checker),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       running: [...running, ...generated.keys()],
@@ -1163,6 +1197,7 @@ export async function analyze(
     new Set([...files, ...checked.running]),
     checked.apart,
     new Map(checked.groups.flatMap((group) => [...group.replacedMembers])),
+    new Map(checked.groups.flatMap((group) => [...group.overriders])),
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();

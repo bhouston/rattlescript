@@ -674,6 +674,9 @@ class Execution {
   private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
   /** The objects whose constructor runs now. Their invariants need not hold yet. */
   private readonly unfinished: ObjectTerm[] = [];
+
+  /** The state at the call whose contract is read. Without one, `old(...)` is the state at the start of the method. */
+  private before?: Env;
   /** Where a field got one of these objects. */
   private readonly leaks: { path: Bool; loc: Location }[] = [];
 
@@ -2441,7 +2444,8 @@ class Execution {
         return this.heap.make();
       case 'field': {
         const object = this.place(e, env, path);
-        const map = e.entry ? this.heap!.entry.get(e.field) : (env.get('.' + e.field) as FieldMap | undefined);
+        const then = e.entry && !this.before ? this.heap!.entry.get(e.field) : undefined;
+        const map = then ?? ((e.entry && this.before ? this.before : env).get('.' + e.field) as FieldMap | undefined);
         if (!map) throw new Unsupported(loc, 'Unknown field ' + e.field);
         const when = e.entry ? ' at entry' : ' here';
         this.refuse(this.heap!.unset(map, object), `The field ${e.field} can have no value` + when, loc, path);
@@ -3582,14 +3586,19 @@ class Execution {
     if (kind === Op.Z3_OP_EQ && this.ctx.isIntVal(value!)) this.heap.state(term!, value.value());
   }
 
-  private preconditions(fn: Pick<Fn, 'name' | 'requires' | 'expanded'>, env: Env, path: Bool, call?: Location) {
-    for (const e of fn.requires) {
+  private preconditions(
+    fn: Pick<Fn, 'name' | 'requires' | 'expanded' | 'asks'>,
+    env: Env,
+    path: Bool,
+    call?: Location,
+  ) {
+    for (const [i, e] of fn.requires.entries()) {
       const value = this.clause(e, env, path);
       const test = predicate(value, e.loc);
       if (call) {
         this.queries.push({
           loc: call,
-          message: 'Precondition failed calling ' + (fn.expanded ? declaredName(fn.name) : fn.name),
+          message: fn.asks?.[i] ?? 'Precondition failed calling ' + (fn.expanded ? declaredName(fn.name) : fn.name),
           formula: path.and(test.not()),
         });
       } else {
@@ -3689,6 +3698,33 @@ class Execution {
     return result;
   }
 
+  /**
+   * Change `env` as a call can that runs a method or one of its overrides: the fields that the contract lets them write
+   * get an unknown value. Each keeps the invariants of every object, if they hold where it starts.
+   */
+  private anyOverride(fn: Fn, env: Env, path: Bool, loc: Location) {
+    const name = declaredName(fn.name);
+    // The proof of an override relies on fields that the constructor of the subclass has not set yet.
+    if (this.unfinished.length)
+      throw new Unsupported(loc, `A constructor cannot call ${name}, which a subclass overrides`);
+    let held = path;
+    for (const live of this.live) held = this.maintain(live, env, held, loc, 'call');
+    this.before = new Map(env);
+    const exits: Exit[] = [];
+    this.block(fn.body, env, path, exits);
+    // A block that returns leaves its fields in the exit.
+    for (const { name: field } of exits.length ? this.heap!.fields : [])
+      env.set('.' + field, exits[0]!.env.get('.' + field)!);
+    for (const { object, type, nullable, path: there } of this.live) {
+      let holds = there ? path.and(there) : path;
+      if (nullable) holds = holds.and(this.heap!.isNull(object).not());
+      const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
+      for (const { test } of this.invariantsOf(object, type, fields, holds))
+        this.queries.push({ assume: holds.implies(test) });
+    }
+    return { result: exits[0]?.result };
+  }
+
   private invoke(
     fn: Fn,
     args: (AnyTerm | Coll)[],
@@ -3758,7 +3794,8 @@ class Execution {
       !fn.decreases &&
       !fn.lemma &&
       !fn.trusted;
-    const summary = call && !fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline;
+    const summary =
+      call && (!!fn.relies || (!fn.expanded && !fn.spec && (fn.trusted || fn.ensures.length > 0) && !inline));
     if (fn.decreases && (previous || !summary)) {
       const rank = this.clause(fn.decreases, env, path);
       if (rank.sort !== 'number' && rank.sort !== 'bigint')
@@ -3780,6 +3817,10 @@ class Execution {
     // supplies exactly its declared guarantees. Assumptions enter the solver
     // only after the precondition and termination obligations above.
     if (previous || summary) {
+      const outer = this.before;
+      const given = fn.relies && this.anyOverride(fn, env, path, loc);
+      // The first proof that a call to any override relies on is the one of the method itself.
+      const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       for (const field of fn.fields ?? []) {
         if (isNullable(field.sort)) {
           const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
@@ -3798,15 +3839,15 @@ class Execution {
       if (isMixed(fn.sort)) {
         const { term, domain } = this.arbitrary(fn.sort, symbol);
         result = term;
-        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(domain) });
-      } else result = this.symbol(this.termSort(fn.sort), symbol);
+        this.queries.push({ source, assume: path.implies(domain) });
+      } else result = given?.result ?? this.symbol(this.termSort(fn.sort), symbol);
       if (result.sort === 'float64' && !this.inClause)
         for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
       // Evidence keeps a variable so that support can name the callee.
       if (this.evidence && result.sort === 'float64' && result.integer) {
         const { z, negativeZero } = result.integer;
         const integer: IntegerTerm = { sort: 'number', z: this.ctx.Int.const(symbol + 'Integer'), negativeZero };
-        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(integer.z.eq(z)) });
+        this.queries.push({ source, assume: path.implies(integer.z.eq(z)) });
         result = { ...fp.floating(fp.promote(integer.z, negativeZero)), integer };
       }
       if (parts.length && result.sort === 'number') {
@@ -3817,14 +3858,13 @@ class Execution {
       }
       if (fn.sort === 'float32' && result.sort === 'float64')
         this.queries.push({
-          source: { kind: 'callee', name: fn.name },
+          source,
           assume: path.implies(result.z.eq(fp.fround(result.z))),
         });
-      if (result.sort === 'number')
-        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(safe(result.z)) });
+      if (result.sort === 'number') this.queries.push({ source, assume: path.implies(safe(result.z)) });
       if (result.sort === 'string')
         this.queries.push({
-          source: { kind: 'callee', name: fn.name },
+          source,
           assume: lengthBound(result),
         });
       const facts = fn.ensures.map((post) => {
@@ -3842,9 +3882,11 @@ class Execution {
         });
       for (const test of facts)
         this.queries.push({
-          source: { kind: 'callee', name: fn.name },
+          source,
           assume: this.proved(fn, args, path).implies(test),
         });
+      this.before = outer;
+      if (given) for (const { name } of this.heap!.fields) caller!.set('.' + name, env.get('.' + name)!);
       return { result, output, arrays, path };
     }
     const exits: Exit[] = [];
@@ -4254,6 +4296,7 @@ export function dependencies(
   fn.ensures.forEach((post) => expr(post.expr));
   if (fn.decreases) expr(fn.decreases);
   for (const s of statements(fn.body)) expressions(s).forEach(expr);
+  for (const name of fn.relies ?? []) calls.set(name, fn.loc!);
   return calls;
 }
 
@@ -4449,11 +4492,13 @@ async function solveAlone(
   };
   const proofs = new Map<Fn[], Proof>();
   const verified = new Set<Fn[]>();
-  for (const members of ordered) {
+  const holds = (name: string) => verified.has(groups.get(name)!);
+  const shown = (name: string) => declaredName(displayName(name, options));
+  groups: for (const members of ordered) {
     const inputs: Proof[] = [];
     try {
       for (const fn of members) {
-        const issue = !fn.trusted && !fn.expanded && policy?.(fn);
+        const issue = !fn.trusted && !fn.expanded && !fn.overrides && policy?.(fn);
         if (issue) throw new Unsupported(fn.loc, issue);
         if (members.length > 1) {
           if (fn.spec || fn.callback)
@@ -4470,16 +4515,41 @@ async function solveAlone(
             if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
+          // The method that is not verified has a message, and so do the callers of `fn`.
+          if (fn.relies?.includes(name) && target !== members && !(target && verified.has(target))) continue groups;
           if (!target)
             throw new Unsupported(loc, (unsupported?.has(name) ? 'Unverified callee ' : 'Unknown function ') + name);
           if (target === members) {
+            if (members.some(({ relies }) => relies))
+              throw new Unsupported(
+                loc,
+                `Recursion through a method that a subclass overrides is unsupported, and a call in ${shown(fn.name)} can lead back to it`,
+              );
             if (fn.expanded)
               throw new Unsupported(loc, 'Recursion through ' + declaredName(fn.name) + ' is unsupported');
             if (!fn.decreases) throw new Unsupported(loc, 'Recursive call to ' + fn.name + ' requires decreases');
             continue;
           }
-          if (!verified.has(target)) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
+          if (!verified.has(target)) {
+            const [base, ...overrides] = target.find((callee) => callee.name === name)!.relies ?? [];
+            const failed = base && holds(base) && overrides.find((other) => !holds(other));
+            throw new Unsupported(
+              loc,
+              'Unverified callee ' +
+                declaredName(name) +
+                (failed ? `, because its override ${shown(failed)} is not verified` : ''),
+            );
+          }
           if (pass) inputs.push(proofs.get(target)!);
+        }
+        for (const name of fn.relies ?? []) {
+          const target = functions.find((other) => other.name === name)!;
+          if (target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
+          if (throws.has(name))
+            throw new Unsupported(
+              fn.loc,
+              `${shown(name)} can throw, so no call can rely on the contract of ${declaredName(fn.name)}, which a subclass overrides`,
+            );
         }
       }
       const goals = new Map<string, ProofGoal[]>();
@@ -4590,12 +4660,25 @@ async function solveAlone(
       report.diagnostics.push({ ...error.loc, message: error.message });
     }
   }
+  // The report has the method, and not each contract that it keeps.
+  const broken = functions.flatMap(({ name, overrides }) =>
+    overrides && !report.verified.includes(name) ? overrides : [],
+  );
+  const kept = new Set(functions.flatMap(({ name, overrides }) => (overrides ? name : [])));
+  report.verified = report.verified.filter((name) => !kept.has(name) && !broken.includes(name));
   if (review && !report.diagnostics.length) {
     const raises = mayThrow(functions.filter((fn) => !fn.trusted));
     for (const fn of functions) {
       // Projected methods can encode writes as synthetic return values.
       // An alternative body would have to throw on the same inputs.
-      if (fn.trusted || raises.has(fn.name) || (options.methodNames && declaredName(fn.name).includes('$'))) continue;
+      if (
+        fn.trusted ||
+        fn.relies ||
+        fn.overrides ||
+        raises.has(fn.name) ||
+        (options.methodNames && declaredName(fn.name).includes('$'))
+      )
+        continue;
       limits = limited.has(fn.name) ? limited : undefined;
       const cases = await reviewFunction(fn, async (variant) => {
         try {

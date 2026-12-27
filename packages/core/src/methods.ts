@@ -1,4 +1,5 @@
 import type { MethodSources, Misfit } from './method-source.js';
+import { derivedClasses } from './patches.js';
 import { hasBase, superCall } from './subclasses.js';
 import {
   boundNames,
@@ -1354,29 +1355,80 @@ export class Methods {
   }
 
   private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
-    const visit = (other: ts.Node): ts.ClassLikeDeclaration | undefined => {
-      if (
-        ts.isClassLike(other) &&
-        other !== cls &&
-        other.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) &&
-        match(other) &&
-        // The base of a nested class or a class expression can be a parameter
-        // or a local alias, so it is assumed to be this class.
-        (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
-      )
-        return other;
-      return ts.forEachChild(other, visit);
-    };
-    for (const file of this.filesOf(cls)) {
-      const found = visit(file);
-      if (found) return found;
+    for (const other of this.subclasses(cls, match)) return other;
+  }
+
+  private *subclasses(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
+    for (const file of this.filesOf(cls))
+      for (const other of derivedClasses(file))
+        if (
+          other !== cls &&
+          match(other) &&
+          // The base of a nested class or a class expression can be a parameter
+          // or a local alias, so it is assumed to be this class.
+          (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
+        )
+          yield other;
+    // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those
+    // whose methods are checked.
+    const known = new Set([...this.filesOf(cls)].map((file) => resolve(file.fileName)));
+    for (const path of this.checked?.generated ? [] : (this.checked?.inputs ?? []))
+      if (!known.has(resolve(path)) && ts.sys.fileExists(path))
+        for (const other of derivedClasses(this.read(resolve(path))))
+          if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
+  }
+
+  /**
+   * The methods that a call of `member` on an object declared as `cls` can run instead, which subclasses declare. Each
+   * is checked against the contract of `member`. Throws if one cannot be.
+   */
+  overriding(cls: ts.ClassDeclaration, member: ts.MethodDeclaration): ts.MethodDeclaration[] {
+    const key = memberKey(member.name)!;
+    const label = `${(member.parent as ts.ClassDeclaration).name?.text ?? 'class'}.${key}`;
+    const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
+    const all = [...this.subclasses(cls, ({ members }) => members.some(declares))];
+    for (const { file, name } of this.checked?.overridden?.(member.parent as ts.ClassDeclaration, key) ?? []) {
+      const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
+      const other = this.read(form).statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === name);
+      if (!other) throw new Error(`${label} is overridden in ${name}`);
+      // It can derive from the class that has the method, but not from this one.
+      if (!includesClass(all, other as ts.ClassDeclaration) && this.mayDerive(other as ts.ClassDeclaration, cls))
+        all.push(other as ts.ClassDeclaration);
     }
+    return all.map((other) => {
+      const reject = (reason = ''): never => {
+        const name = other.name?.text.replace(/\$$/, '') ?? 'a class expression';
+        throw new Error(`${label} is overridden in ${name}${reason && ', ' + reason}`);
+      };
+      if (!hasContractTag(member) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent)) return reject();
+      const [found, ...more] = other.members.filter(declares);
+      if (more.length || !found || !ts.isMethodDeclaration(found) || memberKey(found.name) !== key) return reject();
+      if (!hasContractTag(found)) return reject(`where it has no contract. Give it one to check it against ${label}`);
+      const chain = [...this.chain(other)];
+      const at = chain.findIndex((c) => includesClass([cls], c));
+      if (at < 0) return reject();
+      // A caller knows only the invariants of `cls`.
+      if (chain.slice(0, at).some((c) => classInvariants(c).length)) return reject('which has a class invariant');
+      const replaced = this.replacement(chain, key, 'properties');
+      if (replaced) throw new Error(`${label} may be replaced: ${replaced}`);
+      return found;
+    });
+  }
+
+  /** The methods with a contract in the base classes that a method overrides, nearest first. */
+  overridden(cls: ts.ClassDeclaration, { name }: ts.MethodDeclaration) {
+    const key = memberKey(name);
+    return [...this.chain(cls)]
+      .slice(1)
+      .flatMap(({ members }) => members.filter(ts.isMethodDeclaration))
+      .filter((m) => !isStaticMember(m) && memberKey(m.name) === key && hasContractTag(m));
   }
 
   // A method or accessor runs as declared only if nothing in the file, the
   // class or its base classes can replace it.
   // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if it runs through
-  // `super`, which looks in `receiver` first. Then no derived class can override it.
+  // `super`, which looks in `receiver` first. Then no derived class can override it. Without it, the method can be one
+  // that `overriding` lists.
   checkMember(
     cls: ts.ClassDeclaration,
     member: ts.MethodDeclaration | ts.AccessorDeclaration,
@@ -1403,9 +1455,13 @@ export class Methods {
       if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
-    const derived = above ? undefined : this.override(receiver, key, () => true);
-    if (derived)
-      throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
+    if (above) return;
+    if (ts.isMethodDeclaration(member)) this.overriding(receiver, member);
+    else {
+      const derived = this.override(receiver, key, () => true);
+      if (derived)
+        throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
+    }
   }
 
   // What reading or writing `key` on an instance of `type` does. Plain data

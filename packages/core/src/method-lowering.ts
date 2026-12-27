@@ -1,6 +1,7 @@
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
+import { resolve } from 'node:path';
 import ts from 'typescript';
 import { returnType } from './accessors.js';
 import { written as isWritten } from './array-reads.js';
@@ -62,7 +63,7 @@ import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { isGlobal } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
-import { isNotification, notification } from './notifications.js';
+import { isNotification, notification, notificationTag } from './notifications.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, type ObjectType, type Typed } from './scalar.js';
@@ -108,6 +109,10 @@ const reference = ({
 /** A method with a contract. Its callees follow it in `functions`, and calls run their bodies. */
 export interface LoweredMethod {
   declaration: Member | ts.ConstructorDeclaration;
+  /** What `Fn.relies` calls this proof. */
+  key: string;
+  /** The files with the proofs that the functions rely on. */
+  proofs: string[];
   /** The code of the method and its callees. */
   texts: string[];
   functions: Fn[];
@@ -123,6 +128,18 @@ export interface LoweredMethod {
 /** Locals turned out to be of the other kind, so the method has to be lowered again. */
 class Again extends Error {}
 
+const labelOf = (method: ts.Node) =>
+  `${(method.parent as ts.ClassDeclaration).name?.text}.${(method as Member).name?.getText() ?? 'constructor'}`;
+
+/**
+ * The name of a proof while the names of a run are not known: that a method keeps its contract, or that it keeps the one
+ * of `base`. A module can be read twice, so a node is no key.
+ */
+function proofKey(method: ts.Node, base?: ts.Node) {
+  const place = (node: ts.Node) => resolve(node.getSourceFile().fileName) + ':' + node.pos;
+  return `${labelOf(method)} (${place(method)}${base ? ' as ' + place(base) : ''})`;
+}
+
 /** Lower `Class.method` or `Class.constructor`. Throws if anything in the method or its callees is unsupported. */
 export function lowerMethod(
   source: ts.SourceFile,
@@ -132,6 +149,8 @@ export function lowerMethod(
   usage?: MethodFields,
   /** Read a plain number as a safe integer. */
   integers = false,
+  /** The method of a base class whose contract the method has to keep. Nothing else is checked then. */
+  base?: ts.MethodDeclaration,
 ): LoweredMethod {
   // Whether the method uses a numeric type shows only while it is lowered.
   const found = { numeric: false, loop: false };
@@ -140,7 +159,7 @@ export function lowerMethod(
     for (;;)
       try {
         known.names.clear();
-        return lowerWith(source, name, mixed, sources, methods, found, integers, known);
+        return lowerWith(source, name, mixed, sources, methods, found, integers, known, base);
       } catch (e) {
         if (!(e instanceof Again)) throw e;
       }
@@ -320,6 +339,7 @@ function lowerWith(
   found: { numeric: boolean; loop: boolean },
   integers: boolean,
   numbers: Numbers,
+  base?: ts.MethodDeclaration,
 ) {
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
@@ -337,7 +357,11 @@ function lowerWith(
     file: ts.SourceFile;
     views: Views;
     result?: Declared;
+    part?: Part;
   }
+  /** Only the contract is lowered: for a call that can run an override, or to check one, which is `runs`. */
+  type Part = { overrides: ts.MethodDeclaration[] } | { runs: ts.MethodDeclaration };
+  const same = (a: Part | undefined, b: Part | undefined) => (a && 'overrides' in a) === (b && 'overrides' in b);
   const lowered: Body[] = [];
   const active = new Set<ts.Node>();
   /** Every class in use that has invariants, by its name in the clauses. */
@@ -819,9 +843,10 @@ function lowerWith(
     code?: ReturnType<typeof withContract>,
     caller?: Views,
     inherited: ReadonlyMap<string, number> = new Map(),
+    part?: Part,
   ): Body {
     const sizes = [...inherited].map(String).sort().join();
-    const known = lowered.find((body) => body.method === method && body.sizes === sizes);
+    const known = lowered.find((body) => body.method === method && body.sizes === sizes && same(body.part, part));
     if (known) return known;
     const isMethod = !ts.isFunctionDeclaration(method);
     const constructs = ts.isConstructorDeclaration(method);
@@ -925,10 +950,10 @@ function lowerWith(
     // Two files can declare classes of one name.
     while (lowered.some(({ fn }) => declaredName(fn.name) === id)) id += "'";
     // Another file can have a class of the same name.
-    if (expanded) id += ' (' + name + ' in ' + source.fileName + ')';
+    if (expanded) id += ' (' + name + (base ? ' as ' + proofKey(base) : '') + ' in ' + source.fileName + ')';
     const fn: Fn = {
       name: id,
-      loc: location(declaration),
+      loc: location(part && 'runs' in part ? withContract(sources, part.runs).declaration : declaration),
       params,
       sort: arrayResult
         ? 'number'
@@ -947,8 +972,12 @@ function lowerWith(
       ...(expanded && { expanded }),
       ...(constructs && { constructs }),
       ...(result?.nullable && { nullable: true }),
+      ...(part &&
+        'overrides' in part && {
+          relies: [proofKey(method), ...part.overrides.map((override) => proofKey(override, method))],
+        }),
     };
-    const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result };
+    const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part };
     lowered.push(entry);
     accessed.set(fn, accesses);
     /** What `this` is: the receiver, or in a getter that is expanded the object that is read. */
@@ -1008,17 +1037,126 @@ function lowerWith(
       };
     }
 
-    /** The field that a path such as `this.min.x` in `@preserves` names. */
-    function preserved(path: string) {
+    /** The field that a path such as `this.min.x` in `@preserves` or `@writes` names. */
+    function named(path: string, tag: string) {
       const [root, ...keys] = path.split('.') as [string, ...string[]];
       const key = keys.pop();
       const { loc } = self.expr;
       const known = root === 'this' ? self.object : objects.get(root);
-      if (!key || !known) return fail(method, 'Expected paths to fields in @preserves');
+      if (!key || !known) return fail(method, `Expected paths to fields in @${tag}`);
       const param: Typed = { sort: 'object', expr: { kind: 'var', name: root, loc }, object: known };
       const object = keys.reduce((from, step) => load(from, step, use(from, step, method), loc), param);
-      if (use(object, key, method).sort === 'object') fail(method, 'A reference is unsupported in @preserves');
+      return { object, key, declared: use(object, key, method) };
+    }
+
+    function preserved(path: string) {
+      const { object, key, declared } = named(path, 'preserves');
+      if (declared.sort === 'object') fail(method, 'A reference is unsupported in @preserves');
       return { object: object.expr, field: key, path };
+    }
+
+    /** What a call can rely on if it can run an override: only the fields in `@writes` change. */
+    function anyOverride(): Stmt[] {
+      const unsupported = (what: string) =>
+        fail(method, `${what} in the contract of ${labelOf(method)}, which a subclass overrides`);
+      if (views.views.size || layout) unsupported('A Float64Array is unsupported');
+      if (arrayResult || missing || result?.nullable) unsupported('This result type is unsupported');
+      const lists = { reads: permissionOf(method, 'reads'), writes: permissionOf(method, 'writes') };
+      // Without a list, the overrides can read anything.
+      if (!lists.reads) accesses.push({ key: 'any field', kind: 'read' });
+      for (const path of lists.reads ?? []) {
+        const [root, ...keys] = path.split('.');
+        accesses.push({ root: [root, ...keys.slice(0, -1)].join('.'), key: keys.at(-1)!, kind: 'read' });
+      }
+      const changes = (lists.writes ?? []).flatMap((path, i): Stmt[] => {
+        const { object, key, declared } = named(path, 'writes');
+        if (declared.sort === 'object') unsupported(`${path} is no number, string or boolean, so it is unsupported`);
+        const { loc } = object.expr;
+        accesses.push({ root: object.object?.path, key, kind: 'write', type: object.object?.type });
+        return [
+          // An override can leave the field alone, so it needs a value before the call.
+          { kind: 'const', name: '#before' + i, expr: load(object, key, declared, loc).expr, loc },
+          { kind: 'write', object: object.expr, field: key, loc },
+        ];
+      });
+      if (fn.sort !== 'object') return changes;
+      const same = fn.ensures.flatMap(({ result: name, expr }) => {
+        const is = (e: Expr, of: (name: string) => boolean) => e.kind === 'var' && of(e.name);
+        const { loc } = expr;
+        return expr.kind === 'binary' &&
+          expr.op === '===' &&
+          is(expr.left, (n) => n === name) &&
+          expr.right.kind === 'var'
+          ? [{ kind: 'return', expr: expr.right, loc } as const]
+          : [];
+      });
+      return [
+        ...changes,
+        same[0] ?? unsupported('Without `@ensures result === this`, an object as the result is unsupported'),
+      ];
+    }
+
+    /** Run an override with the arguments of this method. */
+    function runOverride(target: ts.MethodDeclaration): Stmt[] {
+      const { loc } = fn;
+      const text = `${labelOf(target)} overrides ${labelOf(method)}`;
+      const reject = (reason: string) => fail(target, `${text}, but ${reason}`);
+      const given = lowerCallable(type, target, true);
+      if (views.views.size || layout || given.views.views.size) reject('a Float64Array is unsupported there');
+      if (arrayResult || missing || given.fn.arrayResult || given.result?.missing)
+        reject('this result type is unsupported there');
+      const values = params.slice(1).map(({ name, sort }): Typed => {
+        const object = objects.get(name);
+        return { sort: sort as Sort, expr: { kind: 'var', name, loc }, ...(object && { object }) };
+      });
+      const paths = new Map([['this', 'this']]);
+      const actuals = target.parameters.map((param, i) => {
+        const { name, sort } = given.fn.params[i + 1]!;
+        const initial = defaultOf(target, param);
+        const value =
+          values[i] ??
+          (optionalScalar(param)
+            ? { sort: 'undefined' as const, expr: { kind: 'literal' as const, value: undefined, loc } }
+            : // It gets no argument, so it always has its default.
+              initial && ts.isNumericLiteral(initial)
+              ? integer(Number(initial.text), loc)
+              : reject(`${name} is no parameter of ${labelOf(method)}`));
+        if (value.object?.path) paths.set(name, value.object.path);
+        return assigned(value, { ...annotated(target, param)?.declared, sort: sort as Sort }, param);
+      });
+      accesses.push(
+        ...accessed.get(given.fn)!.map((access) => {
+          const [root, ...rest] = access.root?.split('.') ?? [];
+          const from = root && paths.get(root);
+          return { ...access, root: root === fresh ? access.root : from && [from, ...rest].join('.') };
+        }),
+      );
+      const clauses = clausesOf(target, 'requires');
+      const types = given.fn.requires.length - clauses.length;
+      given.fn.asks = given.fn.requires.map((_, i) =>
+        i < types
+          ? `${text}, but the type of one of its parameters allows less`
+          : `${text}, but needs more: the contract of ${labelOf(method)} does not imply @requires ${clauses[i - types]}`,
+      );
+      const guarantees = clausesOf(method, 'ensures');
+      const refined = fn.ensures.length - guarantees.length;
+      fn.ensures = fn.ensures.map((post, i) => ({
+        ...post,
+        expr: { ...post.expr, loc },
+        message:
+          i < refined
+            ? `${text}, but can return a value that is not of the declared type ${post.refinement}`
+            : `${text}, but does not keep its @ensures ${guarantees[i - refined]}`,
+      }));
+      const expr: Expr = { kind: 'call', loc, name: given.fn.name, args: [self.expr, ...actuals] };
+      if (returnsVoid) return [{ kind: 'const', name: '#call', expr, loc }];
+      if (isVoid(target)) reject('returns nothing');
+      const value: Typed = {
+        sort: given.fn.sort as Sort,
+        expr,
+        ...(given.result?.sort === 'object' && { object: reference(given.result) }),
+      };
+      return [{ kind: 'return', expr: assigned(value, { ...result, sort: fn.sort as Sort }, target), loc }];
     }
 
     /** The operand of `old(...)` or of a snapshot. */
@@ -1553,8 +1691,14 @@ function lowerWith(
           : ts.isIdentifier(callee)
             ? methods.helper(cls)
             : methods.method(cls, callee.name.text, true, superUser(callee, method));
-      if (target === root) fail(node, 'Recursive method call');
-      const before = lowered.find((body) => body.method === target);
+      if (target === root && !base) fail(node, 'Recursive method call');
+      // Only its contract says what a method does that an object of a subclass can have another one for.
+      const overrides =
+        ts.isMethodDeclaration(target) && !(ts.isPropertyAccessExpression(callee) && superUser(callee, method))
+          ? methods.overriding(methods.resolve(cls), target)
+          : [];
+      const part = overrides.length ? { overrides } : undefined;
+      const before = lowered.find((body) => body.method === target && same(body.part, part));
       // Each class can declare the fields of an inherited method in its own way.
       if (before && ts.isMethodDeclaration(target) && !methods.sameType(before.type, cls))
         fail(node, 'Calls of ' + name + ' on objects of two classes are unsupported');
@@ -1571,6 +1715,8 @@ function lowerWith(
         if (omitted && optionalScalar(param)) return { omitted };
         const written =
           omitted && !initializer && ts.isMethodDeclaration(target) && overloadDefault(target, name.getText());
+        if (part && omitted)
+          fail(node, `A subclass overrides ${labelOf(target)} and can have another default. Write every argument`);
         return {
           arg:
             (omitted ? (initializer ?? written) : arg) || fail(node, 'Expected every argument of ' + callee.getText()),
@@ -1592,8 +1738,9 @@ function lowerWith(
         target,
         true,
         undefined,
-        receiver?.object?.path === 'this' ? views : undefined,
-        sizes,
+        receiver?.object?.path === 'this' && !part ? views : undefined,
+        part ? undefined : sizes,
+        part,
       );
       if (!outer) active.delete(target);
       const body = entry.fn;
@@ -2020,7 +2167,10 @@ function lowerWith(
         initializers: (lowering: Lowering) =>
           hasBase(declaration.parent as ts.ClassDeclaration) ? [] : initializers(lowering),
       }),
+      ...(part && { instead: () => ('runs' in part ? runOverride(part.runs) : anyOverride()) }),
     };
+    if (part && ts.getJSDocTags(method).some(notificationTag))
+      fail(method, `The contract of ${labelOf(method)}, which a subclass overrides, cannot name a notification`);
     const constants = moduleConstants(declaration.getSourceFile(), checker);
     refuseFeatures(declaration, checker);
     const locals = { ...noNumbers(), floats: numbers.floats, whole: numbers.whole, folds: numbers.folds };
@@ -2077,26 +2227,43 @@ function lowerWith(
   );
   if (accessor?.modifiers?.length) fail(accessor, 'Expected an instance accessor');
   if (accessor) methods.checkMember(cls, accessor);
-  const root =
+  const member =
     accessor ?? (methodName === 'constructor' ? methods.creator(type, false) : methods.method(type, methodName));
-  if (ts.isConstructorDeclaration(root)) rejectLostType(root);
-  const checked = lowerCallable(type, root, false).fn;
+  if (ts.isConstructorDeclaration(member)) rejectLostType(member);
+  const root = base ?? member;
+  const checked = lowerCallable(
+    type,
+    root,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    base && { runs: member as ts.MethodDeclaration },
+  ).fn;
   if (replaced.size && readsCell) fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
   // A number that is stored in the field would leave it null.
   for (const [key, node] of absent)
     if (heap.some(({ name: other }) => other === key))
       fail(node, 'The field ' + key + ' is null here but a number elsewhere');
-  for (const { method, fn } of lowered) checkAccess(method, accessed.get(fn)!, replaced);
+  for (const { method, fn, part } of lowered)
+    if (!part || 'runs' in part) checkAccess(method, accessed.get(fn)!, replaced, part?.runs);
   // The replacement can throw after it has changed the field.
   if (notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
     fail(notified, 'A notification that the application can replace is unsupported with try');
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
-  for (const { copy } of lowered) standardCalls(copy, written, own);
+  for (const { copy, part } of lowered) {
+    // Only the contract of such a method was lowered.
+    const read = part
+      ? copy.body!.statements.filter((node) => /^\w*(?:requires|ensures)\(/.test(node.getText()))
+      : [copy];
+    for (const node of read) standardCalls(node, written, own);
+  }
   const others = unknownObjects(accessed.get(checked)!, root);
   if (others.length) checked.others = others;
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
-    ({ fn, copy }) =>
+    ({ fn, copy, part }) =>
+      part ||
       globals.length ||
       fn.sort === 'object' ||
       fn.params.some(({ name, sort }) => sort === 'object' && name !== 'this') ||
@@ -2118,6 +2285,10 @@ function lowerWith(
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
   const used = accessed.get(checked)!;
+  const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh);
+  if (change && !base && ts.isMethodDeclaration(root) && !permissionOf(root, 'writes'))
+    checked.unlisted = `${labelOf(root)} changes ${change.root ?? 'an object'}.${change.key}, and a subclass overrides it. List what it changes in @writes`;
+  if (base) checked.overrides = proofKey(member);
   if (found.loop) {
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
     // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those.
@@ -2151,7 +2322,13 @@ function lowerWith(
     return ts.isFunctionDeclaration(method) ? text : `class C {${text}}`;
   });
   return {
-    declaration: root,
+    declaration: member,
+    key: proofKey(member, base),
+    proofs: lowered.flatMap(({ method, part }) =>
+      part && 'overrides' in part
+        ? [method, ...part.overrides].map((node) => resolve(node.getSourceFile().fileName))
+        : [],
+    ),
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],
@@ -2164,18 +2341,40 @@ function lowerWith(
 export const permittedPaths = (comment: string) =>
   comment.trim() === 'none' ? [] : comment.split(',').map((path) => path.trim());
 
-/** Check `@reads` and `@writes` against the paths that a body and its callees use. */
-function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet<string>) {
-  for (const { tagName, comment } of ts.getJSDocTags(method)) {
-    const kind = ({ reads: 'read', writes: 'write' } as const)[tagName.text];
-    if (!kind) continue;
-    const allowed = permittedPaths(String(comment));
+/** The paths in `@reads` or `@writes`, or undefined without the tag. */
+function permissionOf(method: Callable, kind: 'reads' | 'writes') {
+  const tag = ts.getJSDocTags(method).find(({ tagName }) => tagName.text === kind);
+  return tag && permittedPaths(String(tag.comment));
+}
+
+/** The text of each clause of a method. */
+const clausesOf = (method: Callable, kind: 'requires' | 'ensures') =>
+  ts.getJSDocTags(method).flatMap(({ tagName, comment }) => (tagName.text === kind ? String(comment).trim() : []));
+
+/**
+ * Check `@reads` and `@writes` against the paths that a body and its callees use. The accesses can be those of an
+ * `override`, for which a method without `@writes` allows no write.
+ */
+function checkAccess(
+  method: Callable,
+  accesses: Access[],
+  replaced: ReadonlySet<string>,
+  override?: ts.MethodDeclaration,
+) {
+  for (const kind of ['read', 'write'] as const) {
+    const allowed = permissionOf(method, `${kind}s`) ?? (override && kind === 'write' ? [] : undefined);
+    if (!allowed) continue;
     for (const { root, key, kind: used, element } of accesses) {
       // Nobody else has the object of a constructor yet.
       if (used !== kind || root === fresh) continue;
       const [first, ...steps] = root?.split('.') ?? [];
       if (!first || first === fresh || [...steps, ...(element ? [key] : [])].some((step) => replaced.has(step)))
         fail(method, `Cannot name the object in a ${kind} of ${key}`);
+      if (override && !allowed.includes(root + '.' + key))
+        fail(
+          override,
+          `${labelOf(override)} overrides ${labelOf(method)}, but ${kind}s ${root}.${key}, which is not in the @${kind}s of ${labelOf(method)}`,
+        );
       if (!allowed.includes(root + '.' + key))
         fail(method, `Undeclared ${kind} of ${root}.${key} in ${method.name!.getText()}`);
     }

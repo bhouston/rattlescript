@@ -144,6 +144,8 @@ export class MethodSources {
     readonly inputs: readonly string[] = [],
     /** Why a file that no import connects can replace a method or an accessor of a class. */
     readonly replaced?: ClassInputs['replaced'],
+    /** The subclasses in other files that override a method, if an ordinary run has found that each can be checked. */
+    readonly overridden?: ClassInputs['overridden'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */

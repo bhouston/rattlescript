@@ -2035,7 +2035,7 @@ export class D extends A {
     return 2;
   }
 }`,
-    message: 'A.f is overridden in D',
+    message: 'A.f is overridden in D, where it has no contract. Give it one to check it against A.f',
   },
   {
     name: 'sub in fn',
@@ -2189,7 +2189,7 @@ export class D extends A {
     return 2;
   }
 }`,
-    message: 'A.f is overridden in D',
+    message: 'A.f is overridden in D, where it has no contract. Give it one to check it against A.f',
   },
   {
     name: 'ts sub field',

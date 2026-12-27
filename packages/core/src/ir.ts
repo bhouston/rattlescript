@@ -612,6 +612,18 @@ export interface Fn {
   preserves?: { object: Expr; field: string; path: string }[];
   // A method that is only a callee. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /**
+   * The contract of a method that subclasses override, for a call that can run any of them. It is `expanded`, and the
+   * body only gives new values to the fields in `@writes`. These are the names of the proofs that it needs: that of the
+   * method, and one for each override.
+   */
+  relies?: string[];
+  /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
+  overrides?: string;
+  /** Why no call can use the contract of the method, but only its body: it writes a field that no `@writes` lists. */
+  unlisted?: string;
+  /** The messages for `requires`, if the calls of an override are checked. */
+  asks?: string[];
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */
