@@ -282,6 +282,15 @@ test('a script behind an import with a query counts as connected', async () => {
   // `q.js` is connected only through the script.
   const passes = "import { Q } from './q.js';\nexport const patch = (o = Q) => { o.prototype.a = () => 2; };\npatch();";
   expect(await files('./c.js?x', passes, '')).toEqual([]);
+  // Two files that share only a script.
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+  write('q.js', `import { box } from './box.js?x';\nexport ${method}export const put = () => box.push(Q);\n`);
+  write('b.js', "import './patch.js?x';\n");
+  write('patch.js', "import { box } from './box.js?x';\nconst [o] = box;\no.prototype.a = () => 2;\n");
+  write('box.js', '/** @type {any[]} */\nexport const box = [];\n');
+  expect((await verify([join(folder, 'q.js'), join(folder, 'b.js')])).verified).toEqual([]);
   // No import loads a text.
   expect(await files('./d.js', "import { Q } from './q.js';\nQ.prototype.a = () => 2;", "return './c.js?x';")).toEqual([
     'Q.a',

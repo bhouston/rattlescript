@@ -144,8 +144,14 @@ function connectedFiles(
   }
   for (const file of files) visit(file);
   for (const [file, links] of edges)
-    for (const other of [...proofs(file), ...running(urlImports(file))])
-      if (edges.get(other)?.add(file)) links.add(other);
+    for (const other of proofs(file)) if (edges.get(other)?.add(file)) links.add(other);
+  // Such a script also connects the files that load it with each other and with those that it loads.
+  const checked = new Set(edges.keys());
+  for (const file of checked)
+    for (const other of running(urlImports(file))) {
+      edges.set(other, (edges.get(other) ?? new Set()).add(file));
+      edges.get(file)!.add(other);
+    }
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
   const components: string[][] = [];
@@ -155,7 +161,7 @@ function connectedFiles(
       for (const link of edges.get(file)!) component.add(link);
       edges.delete(file);
     }
-    components.push([...component]);
+    components.push([...component].filter((file) => checked.has(file)));
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
