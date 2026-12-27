@@ -481,12 +481,17 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   // Omitted trailing arguments take their constant defaults or are undefined.
   const defaults = parameters.map((p) => p.initializer);
   const unreadInputs = parameters.map((p) => unreadParameter(p, checker));
+  // The arguments from a rest parameter on are the elements of its array, which can be empty.
+  const rest = parameters.at(-1)?.dotDotDotToken ? inputs.length - 1 : -1;
   const optional = inputs.map((input, i) => {
-    if (unreadInputs[i]) return true;
+    if (unreadInputs[i] || i === rest) return true;
     const sort = target.fn.params.find((p) => p.name === input)?.sort;
     return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
   });
-  const given = node.arguments.length - offset - Number(generic);
+  if (rest >= 0 && node.arguments.some(ts.isSpreadElement))
+    fail(node, 'A spread argument is unsupported in a call of a function with a rest parameter. Pass each value');
+  const given =
+    node.arguments.length > rest && rest >= 0 ? inputs.length : node.arguments.length - offset - Number(generic);
   if (
     given > inputs.length ||
     (given < inputs.length && (offset || generic || defaults.slice(given).some((d, i) => !d && !optional[given + i])))
@@ -602,6 +607,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name)))
         unread.push(lowering.expression(local, scope, mode).expr);
       return [];
+    }
+    if (i === rest) {
+      const sort = target.fn.params.find((p) => p.name === input)!.sort as ArraySort;
+      const values = node.arguments.slice(rest).map((arg) => lowering.expected(arg, scope, mode, elementSort(sort)));
+      return [{ kind: 'elements', loc: location(node.arguments[rest] ?? node), sort, values }];
     }
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;

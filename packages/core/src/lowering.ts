@@ -164,7 +164,7 @@ export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectB
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
   ts.isObjectBindingPattern(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
 
-/** The name of a parameter. One of a function can have a default or be optional. */
+/** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
   if (!ts.isIdentifier(param.name))
     fail(
@@ -172,7 +172,7 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
       'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
     );
   if (param.name.text === 'this') fail(param, thisUnsupported);
-  if (param.dotDotDotToken || ((param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
+  if (((param.dotDotDotToken || param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
     return fail(param, 'Only simple required parameters are supported');
   }
   return param.name;
