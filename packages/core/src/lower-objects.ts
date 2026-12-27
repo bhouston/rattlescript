@@ -60,7 +60,9 @@ export function fieldPath(lowering: Lowering, node: ts.Expression): [owner: stri
   if (ts.isIdentifier(node)) {
     const name = lowering.nameOf(node);
     const dot = name.lastIndexOf('.');
-    return dot > 0 && !objects.has(name) ? [name.slice(0, dot), name.slice(dot + 1)] : undefined;
+    const owner = name.slice(0, dot);
+    // The name of an array in a record has a dot too, as `r.data`.
+    return dot > 0 && objects.has(owner) && !objects.has(name) ? [owner, name.slice(dot + 1)] : undefined;
   }
   if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
   const owner = objectPath(lowering, node.expression);
@@ -110,7 +112,7 @@ export function external(
   mode: Mode,
   access: ts.Expression = call.expression,
 ): ExternalCall | undefined {
-  const { checker, libs, fn, objects, mixed, float64, fieldsRead } = lowering;
+  const { checker, libs, objects, mixed, float64, fieldsRead } = lowering;
   // The global parseFloat and parseInt are the functions of Number with these names.
   const parse =
     ts.isIdentifier(access) &&
@@ -130,7 +132,7 @@ export function external(
     fail(call, 'Expected the global ' + receiver + ' object');
   if (!mixed && spec.float64 !== float64)
     fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');
-  if (mode.inContract || mode.inAssertion || mode.quantified || fn.spec || fn.lemma)
+  if (lowering.proofContext(mode) || mode.quantified)
     fail(call, 'External methods are only supported in executable code');
   const required = spec.params.filter((p) => !p.optional).length;
   if (call.typeArguments || call.arguments.length < required || call.arguments.length > spec.params.length)
@@ -189,7 +191,7 @@ export function methodCall(
   scope: Scope,
   mode: Mode,
 ): Typed {
-  const { checker, fn, objects } = lowering;
+  const { checker, objects } = lowering;
   const loc = location(node);
   const call = external(lowering, node, scope, mode);
   if (call) {
@@ -201,7 +203,7 @@ export function methodCall(
     const type = checker.getTypeAtLocation(receiver).getSymbol()?.name ?? receiver.getText();
     fail(node, unsupportedStyle(node, checker) ?? `Unsupported library method ${type}.${method}`);
   }
-  if (!spec.encoding && (mode.inContract || mode.inAssertion || fn.spec))
+  if (!spec.encoding && lowering.proofContext(mode))
     fail(node, 'Unmodeled library reads inside contracts are unsupported');
   if (node.arguments.length !== 1 && !(spec.littleEndian && node.arguments.length === 2))
     fail(node, 'Invalid argument count for ' + method);

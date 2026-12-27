@@ -311,7 +311,8 @@ test('nothing that a proof relies on can throw', async () => {
     {},
     '.rts',
   );
-  expect(report.verified).toEqual(['positive']);
+  // The condition of a loop runs.
+  expect(report.verified).toEqual(['positive', 'test']);
   const asserted = 'An assertion cannot call positive, which may throw';
   const inside = 'Calls inside contracts are unsupported';
   expect(report.messages.toSorted()).toEqual(
@@ -322,7 +323,6 @@ test('nothing that a proof relies on can throw', async () => {
       'Unverified callee lie',
       asserted,
       asserted,
-      inside,
       inside,
       inside,
     ].toSorted(),

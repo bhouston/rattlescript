@@ -193,7 +193,7 @@ export function truncate(s: string, n: int): string {
 - **A call that throws ends the caller too.** After the call, the caller knows the postconditions of the callee. The postconditions of the caller also hold only when it returns.
 - **Some permitted input must return.** If the solver proves that every input throws, the check fails with `Every permitted input throws, so the postconditions say nothing`. A function in which every path ends in a `throw` is rejected.
 - **What can be thrown.** Only `new` with `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError`, and at most a message. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds. Options such as `{ cause }`, other values and other classes are rejected.
-- **What cannot throw.** Contracts, loop conditions, assertions, lemmas, specifications and array callbacks cannot throw or call a function that may.
+- **What cannot throw.** Contracts, assertions, lemmas, specifications and array callbacks cannot throw or call a function that may.
 
 ## `try`, `catch` and `finally`
 

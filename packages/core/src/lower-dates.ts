@@ -159,7 +159,7 @@ export function dateUpdate(lowering: Lowering, call: ts.CallExpression, scope: S
 
 /** `+d`, `d1 < d2`, a call of a method of a Date, and `new Date(x)` where it cannot be. */
 export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
-  const { checker, libs, fn, mixed, float64 } = lowering;
+  const { checker, libs, mixed, float64 } = lowering;
   const loc = location(node);
   const time = (value: ts.Expression) => timeValue(lowering, value, scope, mode);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.PlusToken) {
@@ -201,7 +201,7 @@ export function dateValue(lowering: Lowering, node: ts.Expression, scope: Scope,
   const utc = own && /^getUTC(.*)$/.exec(method)?.[1];
   if (utc && !mode.quantified)
     return { sort: 'float64', expr: { kind: 'date', of: 'get', name: utc, operand: date, args: [], loc } };
-  if (mode.inContract || mode.inAssertion || mode.quantified || fn.spec || fn.lemma)
+  if (lowering.proofContext(mode) || mode.quantified)
     fail(
       node,
       `Date.${method} is supported only in executable code, because two calls are unrelated here. Use getTime() in a contract`,

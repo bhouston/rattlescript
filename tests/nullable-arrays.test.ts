@@ -340,3 +340,19 @@ export class V {
   expect(inMethod.verified).toEqual([]);
   expect(inMethod.messages).toHaveLength(1);
 });
+
+test('a name of an array that can be null can mean another array in a later block', async () => {
+  const { verified, messages } = await check(`
+export function f(ys: readonly number[] | null, c: boolean): number {
+  if (c) { const xs = ys?.map((y) => y + 1); return xs ? xs.length : 0; }
+  const xs = [1, 2];
+  return xs.length;
+}
+export function wrong(ys: readonly number[] | null, c: boolean): number {
+  if (c) { const xs = [1, 2]; return xs.length; }
+  const xs = ys?.map((y) => y + 1);
+  return xs!.length;
+}`);
+  expect(verified).toEqual(['f']);
+  expect(messages).toEqual(['xs can be undefined']);
+});

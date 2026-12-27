@@ -80,9 +80,6 @@ test.each([
   [f('assert s.probe(1) > 0; return x;'), external],
   [f('assert s.read(0) > 0; return x;'), unmodeled],
   // Loop tests are pure, but they run.
-  [loop('i < 5 && s.probe(1) > 0'), external],
-  [loop('i < 5 && s.read(0) > 0'), unmodeled],
-  [loop('next(i) < 5'), call],
   [loop('i < 5 && valid(i)'), spec],
   [loop('i < 5 && forall(0, 1, (j: number) => j === 0)'), quantifier],
   [f('ghost const g = x; let i = 0; while (i < g) { i = i + 1; } return i;'), ghost],
@@ -104,6 +101,17 @@ test.each([
   [f('return xs.every(y => { const z = w; const w = y; return z > 0; }) ? 1 : 0;'), 'Callback local used before'],
 ])('rejects %s', (text, message) => {
   expect(messages(text)).toEqual([expect.stringContaining(message)]);
+});
+
+test('calls functions and library methods in a loop test, but not in its invariant', () => {
+  for (const [condition, message] of [
+    ['s.probe(1) > 0', external],
+    ['s.read(0) > 0', unmodeled],
+    ['next(i) < 5', call],
+  ] as const) {
+    expect(messages(loop(`i < 5 && ${condition}`))).toEqual([]);
+    expect(messages(loop('i < 5', `invariant ${condition};`))).toEqual([expect.stringContaining(message)]);
+  }
 });
 
 test('admits error budgets only in proofs', () => {

@@ -53,7 +53,7 @@ export interface Mode {
   readonly inContract?: boolean;
   /** In `assert(...)`. Unlike a contract, it can call a verified function. */
   readonly inAssertion?: boolean;
-  /** In the test of a loop. It is as pure as a contract, but it runs, so nothing proof-only is allowed. */
+  /** In the test of a loop. It changes nothing, but it runs. So it can call functions, and nothing proof-only is allowed. */
   readonly loopTest?: boolean;
   /** Evaluated for every index of a range or an array. */
   readonly quantified?: boolean;
@@ -570,12 +570,22 @@ export class Lowering {
     this.newArrays.delete(name);
     this.collections.delete(name);
     this.dates.delete(name);
+    for (const array of this.optionalArrays.keys())
+      if ((array === name || array.startsWith(name + '.')) && !scope.has(presenceOf(array)))
+        this.optionalArrays.delete(array);
     this.names.set(this.checker.getSymbolAtLocation(id)!, path ?? name);
     return name;
   }
 
   /** The array that a field of an object holds, as in `order.items`. */
-  fieldArray(given: ts.Expression): RecordPath | undefined {
+  fieldArray(node: ts.Expression): RecordPath | undefined {
+    const path = this.fieldPath(node);
+    if (path?.when) fail(node, unprovedArray(node));
+    return path;
+  }
+
+  /** The same for a look at what the field is. */
+  fieldPath(given: ts.Expression): RecordPath | undefined {
     const node = plainName(given);
     if (!ts.isPropertyAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
@@ -600,7 +610,6 @@ export class Lowering {
       );
     };
     const path = pathOf(node);
-    if (path?.array && path.when) fail(node, unprovedArray(node));
     return path?.array && path;
   }
 
@@ -690,7 +699,7 @@ export class Lowering {
     const id = plainName(node);
     const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
     const part = this.parts.get(node);
-    const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldArray(id);
+    const path = part ? part.records : symbol ? this.recordParams.get(symbol) : this.fieldPath(id);
     const name = path?.array ? path.name : (part?.name ?? (symbol && this.names.get(symbol)));
     return name && this.optionalArrays.has(name) ? name : undefined;
   }
@@ -970,8 +979,10 @@ export class Lowering {
     const lower = () => this.withCalls(node, () => this.lowerStatement(this, node, scope));
     if (!this.optionalArrays.size) return lower();
     const before = this.there;
-    // Other code can change a field while an async function waits, so there each read has its own proof.
-    const arrays = [...this.optionalArrays.keys()].filter((name) => !name.includes('.') || !isAsync(this.declaration));
+    // Other code can change a field of a parameter while an async function waits, so there each read has its own proof.
+    const changes = (name: string) =>
+      name.includes('.') && isAsync(this.declaration) && this.fn.params.some((p) => p.name === presenceOf(name));
+    const arrays = [...this.optionalArrays.keys()].filter((name) => !changes(name));
     // A name in the scope says that an earlier statement of the block or of one around it has the proof.
     const known = (name: string) => '#there:' + name;
     const there = new Set(arrays.filter((name) => scope.has(known(name))));
