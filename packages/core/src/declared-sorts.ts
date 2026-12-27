@@ -6,6 +6,7 @@ import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
 import { packFile, platformFile } from './library.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
+import { parameterType, resultType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { dateHint, fail, location } from './unsupported.js';
 
@@ -322,7 +323,7 @@ export function plain(type: ts.Type, opaque = false) {
 }
 
 /** The one value of a literal type as JavaScript writes it. */
-function literalText(t: ts.Type): string | undefined {
+export function literalText(t: ts.Type): string | undefined {
   if (t.flags & ts.TypeFlags.EnumLiteral) return;
   if (t.flags & ts.TypeFlags.BooleanLiteral) return (t as { intrinsicName?: string }).intrinsicName;
   if (t.isStringLiteral()) return JSON.stringify(t.value);
@@ -665,10 +666,10 @@ export function numericDefaults(
     !!tags.length ||
     annotated(node) ||
     node.parameters.some((param) => {
-      const t = ts.getJSDocType(param);
+      const t = parameterType(param, checker);
       return t && annotated(t);
     }) ||
-    !!annotationSort(scalarAnnotation(ts.getJSDocReturnType(node)), checker);
+    !!annotationSort(scalarAnnotation(resultType(node, checker)), checker);
   const floating = mixed || legacyFloat;
   return { mixed, floating, defaultSort: floating && mode !== 'int' ? 'float64' : 'number' };
 }
@@ -957,7 +958,7 @@ export function setSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker, 
 
 /** The `Map` or `Set` that the type of a parameter lets a function whose body is not read change. */
 export function changedCollection(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
-  const type = param.type ?? ts.getJSDocType(param);
+  const type = parameterType(param, checker);
   return (['Map', 'Set'] as const).find(
     (name) => collectionTypes(type, checker, name) && !type!.getText().startsWith('Readonly'),
   );
@@ -982,7 +983,7 @@ export function parameterSort(
   /** Whether the parameter can be null or undefined. */
   nil = false,
 ): Param['sort'] {
-  const annotation = param.type ?? ts.getJSDocType(param);
+  const annotation = parameterType(param, checker);
   const set = setSort(annotation, checker, policy);
   if (set) return set;
   const collection = annotatedCollection(annotation, checker, policy);

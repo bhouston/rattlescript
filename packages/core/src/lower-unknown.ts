@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { allKinds, knownSort, plain } from './declared-sorts.js';
 import { isGeneric, sortParts, type Expr, type Stmt } from './ir.js';
-import { platformFile } from './library.js';
+import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { opaque, type Typed } from './scalar.js';
@@ -13,15 +13,6 @@ const inner = (node: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(node) ? inner(node.expression) : node;
 
 const outer = (node: ts.Node): ts.Node => (ts.isParenthesizedExpression(node.parent) ? outer(node.parent) : node);
-
-/** A variable that the platform declares and no code of the project does. */
-export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
-  if (!ts.isIdentifier(node)) return false;
-  const values = checker
-    .getSymbolAtLocation(node)
-    ?.declarations?.filter((d) => !ts.isInterfaceDeclaration(d) && !ts.isTypeAliasDeclaration(d));
-  return !!values?.length && values.every((d) => platformFile(d.getSourceFile()));
-}
 
 /**
  * The value of an expression where TypeScript knows more than that it can be anything. The engine has to prove that it

@@ -3,8 +3,12 @@ import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
+  assetDeclaration,
+  assetExtension,
+  assetFile,
   builtIn,
   compilesTo,
+  extensionOf,
   implementationFile,
   javascriptFile,
   pathCandidates,
@@ -227,10 +231,37 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
-/** `imports` admits imported constants. A module can run before one that it imports, if they import each other. */
-export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants, imports = false): boolean {
+/**
+ * `imports` admits imported constants. A module can run before one that it imports, if they import each other.
+ * `earlier` admits a read of these parameters, and the length of one that is an array, for the default of a later one.
+ */
+export function closed(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  imports = false,
+  earlier: readonly ts.Declaration[] = [],
+): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
-  const recurse = (child: ts.Expression) => closed(child, checker, constants, imports);
+  const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
+  const read = ts.isPropertyAccessExpression(node) && node.name.text === 'length' ? node.expression : node;
+  const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
+  if (declared && earlier.includes(declared)) {
+    const scalar = (type: ts.Type): boolean =>
+      type.isUnion()
+        ? type.types.every(scalar)
+        : !!(
+            type.flags &
+            (ts.TypeFlags.NumberLike |
+              ts.TypeFlags.BigIntLike |
+              ts.TypeFlags.StringLike |
+              ts.TypeFlags.BooleanLike |
+              ts.TypeFlags.Null |
+              ts.TypeFlags.Undefined)
+          );
+    const type = checker.getTypeAtLocation(read);
+    return read === node ? scalar(type) : checker.isArrayType(type);
+  }
   if (constantTable(node, checker, constants)) return false;
   if (
     ts.isNumericLiteral(node) ||
@@ -261,6 +292,13 @@ export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: 
       return false;
     if (op === ts.SyntaxKind.AsteriskAsteriskToken && constantPower(node, checker, constants) === undefined)
       return false;
+    // A string that gets too long throws, and nothing says that a default runs.
+    if (
+      op === ts.SyntaxKind.PlusToken &&
+      earlier.length &&
+      !(checker.getTypeAtLocation(node).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike))
+    )
+      return closed(node, checker, constants, imports);
     return (
       op !== ts.SyntaxKind.CommaToken &&
       (op < ts.SyntaxKind.FirstAssignment || op > ts.SyntaxKind.LastAssignment) &&
@@ -314,11 +352,8 @@ export function inertArrowBinding(
   );
 }
 
-// The arrow itself must supply the signature. A type on the binding could hide
-// numeric names such as int, and with them an obligation.
-export function arrowBinding(
-  d: ts.Node,
-): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+/** Whether the arrow itself supplies the signature. Otherwise signature-types.ts reads the type of the constant. */
+export function arrowBinding(d: ts.Node): boolean {
   return (
     inertArrowBinding(d) &&
     !d.type &&
@@ -344,7 +379,10 @@ export function implementation(node: ts.Node) {
 /** Whether the implementation has overload signatures, which TypeScript also reads from `@overload` tags. */
 export const overloaded = (node: ts.Node) =>
   (ts.isSourceFile(node.parent) && node.parent.statements.some((s) => implementation(s) === node)) ||
-  node.getChildren().some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload'));
+  // The comment of an arrow function is on the statement of its constant.
+  (ts.isArrowFunction(node) ? (ts.findAncestor(node, ts.isVariableStatement) ?? node) : node)
+    .getChildren()
+    .some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload'));
 
 export function functionBinding(fn: CheckedFunction) {
   return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
@@ -370,7 +408,8 @@ export function functionNames(
       const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
       if (name) add(name.text, node as ts.Declaration);
     }
-    for (const { declaration, functions } of methods(source)) add(functions[0]!.name, declaration);
+    for (const { declaration, functions } of methods(source))
+      if (!functions[0]!.overrides) add(functions[0]!.name, declaration);
   }
   const names = new Map<ts.Declaration, string>();
   for (const [name, files] of found) {
@@ -483,6 +522,13 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
   return !clause.name && !!namedBindings && ts.isNamedImports(namedBindings) && all(namedBindings.elements);
 }
 
+/** Whether declarations give the type of a file that is not code: `declare module '*.frag'`, or `a.d.frag.ts` for `a.frag`. */
+function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+  const asset = declared.length && assetFile(source.fileName, path);
+  const own = asset && asset.replace(/(\.[^.]+)$/, '.d$1.ts');
+  return !!asset && declared.every((d) => !ts.isSourceFile(d) || (d.isDeclarationFile && resolve(d.fileName) === own));
+}
+
 /** Check that an import or re-export can only mean the module that TypeScript reads. */
 export function checkModule(
   node: ts.ImportDeclaration | ts.ExportDeclaration,
@@ -500,7 +546,8 @@ export function checkModule(
   const named = !clause?.name && bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined;
   if ((contracts || isNative(source)) && !named)
     fail(node, 'Only named value imports are supported from @rattlescript/core and in .rts files');
-  const target = checker.getSymbolAtLocation(module)?.declarations?.find(ts.isSourceFile);
+  const declared = checker.getSymbolAtLocation(module)?.declarations;
+  const target = declared?.find(ts.isSourceFile);
   const relative = relativePath(path);
   // Its target is one of the sources only after `aliasProblem` accepted it.
   const alias =
@@ -520,8 +567,15 @@ export function checkModule(
     if (isNative(source)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
-    } else {
-      if (target && isNative(target)) fail(node, 'Ambiguous relative import. Use the exact implementation path');
+    } else if (!describesAsset(source, path, declared)) {
+      const extension = extensionOf(path.replace(/\?.*$/s, ''));
+      if (declared && !target && extension && !implementationFile(extension) && !assetExtension.test(extension))
+        fail(
+          node,
+          `A bundler can load a ${extension} file as code. Of the files that are not code, only shaders, styles, images, fonts, audio, video and text can be imported`,
+        );
+      if (target && (isNative(target) || assetDeclaration(target.fileName)))
+        fail(node, 'Ambiguous relative import. Use the exact implementation path');
       const candidates = implementationFile(path) ? undefined : pathCandidates(requested);
       const exact = candidates ? !!resolved && candidates.means(resolved) : tsBuild || resolved === requested;
       const rival = exact

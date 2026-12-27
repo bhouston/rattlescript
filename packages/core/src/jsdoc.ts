@@ -304,8 +304,9 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         const written = fn?.type ?? ts.getJSDocReturnType(node);
         const generic =
           !method && fn && ts.getEffectiveTypeParameterDeclarations(fn).length > 0 && written?.kind !== predicate;
-        // The type of an overloaded function has the results of its overloads, and they are not checked.
-        const own = !method && overloaded(node);
+        // The type of an overloaded function has the results of its overloads, and they are not checked. The type of a
+        // constant can have a wider result than its function.
+        const own = !method && (overloaded(node) || (!!fn && ts.isVariableDeclaration(fn.parent) && !!fn.parent.type));
         const declared = (method || generic || own || params.has(name)) && written;
         let resultType = declared
           ? own && declared.kind === predicate
@@ -432,7 +433,9 @@ export function annotate(
   classesOnly = false,
 ): Parsed | Rejection | undefined {
   let input = givenInput;
-  if (!project && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags))) return;
+  // The names of the inserted calls are reserved in every file.
+  const tagged = [...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags));
+  if (!project && !tagged && !input.includes(prefix)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);

@@ -135,7 +135,7 @@ Approve the package that contains the declaration. If `acme` exports a function 
 
 ## Zod schemas
 
-A [Zod](https://zod.dev) schema states rules for a value. RattleScript reads them from the source of the schema, for Zod 3 and Zod 4, so the rules need no second copy in a contract.
+A [Zod](https://zod.dev) schema states rules for a value. RattleScript reads them from the source of the schema, so the rules need no second copy in a contract.
 
 ```ts
 import { z } from 'zod';
@@ -155,34 +155,54 @@ export function quantity(order: Order): number {
 }
 ```
 
-There are two ways to use a schema:
+A schema gives its rules in these places:
 
-- **`const order = Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field of `order` meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails.
-- **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
+- **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too.
+- **`Order.safeParse(input)`.** The rules hold for `data` where `success` is true, so a use of `data` needs that check. The report says that the function may throw, because a function in the schema or an accessor of the input can.
+- **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias, as an optional parameter and as the element of an array such as `readonly Order[]`. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
+- **A result of such a type.** The rules are postconditions. The function has to prove the [facts](#rules-that-give-facts) that they give, and its callers rely on them.
+
+```ts
+/** @ensures result >= 0 */
+export function total(input: unknown): number {
+  const parsed = Order.safeParse(input);
+  return parsed.success ? parsed.data.total : 0;
+}
+
+export function order(total: number): Order {
+  return { total: total > 0 ? total : 1, quantity: 1 };
+}
+```
 
 The schema is a top-level `const` of the checked file or of a file that it imports. A field can name another such schema.
 
 ### Rules that give facts
 
-A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where they differ, the fact is what both guarantee.
+A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where they differ, the fact is what both guarantee. The facts are compared with every version of Zod from 3.11 to 3.25 and from 4.0 to 4.6. A schema of another version is an error, which says that its rules are untested. A patch release that is newer than the comparison is read, and [`--assumptions`](#audit-the-inputs-to-a-proof) marks it as untested.
 
-| Schema                                                                                   | Fact about the value `x`                                                                                         |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `z.number()`                                                                             | `x` is not NaN. Zod 3 accepts `Infinity` and `-Infinity`, so add `.finite()` to exclude them.                    |
-| `.int()`                                                                                 | `Number.isInteger(x)`. Zod 3 accepts integers beyond the safe range, so add `.safe()` or bounds to exclude them. |
-| `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`                         | `x > 0`, `x >= 0`, `x < 0`, `x <= 0`. As in Zod, `.nonnegative()` and `.nonpositive()` admit `-0`.               |
-| `.min(n)`, `.gte(n)`, `.max(n)`, `.lte(n)`, `.gt(n)`, `.lt(n)` on a number or a `bigint` | The comparison with `n`, which must be a literal such as `2`, `-0.5` or `10n`.                                   |
-| `.finite()`                                                                              | `Number.isFinite(x)`.                                                                                            |
-| `.safe()`                                                                                | `x` is between `Number.MIN_SAFE_INTEGER` and `Number.MAX_SAFE_INTEGER`. Zod 3 accepts fractions there.           |
-| `z.bigint()` with `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`       | The comparison with `0n`.                                                                                        |
-| `z.string()` with `.min(n)`, `.nonempty()`                                               | `x.length >= n`, or `x.length >= 1`.                                                                             |
-| `z.string()` with `.max(n)`                                                              | `x.length <= 2 * n`. Zod 4 counts code points, and `'😀😀'.length` is 4.                                         |
-| `z.string()` with `.length(n)`                                                           | `n <= x.length && x.length <= 2 * n`, for the same reason.                                                       |
-| `z.boolean()`                                                                            | None beyond the type.                                                                                            |
-| `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                       |
-| `z.object({ ... })` inside an object                                                     | The facts of its fields, as in `order.address.zip`.                                                              |
+| Schema                                                                                   | Fact about the value `x`                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `z.number()`                                                                             | `x` is not NaN. Zod 3 accepts `Infinity` and `-Infinity`, so add `.finite()` to exclude them.                                                                                                                        |
+| `.int()`                                                                                 | `Number.isInteger(x)`. Zod 3 accepts integers beyond the safe range, so add `.safe()` or bounds to exclude them.                                                                                                     |
+| `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`                         | `x > 0`, `x >= 0`, `x < 0`, `x <= 0`. As in Zod, `.nonnegative()` and `.nonpositive()` admit `-0`.                                                                                                                   |
+| `.min(n)`, `.gte(n)`, `.max(n)`, `.lte(n)`, `.gt(n)`, `.lt(n)` on a number or a `bigint` | The comparison with `n`, which must be a literal such as `2`, `-0.5` or `10n`.                                                                                                                                       |
+| `.finite()`                                                                              | `Number.isFinite(x)`.                                                                                                                                                                                                |
+| `.safe()`                                                                                | `x` is between `Number.MIN_SAFE_INTEGER` and `Number.MAX_SAFE_INTEGER`. Zod 3 accepts fractions there.                                                                                                               |
+| `z.bigint()` with `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`       | The comparison with `0n`.                                                                                                                                                                                            |
+| `z.string()` with `.min(n)`, `.nonempty()`                                               | `x.length >= n`, or `x.length >= 1`.                                                                                                                                                                                 |
+| `z.string()` with `.max(n)`                                                              | `x.length <= 2 * n`. Zod 4 counts code points, and `'😀😀'.length` is 4.                                                                                                                                             |
+| `z.string()` with `.length(n)`                                                           | `n <= x.length && x.length <= 2 * n`, for the same reason.                                                                                                                                                           |
+| `z.boolean()`                                                                            | None beyond the type.                                                                                                                                                                                                |
+| `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                                                                                                                           |
+| `z.enum(['a', 'b'])`, also with the name of a `const` list `as const`                    | `x === 'a' \|\| x === 'b'`.                                                                                                                                                                                          |
+| `.optional()`, `.nullable()`, `.nullish()` on a scalar, or on an object in a field       | `x` is `undefined`, `null` or either, or it meets the rules before.                                                                                                                                                  |
+| `.default(v)` with a literal, or `null` for a nullable scalar                            | `x === v`, or `x` meets the rules before. Zod 4 does not check a default, so `z.number().min(1).default(0)` can give 0.                                                                                              |
+| `z.union([a, b])` and `a.or(b)` with scalars, `z.null()` and `z.undefined()`             | `x` meets the rules of a member. Test `typeof x` to use the rules of one kind.                                                                                                                                       |
+| `z.array(s)` and `s.array()`                                                             | Each element meets the rules of `s`, a scalar or an object.                                                                                                                                                          |
+| An array with `.min(n)`, `.nonempty()`, `.max(n)`, `.length(n)`                          | The comparison of `x.length` with `n`. Only the last rule for the least length and the last for the greatest count, because a later one replaces an earlier one in Zod 3. With `.default([])`, `x` can be empty too. |
+| `z.object({ ... })` inside an object                                                     | The facts of its fields, as in `order.address.zip`.                                                                                                                                                                  |
 
-A base that is written with an imported `coerce`, as in `coerce.number().min(1)`, is read like `z.number().min(1)`. Its rules hold for the value after the conversion.
+`z.coerce.number().min(1)`, and `coerce.number().min(1)` with an imported `coerce`, are read like `z.number().min(1)`. The rules hold for the value after the conversion.
 
 A message after the value keeps the fact, as in `.min(1, 'Too small')` and `.min(1, { message: 'Too small' })`.
 
@@ -191,26 +211,30 @@ These rules are accepted and give no fact. The value keeps its type:
 - `.multipleOf(n)` and `.step(n)`, which round in their own way.
 - `.refine(...)` on a number, string, boolean or `bigint`.
 - `.regex(...)`, `.startsWith(...)`, `.endsWith(...)` and `.includes(...)`.
-- `.describe(...)` and `.meta(...)`.
+- `.describe(...)`, `.meta(...)` and `.readonly()`.
 - A rule whose limit is not a literal, as in `.min(limit)`, or that has other options.
 
 ### What is rejected
 
-Everything else in a schema is an error where a function uses the schema, and the message names the part:
+Everything else in a schema is an error where a function uses that field, and the message names the part. Other fields keep their facts:
 
 ```text
-The schema method .default() is unsupported. It can change the value or its type after the rules before it were checked
+The schema method .transform() is unsupported. It can change the value or its type after the rules before it were checked
 ```
 
-This includes `.optional()`, `.nullable()`, `.default()`, `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.coerce`, `z.array`, `z.union`, `z.enum`, `z.date` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
+This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.record`, `z.tuple` and `z.lazy`, and the methods that make a schema from another, such as `.extend()`, `.partial()`, `.pick()` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
 
-- `.refine(...)` on an object is rejected, because its function gets the object and can change a field after the rules were checked.
+- `.refine(...)` on an object or an array is rejected, because its function gets the object and can change a field after the rules were checked.
 - `.superRefine(...)` is rejected. In Zod 4 its function can assign to `ctx.value`, so `z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; })` accepts 3 and returns -5.
 - `z.literal(0)` is rejected, because Zod accepts `-0` for it.
-- Store the result of `parse` in a `const` with one name. `safeParse`, `parseAsync`, a pattern such as `const { quantity } = Order.parse(input)` and `Order.parse(input).quantity` are unsupported.
-- A parameter of the type of a schema cannot be optional, destructured or an array, and a function cannot return one.
+- An array inside a schema cannot be optional or nullable, and neither can an object in an array. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
+- `.default(...)` with another value than a literal, `null` or `[]` is rejected, because Zod 4 does not check it. `.default([])` is rejected for Zod 4 before 4.1.7, which gives the same array at each parse, so code that changes one result changes the next.
+- An object from a parse cannot be in use at an `await`, like [any other object that a local names](supported.md#async-functions). Parse after the last `await`, or name an array of scalars in a pattern, as in `const { tags } = Order.parse(text)`, which keeps its facts.
+- `parseAsync` and the other methods of a schema are unsupported. Name the data of `safeParse` before you use an array in it: `const order = parsed.data`, then `order.items`.
+- A parameter of the type of a schema cannot be a pattern. A function cannot return an object of a schema with an array, a nullable object or an unread field. For an array of scalars, declare the result as `readonly number[]`.
+- A field of another type, as in `{ order: Order }`, cannot have the type of a schema. Put that object in a schema too.
 - A number of a schema is a `float64`. A function in [safe-integer mode](numbers.md) cannot use one.
-- Class methods and `--isolated` checks do not read schemas.
+- Class methods and `--isolated` checks do not read schemas. Schemas of other libraries, such as Effect, are not read.
 
 ### What is trusted
 
@@ -279,10 +303,39 @@ The function has to be a top-level function declaration with a body, or a `const
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported.md#dates).
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
-- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. A function that is not a parameter is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function). A function that the caller makes is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
+- A write in its body to a field or an element of a parameter, as in `m.id = 9`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
+
+#### Pass a named function
+
+A call can pass a function to a trusted function by its name, also the function that makes the call:
+
+```ts
+/**
+ * @trusted
+ * @ensures typeof result === 'boolean'
+ */
+function compareDeep(a: unknown, b: unknown, compare: Function): boolean {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => compare(x, b[i]));
+}
+
+/** @ensures !Object.is(a, b) || result */
+export function isSame(a: unknown, b: unknown): boolean {
+  return Object.is(a, b) || compareDeep(a, b, isSame);
+}
+```
+
+The function has to be a top-level function declaration, or a `const` with an arrow function. The trusted function can call it with any arguments, also with some that its types and its `@requires` rule out. So it can contain only code that changes nothing for any value:
+
+- `return`, `if`, and a `const`, `let` or `var` for a value.
+- Parameters, constants such as `1` or `'a'`, and choices with `? :`, `&&`, `||` and `??`.
+- Tests with `===`, `!==`, `== null`, `typeof`, `!`, `Object.is` and `Array.isArray`.
+- Calls of functions that follow these rules, and of trusted functions of the project whose contract allows any arguments: without `@requires`, overloads and `arguments`, and with parameters of type `unknown` or `any`. With `--isolated`, calls of trusted functions are errors here. A parameter for a function can also have a function type if the call passes a function by its name.
+
+Other operators are errors, because `a < b` and `a + b` run the `valueOf` or `toString` of an object. So is a read such as `a.length`, because it can run a getter.
 
 With `--approved-contracts`, the function counts only if its file is named:
 

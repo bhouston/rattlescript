@@ -16,7 +16,16 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
-import { elementSort, isArray, isCollection, isGeneric, isNullable, presenceOf, sortParts } from './ir.js';
+import {
+  collectionParts,
+  elementSort,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  presenceOf,
+  sortParts,
+} from './ir.js';
 import type { Expr, Location, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
@@ -27,6 +36,7 @@ import { canBe, checked, present, wherePresent } from './tagged-unions.js';
 import { bindings, presentType, whenThere } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
+import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
 import { resultAnnotation } from './lower-await.js';
@@ -164,7 +174,7 @@ export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.ObjectB
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
   ts.isObjectBindingPattern(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
 
-/** The name of a parameter. One of a function can have a default or be optional. */
+/** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
   if (!ts.isIdentifier(param.name))
     fail(
@@ -172,7 +182,7 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
       'Only object patterns in the parameters of top-level functions can be destructured. Name the parameter',
     );
   if (param.name.text === 'this') fail(param, thisUnsupported);
-  if (param.dotDotDotToken || ((param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
+  if (((param.dotDotDotToken || param.questionToken || param.initializer) && !defaults) || param.modifiers?.length) {
     return fail(param, 'Only simple required parameters are supported');
   }
   return param.name;
@@ -192,6 +202,8 @@ export interface ObjectForms {
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
   initializers?(lowering: Lowering): Stmt[];
+  /** What runs in place of the body, if only the contract of the method matters. */
+  instead?(lowering: Lowering): Stmt[];
 }
 
 // Signatures are keyed by the name that functionNames gives each function.
@@ -249,6 +261,8 @@ export interface RecordPath {
   index?: Expr;
   /** The array itself. */
   array?: true;
+  /** The entries of a local Map, or one of them. */
+  map?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
   /** The object can be null or undefined. See `Param.object`. */
@@ -260,6 +274,42 @@ export interface RecordPath {
   /** For a field behind `?.`, the object that can be missing. */
   optional?: RecordPath;
 }
+
+export const pairsOfSet = 'The entries() of a Set give each value twice. Write for (const x of set) or set.values()';
+
+/** The receiver and the method of `x.keys()`, `x.values()` and `x.entries()`, or the expression itself. */
+export function visitedPart(node: ts.Expression): { of: ts.Expression; part?: 'keys' | 'values' | 'entries' } {
+  if (ts.isParenthesizedExpression(node)) return visitedPart(node.expression);
+  if (!ts.isCallExpression(node) || node.arguments.length || ts.isOptionalChain(node)) return { of: node };
+  const { expression: callee } = node;
+  if (!ts.isPropertyAccessExpression(callee) || !['keys', 'values', 'entries'].includes(callee.name.text))
+    return { of: node };
+  return { of: callee.expression, part: callee.name.text as 'keys' };
+}
+
+/** The keys and the values of a local Map or Set that `x`, `x.keys()`, `x.values()` or `x.entries()` visits. */
+export function localLists(lowering: Lowering, node: ts.Expression, scope: Scope) {
+  const { of, part } = visitedPart(node);
+  const name = ts.isIdentifier(of) ? lowering.irName(of) : '';
+  const sort = scope.get(name);
+  if (!isCollection(sort) || !lowering.collections.has(name)) return;
+  const { key, value } = collectionParts(sort);
+  if (!value && part === 'entries') fail(node, pairsOfSet);
+  const list = (field: 'key' | 'value', own: Sort) => {
+    const expr: Expr = { kind: 'array', name, of: field, loc: location(node) };
+    return { name: field, sort: own, expr };
+  };
+  const lists = [list('key', key), ...(value ? [list('value', value)] : [])];
+  return {
+    name,
+    map: !!value,
+    lists: !value || part === 'keys' ? lists.slice(0, 1) : part === 'values' ? lists.slice(1) : lists,
+  };
+}
+
+/** The checks of a tag are on scalar fields, so an array behind one is read through a name that has the check. */
+export const unprovedArray = (node: ts.Expression) =>
+  `Read an array of a parse result through a name for its data, as in const data = result.data, where success is known to be true. ${node.getText()} is unsupported`;
 
 /** The declarations that every function of a module group is lowered with. */
 export interface Environment {
@@ -345,6 +395,8 @@ export class Lowering {
   readonly mutable = new Set<string>();
   /** The IR names of the constants that hold an array which the function made. */
   readonly newArrays = new Set<string>();
+  /** The calls and promises that a `Promise.all` waits for, with what it does with each value. */
+  readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
@@ -461,6 +513,23 @@ export class Lowering {
     ts.forEachChild(node, (child) => this.scan(child));
   }
 
+  /** The values that the function assigns to a local with `=`. */
+  assigned(local: ts.Symbol): ts.Expression[] {
+    const values: ts.Expression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(node.left) &&
+        this.checker.getSymbolAtLocation(node.left) === local
+      )
+        values.push(node.right);
+      ts.forEachChild(node, visit);
+    };
+    visit(this.declaration);
+    return values;
+  }
+
   noteQuotient(name: ts.Identifier, { expr }: Typed) {
     // Division converts each safe-integer operand to binary64.
     if (expr.kind !== 'binary' || expr.op !== '/') return;
@@ -517,9 +586,40 @@ export class Lowering {
     return name;
   }
 
-  /** Whether an expression has an IR name: an identifier, or an array that got one. */
+  /** The array that a field of an object holds, as in `order.items`. */
+  fieldArray(node: ts.Expression): RecordPath | undefined {
+    if (!ts.isPropertyAccessExpression(node)) return;
+    const pathOf = (at: ts.Expression): RecordPath | undefined => {
+      if (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at)) return pathOf(at.expression);
+      const part = this.parts.get(at);
+      if (part) return part.records;
+      if (ts.isIdentifier(at)) return this.recordParams.get(this.checker.getSymbolAtLocation(at)!);
+      if (!ts.isPropertyAccessExpression(at) || at.questionDotToken) return;
+      const object = pathOf(at.expression);
+      if (!object || typeof object.sort === 'string' || object.array) return;
+      const field = object.sort.find(({ name }) => name === at.name.text);
+      const { state = object.name, nil } = object;
+      const when = field?.when ?? (nil ? whenThere(state, nil) : object.when);
+      return (
+        field && {
+          name: object.name + '.' + field.name,
+          sort: field.sort,
+          ...(field.array && { array: field.array }),
+          ...(field.nil && { nil: field.nil }),
+          ...(when && { when }),
+        }
+      );
+    };
+    const path = pathOf(node);
+    if (path?.array && path.when) fail(node, unprovedArray(node));
+    return path?.array && path;
+  }
+
+  /** Whether an expression has an IR name: an identifier, an array in a field, or an array that got a name. */
   isName(node: ts.Expression) {
-    return ts.isIdentifier(plainName(node)) || this.parts.has(node) || !!this.spreadSet(node);
+    return (
+      ts.isIdentifier(plainName(node)) || this.parts.has(node) || !!this.spreadSet(node) || !!this.fieldArray(node)
+    );
   }
 
   /** Whether an expression is the name of a parameter that is a Set. */
@@ -543,14 +643,24 @@ export class Lowering {
   }
 
   /** Whether a path leads to the entries of a Map, or into one of them. */
-  isMap({ name }: RecordPath) {
+  isMap({ name, map }: RecordPath) {
     const root = name.split('[]')[0];
-    return !!this.fn.records?.some((r) => r.map && r.name === root);
+    return !!map || !!this.fn.records?.some((r) => r.map && r.name === root);
   }
 
-  /** The entries that `map` or `[...map]` gives. */
+  /** The entries that `map`, `map.entries()` or `[...map]` gives. */
   entriesOf(node: ts.Expression) {
-    return this.mapOf(this.spreadSet(node) ?? node);
+    const { of, part } = visitedPart(this.spreadSet(node) ?? node);
+    return part === 'entries' || !part ? this.mapOf(of) : undefined;
+  }
+
+  /** The array of a Set or Map parameter that `set.values()`, `map.keys()` or `map.values()` visits. */
+  listName(node: ts.Expression): string | undefined {
+    const { of, part } = visitedPart(node);
+    if (!part) return;
+    if (this.isSet(of)) return part === 'entries' ? fail(node, pairsOfSet) : this.irName(of);
+    const map = this.mapOf(of);
+    return map && part !== 'entries' ? `${map.name}[].${part === 'keys' ? 'key' : 'value'}` : undefined;
   }
 
   /**
@@ -562,7 +672,7 @@ export class Lowering {
     return part &&
       !more.length &&
       ts.isSpreadElement(part) &&
-      (this.isSet(part.expression) || this.mapNamed(part.expression))
+      (this.isSet(visitedPart(part.expression).of) || this.mapNamed(visitedPart(part.expression).of))
       ? part.expression
       : undefined;
   }
@@ -574,10 +684,10 @@ export class Lowering {
 
   /** The same for a look at what the name stands for, which reads nothing. */
   nameOf(node: ts.Expression): string {
-    const part = this.parts.get(node);
+    const part = this.parts.get(node) ?? this.fieldArray(node);
     if (part) return part.name;
     const set = this.spreadSet(node);
-    if (set) return this.nameOf(set);
+    if (set) return this.listName(set) ?? this.nameOf(set);
     const id = plainName(node);
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
@@ -705,8 +815,8 @@ export class Lowering {
     const known = value && (hasDate(value) ? value : (this.checker.getBaseConstraintOfType(value) ?? value));
     if (!known) return;
     // The annotation of an optional parameter leaves undefined out.
-    const parameter = this.declaration.parameters.find((p) => (p.type ?? ts.getJSDocType(p)) === type);
-    const omitted = !!parameter && !parameter.initializer && this.checker.isOptionalParameter(parameter);
+    const parameter = this.declaration.parameters.find((p) => parameterType(p, this.checker) === type);
+    const omitted = !!parameter && !parameter.initializer && nilOf(this.checker.getTypeAtLocation(parameter)).undefined;
     const nil = nilOf(known);
     const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
     return kinds ?? literalValues(this.checker.getNonNullableType(known));
@@ -719,13 +829,13 @@ export class Lowering {
     if (call) {
       const parameter =
         call.declaration.parameters[(parent as ts.CallExpression).arguments.indexOf(at as ts.Expression)];
-      const type = parameter && (parameter.type ?? ts.getJSDocType(parameter));
+      const type = parameter && parameterType(parameter, this.checker);
       const input = call.fn.params.find(({ name }) => name === parameter?.name.getText());
       return !call.fn.spec && !!input && this.restricts(type, input.sort);
     }
     const { declaration } = this;
     const returned = ts.isReturnStatement(parent) ? ts.findAncestor(at, ts.isFunctionLike) : parent;
-    return returned === declaration && this.restricts(resultAnnotation(declaration), this.fn.sort);
+    return returned === declaration && this.restricts(resultAnnotation(declaration, this.checker), this.fn.sort);
   }
 
   restricts(type: ts.TypeNode | undefined, sort: Param['sort']) {

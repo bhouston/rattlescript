@@ -1,9 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { runCases, type Case } from './record-cases.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-record-elements-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -20,69 +20,7 @@ type V = { readonly kind: 'a'; readonly n: int; readonly id: int } | { readonly 
 function nOfA(a: { readonly kind: 'a'; readonly n: uint8 }): int { ensures((r: int) => r === a.n); return a.n; }
 function sizeOf(us: readonly U[]): int { ensures((r: int) => r === us.length); return us.length; }
 `;
-const load = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
-
-/**
- * A function whose contract holds for all inputs, or one that `breaks` gives an input against: JavaScript for the list
- * of arguments. Two elements there can be one object.
- */
-interface Case {
-  name: string;
-  params: string;
-  result: string;
-  requires?: string;
-  ensures: string;
-  body: string;
-  breaks?: string;
-}
-
-/**
- * The cases named `right` verify. Each one named `wrong` fails with a counterexample, and its input meets the
- * precondition in Node and then breaks the postcondition there or throws.
- */
-async function run(cases: Case[]) {
-  const checked = cases.map(
-    ({ name, params, result, requires, ensures, body }) =>
-      `export function ${name}(${params}): ${result} { ${requires ? `requires(${requires}); ` : ''}ensures((r: ${result}) => ${ensures}); ${body.replaceAll('\n', ' ')} }`,
-  );
-  const report = await verify([save(imports + types + checked.join('\n'))]);
-  // Each function is on a line of its own.
-  const first = (imports + types).split('\n').length;
-  const names = cases.map(({ name }) => name);
-  expect(report.verified.filter((name) => names.includes(name))).toEqual(
-    names.filter((name) => name.startsWith('right')),
-  );
-  const wrong = cases.filter(({ name }) => name.startsWith('wrong'));
-  for (const { name } of wrong) {
-    const found = report.diagnostics.find((d) => d.line === first + names.indexOf(name));
-    expect(found, name).toHaveProperty('counterexample');
-  }
-  // The contract is ordinary code there: the clauses are functions beside the one that they describe.
-  const stubs = `const requires = (..._: unknown[]) => {}, ensures = requires, invariant = requires;
-const forall = (from: number, to: number, f: (i: number) => boolean) => { for (let i = from; i < to; i++) if (!f(i)) return false; return true; };
-type int = number; type uint8 = number;\n`;
-  const beside = wrong.map(
-    ({ name, params, result, requires, ensures, breaks }) => `export const ${name}$args = (): unknown[] => ${breaks};
-export function ${name}$pre(${params}): boolean { return ${requires ?? 'true'}; }
-export function ${name}$post(r: ${result}, ${params}): boolean { return ${ensures}; }`,
-  );
-  const { outputText } = ts.transpileModule(stubs + types + checked.join('\n') + '\n' + beside.join('\n'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
-  });
-  const module = await load(outputText);
-  for (const { name } of wrong) {
-    const args = module[name + '$args']();
-    expect(module[name + '$pre'](...args), name + ' precondition').toBe(true);
-    let holds: boolean;
-    try {
-      holds = module[name + '$post'](module[name](...args), ...args);
-    } catch {
-      holds = false;
-    }
-    expect(holds, name + ' postcondition').toBe(false);
-  }
-  return report;
-}
+const run = (cases: Case[]) => runCases(imports + types, cases);
 
 const items = 'items: readonly Item[]';
 const one = '{ id: 1, price: 2 }';
@@ -622,17 +560,12 @@ export function wrongTwins(items) {
   for (const d of report.diagnostics) expect(d).toHaveProperty('counterexample');
 }, 60_000);
 
-const sameArray = 'a can only get another object of the array that its first one is from';
 test.each([
   ['return xs.includes({ id: 1, price: 2 }) ? 1 : 2;', 'Expected an object of an array here'],
   ['return xs.includes(p) ? 1 : 2;', 'Expected an object of an array here'],
   ['return xs.includes(xs[0], 1) ? 1 : 2;', 'A start position is unsupported'],
   ['return xs.indexOf(xs[0], 1);', 'A start position is unsupported'],
   ['return xs.lastIndexOf(xs[0]);', 'Array method lastIndexOf is unsupported on an array of objects'],
-  ['let a = xs[0]; a = ys[0]; return a.id;', sameArray],
-  ['let a = xs[0]; const zs = xs.filter((x) => x.price < 3); a = zs[0]; return a.id;', sameArray],
-  ['let a = xs[0]; a = { id: 1, price: 2 }; return a.id;', sameArray],
-  ['let a = xs[0]; a = p; return a.id;', sameArray],
   ['let a = xs[0]; a ??= xs[1]; return a.id;', 'Unsupported statement'],
   ['let zs = xs.slice(1); return zs.length;', 'Array locals must be const'],
   ['let { id } = xs[0]; return id;', 'Names for the fields of an object must be const'],

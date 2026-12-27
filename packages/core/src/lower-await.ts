@@ -25,6 +25,8 @@ import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Use } from './lowering.js';
 import { overloaded } from './module-scope.js';
 import type { Typed } from './scalar.js';
+import { parameterType, resultType, returnType } from './signature-types.js';
+import { platformGlobal } from './library.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 
@@ -40,7 +42,7 @@ export const isAsync = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) && !!(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async);
 
 /** The type that a promise of the standard library is fulfilled with. A thenable or a class of the project is none. */
-function fulfilled(type: ts.Type, checker: ts.TypeChecker): ts.Type | undefined {
+export function fulfilled(type: ts.Type, checker: ts.TypeChecker): ts.Type | undefined {
   const symbol = type.getSymbol();
   if (symbol?.name !== 'Promise' || !symbol.declarations?.length || !symbol.declarations.every(builtIn)) return;
   return checker.getTypeArguments(type as ts.TypeReference)[0];
@@ -65,11 +67,12 @@ const values =
   ts.TypeFlags.Void;
 
 /** Whether no value of the type is an object. Nothing can change such a value, and none is a promise or a thenable. */
-const immutable = (type: ts.Type): boolean => (type.isUnion() ? type.types.every(immutable) : !!(type.flags & values));
+export const immutable = (type: ts.Type): boolean =>
+  type.isUnion() ? type.types.every(immutable) : !!(type.flags & values);
 
 /** The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. */
-export function resultAnnotation(node: ts.SignatureDeclaration): ts.TypeNode | undefined {
-  const written = node.type ?? ts.getJSDocReturnType(node);
+export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  const written = resultType(node, checker);
   if (!written || !isAsync(node)) return written;
   return promised(written) ?? fail(written, 'Write the result type of an async function as Promise<T>');
 }
@@ -84,7 +87,7 @@ export function promiseType(
   policy: Policy,
 ): FunctionType | undefined {
   if (!isAsync(param.parent) || !fulfilled(checker.getTypeAtLocation(param), checker)) return;
-  const written = param.type ?? ts.getJSDocType(param);
+  const written = parameterType(param, checker);
   const inner = written && promised(written);
   if (!inner || !ts.isIdentifier(param.name) || param.initializer || param.questionToken)
     return fail(
@@ -141,8 +144,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
-  const signature = checker.getSignatureFromDeclaration(node);
-  const result = signature && checker.getAwaitedType(checker.getReturnTypeOfSignature(signature));
+  const result = checker.getAwaitedType(returnType(node, checker));
   // Only the function that makes an array and the one that gets it know a new array.
   const made = result && checker.isArrayType(result) && result.symbol.name === 'Array';
   const [value] = made ? checker.getTypeArguments(result as ts.TypeReference) : [result];
@@ -157,7 +159,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
       if (!immutable(type) && !(id === param.name && (fulfilled(type, checker) || isPlain(type))))
         fail(
           param,
-          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string, an object with fields, an array, a Map or a Set, which can be null or undefined, or a promise of one of the first four`,
+          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string or an object with fields, which can be null or undefined, an array, a Map, a Set, or a promise of a number, a bigint, a boolean or a string`,
         );
     }
   const held = shared(node, checker).map((p) => p.name.getText());
@@ -165,7 +167,10 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
     if (ts.isForOfStatement(n) && n.awaitModifier)
       fail(n, 'for await is unsupported. Write a loop that reads each value with await');
     if (n !== node && isAsync(n))
-      fail(n, 'An async function inside a checked function is unsupported. Declare it at the top level');
+      fail(
+        n,
+        `An async function inside a checked function is unsupported. Declare it at the top level${ts.isCallExpression(n.parent) ? ', and pass a call of it, as in xs.map((x) => f(x))' : ''}`,
+      );
     if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker))
       fail(
         n,
@@ -207,7 +212,7 @@ function standsAlone(node: ts.AwaitExpression): boolean {
       parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
       ts.isExpressionStatement(parent.parent)
     );
-  return ts.isExpressionStatement(parent) || ts.isReturnStatement(parent);
+  return ts.isExpressionStatement(parent) || ts.isReturnStatement(parent) || ts.isArrowFunction(parent);
 }
 
 /**
@@ -349,7 +354,8 @@ export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
  * A call of an async function gives a promise, and its guarantees describe the value. Only `await` reads the value, or
  * `return` in an async function, which gives it to the caller in the same way.
  */
-export function refuseUnawaited({ declaration }: Lowering, node: ts.CallExpression) {
+export function refuseUnawaited({ declaration, started }: Lowering, node: ts.CallExpression) {
+  if (started.has(node)) return;
   const parent = skipParentheses(node);
   const read = ts.isAwaitExpression(parent) || returnsPromise(declaration, node);
   if (!read || ts.findAncestor(parent, ts.isFunctionLike) !== declaration)
@@ -377,6 +383,11 @@ export function awaited(
   const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
   const name = param && ts.isParameter(param) && param.parent === declaration ? param.name.getText() : undefined;
   const promise = name !== undefined && fn.functions?.[name]?.promise ? fn.functions[name] : undefined;
+  if (promiseAll(lowering, node))
+    fail(
+      node,
+      'Give the values of Promise.all names in a statement of their own, as in const [a, b] = await Promise.all([...])',
+    );
   if (!operand && !promise) return;
   const inner = ts.findAncestor(node.parent, ts.isFunctionLike) !== declaration;
   if (inner || mode.inContract || mode.inAssertion || mode.quantified || mode.inCallback)
@@ -385,7 +396,7 @@ export function awaited(
       'A promise can be read only in a statement of the async function itself, not in a contract, a loop test or a callback',
     );
   if (promise) {
-    if (!operand && !returnsPromise(declaration, node))
+    if (!operand && !lowering.started.has(node) && !returnsPromise(declaration, node))
       fail(node, `${name} is a promise. Read its value with await ${name}`);
     return {
       sort: promise.sort,
@@ -402,12 +413,13 @@ export function awaited(
 }
 
 /**
- * Whether `return e` in an async function gives its caller the promise `e`. In a `try` statement, JavaScript leaves the
- * block before the promise settles, so no `catch` sees a rejection, and only `return await e` is like the model.
+ * Whether `return e`, or `=> e`, in an async function gives its caller the promise `e`. In a `try` statement, JavaScript
+ * leaves the block before the promise settles, so no `catch` sees a rejection, and only `return await e` is like the
+ * model.
  */
 function returnsPromise(declaration: ts.Node, node: ts.Expression): boolean {
   const parent = skipParentheses(node);
-  if (!ts.isReturnStatement(parent) || !isAsync(declaration)) return false;
+  if (!(ts.isReturnStatement(parent) || parent === declaration) || !isAsync(declaration)) return false;
   if (ts.findAncestor(parent, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n))))
     fail(
       node,
@@ -415,6 +427,58 @@ function returnsPromise(declaration: ts.Node, node: ts.Expression): boolean {
     );
   return true;
 }
+
+export const unwrap = (node: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+
+/** What `Promise.all` waits for in `await Promise.all(e)`, or where a function returns it. Undefined for the rest. */
+export function promiseAll(lowering: Lowering, node: ts.Expression): ts.Expression | undefined {
+  const outer = unwrap(node);
+  const call = ts.isAwaitExpression(outer) ? unwrap(outer.expression) : outer;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
+  const { expression: owner, name } = call.expression;
+  if (!ts.isIdentifier(owner) || owner.text !== 'Promise' || !platformGlobal(owner, lowering.checker)) return;
+  if (['allSettled', 'race', 'any'].includes(name.text))
+    fail(
+      call,
+      `Promise.${name.text} is unsupported, because its result depends on which promise settles first or on a rejection. Await each value, or use Promise.all`,
+    );
+  if (name.text !== 'all' || call.arguments.length !== 1 || ts.isOptionalChain(call) || call.typeArguments) return;
+  if (outer === call && !returnsPromise(lowering.declaration, node))
+    fail(
+      call,
+      'Promise.all gives a promise. Read its values with await, as in const [a, b] = await Promise.all([...])',
+    );
+  return unwrap(call.arguments[0]!);
+}
+
+/** The `xs.map((x) => f(x))` in an `await Promise.all(...)` that is the value of a constant or of the function. */
+export function startedMap(lowering: Lowering, node: ts.Expression, all: ts.Expression, mode: Mode, returned: boolean) {
+  const { declaration, started } = lowering;
+  if (ts.isArrayLiteralExpression(all))
+    fail(node, `Give each value of this Promise.all a name, as in const [a, b] = await ${all.parent.getText()}`);
+  const arrow = ts.isCallExpression(all) ? all.arguments.at(0) : undefined;
+  const map = ts.isCallExpression(all) && ts.isPropertyAccessExpression(all.expression) && all.expression.name;
+  const body = arrow && ts.isArrowFunction(arrow) && !arrow.type && !ts.isBlock(arrow.body) && arrow.body;
+  const callee = body && ts.isCallExpression(body) ? lowering.signatureOf(body.expression) : undefined;
+  if (!map || map.text !== 'map' || !callee || !isAsync(callee.declaration)) return refuseStarted(all);
+  if (callee.fn.arrayResult)
+    fail(
+      body as ts.Expression,
+      `${callee.fn.name} returns an array, and an array of arrays is unsupported. Await each call in a loop`,
+    );
+  if (mode.inContract || mode.inAssertion || ts.findAncestor(node.parent, ts.isFunctionLike) !== declaration)
+    fail(node, 'Promise.all is supported only in a statement of the async function itself');
+  started.set(body as ts.Expression, { statement: !returned && ts.isExpressionStatement(skipParentheses(node)) });
+  return all;
+}
+
+/** Refuse what `Promise.all` cannot wait for here. */
+export const refuseStarted = (node: ts.Node): never =>
+  fail(
+    node,
+    `Unsupported value of Promise.all: ${node.getText()}. Write an array literal of calls of checked async functions, promise parameters and values that are not objects, or xs.map((x) => f(x)) with a checked async function`,
+  );
 
 /** The node around an expression and its parentheses. */
 function skipParentheses(node: ts.Node): ts.Node {

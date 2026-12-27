@@ -170,12 +170,6 @@ test.each([
   ['map: Map<string, number>', "return map.delete('a') ? 1 : 0;", 'It cannot be changed or aliased'],
   [map, 'const m = map; return m.size;', 'It cannot be changed or aliased'],
   [map, 'map.forEach((v) => v); return 0;', 'supports only size, has, get'],
-  [map, 'for (const [k, v] of map.entries()) if (v === 1) return 1; return 0;', 'supports only size, has, get'],
-  [
-    map,
-    "for (const k of map.keys()) if (k === '') return 1; return 0;",
-    'Strings, other Maps and Sets and other iterables',
-  ],
   [map, 'for (const e of map) if (e[1] === 1) return 1; return 0;', '[key, value]'],
   [map, 'return [...map].filter(([, v]) => v > 5).map(([, v]) => v).length;', 'filter is unsupported'],
   ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],

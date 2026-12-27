@@ -69,7 +69,9 @@ test('a record parameter can precede a defaulted parameter, but cannot have a de
   const { messages } = await check(
     'type P = { readonly x: number };\nexport function f(p: P = { x: 1 }): number { return p.x; }',
   );
-  expect(messages).toEqual(['Parameter defaults must be closed constant expressions without parameters or calls']);
+  expect(messages).toEqual([
+    'Parameter defaults must be closed constant expressions without calls. They can read the parameters before them',
+  ]);
 });
 
 test('a default is checked even when no verified caller omits it', async () => {
@@ -115,12 +117,12 @@ test.each([
     'export function f(a: number, b?: ReadonlyMap<string, number>): number { return a; }',
     'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional',
   ],
-  ['export function f(a: number, b = a): number { return b; }', 'Parameter defaults must be closed constant'],
+  ['export function f(a: string, b = a.length): number { return b; }', 'Parameter defaults must be closed constant'],
   [
     'function g(): number { return 1; }\nexport function f(a: number, b = g()): number { return b; }',
     'Parameter defaults must be closed constant',
   ],
-  ['export function f(...xs: number[]): number { return 0; }', 'Only simple required parameters'],
+  ['export function f<T>(...xs: T[]): number { return 0; }', 'A rest parameter must be an array of scalars'],
 ])('rejects %s', async (body, message) => {
   const { messages } = await check(body);
   expect(
@@ -457,12 +459,6 @@ test('const arrows check concise returns, leading contracts and calls through th
     'Precondition failed calling step',
     'Postcondition failed',
   ]);
-});
-
-test('async arrows are unsupported', async () => {
-  const report = await check('export const f = async (n: number) => n;');
-  expect(report.verified).toEqual([]);
-  expect(report.messages[0]).toContain('an async arrow function. Declare it as async function with a name');
 });
 
 test('a concise arrow checks the return expression for overflow', async () => {

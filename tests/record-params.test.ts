@@ -248,7 +248,7 @@ test.each([
   ['optional chaining', 'return p?.x;', 'Read record fields by name'],
   ['computed literal key', "return g({ ['x']: 1, y: 2 });", 'Expected a named data field'],
   ['binary64 field for an int field', 'return g(w);', 'Record argument needs field x of type number'],
-  ['record call result', 'return g(h());', 'Bind a call that returns an object directly to a const'],
+  ['record call result', 'return g(h());', 'Bind a call that returns objects of an array directly to a const'],
 ])('rejects %s', async (_, body, message) => {
   const source = `type P = { readonly x: int; readonly y: int };
 function g(p: P): number requires -9 < p.x && p.x < 9; { return p.x; }
