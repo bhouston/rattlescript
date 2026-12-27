@@ -144,7 +144,7 @@ A class in an ordinary module takes a second pass. The first pass skips it, then
 RattleScript has no verified backend and no proof that its translation is correct. A bug in any of the following can produce a wrong "verified".
 
 - **Translation to formulas.** The TypeScript parser and type checker, the modules in the contract syntax and isolated groups, the lowering of methods, the frontend and the engine, including its models of numbers, strings, regular expressions and arrays.
-- **Z3.** With `--require-certificates`, [certificates.ts](packages/core/src/certificates.ts) also checks a linear arithmetic certificate for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
+- **Z3.** With `--require-certificates`, [certificates.ts](packages/core/src/certificates.ts) also checks a certificate in integer arithmetic for each `unsat` answer and rejects the function if there is none. The translation, the certificate checker and `sat` answers remain trusted.
 - **External contracts.** The verifier assumes that contract packs and the contracts in package declarations describe the real library. For `Schema.parse`, it assumes that Zod enforces the rules of the schema as `zod-schemas.ts` reads them.
 - **Proof reuse.** A verification session trusts the comparison in [incremental.ts](packages/core/src/incremental.ts) when it reuses a result.
 - **Output and runtime.** For `rts build`, the emitter, the TypeScript printer and transpiler, and any generated guards. In every mode, the JavaScript engine that runs the code.

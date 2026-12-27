@@ -50,7 +50,7 @@ export function sourceOptions(parser: Argv, describe: string) {
     },
     'require-certificates': {
       type: 'boolean',
-      describe: 'Require checked linear certificates for unsatisfiability proofs',
+      describe: 'Require a certificate that an independent checker confirms for each unsatisfiability proof',
     },
     'inline-calls': {
       type: 'boolean',
