@@ -343,6 +343,8 @@ export class Lowering {
   readonly mutable = new Set<string>();
   /** The IR names of the constants that hold an array which the function made. */
   readonly newArrays = new Set<string>();
+  /** The calls and promises that a `Promise.all` waits for, with what it does with each value. */
+  readonly started = new Map<ts.Node, Use>();
   /** The IR names of the local Maps and Sets in scope. */
   readonly collections = new Set<string>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
