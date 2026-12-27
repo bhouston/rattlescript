@@ -1553,6 +1553,25 @@ ${names
     expect((await check({ 'a.ts': classes, 'b.ts': code('Other') })).verified).not.toContain('H.f');
   }, 60_000);
 
+  // The type of the whole list is the same for each item. TypeScript takes much longer to calculate it than the rest.
+  test.each([
+    ['objects', (i: number) => `{ a: ${i}, b: 'x${i}' }`, 2000],
+    ['numbers', (i: number) => `${i / 8}`, 16_000],
+  ])(
+    'a long list of %s takes no longer for each item',
+    async (_, item, size) => {
+      const list = `const list = [${Array.from({ length: size }, (__, i) => item(i)).join(', ')}];\n`;
+      const files = {
+        'a.ts': classes,
+        'b.ts': `import './a.js';\n${list}class Z { x = 0; }\nconst z = new Z();\nz.x = -9;\n`,
+      };
+      const start = process.cpuUsage();
+      expect((await check(files)).verified).toEqual(expect.arrayContaining(['H.f', 'H.g']));
+      expect(process.cpuUsage(start).user / 1000).toBeLessThan(15_000);
+    },
+    120_000,
+  );
+
   const zero = '{ x: 0, v: () => 1 }';
   test.each([
     ['a function', `function make(): Z { return ${zero}; }\nconst z = make();`],

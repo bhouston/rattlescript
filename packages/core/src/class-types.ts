@@ -28,6 +28,19 @@ export interface ClassStandIn {
   literal?: true;
 }
 
+const typesAt = new WeakMap<ts.TypeChecker, WeakMap<ts.Node, ts.Type>>();
+/**
+ * The type of an expression. TypeScript checks a whole list, or a whole chain such as `a || b || c`, each time that it
+ * is asked for the type. Each item asks for the one of its list, so the answer is kept.
+ */
+export function typeAt(node: ts.Node, checker: ts.TypeChecker) {
+  const known = typesAt.get(checker) ?? new WeakMap<ts.Node, ts.Type>();
+  typesAt.set(checker, known);
+  const type = known.get(node) ?? checker.getTypeAtLocation(node);
+  known.set(node, type);
+  return type;
+}
+
 /** Whether a cast gives the expression its type. */
 function cast(node: ts.Expression) {
   let outer: ts.Node = node;
@@ -212,7 +225,11 @@ function reaches(overload: ts.Signature, wanted: ts.Signature, checker: ts.TypeC
   );
 }
 
-/** The most pairs of types that one comparison looks at, how deep it goes, and how many types TypeScript makes for it. */
+/**
+ * The most pairs of types that one comparison looks at, how deep it goes, and how many types TypeScript makes for it. A
+ * type that TypeScript made before does not count. So the answer depends on the type errors being collected first, which
+ * makes most of the types.
+ */
 const [mostPairs, deepest, mostTypes] = [2000, 100, 200_000];
 /** TypeScript has this method, but its declarations leave it out. */
 const typeCount = (checker: ts.TypeChecker) => (checker as { getTypeCount?(): number }).getTypeCount?.() ?? 0;
@@ -312,16 +329,14 @@ export function misplaced(
       if (!(part.flags & object)) continue;
       const named = partsOf(declared, checker).filter(({ flags }) => !(flags & primitive));
       if (grows(part, 0) || named.some((type) => grows(type, 1))) continue;
-      const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
       const open = () => classesOf(part, checker).some((c) => openBase(c, checker));
       const target = (type: ts.Type) => (type as ts.TypeReference).target;
       // An isolated run reports no type error. An array or a `Map` can hold a class that fits nowhere.
-      const other =
+      const other = () =>
         misfits === 'all' || open()
           ? named
           : named.filter((type) => (madeBy(part) ? madeBy(type) : target(part) && target(part) === target(type)));
-      const near = fitting.length || misfits === 'none' ? fitting : other;
-      const places = near.map((place): Misplaced[] => {
+      const wrongAt = (place: ts.Type): Misplaced[] => {
         if (part === place || ofLibrary(place)) return [];
         // `const C: typeof Shape = Other` gives each object that `new C()` makes the type Shape.
         const [made, as] = [madeBy(part), madeBy(place)];
@@ -339,7 +354,15 @@ export function misplaced(
         if (!(a!.objectFlags & ts.ObjectFlags.Reference) || a!.target !== b!.target) return inside(part, place);
         const types = checker.getTypeArguments(b!);
         return checker.getTypeArguments(a!).map((type, i) => next(type, types[i]!));
-      });
+      };
+      // One place without a wrong part is enough. In a list of many kinds of objects, that is the one of the same kind,
+      // and TypeScript takes long to compare each item with all of them.
+      const same = named.find(({ symbol }) => symbol && symbol === part.symbol);
+      const first = same && checker.isTypeAssignableTo(part, same) && wrongAt(same);
+      if (first && !first.some(({ size }) => size)) continue;
+      const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
+      const near = fitting.length || misfits === 'none' ? fitting : other();
+      const places = near.map((place) => (first && place === same ? first : wrongAt(place)));
       if (places.every((place) => place.some(({ size }) => size)))
         for (const wrong of places.flat()) for (const one of wrong) all.add(one);
     }
@@ -362,12 +385,11 @@ export function misplaced(
  */
 function joined(node: ts.Expression, checker: ts.TypeChecker) {
   const { parent } = node;
-  if (ts.isConditionalExpression(parent))
-    return node === parent.condition ? undefined : checker.getTypeAtLocation(parent);
+  if (ts.isConditionalExpression(parent)) return node === parent.condition ? undefined : typeAt(parent, checker);
   if (ts.isBinaryExpression(parent))
-    return /^(\|\||&&|\?\?)$/.test(parent.operatorToken.getText()) ? checker.getTypeAtLocation(parent) : undefined;
+    return /^(\|\||&&|\?\?)$/.test(parent.operatorToken.getText()) ? typeAt(parent, checker) : undefined;
   if (ts.isArrayLiteralExpression(parent))
-    return isPattern(parent) ? undefined : checker.getTypeAtLocation(parent).getNumberIndexType();
+    return isPattern(parent) ? undefined : typeAt(parent, checker).getNumberIndexType();
   if (ts.isYieldExpression(parent)) {
     const generator = ts.findAncestor(parent, ts.isFunctionLike);
     const made = generator && !generator.type && checker.getSignatureFromDeclaration(generator)?.getReturnType();
@@ -495,7 +517,7 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     }
     if (!ts.isObjectLiteralExpression(node)) {
       if (cast(node)) return;
-      const own = checker.getTypeAtLocation(node);
+      const own = typeAt(node, checker);
       // `{ x: 3, ...rest }` gives only a part of the object.
       const partial = inCast(node) || ts.isSpreadAssignment(node.parent);
       const { parent } = node;
@@ -511,7 +533,7 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     const { parent } = node;
     // The type of an entry of `Object.defineProperties` describes its value.
     if (ts.isPropertyAssignment(parent) && placeValue({ node: parent, object: node }) !== node) return;
-    const own = checker.getTypeAtLocation(node);
+    const own = typeAt(node, checker);
     const declared = checker.getContextualType(node);
     const members = declared?.isUnion() ? declared.types : declared ? [declared] : [];
     const classes = members.flatMap((type) => classesOf(type, checker));

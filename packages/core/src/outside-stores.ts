@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { changed, changedParameter, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
-import { classesOf, classStandIns, misplaced } from './class-types.js';
+import { classesOf, classStandIns, misplaced, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
@@ -209,7 +209,7 @@ export function outsideStores(
   const related = (a: ts.ClassLikeDeclaration, b: ts.ClassLikeDeclaration) =>
     a === b || mayDerive(a, b, checker) || mayDerive(b, a, checker);
   const constraint = (type: ts.Type) => checker.getBaseConstraintOfType(type) ?? type;
-  const typeOf = (node: ts.Node) => constraint(checker.getTypeAtLocation(node));
+  const typeOf = (node: ts.Node) => constraint(typeAt(node, checker));
   const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
 
   // The type of a type parameter is not known, and neither is that of a member which a mapped type makes.
@@ -309,7 +309,7 @@ export function outsideStores(
           // A value with the type `{ count: number }` can be an object of any class with that shape. A literal is a new
           // object, but what it holds can be any object.
           const written = own.symbol?.declarations?.find(ts.isObjectLiteralExpression);
-          if (!(written && makes(node, written)) && (own !== checker.getTypeAtLocation(node) || !literal(node)))
+          if (!(written && makes(node, written)) && (own !== typeAt(node, checker) || !literal(node)))
             convert(constraint(own), checker.getTypeAtLocation(cls), shapes);
         }
       const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
