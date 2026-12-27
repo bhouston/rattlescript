@@ -22,7 +22,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Gap in RattleScript                                               | Tools that do it                                                     | Issue                                                         |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------- |
 | `null` for whole arrays, and for objects in arrays and results    | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525)   |
-| Storing the objects of an array                                   | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598)   |
+| Arrays of objects in methods, and arrays inside such objects      | LemmaScript, RefScript                                               | [#598](https://github.com/bhouston/rattlescript/issues/598)   |
 | Calls that give a type parameter a record                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392)   |
 | Closures and function parameters                                  | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491)   |
 | Overridden getters, abstract methods, static methods              | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811)   |

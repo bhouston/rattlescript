@@ -337,7 +337,7 @@ test.each([
   [
     'a result that the function returns',
     'f(p: P): P { return identity(p); }',
-    'Expected an element of an array of objects. To return a new object, declare the return type inline with readonly fields, as in { readonly x: number }',
+    'Expected an element of an array of objects, or a new object such as { x: p.x }',
   ],
   [
     'an object with an integer and one with a number in the same field',

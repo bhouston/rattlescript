@@ -121,6 +121,7 @@ import {
   setUses,
   withoutName,
 } from './lower-arrays.js';
+import { strip } from './inner-functions.js';
 import { changedArgument, callsInner, innerDeclaration, localFunction } from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
@@ -128,12 +129,12 @@ import {
   literalResult,
   makesArray,
   noElement,
+  recordPush,
   recordResult,
   resultPath,
   returnedArms,
   returnedRecords,
   sameElement,
-  strip,
   unnamed,
 } from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
@@ -144,12 +145,12 @@ import { switchStatement } from './lower-switch.js';
 import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
+import { ranges } from './record-storage.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   checked,
   claimsNever,
   elementsShape,
-  ifPresent,
   nullableShape,
   onlyBranch,
   recordDeclaration,
@@ -778,9 +779,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
       const found = sortParts(elementSort(receiverSort));
-      if (method === 'find')
+      if (method === 'find' || method === 'findLast')
         return narrowed(lowering, node, { sort: nullable(found.base, { ...found, undefined: true }), expr }, mode);
-      return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
+      return { sort: method.endsWith('Index') ? 'number' : 'boolean', expr };
     }
     return (
       mathCall(lowering, node, receiver, method, scope, mode) ??
@@ -931,7 +932,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
       if (s.kind === 'assign' && lowering.dates.has(s.name))
         fail(finallyBlock, 'A finally block cannot change a Date in a function that can return it');
   // The result is the array itself, so it would change with it.
-  if (last && fn.arrayResult)
+  if (last && (fn.arrayResult ?? fn.recordResult?.array))
     for (const s of statements(last))
       if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
@@ -1048,7 +1049,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       if (lowering.isSet(call.expression.expression)) fail(call, setUses);
       if (lowering.mapOf(call.expression.expression)) fail(call, mapUses);
     }
-    const pushed = push(lowering, call, scope);
+    const pushed = recordPush(lowering, call, scope) ?? push(lowering, call, scope);
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
     if (method) return [method];
@@ -1076,7 +1077,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     }
   }
   if (update && ts.isDeleteExpression(update) && ofRecord(lowering, update.expression))
-    changedRecord(update.expression);
+    changedRecord(update.expression, checker);
   // This names the problem with a call of `state.set(1)`.
   if (update && ts.isCallExpression(update) && ofRecord(lowering, update.expression))
     lowering.expression(update, scope, executable);
@@ -1283,13 +1284,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
   if (fn.recordResult)
-    for (const { name, sort, refinement: type, when } of leaves(resultName + '[]', fn.recordResult.sort)) {
-      const all = type && numericRefinement(type, name, location(declaration), true, sort);
-      // Only an element whose tag gives it the field has a value there.
-      const expr =
-        all && when && all.kind === 'quantifier' ? { ...all, body: ifPresent(when, all.body, all.name) } : all;
-      if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
-    }
+    for (const range of ranges(resultName, fn.recordResult.sort, location(declaration)))
+      fn.ensures.push({ result: resultName, ...range });
   const implementation = declaration.body!;
   if (fn.spec) {
     if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');

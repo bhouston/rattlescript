@@ -599,7 +599,6 @@ const identity = 'Objects in an array are compared by identity';
 test.each([
   ['return (xs[0] as unknown) === xs ? 1 : 2;', identity],
   ['const ys = xs; return ys[0].a;', identity],
-  ['const ys = xs.slice(1); let p = xs[0]; p = ys[0]; return p.a;', 'p can only get another object of the array'],
   ['return same(xs[0]).a;', 'xs[0] cannot be a value of the type parameter T of same'],
   ['return xs.filter((x) => x.a > 0)[0].a;', 'Array index out of bounds'],
   ['return xs[0].a > 0 && xs.slice(1).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
@@ -641,11 +640,6 @@ test.each([
   ['xs: (S | undefined)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
   ['xs: (S & Item)[]', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
   ['xs: Array<S & Item>', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
-  [
-    'xs: S[]',
-    'const ys: S[] = []; ys.push(xs[0]); return 1;',
-    'A local array that changes needs elements of a numeric',
-  ],
   ['xs: { length: int }[]', 'return xs[0] ? 1 : 2;', "TypeScript accepts '' or 0 for the type of this object"],
   ['xs: Item[]', 'return (xs[0]?.pos)!.x;', 'The object behind ?. has no name here'],
   ['xs: readonly S[]', 'return xs === xs ? 1 : 2;', identity],
@@ -660,21 +654,16 @@ test.each([
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
-const element = 'Expected an element of an array of objects. To return a new object';
-const array = 'Expected an array of objects by name, filter or slice on one, a call that returns one, or []';
+const element = 'Expected an element of an array of objects, or a new object';
 test.each([
-  ['S', 'return { a: 1, b: 2 };', element],
   ['S', 'return p;', element],
   ['S', 'return xs[0] as S;', 'without as'],
   ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
   ['Pos', 'return items[0].pos;', element],
-  ['readonly S[]', 'return [xs[0]];', array],
+  ['readonly S[]', 'return xs.concat(xs);', 'Array method concat is unsupported'],
   ['readonly S[] | undefined', 'return [];', 'Expected bigint, number, boolean or string beside undefined'],
   ['Many<S>', 'return xs;', 'An alias with type parameters is unsupported here'],
-  ['{ readonly a: int; readonly b: int } | undefined', 'return { a: 1, b: 2 };', '{ readonly ok: false }'],
   ['{ readonly a: int; readonly b: int } | null', 'return null;', 'a bare false ok tag'],
-  ['readonly S[]', 'return [...xs];', array],
-  ['readonly S[]', 'return xs.map((x) => x);', array],
   ['S | null', 'return xs.length > 0 ? xs[0] : null;', 'Expected bigint, number, boolean or string beside null'],
   ['readonly (S | undefined)[]', 'return xs;', 'Array elements that can be null or undefined need the type directly'],
   ['Wide | undefined', 'return xs[0];', 'does not declare extra as a plain field'],
@@ -682,7 +671,6 @@ test.each([
   ['Pos | undefined', 'return getters[0];', 'does not declare x as a plain field'],
   ['int', 'return last(xs)!.a;', 'Bind a call that returns objects of an array directly to a const'],
   ['int', 'return last(xs) ? 1 : 2;', 'Bind a call that returns objects of an array directly to a const'],
-  ['int', 'let q = last(xs); return q ? 1 : 2;', 'A name for an object in an array must be const'],
   ['boolean', 'const q = last(xs); return q === p;', identity],
   ['boolean', 'return items[0].pos === items[1].pos;', identity],
 ])('a function that returns %s with %s is rejected', async (result, body, message) => {
