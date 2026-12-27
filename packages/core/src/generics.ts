@@ -23,6 +23,29 @@ export const isValue = ({ z }: GenericTerm, value: keyof typeof special): Bool =
 /** The name of the type parameter of a sort such as `<T without null>|undefined`. */
 export const parameterOf = (type: Sort) => type.replace(/^<(\S+?)(?: .*)?>.*$/, '$1');
 
+const plain = ['number', 'float64', 'bigint', 'boolean', 'string'];
+
+/**
+ * The sort of an object that a call gives to a type parameter, as in `<{id:number,name:string} without null, undefined,
+ * number>`. It lists the fields, so two types with the same fields have one sort, and no type parameter has its name.
+ * Undefined if a field has no plain scalar sort or a name that the sort cannot hold.
+ */
+export function recordSort(fields: { name: string; sort: unknown }[]): Generic | undefined {
+  if (!fields.length || !fields.every(({ name, sort }) => /^[\w$]+$/.test(name) && plain.includes(sort as string)))
+    return;
+  const names = fields.map(({ name, sort }) => `${name}:${sort as string}`).toSorted();
+  return `<{${names.join(',')}} without null, undefined, number>`;
+}
+
+/** The fields of such a sort, or undefined for any other sort. */
+export function recordFields(sort: string | undefined): { name: string; sort: Sort }[] | undefined {
+  const listed = /^<\{(.*)\} without null, undefined, number>$/.exec(sort ?? '')?.[1];
+  return listed?.split(',').map((field) => {
+    const [name, own] = field.split(':');
+    return { name: name!, sort: own as Sort };
+  });
+}
+
 /** What a sort says about its values. */
 export function admitted(type: Sort, z: Arith): Bool {
   const { base, ...nil } = sortParts(type);
