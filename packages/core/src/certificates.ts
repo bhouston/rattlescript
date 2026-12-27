@@ -70,12 +70,15 @@ export type DerivationStep =
   | {
       /** Add two inequalities with nonnegative decimal scales, then divide by the common divisor and round down. */
       rule: 'combine';
+      /** The two inequalities. */
       rows: [number, number];
+      /** The scale of each, as a decimal string. */
       scales: [string, string];
     }
   | {
       /** Multiply two inequalities. A product of two nonnegative integers is nonnegative. */
       rule: 'multiply';
+      /** The two inequalities. */
       rows: [number, number];
     };
 
@@ -421,22 +424,13 @@ function translate<T>(
   }
 }
 
-type Certificate =
-  | {
-      /** Derive a contradiction by adding weighted inequalities. */
-      rule: 'linear-combination';
-      /** One vector of nonnegative integers per reconstructed branch. */
-      weights: string[][];
-    }
-  | {
-      /** Derive a contradiction in steps that add, round and multiply inequalities. */
-      rule: 'derivation';
-      /** The steps of each reconstructed branch. The last one gives a negative constant. */
-      derivations: DerivationStep[][];
-    };
-
 // Weights where plain elimination finds them, and a derivation for every branch where it does not.
-function generate(formulas: Bool[]): Certificate | undefined {
+function generate(
+  formulas: Bool[],
+):
+  | { rule: 'linear-combination'; weights: string[][] }
+  | { rule: 'derivation'; derivations: DerivationStep[][] }
+  | undefined {
   const weights = translate(formulas, (branches, spend) =>
     branches.map((rows) => {
       const found = refute(rows, spend);
@@ -477,7 +471,18 @@ export type LinearProofStep = LinearProofGoal &
         /** Require a satisfiable entry domain. */
         rule: 'feasibility';
       }
-    | Certificate
+    | {
+        /** Derive a contradiction by adding weighted inequalities. */
+        rule: 'linear-combination';
+        /** One vector of nonnegative integers per reconstructed branch. */
+        weights: string[][];
+      }
+    | {
+        /** Derive a contradiction in steps that add, round and multiply inequalities. */
+        rule: 'derivation';
+        /** The steps of each reconstructed branch. The last one gives a negative constant. */
+        derivations: DerivationStep[][];
+      }
   );
 /** A JSON-serializable recording for replay against current sources. */
 export interface LinearProof {

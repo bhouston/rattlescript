@@ -5,7 +5,7 @@ export { writeSpanSuggester } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { Assumptions, NumericAssumptions } from './assumptions.js';
 import { ProofTape, type LinearProof } from './certificates.js';
-export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
+export type { LinearProof, LinearProofStep, LinearProofGoal, DerivationStep } from './certificates.js';
 import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
 import type ts from 'typescript';
