@@ -356,3 +356,60 @@ export function wrong(ys: readonly number[] | null, c: boolean): number {
   expect(verified).toEqual(['f']);
   expect(messages).toEqual(['xs can be undefined']);
 });
+
+test('a shorthand field takes an array that can be null', async () => {
+  const head = `interface Lists { readonly a: readonly number[] | null }
+interface Full { readonly a: readonly number[] }
+/** @ensures (result === -1) === (l.a === null) */
+export function size(l: Lists): number { return l.a ? l.a.length : -1; }
+`;
+  const can = 'result.a === null || result.a.length >= ';
+  const forms: [name: string, params: string, result: string, code: string, right: string, wrong: string][] = [
+    ['returned', 'a: readonly number[] | null', 'Lists', 'return { a };', `${can}0`, 'result.a !== null'],
+    ['pattern', 'o: Lists', 'Lists', 'const { a } = o; return { a };', `${can}0`, 'result.a !== null'],
+    [
+      'argument',
+      'a: readonly number[] | null',
+      'number',
+      'return size({ a });',
+      'a !== null || result === -1',
+      'result !== -1',
+    ],
+    [
+      'local',
+      'c: boolean',
+      'Lists',
+      'const a: readonly number[] | null = c ? [1] : null; return { a };',
+      `${can}1`,
+      `${can}2`,
+    ],
+    [
+      'tested',
+      'a: readonly number[] | null',
+      'Full',
+      'if (a) return { a }; return { a: [] };',
+      'result.a.length >= 0',
+      'result.a.length >= 1',
+    ],
+    // The proof in the first branch does not hold after it.
+    [
+      'branch',
+      'a: readonly number[] | null, b: boolean',
+      'Lists',
+      'if (b) { if (a) return { a }; return { a: [1] }; } return { a };',
+      '!b || result.a !== null',
+      'result.a !== null',
+    ],
+  ];
+  const { verified, messages } = await check(
+    head +
+      forms
+        .flatMap(([name, params, result, code, right, wrong]) => [
+          `/** @ensures ${right} */\nexport function ${name}(${params}): ${result} { ${code} }`,
+          `/** @ensures ${wrong} */\nexport function ${name}Wrong(${params}): ${result} { ${code} }`,
+        ])
+        .join('\n'),
+  );
+  expect(verified.toSorted()).toEqual(['size', ...forms.map(([name]) => name)].toSorted());
+  expect(messages).toEqual(forms.map(() => 'Postcondition failed'));
+});

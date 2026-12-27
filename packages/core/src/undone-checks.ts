@@ -96,7 +96,17 @@ function results(
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
   if (ts.isArrayLiteralExpression(value)) return within(...value.elements);
   if (ts.isObjectLiteralExpression(value))
-    return within(...value.properties.flatMap((p) => (ts.isPropertyAssignment(p) ? p.initializer : [])));
+    return within(
+      ...value.properties.flatMap((p) =>
+        ts.isPropertyAssignment(p)
+          ? p.initializer
+          : ts.isShorthandPropertyAssignment(p)
+            ? p.name
+            : ts.isSpreadAssignment(p)
+              ? p.expression
+              : [],
+      ),
+    );
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
     if (!passing.has(operator)) return [];
@@ -105,7 +115,7 @@ function results(
       ['??', '||'].includes(operator) && !awaited ? as({ defined: true, awaited }, value.left) : inner(value.left);
     return [...left, ...inner(value.right)];
   }
-  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
   if (variable && ts.isVariableDeclaration(variable)) return variable.initializer ? inner(variable.initializer) : [];
   return [{ value, defined, awaited }];
 }
@@ -182,7 +192,7 @@ function plainValue(
     return value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
       ? among(value.left, value.right)
       : among(value.right);
-  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
   if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer) return;
   // A check can exclude some of the values that the variable gets, and the type any is trusted.
   if (!(type.flags & ts.TypeFlags.Any) && checker.getTypeAtLocation(variable) === type)
