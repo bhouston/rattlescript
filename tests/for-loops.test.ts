@@ -296,7 +296,7 @@ test.each([
 test.each([
   [
     'for (const k in xs) {}',
-    'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array',
+    'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over Object.keys or a readonly array',
   ],
   [
     'for (const x of [1, 2]) {}',

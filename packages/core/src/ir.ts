@@ -290,6 +290,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'pick'; name: string; at: string }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
+  // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
+  | { kind: 'keys'; checks: Expr[] }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.
@@ -357,6 +359,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'keys':
+      return { ...e, checks: e.checks.map((x) => f(x)) };
     case 'count':
       return { ...e, array: f(e.array) };
     case 'slice':
