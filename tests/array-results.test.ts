@@ -487,3 +487,69 @@ export function f(id) { const p = make(id); return p.items.length; }`;
     expect(none.messages).toContain('unless the contract reads an array in it, such as result.rows.length');
   }
 }, 60_000);
+
+test('a claim about an array of a result does not change what a caller must know of elements', async () => {
+  const code = (body: string, post = 'result === orders.length + 1') => `
+interface Pg { readonly id: number; readonly rows: readonly number[] }
+/** @ensures result.rows.length === rows.length */
+export function mk(id: number, rows: readonly number[]): Pg { return { id, rows }; }
+/** @ensures ${post} */
+export function count(orders: readonly Pg[], rows: readonly number[]): number { const q = mk(1, rows); ${body} }`;
+  const all = 'const all = [...orders, q]; return all.length;';
+  expect(await functions(code(all))).toEqual({ verified: ['mk', 'count'], messages: '' });
+  const wrong = await functions(code(all, 'result === orders.length'));
+  expect(wrong.verified).toEqual(['mk']);
+  expect(wrong.messages).toContain('Postcondition failed');
+  // The length of an array in an element still counts, and it is not the length in the result.
+  const read = 'return orders.length > 0 ? orders[0].rows.length + 0 * q.rows.length : 0;';
+  expect(await functions(code(read, 'result === (orders.length > 0 ? orders[0].rows.length : 0)'))).toEqual({
+    verified: ['mk', 'count'],
+    messages: '',
+  });
+  const mixed = await functions(code(read, 'orders.length === 0 || result === rows.length'));
+  expect(mixed.verified).toEqual(['mk']);
+  expect(mixed.messages).toContain('Postcondition failed');
+  // This array has an element without a length, so the read is refused.
+  const none = await functions(code('const all = [...orders, q]; return all[0].rows.length;', 'result >= 0'));
+  expect(none.verified).toEqual(['mk']);
+  expect(none.messages).toContain('needs a field length');
+}, 60_000);
+
+test.each([
+  ['readonly rows: readonly number[]', 'result.rows.length >= 0'],
+  ['readonly rows?: readonly number[]', 'result.rows == null || result.rows.length >= 0'],
+])('a result type written in place asks for a claim that helps: %s', async (field, claim) => {
+  const code = (post: string) =>
+    `/** @ensures ${post} */ export function inline(id: number): { readonly id: number; ${field} } { return { id, rows: [] }; }`;
+  const none = await functions(code('Object.is(result.id, id)'));
+  expect(none.verified).toEqual([]);
+  expect(none.messages).toContain(`only if the contract reads one. Add a claim, such as @ensures ${claim}`);
+  expect(await functions(code(claim))).toEqual({ verified: ['inline'], messages: '' });
+});
+
+test('float64 mode refuses a result with an array, also in isolated mode', async () => {
+  const code = `
+/**
+ * @param {number} a
+ * @returns {{ id: number, xs: number[] }}
+ * @ensures result.xs.length === 1
+ */
+export function ob(a) { return { id: a, xs: [a] }; }`;
+  for (const isolated of [true, false]) {
+    const { verified, messages } = await functions(code, 'js', { isolated, numericMode: 'float64' });
+    expect(verified).toEqual([]);
+    expect(messages).toContain('Array results are unsupported in float64 mode');
+  }
+});
+
+test('a result type with only arrays needs no claim', async () => {
+  const code = (post: string) => `
+interface Two { readonly a: readonly number[]; readonly b: readonly number[] }
+export function split(xs: readonly number[]): Two { return { a: xs.filter((x) => x > 0), b: [] }; }
+/** @ensures ${post} */
+export function f(xs: readonly number[]): number { const { a, b } = split(xs); return a.length + b.length; }`;
+  expect(await functions(code('result >= 0'))).toEqual({ verified: ['split', 'f'], messages: '' });
+  const wrong = await functions(code('result < xs.length'));
+  expect(wrong.verified).toEqual(['split']);
+  expect(wrong.messages).toContain('Postcondition failed');
+});
