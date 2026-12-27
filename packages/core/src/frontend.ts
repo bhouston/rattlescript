@@ -1333,12 +1333,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       const name = '#default:' + i;
       const loc = location(parameter.initializer);
       const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
-      const check = lowering.obligation(
-        parameter.type ?? ts.getJSDocType(parameter),
-        name,
-        parameter.initializer,
-        sort,
-      );
+      const check = lowering.obligation(parameterType(parameter, checker), name, parameter.initializer, sort);
       fn.requires.push({
         kind: 'binding',
         loc,

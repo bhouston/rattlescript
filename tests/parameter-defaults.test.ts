@@ -157,3 +157,17 @@ test.each([
   expect(verified).not.toContain('probe');
   expect(messages).toContain(message);
 });
+
+// The type of the parameter is on the constant, so the check of the default has to read it from there.
+const typed = int + 'type F = (a: uint8, b?: uint8) => number;\n';
+test.each([
+  ['', false],
+  ['@requires b > a\n * ', false],
+  ['@requires a < 255\n * ', true],
+])('a default of a function whose type is on the constant has to fit that type (%j)', async (requires, right) => {
+  const code = `${typed}/** ${requires}@ensures result <= 255 */\nexport const f: F = (a, b = a + 1) => b;\n`;
+  expect(run(code + 'function probe() { return f(255 as uint8); }')).toBe(256);
+  const { verified, messages } = await check(code);
+  expect(verified).toEqual(right ? ['f'] : []);
+  if (!right) expect(messages).toContain('Type invariant failed: uint8');
+});
