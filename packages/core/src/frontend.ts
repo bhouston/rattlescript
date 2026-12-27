@@ -13,6 +13,7 @@ import {
   whenThere,
   classFieldTypes,
   packageRecord,
+  pairShape,
   patternInputs,
   patternShape,
   reading,
@@ -279,10 +280,12 @@ import ts from 'typescript';
 import {
   hasContractTag,
   invariantFirst,
+  nothingGetsTo,
   readParts,
   trustedBodies,
   trustedBody,
   unreadCode,
+  unreached,
 } from './contract-expression.js';
 import type { TrustedDeclaration } from './assumptions.js';
 
@@ -1354,12 +1357,27 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   return true;
 }
 
+/** Refuses the call of `assert`, of `invariant` or of a lemma that nothing gets to. It would read as a proved fact. */
+function refuseUnreached(lowering: Lowering, root: ts.Node) {
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && unreached(node)) {
+      const name = marker(lowering.checker, node);
+      const states = name === 'assert' || name === 'invariant' || name === 'lemma';
+      if (states || lowering.signatureOf(node.expression)?.fn.lemma)
+        fail(node, nothingGetsTo(states ? (generated(node) ? '@' : '') + name : 'lemma'));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+}
+
 function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement, lowerBody);
+  if (!signature.fn.trusted) refuseUnreached(lowering, signature.declaration);
   lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
@@ -2297,6 +2315,7 @@ export function lower(
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
+                  pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
           // The checker does not know the type of a library object.
@@ -2319,6 +2338,7 @@ export function lower(
                     : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
+              pairShape(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, reading(keys)) ??
               taggedShape(type, checker, numericPolicy, true))
             : undefined;

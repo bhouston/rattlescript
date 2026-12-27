@@ -25,7 +25,7 @@ import {
   type Shape,
   type When,
 } from './ir.js';
-import { maybeOf } from './records.js';
+import { isPair, maybeOf } from './records.js';
 import { present } from './tagged-unions.js';
 import { inertArrowBinding } from './module-scope.js';
 import type { Parsed } from './syntax.js';
@@ -379,6 +379,15 @@ export function guardExports(
     // A guard would have to check each object that the function reaches, and keep the values of `old`.
     if (fn.heap) {
       diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
+      continue;
+    }
+    if (fn.records?.some((r) => isPair(r.sort)) || (fn.object && isPair(fn.object.sort))) {
+      diagnostics.push(
+        error(
+          fn.loc,
+          'Checked exports cannot check an array with a fixed length. Pass and return its elements by name',
+        ),
+      );
       continue;
     }
     const root = (p: Param) => p.name.split(/[.[#]/)[0]!;
