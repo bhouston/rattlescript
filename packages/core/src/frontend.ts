@@ -117,6 +117,7 @@ import {
   search,
   withoutName,
 } from './lower-arrays.js';
+import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
 import { assign, variables } from './lower-locals.js';
 import {
   chained,
@@ -440,7 +441,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const updated = lowering.updates.get(node);
   if (updated) return updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
-  const own = methods?.expression(lowering, node, scope, mode) ?? awaited(lowering, node, scope, mode, use);
+  const own =
+    methods?.expression(lowering, node, scope, mode) ??
+    awaited(lowering, node, scope, mode, use) ??
+    localFunction(lowering, node, scope, mode);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -925,6 +929,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
+  if (ts.isFunctionDeclaration(node) && innerDeclaration(lowering, node, scope)) return [];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
   if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);
   // A plain block runs once. Its own scope keeps shadowing locals apart.
@@ -988,7 +993,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
       return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
     }
-    if (!call.questionDotToken && (lowering.signatureOf(call.expression) || calledParameter(lowering, call))) {
+    const known =
+      !!lowering.signatureOf(call.expression) || !!calledParameter(lowering, call) || callsInner(lowering, call);
+    if (!call.questionDotToken && known) {
       const name = `#call:${loc.line}:${loc.column}`;
       const { expr } = lowering.expression(call, scope, executable, { statement: true, bind: name, array: true });
       return [{ loc, kind: 'const', name, expr }];

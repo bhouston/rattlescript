@@ -388,6 +388,8 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 
 // A field map has the key '.' + its name, which no binding has.
 type Env = Map<string, AnyTerm | Cells | Coll | FieldMap>;
+/** What a function parameter of a callee is in a call: a function parameter of the checked function, or what the caller wrote. */
+type Given = { name: string } | { params: { name: string; sort: Sort }[]; body: Expr; env: Env };
 /** A path that leaves a list of statements before its end, with the locals and fields as they are there. */
 interface Leave {
   path: Bool;
@@ -778,6 +780,72 @@ class Execution {
 
   /** The arguments of function parameters that some call gives a number that is not known to be an integer. */
   private readonly fractional = new Set<string>();
+
+  /** What each function parameter of the function that a call runs stands for. The checked function has none. */
+  private given = new Map<string, Given>();
+
+  /** What a call passed for the function parameter that an expression calls, if a call runs. */
+  private passed({ name, loc }: Extract<Expr, { kind: 'apply' }>): Given | undefined {
+    // A field such as `.id` of a type parameter is no function parameter.
+    if (name.startsWith('.')) return;
+    const given = this.given.get(name);
+    if (!given && this.callDepth) throw new Unsupported(loc, `Expected the function that the call passes for ${name}`);
+    return given;
+  }
+
+  /** What the function parameters of a callee stand for in a call. The caller proves that each one is a function. */
+  private functionArguments(fn: Fn, e: Extract<Expr, { kind: 'call' }>, env: Env, path: Bool): Map<string, Given> {
+    const given = new Map<string, Given>();
+    for (const [name, value] of Object.entries(e.functions ?? {})) {
+      if ('parameter' in value) {
+        given.set(name, this.given.get(value.parameter) ?? { name: value.parameter });
+        if (this.callDepth && !this.given.has(value.parameter))
+          throw new Unsupported(e.loc, `Expected the function that the call passes for ${value.parameter}`);
+        continue;
+      }
+      const own = { ...value, env: new Map(env) };
+      // It has to give a value of its type for every argument, because the callee was proved for such a function.
+      let domain = path;
+      const args = value.params.map(({ sort }) => {
+        const name = 'argument' + this.fresh++;
+        if (isMixed(sort)) {
+          const { term, domain: admitted } = this.arbitrary(sort, name);
+          domain = domain.and(admitted);
+          return term;
+        }
+        const term = this.symbol(this.termSort(sort), name);
+        if (term.sort === 'number') domain = domain.and(safe(term.z));
+        if (term.sort === 'string') domain = domain.and(lengthBound(term));
+        return term;
+      });
+      this.computed(own, args, domain, e.loc);
+      given.set(name, own);
+    }
+    for (const name of Object.keys(fn.functions ?? {}))
+      if (!given.has(name)) throw new Unsupported(e.loc, `Expected the function that the call passes for ${name}`);
+    return given;
+  }
+
+  /** The value of a function that a call passed. It is an expression that assumes nothing, like an array callback. */
+  private computed({ params, body, env }: Extract<Given, { body: Expr }>, args: AnyTerm[], path: Bool, loc: Location) {
+    if (args.length !== params.length) throw new Unsupported(loc, 'Incorrect argument count');
+    const scope = new Map(env);
+    params.forEach(({ name, sort }, i) => {
+      if (!this.fits(args[i]!, sort))
+        throw new Unsupported(loc, 'Incorrect argument type for a function that is passed');
+      scope.set(name, args[i]!);
+    });
+    const first = this.queries.length;
+    this.quantifierDepth++;
+    try {
+      const result = this.anyExpr(body, scope, path);
+      for (let i = first; i < this.queries.length; i++)
+        if ('assume' in this.queries[i]!) throw new Unsupported(loc, 'Impure function argument');
+      return result;
+    } finally {
+      this.quantifierDepth--;
+    }
+  }
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
   private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
@@ -1866,8 +1934,11 @@ class Execution {
       this.notNull(args[0] as ObjectTerm, 'The object can be null', receiver!.loc, path);
     // Arguments belong to the caller. Only calls in the callee consume
     // another level, even when the callee itself has no postconditions.
+    const functions = this.functionArguments(fn, e, env, path);
+    const { given } = this;
     this.callDepth++;
     this.arrays = arrays;
+    this.given = functions;
     try {
       if (fn.spec) {
         const statement = fn.body[0];
@@ -1890,6 +1961,7 @@ class Execution {
     } finally {
       this.callDepth--;
       this.arrays = caller;
+      this.given = given;
     }
   }
 
@@ -2985,11 +3057,12 @@ class Execution {
         );
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
-      case 'apply':
-        return this.apply(
-          e,
-          e.args.map((x) => evaluate(x)),
-        );
+      case 'apply': {
+        const args = e.args.map((x) => evaluate(x));
+        const given = this.passed(e);
+        if (!given) return this.apply(e, args);
+        return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);
+      }
       case 'external': {
         const result = this.external(e, env, path);
         if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
