@@ -470,9 +470,10 @@ export class Answering {
         const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
         const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
         if (filled) limitSolver(solver, allowed, timeoutMs);
-        const search = async (facts: Bool[], resources: number) => {
+        const search = async (facts: Bool[], resources: number, seed = 0) => {
           const other = new this.ctx.Solver();
           limitSolver(other, resources, timeoutMs);
+          if (seed) other.set('random_seed', seed);
           other.add(...facts);
           const outcome = await attempt('retry', resources, () => other.check(), other);
           if (outcome === 'sat') retry = other;
@@ -508,39 +509,16 @@ export class Answering {
           solver.pop();
           continue;
         }
-        // Z3 turns a fact about a float64 into bits, which can take all the steps even if the goal does not depend on it.
-        // So try without the facts about those that the goal does not name. Only unsat proves something there. For a
-        // violation, all facts have to hold, and NaN is the simplest value for a fact about a cut to a whole number. Then
-        // try with all facts and any value. After push() Z3 solves incrementally, which can take a hundred times the
-        // steps of a new solver.
-        if (status === 'unknown' && !q.expectSat) {
-          const fresh = Math.min(budget, resourceLimits.fresh);
-          const all = [...solver.assertions()];
-          const named = unknownFloats(q.formula);
-          const others = unknownFloats(this.ctx.And(...all)).filter((z) => !named.some((x) => x.eqIdentity(z)));
-          if (others.length) {
-            const about = (fact: Bool) => !unknownFloats(fact).some((z) => others.some((x) => x.eqIdentity(z)));
-            status = await search(all.filter(about), fresh);
-            if (status === 'sat') {
-              retry!.release();
-              retry = undefined;
-              const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
-              const chosen = others.map((z): [Z3Expr, Z3Expr] => [z, nan]);
-              const facts = all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
-              status = await search([...facts, ...others.map((z) => z.eq(nan))], fresh);
-              if (status === 'unsat') status = 'unknown';
-            }
-          }
-          if (status === 'unknown') status = await search(all, fresh);
-        }
         // Without an answer, try a concrete violation at unit inputs or at the
         // precondition witness, then with every array parameter at most three
         // long: quantified array facts are much cheaper to model at small
         // lengths. Then try strings of one character. Keep the original query and
         // all assumptions, leaving alias choices symbolic. Restricted unsat proves
-        // nothing. Finally retry binary64 queries without restrictions and with
-        // more steps than above. Of these, only the last retry can prove the goal.
+        // nothing. These small ones come first: a main solver that took all its
+        // steps can hold 700 MB of the 1000 MB for Z3, and a larger retry that
+        // needs the rest can crash it.
         if (status === 'unknown' && !q.expectSat) {
+          const all = [...solver.assertions()];
           const restrictions: Bool[][] = [];
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
@@ -557,17 +535,36 @@ export class Answering {
           );
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
           if (texts.length) restrictions.push(texts);
-          if (floating) restrictions.push([]);
           for (const facts of restrictions) {
-            const outcome = await search(
-              [...solver.assertions(), ...facts],
-              facts.length ? resourceLimits.restricted : Math.min(budget, resourceLimits.retry),
-            );
-            if (outcome === 'sat' || (outcome === 'unsat' && !facts.length)) {
-              status = outcome;
-              break;
+            if ((await search([...all, ...facts], resourceLimits.restricted)) !== 'sat') continue;
+            status = 'sat';
+            break;
+          }
+          // Z3 turns a fact about a float64 into bits, which can take all the steps even if the goal does not depend on
+          // it. So try without the facts about those that the goal does not name. Only unsat proves something there. For
+          // a violation, all facts have to hold, and NaN is the simplest value for a fact about a cut to a whole number.
+          const fresh = Math.min(budget, resourceLimits.fresh);
+          const named = unknownFloats(q.formula);
+          const others = unknownFloats(this.ctx.And(...all)).filter((z) => !named.some((x) => x.eqIdentity(z)));
+          if (status === 'unknown' && others.length) {
+            const about = (fact: Bool) => !unknownFloats(fact).some((z) => others.some((x) => x.eqIdentity(z)));
+            const few = all.filter(about);
+            // Most proofs take few steps, but some choices of Z3 lead to many. So a second start helps more than a higher limit.
+            for (const seed of [0, 1]) if (status === 'unknown') status = await search(few, fresh, seed);
+            if (status === 'sat') {
+              retry!.release();
+              retry = undefined;
+              const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
+              const chosen = others.map((z): [Z3Expr, Z3Expr] => [z, nan]);
+              const facts = all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
+              status = await search([...facts, ...others.map((z) => z.eq(nan))], fresh);
+              if (status === 'unsat') status = 'unknown';
             }
           }
+          // Finally retry without restrictions: after push() Z3 solves incrementally, which can be far slower than
+          // bit-blasting the query once. Only this retry and the one with fewer facts can prove the goal.
+          if (status === 'unknown')
+            status = await search(all, floating ? Math.min(budget, resourceLimits.retry) : fresh);
         }
         const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
