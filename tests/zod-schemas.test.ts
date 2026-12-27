@@ -737,6 +737,34 @@ export function failed(x: unknown): number { const r = Tags.safeParse(x); const 
   ]);
 });
 
+test('a name for an array in the result of a parse can be compared with null', async () => {
+  const given = 'const r = S.safeParse(x); if (!r.success) return -3;';
+  const forms: [name: string, code: string, right: string, wrong: string][] = [
+    ['equal', `${given} const t = r.data; if (t === null) return -1; return 1;`, '>= -3', '!== -1'],
+    ['unequal', `${given} const t = r.data; if (t !== null) return 1; return -1;`, '>= -3', '!== -1'],
+    ['loose', `${given} const t = r.data; if (t == null) return -1; return t[0]!;`, '!== 0', '!== 1'],
+    ['nullFirst', `${given} const t = r.data; return null === t ? -1 : 1;`, '>= -3', '!== -1'],
+    ['pattern', `${given} const { data } = r; if (data === null) return -1; return 1;`, '>= -3', '!== -1'],
+    [
+      'field',
+      'const r = O.safeParse(x); if (!r.success) return -3; const t = r.data.t; if (t === null) return -1; return t[0]!.q;',
+      '!== 0',
+      '!== 1',
+    ],
+  ];
+  const { verified, messages } = await check(`import { z } from 'zod';
+const S = z.array(z.number().min(1)).min(1).nullish();
+const O = z.object({ t: z.array(z.object({ q: z.number().min(1) })).min(1).nullable() });
+${forms
+  .flatMap(([name, code, right, wrong]) => [
+    `/** @ensures result ${right} */\nexport function ${name}(x: unknown): number { ${code} }`,
+    `/** @ensures result ${wrong} */\nexport function ${name}Wrong(x: unknown): number { ${code} }`,
+  ])
+  .join('\n')}`);
+  expect(verified.toSorted()).toEqual(forms.map(([name]) => name).toSorted());
+  expect(messages).toEqual(forms.map(() => 'Postcondition failed'));
+});
+
 test('a call passes an array of a schema that can be null or undefined', async () => {
   const { verified, diagnostics } = await check(`${lists}
 const Small = z.object({ t: z.array(z.number().min(1)).min(1).nullish(), i: Items.optional() });
