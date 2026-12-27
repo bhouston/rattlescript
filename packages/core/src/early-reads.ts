@@ -499,7 +499,7 @@ function walk(
   function readNear(node: ts.Node, given: ts.Type, key: string | undefined) {
     const type = checker.getNonNullableType(given);
     const d = key === undefined ? undefined : type.getProperty(key)?.valueDeclaration;
-    if (!d || (ts.isClassElement(d) && isStaticMember(d))) return;
+    if (!d || (wide && ts.isPropertyDeclaration(d) && isStaticMember(d))) return;
     // The object also fits a type such as `{ x: number }`.
     const fits = wide && ts.isPropertySignature(d) && !!instance && checker.isTypeAssignableTo(instance, type);
     if (!(inChain(d) || undeclared.has(key!) || fits)) return;
@@ -754,11 +754,6 @@ function walk(
       const nil =
         right.kind === ts.SyntaxKind.NullKeyword ? ts.SyntaxKind.NullKeyword : ts.isIdentifier(right) && right.text;
       const strict = kind === EqualsEqualsEqualsToken || kind === ExclamationEqualsEqualsToken;
-      const left = unwrap(node.left);
-      // `typeof this.x === 'number'`
-      if (ts.isTypeOfExpression(left) && ts.isStringLiteralLike(right))
-        if ((holds === (right.text !== 'undefined') ? equal : unequal).includes(kind))
-          assume(left.expression, true, self);
       if (nil === 'undefined' || (nil === ts.SyntaxKind.NullKeyword && !strict))
         if ((holds ? unequal : equal).includes(kind)) assume(node.left, true, self);
       // `this.x === value` holds only for a value. A type `any` says nothing about it.
@@ -782,9 +777,8 @@ function walk(
       const symbol = ts.isIdentifier(e.name) && checker.getSymbolAtLocation(e.name);
       if (value === 'near' && symbol) names.set(symbol, value);
       else if (value === 'near') pattern(e.name as ts.BindingPattern, value);
-      const key = nameIn(e.propertyName ?? (e.name as ts.Identifier));
-      // A default takes the place of a missing value.
-      if (e.initializer && value === 'object' && key !== undefined && !isGetter(key)) continue;
+      const name = e.propertyName ?? (e.name as ts.Identifier);
+      const key = wide ? nameIn(name) : memberKey(name);
       if (value === 'near') readNear(e, checker.getTypeAtLocation(node), key);
       else if (e.dotDotDotToken) readAll(e);
       else if (key !== undefined) get(e, key);

@@ -961,6 +961,8 @@ export class Root { constructor() {
 
 // What the walk finds only by its type can be other code, or not run at all. So a store in it does not count.
 test.each([
+  ['a default that takes the place of a field', `${S} const { x = (s.x = 1) } = this; this.y = s.x; this.x = a;`, ''],
+  ['a test with typeof', `if (typeof (this.y && this.x) !== 'number') this.x = 1; this.y = this.x;`, ''],
   [
     'the object as a result',
     `${S} const pick = () => (a > 5 ? s : new D()); pick().x = 1; this.y = s.x; this.x = a;`,
@@ -994,8 +996,6 @@ test('takes no longer for a chain of calls', async () => {
 });
 
 test.each([
-  ['a default in a pattern', 'const { x = 5 } = this; this.y = x; this.x = a;'],
-  ['a test with typeof', `if (typeof this.x !== 'number') this.x = 1; this.y = this.x;`],
   ['a variable without a first value', 'let self; self = this; self.x = a; this.y = this.x;'],
   [
     'a store in each of two functions',
