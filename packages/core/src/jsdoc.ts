@@ -501,6 +501,8 @@ export function annotate(
   // A tag that means nothing in a body must not look checked there. The checker skips a component.
   const inChecked = (offset: number) =>
     inBody(source, offset) && !source.statements.some((s) => s.pos <= offset && offset < s.end && findJsx(s));
+  const inClass = (offset: number) =>
+    source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end);
   // Walk parsed tokens so that regex literals and template substitutions
   // cannot put a standalone scanner out of sync with later comments.
   function comment(start: number, end: number, kind: ts.CommentKind) {
@@ -510,11 +512,9 @@ export function annotate(
       : /^(?:requires|ensures|decreases|invariant|assert|lemma)$/;
     for (const match of input.slice(start, end).matchAll(everyTag)) {
       const at = start + match.index;
-      if (match[1] !== 'lemma' || !project) {
-        if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
-      } else if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= at && at < s.end))
-        // The ordinary check owns the lemmas of top-level functions in a class-only pass.
-        reject(at, '@lemma is unsupported in a class and with --isolated');
+      // A method is lowered on its own, where no lemma is known.
+      if (project && match[1] === 'lemma' && inClass(at)) reject(at, '@lemma is unsupported in a class');
+      else if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
     }
   }
   // Every problem by its position, so that one run lists them all.
