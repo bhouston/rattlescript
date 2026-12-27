@@ -64,7 +64,7 @@ export function urlPaths(name: string): string[] {
 
 /** The file that an import such as `#c`, an alias or the name of the own package loads. Libraries are left out. */
 export function ownModule(name: string, from: string, given?: ts.CompilerOptions): string | undefined {
-  if (relativePath(name) || !/^[\w@#]/.test(name)) return;
+  if (relativePath(name) || name.startsWith('/')) return;
   for (const path of urlPaths(name))
     for (const moduleResolution of [ts.ModuleResolutionKind.NodeNext, ts.ModuleResolutionKind.Bundler]) {
       const options = { ...given, moduleResolution, allowJs: true };

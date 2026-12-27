@@ -14,6 +14,7 @@ import {
   relativePath,
   sourceOfMethod,
   typescriptFile,
+  urlPaths,
   urlScripts,
 } from './extensions.js';
 import { contracted, lower } from './frontend.js';
@@ -107,6 +108,24 @@ function connectedFiles(
       };
     }
   }
+  /** The scripts that imports such as `./c.js?x` load. TypeScript does not find them, so they are no part of a group. */
+  const urlImports = (file: string) =>
+    (program.getSourceFile(file)?.statements ?? []).flatMap((node) => {
+      const name = moduleSpecifier(node)?.text;
+      if (!name || loadsNothing(node, direct || verbatim || urlPaths(name).some((path) => typescriptFile.test(path))))
+        return [];
+      return urlScripts(name, file, program.getCompilerOptions()).filter((path) => program.getSourceFile(path));
+    });
+  /** These files with all that they load. */
+  function running(files: string[], later = false) {
+    const all = new Set(files);
+    for (const file of all) {
+      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
+      for (const dependency of urlImports(file)) all.add(dependency);
+      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
+    }
+    return all;
+  }
   function visit(givenFile: string) {
     let file = givenFile;
     file = resolve(file);
@@ -125,7 +144,8 @@ function connectedFiles(
   }
   for (const file of files) visit(file);
   for (const [file, links] of edges)
-    for (const other of proofs(file)) if (edges.get(other)?.add(file)) links.add(other);
+    for (const other of [...proofs(file), ...running(urlImports(file))])
+      if (edges.get(other)?.add(file)) links.add(other);
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
   const components: string[][] = [];
@@ -146,24 +166,8 @@ function connectedFiles(
         return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
       },
     );
-  /** The scripts that imports such as `./c.js?x` load. TypeScript does not find them, so they are no part of a group. */
-  const urlImports = (file: string) =>
-    (program.getSourceFile(file)?.statements ?? []).flatMap((node) => {
-      const name = moduleSpecifier(node);
-      return name && !loadsNothing(node, direct || verbatim)
-        ? urlScripts(name.text, file, program.getCompilerOptions()).filter((path) => program.getSourceFile(path))
-        : [];
-    });
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
-  function loaded(group: string[], later = false) {
-    const all = new Set(group);
-    for (const file of all) {
-      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
-      for (const dependency of urlImports(file)) all.add(dependency);
-      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
-    }
-    return [...all].filter((file) => !group.includes(file));
-  }
+  const loaded = (group: string[], later = false) => [...running(group, later)].filter((file) => !group.includes(file));
   return { groups: components, types: [...types], loaded };
 }
 

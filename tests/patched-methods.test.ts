@@ -279,8 +279,34 @@ test('a script behind an import with a query counts as connected', async () => {
     expect(await files(name, harmless), name).toEqual(['Q.a']);
     expect(await files(name, parameter), name).toEqual([]);
   }
+  // `q.js` is connected only through the script.
+  const passes = "import { Q } from './q.js';\nexport const patch = (o = Q) => { o.prototype.a = () => 2; };\npatch();";
+  expect(await files('./c.js?x', passes, '')).toEqual([]);
   // No import loads a text.
   expect(await files('./d.js', "import { Q } from './q.js';\nQ.prototype.a = () => 2;", "return './c.js?x';")).toEqual([
     'Q.a',
   ]);
+});
+
+test('an import of only types from a script with a query runs it', async () => {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+  write('m.d.ts', "declare module '*?x' {\n  export type T = number;\n}\n");
+  for (const [change, verified] of [
+    ['', ['f']],
+    ["new Function('Math.abs = () => -1')();", []],
+  ] as const) {
+    write('c.ts', `export type T = number;\n${change}\n`);
+    write(
+      'b.ts',
+      `import { type T } from '#lib/c.ts?x';
+export type U = T;
+/** @ensures result >= 0 */
+export function f(x: number): number { return Math.abs(x > 0 ? x : 0); }
+`,
+    );
+    write('package.json', '{ "type": "module", "imports": { "#lib/*": "./*" } }');
+    expect((await verify([join(folder, 'b.ts'), join(folder, 'm.d.ts')])).verified).toEqual(verified);
+  }
 });
