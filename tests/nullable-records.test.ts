@@ -292,3 +292,20 @@ function named(p?: Props): number { return p ? 1 : 0; }
     expect(() => gapOf({ gap: true, n: 2 })).toThrow(TypeError);
   });
 });
+
+test('null and undefined can show that an input satisfies the preconditions', async () => {
+  const f = (type: string, requires: string) =>
+    check(`/** @requires ${requires} */\nexport function f(o: ${type}): number { return 1; }`);
+  const record = '{ q: number; p: string }';
+  for (const [type, requires] of [
+    [`${record} | null`, 'o === null || o.p.length <= 2'],
+    ['string | undefined', 'o === undefined || o.length <= 2'],
+    // Neither of them is permitted here.
+    [`${record} | null | undefined`, 'o !== null && o !== undefined && o.p.length <= 2'],
+  ] as const)
+    expect(await f(type, requires)).toEqual({ verified: ['f'], messages: [] });
+  expect(await f(`${record} | null`, 'o !== null && o.q > 1 && o.q < 1')).toEqual({
+    verified: [],
+    messages: ['Unsatisfiable preconditions'],
+  });
+});
