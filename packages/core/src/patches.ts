@@ -150,6 +150,14 @@ export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, 
   return { found, members };
 }
 
+/** A class in another file that overrides a member. */
+export interface Overrider {
+  file: string;
+  name: string;
+  /** What to say about a use of the member, if the two contracts cannot be compared. */
+  problem?: string;
+}
+
 /** A name for a member of a class in a file. */
 export const memberPlace = (file: string, cls: ts.ClassDeclaration, key: string) =>
   [resolve(file), cls.name?.text, key].join('\0');
@@ -264,13 +272,16 @@ export function mayDerive(
   return classes.some((c) => c === from || mayDerive(c, from, checker, [...above, cls]));
 }
 
-/** Whether a class and its base class both have a contract for a method, so that one can be compared with the other. */
+/** Whether a class and its base class both have a contract for a method or a getter, so that the two can be compared. */
 export function comparable(cls: ts.ClassLikeDeclaration, { cls: base, key }: MemberUse) {
-  const method = (of: ts.ClassLikeDeclaration) => {
-    const [found, ...more] = of.members.filter((m) => m.name && (memberKey(m.name) ?? key) === key);
-    return !more.length && !!found && ts.isMethodDeclaration(found) && !!found.body && hasContractTag(found);
+  const kind = (of: ts.ClassLikeDeclaration) => {
+    const members = of.members.filter((m) => m.name && (memberKey(m.name) ?? key) === key);
+    const [found, ...more] = members.filter((m) => !ts.isSetAccessorDeclaration(m));
+    const read = found && (ts.isMethodDeclaration(found) || ts.isGetAccessorDeclaration(found));
+    return !more.length && read && !!found.body && hasContractTag(found) ? found.kind : undefined;
   };
-  return !!cls.name && ts.isClassDeclaration(cls) && ts.isSourceFile(cls.parent) && method(cls) && method(base);
+  const own = kind(cls);
+  return !!cls.name && ts.isClassDeclaration(cls) && ts.isSourceFile(cls.parent) && !!own && own === kind(base);
 }
 
 /** Whether a derived class declares another member in place of one that a checked class uses. */
