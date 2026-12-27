@@ -678,6 +678,8 @@ class Execution {
     private options: Partial<Settings>,
     private groups: Map<string, Fn[]>,
     private throws: ReadonlySet<string>,
+    /** Those that can throw without a conversion. */
+    private throwing: ReadonlySet<string>,
     /** See `conversions`. */
     private converting: ReadonlyMap<string, ReadonlySet<string>>,
     /** The functions whose proof needs the limit of a length, or undefined if this one may not use it. */
@@ -3820,7 +3822,8 @@ class Execution {
       }
     for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
-    if (!call && throws && !this.limited && fn.ensures.length)
+    // A conversion can always return as well, and the solver can be slow with the text of a value of any type.
+    if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
         message: 'Every permitted input throws, so the postconditions say nothing',
@@ -4194,14 +4197,19 @@ function escaping(body: Stmt[]): Stmt[] {
 
 /**
  * The functions with a throw statement, or with a call of such a function, where no `catch` guards it. A package
- * function is one of them, because its contract does not say that it returns.
+ * function is one of them, because its contract does not say that it returns. With `conversions`, one that can run the
+ * code of an object is too.
  */
-export function mayThrow(functions: Fn[]): Set<string> {
+export function mayThrow(functions: Fn[], conversions = true): Set<string> {
   const throws = new Set<string>();
   for (const { name, body, trusted, functions: called = {} } of functions) {
     // A promise can be rejected. Nothing but the function that takes it reads it.
     const waits = Object.values(called).some(({ promise }) => promise);
-    if (trusted || waits || [...statements(escaping(body))].some((s) => s.kind === 'throw' || converts(s)))
+    if (
+      trusted ||
+      waits ||
+      [...statements(escaping(body))].some((s) => s.kind === 'throw' || (conversions && converts(s)))
+    )
       throws.add(name);
   }
   if (!throws.size) return throws;
@@ -4252,6 +4260,7 @@ async function solveAlone(
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const throws = mayThrow(functions);
+  const throwing = mayThrow(functions, false);
   const converting = conversions(functions);
   // The functions that are proved only because a string cannot be too long, and those that call one of them.
   const limited = new Set<string>();
@@ -4277,7 +4286,18 @@ async function solveAlone(
     let answering: Answering | undefined;
     try {
       const ctx = await contexts.create();
-      execution = new Execution(ctx, functions, settings, groups, throws, converting, limits, dropped, houdini);
+      execution = new Execution(
+        ctx,
+        functions,
+        settings,
+        groups,
+        throws,
+        throwing,
+        converting,
+        limits,
+        dropped,
+        houdini,
+      );
       execution.integers.allowed = integers;
       const problem = execution.build(fn, !!items);
       ({ used } = execution.integers);

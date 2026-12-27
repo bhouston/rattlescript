@@ -781,3 +781,22 @@ export function g(x: unknown): number { try { throw new Error(\`\${x}\`); } catc
   );
   expect(report).toMatchObject({ verified: ['f'], mayThrow: ['f'] });
 });
+
+test('a conversion alone does not ask whether every input throws', async () => {
+  const asked = async (text: string) => {
+    const messages: string[] = [];
+    const { verified } = await check(text, undefined, { onQuery: ({ message }) => messages.push(message) });
+    expect(verified).toContain('f');
+    return messages.some((message) => message.startsWith('Every permitted input throws'));
+  };
+  const text = (body: string) => `/** @ensures result >= 0 */
+export function f(x: unknown): number {
+  if (typeof x === 'object' || typeof x === 'function' || typeof x === 'symbol') return 0;
+  if (typeof x === 'number' && !Number.isSafeInteger(x)) return 0;
+  ${body}
+  const k = x + '';
+  return k.length;
+}`;
+  expect(await asked(text(''))).toBe(false);
+  expect(await asked(text(`if (typeof x === 'boolean') throw new Error('a');`))).toBe(true);
+}, 120_000);
