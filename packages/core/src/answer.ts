@@ -26,7 +26,9 @@ import {
   presenceOf,
   sortParts,
   sourceNames,
+  withIndexes,
 } from './ir.js';
+import { isPair } from './records.js';
 import type {
   ArraySort,
   Diagnostic,
@@ -765,6 +767,15 @@ export class Answering {
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
         if (found) {
+          // A method can have other names with a number, such as `this.elements.1`.
+          const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => isPair(r.sort));
+          const written = (name: string) => (pairs ? withIndexes(name) : name);
+          const inSource = <T extends { counterexample: Record<string, string> }>(given: T): T => ({
+            ...given,
+            counterexample: Object.fromEntries(
+              Object.entries(given.counterexample).map(([name, value]) => [written(name), value]),
+            ),
+          });
           const describe = (model: Model) => {
             // Objects are different unless a line says otherwise.
             const distinct = (name: string, i: number) =>
@@ -966,8 +977,8 @@ export class Answering {
             );
             try {
               return {
-                ...(model ? describe(model) : shown),
-                ...(irrelevant.length ? { irrelevant } : {}),
+                ...inSource(model ? describe(model) : shown),
+                ...(irrelevant.length ? { irrelevant: irrelevant.map(written) } : {}),
                 ...(special && !q.hint ? { hint: this.specialHint(special, model, q.clause) } : {}),
               };
             } finally {
@@ -975,7 +986,7 @@ export class Answering {
             }
           };
           this.simplify = simplify;
-          return { ...failure(q, q.message + this.foldHint(q)), ...shown };
+          return { ...failure(q, q.message + this.foldHint(q)), ...inSource(shown) };
         }
         if (status === 'unsat' && q.expectSat) return failure(q, q.message);
         if (tape && !tape.replay) {

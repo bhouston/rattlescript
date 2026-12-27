@@ -218,10 +218,11 @@ export function f(order: Order): number { drain(order); return order.items.lengt
 );
 
 test.each([
-  ['order: { items?: Item[] }', 'return order.items ? 1 : 2;', 'An array in a field that can be'],
-  ['order: { items: Item[] | null }', 'return order.items ? 1 : 2;', 'An array in a field can be read only in a'],
-  ['orders: Order[]', 'return orders[0]!.items.length;', 'An array in a field can be read only in a parameter'],
-  ['box: { orders: Order[] }', 'return box.orders[0]!.items.length;', 'An array in a field can be read only in a'],
+  [
+    'box: { orders: Order[] }',
+    'return box.orders[0]!.items.length;',
+    'only if the outer array is a parameter of a function',
+  ],
   ['order: Order | null', 'return order ? order.items.length : 0;', 'An array in a field can be read only in a'],
   [
     'm: { rows: number[][] }',
@@ -340,4 +341,319 @@ export function first(order) { return order.items[0].price; }`;
   const wrong = await verify([save(source('result === order.items[0].price'), 'js')], { isolated: true });
   expect(wrong.verified).toEqual([]);
   expect(wrong.diagnostics[0]).toHaveProperty('counterexample');
+});
+
+// The type argument says what the elements are.
+const pages = `interface Item { price: number } interface Small { n: uint8 } interface Page<T> { rows: T[]; total: number } interface Sub extends Page<Item> { extra: number } interface Data<T> { data: T } interface Def<T = Item> { rows: readonly T[] }
+function len(page: Page<Item>): number { ensures((r: number) => r === page.rows.length); return page.rows.length; }
+function bit(page: Page<0 | 1>): number { requires(page.rows.length > 0); ensures((r: number) => r <= 1); return page.rows[0]!; }
+`;
+test('an array whose elements have the type of a type argument', async () => {
+  const some = 'page.rows.length > 0';
+  const first = (name: string, type: string) => ({
+    name,
+    params: `page: ${type}`,
+    result: 'number',
+    requires: some,
+    ensures: 'Object.is(r, page.rows[0]!.price)',
+    body: 'return page.rows[0]!.price;',
+  });
+  await runCases(`import { ensures, requires, type uint8 } from '@rattlescript/core';\n${pages}`, [
+    first('rightFirst', 'Page<Item>'),
+    first('rightSub', 'Sub'),
+    first('rightDefault', 'Def'),
+    first('rightReadonly', 'Readonly<Page<Item>>'),
+    first('rightPick', "Pick<Page<Item>, 'rows'>"),
+    {
+      name: 'rightMap',
+      params: 'page: Page<Item>',
+      result: 'number[]',
+      ensures: 'r.length === page.rows.length && r.every((x, i) => Object.is(x, page.rows[i]!.price))',
+      body: 'return page.rows.map((x) => x.price);',
+    },
+    {
+      name: 'rightSmall',
+      params: 'page: Page<Small>, other: Page<{ n: number }>',
+      result: 'number',
+      requires: some,
+      ensures: 'r <= 255',
+      body: 'return page.rows[0]!.n;',
+    },
+    {
+      // The fields of one type argument are not those of another.
+      name: 'wrongOther',
+      params: 'other: Page<Small>, page: Page<{ n: number }>',
+      result: 'number',
+      requires: some,
+      ensures: 'r <= 255',
+      body: 'return page.rows[0]!.n;',
+      breaks: '[{ rows: [], total: 0 }, { rows: [{ n: 300 }], total: 1 }]',
+    },
+    {
+      name: 'rightCall',
+      params: 'xs: Item[]',
+      result: 'number',
+      ensures: 'r === xs.length',
+      body: 'return len({ rows: xs, total: 1 });',
+    },
+    {
+      name: 'wrongData',
+      params: 'o: Data<Item[]>',
+      result: 'boolean',
+      requires: 'o.data.length > 0',
+      ensures: 'r',
+      body: 'return o.data[0]!.price === o.data[0]!.price;',
+      breaks: '[{ data: [{ price: NaN }] }]',
+    },
+    {
+      name: 'wrongBit',
+      params: 'page: Page<0 | 1 | 2>',
+      result: 'number',
+      requires: some,
+      ensures: 'r <= 1',
+      body: 'return page.rows[0]!;',
+      breaks: '[{ rows: [2], total: 1 }]',
+    },
+    {
+      name: 'wrongFalse',
+      params: 'page: Page<Item>',
+      result: 'number',
+      requires: some,
+      ensures: 'false',
+      body: 'return len(page);',
+      breaks: '[{ rows: [{ price: 1 }], total: 1 }]',
+    },
+    {
+      // Two pages can hold one array.
+      name: 'wrongApart',
+      params: 'a: Page<Item>, b: Page<Item>',
+      result: 'boolean',
+      requires: 'a.rows.length > 0 && b.rows.length > 0',
+      ensures: 'r',
+      body: 'return a.rows[0] !== b.rows[0];',
+      breaks: '(() => { const page = { rows: [{ price: 1 }], total: 1 }; return [page, page]; })()',
+    },
+  ]);
+}, 60_000);
+
+const plainElements = 'An array in a field needs elements that are scalars or objects of one plain type';
+test.each([
+  [
+    '(page: Page<uint8>)',
+    'return page.rows.length;',
+    'A numeric type such as uint8 or int is unsupported as a type arg',
+  ],
+  ['(page: Page<Item | null>)', 'return page.rows.length;', plainElements],
+  ['(page: Page<number[]>)', 'return page.rows.length;', plainElements],
+  ['(page: Page<any>)', 'return page.rows.length;', plainElements],
+  ['<T>(page: Page<T>)', 'return page.rows.length;', plainElements],
+  ['(page: Page<any>)', 'return bit(page);', 'The type of the argument needs an array rows of a supported type'],
+  ['(page: Page<number>)', 'return bit({ rows: [], total: 1 });', 'Expected the name of a float64[] array'],
+])('with a type argument in %s, %s is rejected', async (params, body, message) => {
+  const found = await messages(`import { ensures, requires, type uint8 } from '@rattlescript/core';
+${pages}
+export function f${params}: number { ensures((r: number) => r >= 0); ${body} }`);
+  expect(found).toContain(message);
+});
+
+test('a @template typedef gives the elements with --isolated', async () => {
+  const source = (post: string) => `/** @typedef {{ price: number }} Item */
+/**
+ * @template T
+ * @typedef {{ rows: T[], total: number }} Page
+ */
+/**
+ * @param {Page<Item>} page
+ * @returns {number}
+ * @requires page.rows.length > 0
+ * @ensures ${post}
+ */
+export function first(page) { return page.rows[0].price; }`;
+  const right = await verify([save(source('Object.is(result, page.rows[0].price)'), 'js')], { isolated: true });
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toEqual(['first']);
+  const wrong = await verify([save(source('result === page.rows[0].price'), 'js')], { isolated: true });
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics[0]).toHaveProperty('counterexample');
+});
+
+const missing = `interface Item { price: number } interface Bag { items?: Item[]; tags: string[] | null } interface Both { items?: Item[] | null } interface Full { items: Item[]; tags: string[] }
+function size(bag: Bag): number { ensures((r: number) => r === (bag.items ? bag.items.length : -1)); return bag.items ? bag.items.length : -1; }
+function kind(o: Both): number { ensures((r: number) => r === (o.items === null ? 1 : o.items === undefined ? 2 : 3)); return o.items === null ? 1 : o.items === undefined ? 2 : 3; }
+`;
+test('an array in a field that can be null or undefined', async () => {
+  const right = (name: string, params: string, body: string, ensures: string) => ({
+    name,
+    params,
+    result: 'number',
+    ensures,
+    body,
+  });
+  const wrong = (name: string, params: string, body: string, breaks: string, ensures = 'true') => ({
+    ...right(name, params, body, ensures),
+    breaks,
+  });
+  const length = 'r === (bag.items?.length ?? 0)';
+  await runCases(`import { ensures } from '@rattlescript/core';\n${missing}`, [
+    right('rightTest', 'bag: Bag', 'if (!bag.items) return 0; return bag.items.length;', length),
+    right('rightChain', 'bag: Bag', 'return bag.items?.length ?? 0;', length),
+    right('rightChoice', 'bag: Bag', 'return (bag.items ?? []).length;', length),
+    right('rightAlias', 'bag: Bag', 'const { items } = bag; return items ? items.length : 0;', length),
+    right('rightPattern', '{ tags }: Bag', 'return tags === null ? 0 : tags.length;', 'r === (tags?.length ?? 0)'),
+    right(
+      'rightLoop',
+      'bag: Bag',
+      'if (bag.items) for (const x of bag.items) if (x.price > 3) return 1; return 0;',
+      '(r === 1) === (bag.items?.some((x) => x.price > 3) ?? false)',
+    ),
+    right('rightCall', 'bag: Bag', 'return size(bag);', 'r === (bag.items?.length ?? -1)'),
+    right('rightFull', 'bag: Full', 'return size(bag);', 'r === bag.items.length'),
+    right('rightNone', '', 'return size({ tags: null });', 'r === -1'),
+    right('rightNull', '', 'return kind({ items: null }) + kind({});', 'r === 3'),
+    // An index signature gives undefined for a key that is absent.
+    right('rightKey', 'o: Record<string, number[]>', 'return o.a?.length ?? 0;', 'r === (o.a?.length ?? 0)'),
+    wrong('wrongKey', 'o: Record<string, number[]>', 'return o.a!.length;', '[{}]'),
+    wrong('wrongRead', 'bag: Bag', 'return bag.items!.length;', '[{ tags: null }]'),
+    wrong('wrongTags', 'bag: Bag', 'const tags = bag.tags; return tags!.length;', '[{ tags: null }]'),
+    wrong('wrongOther', 'a: Bag, b: Bag', 'return a.items ? b.items!.length : 0;', '[{ items: [], tags: [] }, {}]'),
+    wrong(
+      'wrongLater',
+      'bag: Bag',
+      'if (bag.items) { const n = bag.items.length; } return bag.items!.length;',
+      '[{ tags: null }]',
+    ),
+    wrong('wrongEmpty', 'bag: Bag', 'return bag.items ? bag.items.length : 1;', '[{ items: [], tags: [] }]', 'r > 0'),
+    // null is not undefined.
+    wrong('wrongNull', 'o: Both', 'return o.items === null ? 1 : 2;', '[{}]', '(r === 1) === (o.items == null)'),
+    wrong('wrongNone', 'o: Both', 'return kind({});', '[{}]', 'r === 1'),
+    wrong('wrongFalse', 'bag: Bag', 'return size(bag);', '[{ tags: null }]', 'false'),
+  ]);
+}, 60_000);
+
+test('other code can remove an array while an async function waits', async () => {
+  const { verified, diagnostics } = await verify([
+    save(`${missing.split('\n')[0]}
+/** @ensures true */
+async function wait(): Promise<void> {}
+/** @ensures result >= -1 */
+export async function before(bag: Bag): Promise<number> { if (!bag.items) return -1; const n = bag.items.length; await wait(); return n; }
+/** @ensures result >= -1 */
+export async function after(bag: Bag): Promise<number> { if (!bag.items) return -1; await wait(); return bag.items.length; }`),
+  ]);
+  expect(verified).toEqual(['wait', 'before']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['bag.items can be undefined']);
+});
+
+test('a checked export accepts a missing array only where the type has one', async () => {
+  const { outputs, diagnostics } = await compile(
+    [
+      save(`${missing.split('\n')[0]}
+/** @ensures result === (bag.items ? bag.items.length : -1) + (bag.tags ? bag.tags.length : -1) */
+export function both(bag: Bag): number {
+  return (bag.items ? bag.items.length : -1) + (bag.tags ? bag.tags.length : -1);
+}`),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  const { both } = await load(outputs[0]!.javascript);
+  expect(both({ tags: null })).toBe(-2);
+  expect(both({ items: undefined, tags: ['a'] })).toBe(0);
+  expect(both({ items: [{ price: 1 }], tags: [] })).toBe(1);
+  for (const bag of [{}, { tags: undefined }, { items: null, tags: [] }, { items: [null], tags: [] }, { tags: [1] }])
+    expect(() => both(bag)).toThrow('invalid argument');
+});
+
+test.each([
+  ['bag: { items: Item[] | string[] }', 'return bag.items.length;', 'Record fields must be number'],
+  ['box: { bag?: Bag }', 'return box.bag?.items?.length ?? 0;', 'An array in a field can be read only in a parameter'],
+  ['bag: { tags: null; price: number }', 'return size(bag);', 'does not declare items as a plain field'],
+  ['bag: Bag', 'if (!bag.items) bag.items = []; return bag.items.length;', 'An array in a field can be read only in a'],
+])('an array that can be missing: with (%s), %s is rejected', async (params, body, message) => {
+  const found = await messages(`import { ensures } from '@rattlescript/core';
+${missing}
+export function f(${params}): number { ensures((r: number) => r >= -1); ${body} }`);
+  expect(found).toContain(message);
+});
+
+const orders = `interface Item { price: number } interface Order { id: number; items: Item[] } interface Loose { items?: string[] | null }
+function first(o: readonly Order[]): number { requires(o.length > 0); ensures((r: number) => r === o[0]!.items.length); return o[0]!.items.length; }
+`;
+test('the length of an array inside an element', async () => {
+  const one = '[[{ id: 1, items: [{ price: 1 }] }]]';
+  const none = '[[{ id: 1, items: [] }]]';
+  const read = (name: string, body: string, ensures: string, breaks?: string, type = 'Order') => ({
+    name,
+    params: `o: readonly ${type}[]`,
+    result: 'number',
+    requires: 'o.length > 0',
+    ensures,
+    body,
+    ...(breaks && { breaks }),
+  });
+  await runCases(`import { ensures, requires, invariant } from '@rattlescript/core';\n${orders}`, [
+    read('rightRead', 'return o[0]!.items.length;', 'r === o[0]!.items.length && r >= 0'),
+    read('rightAlias', 'const { items } = o[0]!; return items.length;', 'r === o[0]!.items.length'),
+    read('rightCall', 'return first(o);', 'r === o[0]!.items.length'),
+    // One object has one length.
+    read('rightSame', 'return o[0]! === o.at(-1)! ? o[0]!.items.length - o.at(-1)!.items.length : 0;', 'r === 0'),
+    read('rightFilter', 'return o.filter((x) => x.items.length > 0).length;', 'r <= o.length'),
+    read(
+      'rightLoop',
+      'for (const x of o) if (x.items.length > 0) return 1; return 0;',
+      '(r === 1) === o.some((x) => x.items.length > 0)',
+    ),
+    read('rightMissing', 'return o[0]!.items?.length ?? -1;', 'r >= -1', undefined, 'Loose'),
+    read('wrongEmpty', 'return o[0]!.items.length;', 'r > 0', none),
+    read('wrongOther', 'return o.at(-1)!.items.length;', 'r === o[0]!.items.length', `[[...${one}[0], ...${none}[0]]]`),
+    read('wrongCall', 'return first(o);', 'r === 0', one),
+    read('wrongMissing', 'return o[0]!.items!.length;', 'r >= 0', '[[{}]]', 'Loose'),
+    read('wrongFalse', 'return o[0]!.items.length;', 'false', none),
+  ]);
+}, 60_000);
+
+test.each([
+  [
+    'return o[0]!.items.length > 0 ? o[0]!.items[0]!.price : 0;',
+    'Of an array inside an element, only the length can be read',
+  ],
+  ['const n = o[0]!.items.length; for (const x of o[0]!.items) return n; return 0;', 'for...of is only supported'],
+  ['const n = o[0]!.items.length; o[0]!.items.push({ price: 1 }); return n;', 'push is supported only on a local'],
+  ['const n = o[0]!.items.length; o[0]!.items = []; return n;', 'is changed here'],
+  [
+    'const xs: Item[] = []; const q: Order[] = [{ id: 1, items: xs }]; xs.push({ price: 1 }); return first(q);',
+    'The called function reads items.length of an element',
+  ],
+])('an array inside an element: %s is rejected', async (body, message) => {
+  const found = await messages(`import { ensures, requires } from '@rattlescript/core';
+${orders}
+export function f(o: Order[]): number { requires(o.length > 0); ensures((r: number) => r >= 0); ${body} }`);
+  expect(found).toContain(message);
+});
+
+// `cart.items.length` is no read of an element of `orders`, which has a field with the same name.
+test('a function that reads a length of one object takes any array with that field in its elements', async () => {
+  const { verified, diagnostics } = await verify([
+    save(`interface Item { id: number } interface Order { id: number; items: Item[] } interface Cart { items: Item[] } interface Shop { orders: Order[] }
+/** @ensures result === (cart.items.length > 0 && orders.length > 0) */
+function both(orders: readonly Order[], cart: Cart): boolean { return cart.items.length > 0 && orders.length > 0; }
+/** @ensures result === (items.length > 0 && orders.length > 0) */
+function pattern(orders: readonly Order[], { items }: Cart): boolean { return items.length > 0 && orders.length > 0; }
+/** @ensures result === (cart.items.length > 0 && orders.length > 0) */
+function alias(orders: readonly Order[], cart: Cart): boolean { const { items } = cart; const c = cart; return items.length > 0 && c.items.length > 0 && orders.length > 0; }
+/** @ensures result.length <= orders.length */
+function some(orders: readonly Order[]): readonly Order[] { return orders.filter((o) => o.id > 0); }
+/** @ensures result === (cart.items.length > 0 && shop.orders.length > 0) */
+export function field(shop: Shop, cart: Cart): boolean { return both(shop.orders, cart) && pattern(shop.orders, cart) && alias(shop.orders, cart); }
+/** @ensures !result || cart.items.length > 0 */
+export function called(orders: readonly Order[], cart: Cart): boolean { const p = some(orders); return both(p, cart); }
+/** @ensures !result || cart.items.length > 0 */
+export function pushed(orders: readonly Order[], cart: Cart): boolean { const p: Order[] = []; for (const o of orders) if (o.id > 0) p.push(o); return both(p, cart); }
+/** @ensures result === false */
+export function empty(cart: Cart): boolean { const p: Order[] = []; return both(p, cart); }
+/** @ensures result === true */
+export function wrong(shop: Shop, cart: Cart): boolean { return both(shop.orders, cart); }`),
+  ]);
+  expect(verified).toEqual(['both', 'pattern', 'alias', 'some', 'field', 'called', 'pushed', 'empty']);
+  expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });
