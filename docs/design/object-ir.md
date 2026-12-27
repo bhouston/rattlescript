@@ -163,15 +163,15 @@ An array of records has no elements in the IR. [lower-sequences.ts](../../packag
 
 ## Elements of a Float64Array
 
-A field or parameter holds a Float64Array, or view, if its type or a clause such as `float64View` says so. [lower-views.ts](../../packages/core/src/lower-views.ts) lowers these clauses. The heap keeps three fields of a view:
+A field or parameter holds a Float64Array, or view, if its type or a clause such as `float64View` says so. [lower-views.ts](../../packages/core/src/lower-views.ts) lowers these clauses. The heap keeps three fields of a view. The name of a hidden field has a space, which no private field can have:
 
-| Field    | Sort      | Meaning                                                                         |
-| -------- | --------- | ------------------------------------------------------------------------------- |
-| `length` | `number`  | A nonnegative safe integer. Nothing writes it                                   |
-| `#start` | `bigint`  | The address of the first element on one line of 64-bit cells. Nothing writes it |
-| `#cells` | `float64` | The elements. In the IR, a `field` or a `write` of it has an `index`            |
+| Field         | Sort      | Meaning                                                                         |
+| ------------- | --------- | ------------------------------------------------------------------------------- |
+| `length`      | `number`  | A nonnegative safe integer. Nothing writes it                                   |
+| `#view start` | `bigint`  | The address of the first element on one line of 64-bit cells. Nothing writes it |
+| `#view cells` | `float64` | The elements. In the IR, a `field` or a `write` of it has an `index`            |
 
-**One place for each address.** Two accesses of `#cells` name the same place if `#start` plus the index is equal, so views can share storage at any offset. Views of separate buffers have separate intervals on the line. An index outside `0 <= index < length` is an obligation of its own, which is why the address of a valid access is always inside its view.
+**One place for each address.** Two accesses of `#view cells` name the same place if `#view start` plus the index is equal, so views can share storage at any offset. Views of separate buffers have separate intervals on the line. An index outside `0 <= index < length` is an obligation of its own, which is why the address of a valid access is always inside its view.
 
 **Fewer cases for the solver.** A read skips a write to the same view if the difference of the indices is a known number other than zero, and a write to a view that a condition separates from it. The difference uses the integers that preconditions compare with a literal, as in `this.stride === 3`. Everything else is a condition for the solver.
 

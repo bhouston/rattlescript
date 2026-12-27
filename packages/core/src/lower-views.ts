@@ -25,15 +25,15 @@ export const viewClause = /\b(?:float64View|disjointFloat64|stridedFloat64)\s*\(
 /** What the engine keeps of each view, as fields of the view. An element is a field with an index. */
 const fields = {
   length: { sort: 'number', refinement: 'NonNegativeInteger' },
-  '#start': { sort: 'bigint' },
-  '#cells': { sort: 'float64' },
+  '#view start': { sort: 'bigint' },
+  '#view cells': { sort: 'float64' },
 } satisfies Record<string, Omit<HeapField, 'name'>>;
 export const viewLength = fields.length;
 export type Slot = (name: string, declared: Omit<HeapField, 'name'>) => void;
 /** Declare the fields of an element. */
 export function element(slot: Slot) {
   for (const [name, declared] of Object.entries(fields)) slot(name, declared);
-  return '#cells';
+  return '#view cells';
 }
 
 /** What the clauses of a method say about paths such as `this.array`. */
@@ -157,7 +157,7 @@ export function viewFact(
   if (op === 'float64View') return boolean({ kind: 'literal', value: true, loc });
   if (op === 'sharedFloat64')
     return boolean(
-      binary('===', read(view, '#start'), binary('+', read(viewOf(args[1]!), '#start'), integer(args[2]!))),
+      binary('===', read(view, '#view start'), binary('+', read(viewOf(args[1]!), '#view start'), integer(args[2]!))),
     );
   const length = big(read(view, 'length'));
   /** A condition holds for every element of the view, with its value at the end and at entry. */
@@ -167,7 +167,7 @@ export function viewFact(
     const name = '#index' + args[0]!.getStart();
     slot(name, { sort: 'bigint' });
     const index: Expr = { kind: 'field', object: of, field: name, entry: true, loc };
-    const cell: Expr = { kind: 'field', object: of, field: '#cells', index, loc };
+    const cell: Expr = { kind: 'field', object: of, field: '#view cells', index, loc };
     const outside = binary('||', binary('<', index, constant(0)), binary('>=', index, big(read(of, 'length'))));
     return binary('||', outside, holds(index, cell, { ...cell, entry: true }));
   }

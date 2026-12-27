@@ -101,6 +101,7 @@ import {
   isCollection,
   isConversion,
   isGeneric,
+  isHidden,
   isMixed,
   isNullable,
   nullable,
@@ -3883,7 +3884,7 @@ class Execution {
       if (stmt.kind === 'write') {
         const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
         // The entries of a map with another type, which nothing reads.
-        if (!field && stmt.field.startsWith('#')) continue;
+        if (!field && isHidden(stmt.field)) continue;
         const object = this.place(stmt, env, path);
         const key = '.' + stmt.field;
         const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);

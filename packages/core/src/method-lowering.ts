@@ -1427,7 +1427,7 @@ function lowerWith(
         // A permission names the field that holds the view.
         const [, owner, field] = /^(.+)\.(\w+)$/.exec(path ?? '') ?? [];
         if (!mode.inContract || inLoop(node))
-          accesses.push({ root: owner, key: field ?? '#cells', kind, element: true });
+          accesses.push({ root: owner, key: field ?? '#view cells', kind, element: true });
         return { object, key: element(slot(node)), index, declared: number };
       }
       const index = fixed(node.argumentExpression);
@@ -2509,7 +2509,7 @@ function lowerWith(
       const map = !optional && mapOf(lowering, callee.expression, scope, {});
       if (map) {
         const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
-        accesses.push({ root, key: key ?? '#map', kind: 'write', element: true });
+        accesses.push({ root, key: key ?? '#map entries', kind: 'write', element: true });
         changesMap = true;
         return mapUpdate(mapUse(lowering, scope, effect), effect, map, temporaries++);
       }

@@ -259,4 +259,54 @@ export class Derived extends Base {
     // One field `#n` for both classes would make the result 7.
     expect(new (run(source, 'Derived').Derived)().both()).toBe(5);
   });
+
+  test('a counterexample has the value of a private field', async () => {
+    const source = (value: string) => `export class G {
+  #v: number;
+  constructor() { this.#v = 0; }
+  /** @ensures Object.is(result, ${value}) */
+  get(): number { return this.#v; }
+}`;
+    expect(await check(source('this.#v'))).toMatchObject({ verified: ['G.get'], messages: [] });
+    const { messages, diagnostics } = await check(source('0'));
+    expect(messages).toEqual(['Postcondition failed']);
+    const { counterexample } = diagnostics[0]!;
+    expect(counterexample).toHaveProperty(['this.#v'], counterexample!.$result);
+  });
+
+  // The names that the lowering once gave to the elements of a view and to the contents of an array.
+  test.each(['#cells', '#start', '#contents', '#ordinary', '#map'])(
+    '%s is no name that the check uses itself',
+    async (name) => {
+      const source = (value: number) => `class Vertex {
+  /** @type {number} */ ${name} = 0;
+  /** @type {Vertex} */ next = this;
+  /** @param {number} i
+   * @param {number} x
+   * @requires float64View(this.data)
+   * @requires this.data.length === 4
+   * @requires i === 1
+   * @ensures this.${name} === ${value}
+   * @ensures Object.is(this.data[1],x)
+   */
+  set(i,x) { this.${name} = 7; this.data[i]=x; }
+  /** @param {number} i
+   * @param {number} x
+   * @requires float64View(this.data)
+   * @requires this.data.length === 4
+   * @requires i === 1
+   * @ensures Object.is(this.data[1],x)
+   */
+  other(i,x) { this.data[i]=x; this.next.${name} = 7; }
+}`;
+      const path = join(root, `hidden${count++}.js`);
+      const isolated = async (value: number) => {
+        writeFileSync(path, source(value));
+        const { verified, diagnostics } = await verify([path], { isolated: true });
+        return { verified: verified.toSorted(), messages: diagnostics.map((d) => d.message) };
+      };
+      expect(await isolated(7)).toEqual({ verified: ['Vertex.other', 'Vertex.set'], messages: [] });
+      expect(await isolated(8)).toEqual({ verified: ['Vertex.other'], messages: ['Postcondition failed'] });
+    },
+  );
 });
