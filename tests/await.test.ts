@@ -699,6 +699,38 @@ test.each<Case>([
     () => [{ x: 1n }],
     next,
   ],
+  [
+    'the type of a field with two types',
+    "(o: { v: number | string }): Promise<boolean> { const was = typeof o.v === 'number'; await null; return was === (typeof o.v === 'number'); }",
+    "(o: { v: number | string }): Promise<boolean> { const was = typeof o.v === 'number'; await null; return was === was && (typeof o.v === 'number' || typeof o.v === 'string'); }",
+    failed,
+    () => [{ v: 1 }],
+    (o: { v: unknown }) => void (o.v = 'a'),
+  ],
+  [
+    'the value of a field with two types',
+    "(o: { v: number | string }): Promise<boolean> { const was = o.v === 'a'; await null; return was === (o.v === 'a'); }",
+    "(o: { v: number | string }): Promise<boolean> { const was = o.v; const is = o.v === 'a'; await null; return is === (was === 'a'); }",
+    failed,
+    () => [{ v: 1 }],
+    (o: { v: unknown }) => void (o.v = 'a'),
+  ],
+  [
+    'a field with two types that can be null',
+    '(o: { v: number | string | null } | null): Promise<boolean> { if (o === null) return true; const was = o.v === null; await null; return was === (o.v === null); }',
+    '(o: { v: number | string | null } | null): Promise<boolean> { if (o === null) return true; await null; const was = o.v === null; return was === (o.v === null) && o !== null; }',
+    failed,
+    () => [{ v: 1 }],
+    (o: { v: unknown }) => void (o.v = null),
+  ],
+  [
+    'a field with another type in each member of a union',
+    "(o: { kind: 'a'; v: number } | { kind: 'b'; v: string }): Promise<boolean> { const was = o.v === 1; await null; return was === (o.v === 1); }",
+    "(o: { kind: 'a'; v: number } | { kind: 'b'; v: string }): Promise<boolean> { await null; const was = o.v === 1; return was === (o.v === 1); }",
+    failed,
+    () => [{ kind: 'a', v: 1 }],
+    (o: { v: unknown }) => void (o.v = 2),
+  ],
 ])('%s can change during an await', async (_, wrong, right, message, args, change, result = false) => {
   const report = await check(source(wrong));
   expect(report.verified).not.toContain('f');

@@ -3739,9 +3739,16 @@ class Execution {
    * with what is known about the values.
    */
   private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    const changed = new Set(names);
+    // The facts about what an object has go by its identity. Only a value that is an object has one.
+    for (const name of [...statements(body)].flatMap((s) => (s.kind === 'wait' ? s.kept : []))) {
+      const old = env.get(name);
+      if (changed.has(name) || old?.sort !== 'unknown' || !old.identity) continue;
+      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.fresh++ + 'identity') });
+    }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
-    for (const name of names) {
+    for (const name of changed) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
@@ -3755,11 +3762,6 @@ class Execution {
         continue;
       }
       const symbol = 'loop' + this.fresh++;
-      // Other code can change an object, but not which value the name has. Only a value that is an object has an identity.
-      if (old.sort === 'unknown' && [...statements(body)].every((s) => s.kind !== 'assign' || s.name !== name)) {
-        env.set(name, { ...old, ...(old.identity && { identity: this.ctx.Int.const(symbol + 'identity') }) });
-        continue;
-      }
       if (old.sort === 'nullable' || old.sort === 'generic' || old.sort === 'unknown') {
         const { term, domain } = this.arbitrary(old.sort === 'unknown' ? old.sort : (old.type as Mixed), symbol);
         path = path.and(domain);

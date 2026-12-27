@@ -324,7 +324,12 @@ export function afterWait(lowering: Lowering, loc: Location): Stmt[] {
   const inputs = sharedInputs(lowering);
   if (!inputs.length) return [];
   const facts = lowering.requirements(inputs.filter((input) => !isNarrow(input)));
-  return [{ kind: 'wait', names: inputs.map((p) => p.name), facts, loc }];
+  const { checker, declaration } = lowering;
+  const kept = shared(declaration, checker)
+    .filter((p) => checker.getTypeAtLocation(p).flags & ts.TypeFlags.Unknown)
+    .map((p) => p.name.getText());
+  const names = inputs.map((p) => p.name).filter((name) => !kept.includes(name));
+  return [{ kind: 'wait', names, kept, facts, loc }];
 }
 
 /** The same after a statement that has an `await` and no statement inside it. */
