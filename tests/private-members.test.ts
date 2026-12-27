@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
+import { methodContracts } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
 
@@ -260,5 +261,82 @@ export class Derived extends Base {
     );
     // One field `#n` for both classes would make the result 7.
     expect(new (run(source, 'Derived').Derived)().both()).toBe(5);
+  });
+
+  test('a counterexample has the value of a private field', async () => {
+    const source = (value: string) => `export class G {
+  #v: number;
+  constructor() { this.#v = 0; }
+  /** @ensures Object.is(result, ${value}) */
+  get(): number { return this.#v; }
+}`;
+    expect(await check(source('this.#v'))).toMatchObject({ verified: ['G.get'], messages: [] });
+    const { messages, diagnostics } = await check(source('0'));
+    expect(messages).toEqual(['Postcondition failed']);
+    const { counterexample } = diagnostics[0]!;
+    expect(counterexample).toHaveProperty(['this.#v'], counterexample!.$result);
+  });
+
+  // The names that the lowering once gave to the elements of a view and to the contents of an array.
+  test.each(['#cells', '#start', '#contents', '#ordinary', '#map'])(
+    '%s is no name that the check uses itself',
+    async (name) => {
+      const source = (value: number) => `class Vertex {
+  /** @type {number} */ ${name} = 0;
+  /** @type {Vertex} */ next = this;
+  /** @param {number} i
+   * @param {number} x
+   * @requires float64View(this.data)
+   * @requires this.data.length === 4
+   * @requires i === 1
+   * @ensures this.${name} === ${value}
+   * @ensures Object.is(this.data[1],x)
+   */
+  set(i,x) { this.${name} = 7; this.data[i]=x; }
+  /** @param {number} i
+   * @param {number} x
+   * @requires float64View(this.data)
+   * @requires this.data.length === 4
+   * @requires i === 1
+   * @ensures Object.is(this.data[1],x)
+   */
+  other(i,x) { this.data[i]=x; this.next.${name} = 7; }
+}`;
+      const path = join(root, `hidden${count++}.js`);
+      const isolated = async (value: number) => {
+        writeFileSync(path, source(value));
+        const { verified, diagnostics } = await verify([path], { isolated: true });
+        return { verified: verified.toSorted(), messages: diagnostics.map((d) => d.message) };
+      };
+      expect(await isolated(7)).toEqual({ verified: ['Vertex.other', 'Vertex.set'], messages: [] });
+      expect(await isolated(8)).toEqual({ verified: ['Vertex.other'], messages: ['Postcondition failed'] });
+    },
+  );
+
+  test('no private field has the name of the index of a clause about every element', async () => {
+    const source = (name: string, value = 7) => `class Vertex {
+  /** @type {number} */ ${name} = 0;
+  /** @param {number} x
+   * @requires float64View(this.data)
+   * @requires this.data.length === 4
+   * @ensures this.${name} === ${value}
+   * @ensures unchangedRange(this.data, 2, 4)
+   */
+  set(x) { this.${name} = 7; this.data[1] = x; }
+}`;
+    // The index has the position of the clause in the text with the contracts in the body.
+    const parsed = ts.createSourceFile('main.js', source('#index000'), ts.ScriptTarget.ES2022, true);
+    const at = methodContracts(parsed).text.lastIndexOf('this.data, 2');
+    expect(String(at)).toHaveLength(3);
+    const path = join(root, `hidden${count++}.js`);
+    for (const [value, verified] of [
+      [7, ['Vertex.set']],
+      [8, []],
+    ] as const) {
+      writeFileSync(path, source('#index' + at, value));
+      const report = await verify([path], { isolated: true });
+      expect(report.verified).toEqual(verified);
+      expect(report.diagnostics.map((d) => d.message)).toEqual(verified.length ? [] : ['Postcondition failed']);
+    }
   });
 });

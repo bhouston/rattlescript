@@ -14,6 +14,7 @@ import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
+import { LoopLimits } from './loop-limits.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
@@ -102,6 +103,7 @@ import {
   isCollection,
   isConversion,
   isGeneric,
+  isHidden,
   isMixed,
   isNullable,
   nullable,
@@ -160,7 +162,7 @@ import {
   values,
   type Civil,
 } from './dates.js';
-import { Heap, type FieldMap } from './heap.js';
+import { Heap, type FieldMap, type Moment } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { watch } from './solver-limits.js';
 import {
@@ -634,8 +636,8 @@ interface Live {
   /** The class of its invariants. */
   type: string;
   nullable?: boolean;
-  /** Where it was made, if it was not there at entry. */
-  path?: Bool;
+  /** When it can come to exist, if it was not there at entry. */
+  since?: Pick<Moment, 'holds'>[];
 }
 
 /** An assumption that a formula with a quantifier cannot have. */
@@ -684,6 +686,11 @@ class Execution {
   private readonly equalities: Equality[] = [];
   /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  /** The float64 values that the test of a loop compares with an integer. */
+  private readonly loopLimits: LoopLimits;
+  /** Whether this is the test of a loop. */
+  private testing = false;
+  private eager = false;
   private readonly universals: Problem['universals'] = [];
   private readonly free: Problem['free'] = [];
   private readonly parsed: Problem['parsed'] = [];
@@ -693,6 +700,8 @@ class Execution {
   private readonly folds = new Map<string, { name: string; known?: Bool }>();
   // Break and continue states of each enclosing loop, innermost last.
   private jumps: Jumps[] = [];
+  /** How many loops run now, with their tests and updates. */
+  private loops = 0;
   /** Absent where a throw only ends the path, because no code that is checked can see the state there. */
   private handler?: Handler;
   /** The statement that runs now. */
@@ -740,7 +749,7 @@ class Execution {
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
   /** Those that the method does not know. See `Fn.others`. */
-  private others = new Map<ObjectTerm, { shared?: string }>();
+  private others = new Map<ObjectTerm, { shared?: string; since?: Moment[] }>();
   /** What the methods that run now preserve. */
   private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
   /** The path of each check of a default in the function that is checked on its own. */
@@ -772,7 +781,9 @@ class Execution {
     // so that incremental sessions can still compare it.
     private dropped = new WeakSet<Expr>(),
     private houdini = false,
-  ) {}
+  ) {
+    this.loopLimits = new LoopLimits(ctx);
+  }
 
   private createHeap(fields: HeapField[], params: number) {
     return new Heap(
@@ -794,19 +805,18 @@ class Execution {
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
           return facts.length ? this.ctx.And(...facts) : undefined;
         },
-        // Every object that is there at entry satisfied its invariants then.
-        entered: (object, { class: type, nullable }) => {
+        entered: (object, { class: type, nullable }, since) => {
           if (!type) return;
-          this.live.push({ object, type, nullable });
-          let path = nullable ? this.heap!.isNull(object).not() : this.ctx.Bool.val(true);
-          for (const { test } of this.invariantsOf(object, type, this.heap!.entry, path)) {
-            this.queries.push({ assume: path.implies(test) });
-            path = path.and(test);
-          }
+          const live = { object, type, nullable, since };
+          this.live.push(live);
+          const holds = this.ctx.Bool.val(true);
+          for (const moment of since ?? [{ holds, fields: this.heap!.entry }])
+            this.trust(live, moment.fields, moment.holds);
         },
       },
       fields,
       params,
+      this.functions.some((fn) => fn.someObject),
     );
   }
 
@@ -822,6 +832,18 @@ class Execution {
     }
   }
 
+  /** Where the object is there, on this path. */
+  private exists({ since }: Live, path: Bool) {
+    return since ? path.and(this.ctx.Or(...since.map(({ holds }) => holds))) : path;
+  }
+
+  /** Assume that the fields satisfy the invariants of an object that is there on this path. */
+  private trust({ object, type, nullable }: Live, fields: ReadonlyMap<string, FieldMap>, path: Bool) {
+    if (nullable) path = path.and(this.heap!.isNull(object).not());
+    for (const { test, path: before } of this.invariantsOf(object, type, fields, path))
+      this.queries.push({ assume: before.implies(test) });
+  }
+
   /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
   private maintain(
     live: Live,
@@ -833,7 +855,7 @@ class Execution {
     const { object, type, nullable } = live;
     if (this.unfinished.some(({ z }) => object.z.eqIdentity(z))) return path;
     const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
-    // They hold at entry, and nothing that they read was written since.
+    // They hold at entry or at the return of a call that made the object, and nothing that they read was ever written.
     if (
       at !== 'created' &&
       this.invariants.every(
@@ -842,7 +864,8 @@ class Execution {
       )
     )
       return path;
-    const there = nullable ? path.and(this.heap!.isNull(object).not()) : path;
+    const exists = this.exists(live, path);
+    const there = nullable ? exists.and(this.heap!.isNull(object).not()) : exists;
     for (const { test, path: before } of this.invariantsOf(object, type, fields, there)) {
       this.queries.push({
         loc,
@@ -1594,7 +1617,11 @@ class Execution {
 
   private isSafe(x: fp.FloatTerm): Bool {
     if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
-    return fp.each(x.z, (z) => fp.classify('isSafeInteger', fp.floating(z)));
+    return fp.each(x.z, (z) => {
+      const test = fp.classify('isSafeInteger', fp.floating(z));
+      this.loopLimits.whole('isSafeInteger', z, test);
+      return test;
+    });
   }
 
   /** Whether the code or a contract tests that the value is a safe integer, in each arm of a conditional. */
@@ -3050,6 +3077,13 @@ class Execution {
           }
           const rounded = fp.compare(e.op, a.z, b.z);
           if (rounded) {
+            const [counter, limit] = leftPart ? [a, b] : [b, a];
+            const loop =
+              this.testing &&
+              !leftPart !== !rightPart &&
+              fp.constant(counter.z) === undefined &&
+              !this.checked(limit.z);
+            this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const unit = fp.unitImplies(e.op, a, b);
             // An ordering says that neither side is NaN. With a sum of squares, whose NaN test is one of its inputs,
             // the solver would find that out only from the rounded sum.
@@ -3076,6 +3110,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
+          if (result) this.loopLimits.from(e.op, result.z, [a, b]);
           if (result && wholes) return { ...result, whole: wholes };
           const quotient = e.op === '/' &&
             a.integer &&
@@ -3246,7 +3281,10 @@ class Execution {
           }
           if (value.sort === 'float64') {
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
-            return bool(fp.classify(e.method, value));
+            const test = fp.classify(e.method, value);
+            if (e.method === 'isInteger' || e.method === 'isSafeInteger')
+              this.loopLimits.whole(e.method, value.z, test);
+            return bool(test);
           }
           if (value.sort === 'generic') {
             if (e.method !== 'isNaN') throw new Unsupported(loc, 'Unsupported test of a type parameter');
@@ -3328,6 +3366,7 @@ class Execution {
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
           if (e.method === 'fround' && value) return { ...fp.floating(value), binary32: true };
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
+          this.loopLimits.from(e.method, value, terms as fp.FloatTerm[]);
           // Extrema select an input unless any argument is NaN.
           if (e.method === 'min' || e.method === 'max') {
             const inputs = terms as fp.FloatTerm[];
@@ -3760,7 +3799,10 @@ class Execution {
     for (const inv of candidates)
       guessing(inv, () => (path = path.and(predicate(this.clause(inv, env, this.ctx.Bool.val(false)), inv.loc))));
     path = this.begin(stmt, env, path);
+    this.testing = true;
     const condition = predicate(this.expr(test, env, path), test.loc);
+    this.testing = false;
+    this.eager ||= !!inferred.counter;
     const running = path.and(condition);
     const before = this.clause(decreases, env, running);
     if (before.sort !== 'number' && before.sort !== 'bigint')
@@ -3804,6 +3846,16 @@ class Execution {
     // The update runs outside each `try` that the `continue` leaves, and after its `finally`.
     for (const { env: state, path: from, loc } of jumps.continue)
       back(state, this.block(stmt.update, state, from, exits), loc);
+    const step = body.find((s) => s.kind === 'assign' && s.name === inferred.counter);
+    for (const q of this.queries.slice(first))
+      if (
+        inferred.hint &&
+        !('assume' in q) &&
+        q.kind === 'overflow' &&
+        step?.kind === 'assign' &&
+        q.loc === step.expr.loc
+      )
+        q.hint = inferred.hint;
     // Inner loops label their own queries first.
     for (const q of this.queries.slice(first)) if (!('assume' in q)) q.state ??= start;
     // A break leaves with its own state. It assumes neither the invariant nor the negated test.
@@ -3907,7 +3959,9 @@ class Execution {
       const early = this.early?.get(stmt);
       if (early) [path, resume] = [early, path];
       if (stmt.kind === 'while') {
+        this.loops++;
         path = this.loop(stmt, env, path, exits);
+        this.loops--;
         continue;
       }
       if (stmt.kind === 'try') {
@@ -3956,7 +4010,7 @@ class Execution {
       if (stmt.kind === 'write') {
         const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
         // The entries of a map with another type, which nothing reads.
-        if (!field && stmt.field.startsWith('#')) continue;
+        if (!field && isHidden(stmt.field)) continue;
         const object = this.place(stmt, env, path);
         const key = '.' + stmt.field;
         const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
@@ -4216,6 +4270,12 @@ class Execution {
     // The proof of an override relies on fields that the constructor of the subclass has not set yet.
     if (this.unfinished.length)
       throw new Unsupported(loc, `A constructor cannot call ${name}, which a subclass overrides`);
+    // ponytail: at the start of an iteration nothing would say which invariants an object of an earlier one has.
+    if (fn.someObject && this.loops && this.others.size)
+      throw new Unsupported(
+        loc,
+        `A loop cannot call ${name}, which can return a new object, in a method that can break the invariant of an object that it does not know`,
+      );
     // The proof of an override takes each object that it gets for one that is not private to the module.
     for (const { name: param, sort } of fn.params)
       if (sort === 'object')
@@ -4232,8 +4292,11 @@ class Execution {
     // A block that returns leaves its fields in the exit.
     for (const { name: field } of exits.length ? this.heap!.fields : [])
       env.set('.' + field, exits[0]!.env.get('.' + field)!);
-    this.assumeInvariants(env, path);
-    return { result: exits[0]?.result };
+    this.assumeInvariants(env, path, !!fn.someObject);
+    const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
+    const made =
+      fn.someObject && this.heap!.some({ ...fn.someObject, nullable: fn.nullable }, [{ holds: path, fields }], true);
+    return { result: made ?? exits[0]?.result };
   }
 
   private maintainAll(env: Env, path: Bool, loc: Location, at: 'call' | 'await') {
@@ -4244,23 +4307,29 @@ class Execution {
   /** Other code runs. It finds every object as a caller of a method would, and leaves them so, with any other values. */
   private yields(env: Env, path: Bool, loc: Location) {
     if (this.unfinished.length) throw new Unsupported(loc, 'A constructor cannot call an async method');
+    // ponytail: as in `anyOverride`. Other code can make an object at each `await`.
+    if (this.heap!.foreign && this.loops && this.others.size)
+      throw new Unsupported(
+        loc,
+        'An await in a loop is unsupported in a method that can break the invariant of an object that it does not know',
+      );
     this.maintainAll(env, path, loc, 'await');
     this.fresh++;
     for (const field of this.heap!.fields) {
       const key = '.' + field.name;
       env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
     }
-    this.assumeInvariants(env, path);
+    this.assumeInvariants(env, path, true);
   }
 
-  private assumeInvariants(env: Env, path: Bool) {
-    for (const { object, type, nullable, path: there } of this.live) {
-      let holds = there ? path.and(there) : path;
-      if (nullable) holds = holds.and(this.heap!.isNull(object).not());
-      const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
-      for (const { test } of this.invariantsOf(object, type, fields, holds))
-        this.queries.push({ assume: holds.implies(test) });
-    }
+  /** Other code has run, and left each object with its invariants. It can also have `made` new ones. */
+  private assumeInvariants(env: Env, path: Bool, made: boolean) {
+    const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
+    // Such an object can lead to those that the method knows, which does not know it.
+    if (made)
+      for (const { since } of this.others.values())
+        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.fresh++)), fields });
+    for (const live of this.live) this.trust(live, fields, this.exists(live, path));
   }
 
   /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
@@ -4586,7 +4655,7 @@ class Execution {
             this.maintain(
               object,
               leave.env,
-              object.path ? leave.path.and(object.path) : leave.path,
+              leave.path,
               throwing ? leave.loc : (fn.ensures.at(-1)?.expr.loc ?? loc),
               throwing ? 'throw' : 'exit',
             ),
@@ -4607,7 +4676,7 @@ class Execution {
     if (made) this.unfinished.pop();
     for (const live of passed) {
       path = this.maintain(live, caller!, path, loc, live.object === made ? 'created' : 'exit');
-      if (live.object === made) this.live.push({ ...live, path });
+      if (live.object === made) this.live.push({ ...live, since: [{ holds: path }] });
     }
     if (!call && fn.growthObligation) {
       const input = args[0];
@@ -4714,7 +4783,13 @@ class Execution {
       );
     this.invariants = fn.invariants ?? [];
     this.others = new Map(
-      (fn.others ?? []).map((other) => [this.heap!.object('another ' + other.class, other.class), other]),
+      (fn.others ?? []).map((other) => {
+        // A call can also make such an object, around one that the method made.
+        const { foreign, entry } = this.heap!;
+        if (!foreign) return [this.heap!.object('another ' + other.class, other.class), other];
+        const since: Moment[] = [{ holds: this.ctx.Bool.const('there' + this.fresh++), fields: entry }];
+        return [this.heap!.some(other, since), { ...other, since }];
+      }),
     );
     // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
     // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in
@@ -4822,6 +4897,7 @@ class Execution {
       free,
       parsed,
     } = this;
+    const limits = this.loopLimits.used();
     return {
       fn,
       args,
@@ -4836,6 +4912,8 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      limits,
+      eager: this.eager && limits.length > 0,
       universals,
       free,
       parsed,
@@ -5108,7 +5186,9 @@ async function solveAlone(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size || diagnostic.kind === 'needed-integer') return diagnostic;
+      // Without a bound of the limit, no invariant helps.
+      const unbounded = diagnostic?.kind === 'overflow' && diagnostic.hint;
+      if (!diagnostic || !lines.size || unbounded || diagnostic.kind === 'needed-integer') return diagnostic;
       return {
         ...diagnostic,
         message:

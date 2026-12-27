@@ -1197,6 +1197,8 @@ Plain `number` includes NaN. A hint under the counterexample says when only NaN,
 
 `a + 1` can exceed `Number.MAX_SAFE_INTEGER` when `a` is any `int`. Add a realistic bound such as `@requires a <= 1000000`, or use `bigint`. A local without a type, such as `let total = 0`, is [checked as a `float64`](numbers.md#select-a-default-for-each-function) then, unless the code needs an integer of it, for example as an index or a result of type `int`.
 
+For the counter of a loop such as `for (let i = 0; i < n; i++)`, a hint says that the loop may not end. With `Infinity`, the loop never ends. Add a bound such as `@requires n <= 1000000`.
+
 ### `Unsupported loop`
 
 The checker could not work out why the loop stops or what it preserves. Say what stays true and what shrinks in a [comment before the loop](jsdoc.md#loop-invariants-and-assertions).

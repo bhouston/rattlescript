@@ -482,7 +482,8 @@ export type Stmt = {
       test: Expr;
       invariants: Expr[];
       decreases: Expr;
-      inferred: { invariant?: string; decreases?: string };
+      // `hint` belongs to an overflow in the step of `counter`, which can only happen if nothing bounds the limit.
+      inferred: { invariant?: string; decreases?: string; counter?: string; hint?: string };
       body: Stmt[];
       /** The last statements of the body, which run after a `continue` too. */
       update: Stmt[];
@@ -581,6 +582,8 @@ export interface HeapField {
   /** The sort of the key, if each object has a value for every key, as the entries of a map. */
   keys?: Sort;
 }
+/** Whether the lowering made up the name of a field, such as `#map size`. The name of a private field has no space. */
+export const isHidden = (field: string) => field.startsWith('#') && field.includes(' ');
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
 // An `optional` one can be absent, which reads as undefined.
@@ -694,6 +697,8 @@ export interface Fn {
    * method, and one for each override.
    */
   relies?: string[];
+  /** The result of such a call can be any object. `class` is its class if that has invariants. */
+  someObject?: { class?: string };
   /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
   overrides?: string;
   /** Why no call can use the contract of the method, but only its body: it writes a field that no `@writes` lists. */
