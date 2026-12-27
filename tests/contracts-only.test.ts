@@ -441,6 +441,59 @@ test.each<[string, string[]]>([
     'class Same { n = 0; }\nexport function f(o: Leaf): Same { return o; }\nexport function g(s: Same): void { s.n++; }',
     both,
   ],
+  // An interface with a member that only a subclass has.
+  [
+    'class Sub extends Leaf { z = 1; }\ninterface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = 100; }',
+    both,
+  ],
+  [
+    'class Sub extends Leaf { z = 1; }\ninterface Z { n: number; y: number }\nexport function f(o: Z): void { o.n = 100; }',
+    [],
+  ],
+  [
+    "class Sub extends Leaf { z = 1; }\ninterface Z { n: string; z: number }\nexport function f(o: Z): void { o.n = 'a'; }",
+    [],
+  ],
+  [
+    'const mix = <T extends new (...a: any[]) => object>(C: T) => class extends C { z = 1; };\ninterface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = 100; }',
+    both,
+  ],
+  [
+    'interface Z { n: number; z: number }\nfunction put(o: Z): void { o.n = 100; }\nexport function f(o: Leaf): void { put(Object.assign(o, { z: 1 })); }',
+    both,
+  ],
+  ['interface Z<T> { n: number; w: T }\nexport function f<T>(o: Z<T>): void { o.n = 100; }', both],
+  ['interface Z<T> { n: number; z: T }\nexport function f<T>(o: Z<T>): void { o.n = 100; }', []],
+  // A cast of the target of an assignment gives the object there no other type. It puts one of the type in its place.
+  [
+    'class Same { n = 0; }\nexport function f(h: { o?: Leaf; s: Same }): void { (h.o as undefined) = undefined; h.s.n = 100; }',
+    [],
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { (h.s as unknown as Leaf) = o; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { (h.s as unknown as Leaf) ??= o; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { [((h.s as unknown as Leaf)!)] = [o]; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(h: { o: Leaf }): void { ((h.o as unknown as Same) ??= new Same()).n = 100; }',
+    both,
+  ],
+  // A comparison stores nothing.
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): void { const h = { s: new Same() }; if ((h.s as unknown as Leaf) === o) return; h.s.n = 100; }',
+    [],
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): void { const v = o as unknown as null; (v as unknown as Same).n = 100; }',
+    both,
+  ],
   // `Object.assign` with a source whose type does not say what it has.
   ['function f<T extends object>(o: T, p: Partial<T>): void { Object.assign(o, p); }', both],
   ['function f(o: Leaf, p: object): void { Object.assign(o, p); }', both],

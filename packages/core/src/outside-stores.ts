@@ -5,7 +5,7 @@ import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { mayDerive } from './patches.js';
+import { derivedClasses, mayDerive } from './patches.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
 import { resolve } from 'node:path';
@@ -102,6 +102,24 @@ function declaredName(type: ts.Type, isOwner: (name: string) => boolean) {
 const builtinName = (type: ts.Type) =>
   declaredName(type, (owner) => owner === 'ObjectConstructor' || owner === 'Reflect');
 
+/** Whether an assignment replaces the value of an expression without reading it. */
+function replacedBy(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isBinaryExpression(parent) && parent.left === node)
+    return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
+  return (
+    (wrapper(parent) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isObjectLiteralExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isSpreadElement(parent) ||
+      ts.isSpreadAssignment(parent)) &&
+    !(ts.isPropertyAssignment(parent) && parent.initializer !== node) &&
+    replacedBy(parent)
+  );
+}
+
 const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isSourceFile(n));
 
 /**
@@ -169,6 +187,50 @@ export function outsideStores(
   const typeOf = (node: ts.Node) => constraint(checker.getTypeAtLocation(node));
   const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
 
+  /** The type of the objects of a class, with `any` for each type argument, which is that of its `prototype`. */
+  const anyArguments = (cls: ts.ClassLikeDeclaration) => {
+    const type = checker.getTypeAtLocation(cls);
+    const constructor = ts.isClassExpression(cls) ? type : checker.getTypeOfSymbolAtLocation(type.symbol, cls);
+    const prototype = checker.getPropertyOfType(constructor, 'prototype');
+    return prototype ? checker.getTypeOfSymbolAtLocation(prototype, cls) : type;
+  };
+
+  // The type of a type parameter is not known, and neither is that of a member which a mapped type makes.
+  const generic = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && !!((checker.getSymbolAtLocation(node)?.flags ?? 0) & ts.SymbolFlags.TypeParameter)) ||
+    !!ts.forEachChild(node, (child) => generic(child) || undefined);
+
+  let derived: ts.ClassLikeDeclaration[] | undefined;
+  const families = new Map<ts.ClassLikeDeclaration, ts.Type[]>();
+  /** Whether an object of a class, or of a subclass, can have a type that names no class. */
+  function fitsClass(cls: ts.ClassLikeDeclaration, other: ts.Type) {
+    const own = anyArguments(cls);
+    let family = families.get(cls);
+    if (!family) {
+      derived ??= files.flatMap(derivedClasses);
+      const subclasses = derived.filter((sub) => sub !== cls && mayDerive(sub, cls, checker));
+      family = [own, ...subclasses.map(anyArguments)];
+      families.set(cls, family);
+    }
+    const members = other.getProperties();
+    if (!members.length || other.getCallSignatures().length) return false;
+    const typeOfMember = (type: ts.Type, name: string) => {
+      const member = checker.getPropertyOfType(type, name);
+      return member && checker.getTypeOfSymbol(member);
+    };
+    return family.some((type) => {
+      let shared = false;
+      const all = members.every((p) => {
+        // The base class of a mixin is a parameter, so its type has none of the members of this class.
+        const member = typeOfMember(type, p.name) ?? typeOfMember(own, p.name);
+        if (!member) return p.flags & ts.SymbolFlags.Optional;
+        shared = true;
+        return fits(member, checker.getTypeOfSymbol(p)) || !p.declarations || p.declarations.some(generic);
+      });
+      return all && shared;
+    });
+  }
+
   /** Whether an object of one type may be the object of the other. TypeScript compares objects by shape. */
   function overlaps(type: ts.Type, owner: ts.Type, depth = 0): boolean {
     // A type can contain itself, as in `type Tree = Tree[]`.
@@ -182,7 +244,9 @@ export function outsideStores(
     if (fits(type, owner)) return true;
     // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
     const [cls, other] = a ? [a, owner] : [b, type];
-    if (cls?.typeParameters) return !!cls.heritageClauses || !(checker.isArrayLikeType(other) || isCollection(other));
+    const container = checker.isArrayLikeType(other) || isCollection(other);
+    if (cls?.typeParameters) return !!cls.heritageClauses || !container;
+    if (cls && !container) return fitsClass(cls, other);
     // `T[]` can be any array, and `Map<K, V>` any `Map`.
     const [from, to] = [type, owner] as ts.TypeReference[];
     if (!from!.target || from!.target !== to!.target) return false;
@@ -228,13 +292,28 @@ export function outsideStores(
       const visit = (node: ts.Node): void => {
         if (wrapper(node) && !wrapper(node.parent)) {
           const to = typeOf(node);
-          for (let value: ts.Expression = node; wrapper(value);) add((value = value.expression), to);
+          // `(this.item as null) = null` gives the item no other type. It stores a value of the second type in it.
+          // `??=`, `||=` and `&&=` do both.
+          const target = replacedBy(node);
+          const stored =
+            target ||
+            (ts.isBinaryExpression(node.parent) &&
+              node.parent.left === node &&
+              node.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+              node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment);
+          for (let value: ts.Expression = node; wrapper(value);) {
+            value = value.expression;
+            if (stored) convert(to, typeOf(value), named);
+            if (!target) add(value, to);
+          }
         }
         // TypeScript reports a wrong value at the value, or where the statement or the declaration of it starts.
         if (ts.isExpression(node) && [node, node.parent].some((at) => errors.has(at.getStart())))
           add(node, checker.getContextualType(node));
         const to = passes(node) && !literal(node) && checker.getContextualType(node);
         if (to && narrow(to) && shaped(typeOf(node))) add(node, to, shapes);
+        // The object of `Object.assign(counter, { label })` can have a type that needs a label, which no class has.
+        if (to && typeOf(node).isIntersection()) add(node, checker.getNonNullableType(to));
         if (to) callback(typeOf(node), to);
         ts.forEachChild(node, visit);
       };
