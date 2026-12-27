@@ -93,6 +93,7 @@ const typeArguments = (type: ts.Type, checker: ts.TypeChecker): readonly ts.Type
     ? checker.getTypeArguments(type as ts.TypeReference)
     : [];
 
+const object = ts.TypeFlags.Object | ts.TypeFlags.Intersection;
 /** The types that hold no object. */
 const primitive =
   ts.TypeFlags.StringLike |
@@ -103,21 +104,88 @@ const primitive =
   ts.TypeFlags.VoidLike |
   ts.TypeFlags.Null;
 
-/** Whether the arguments of a type contain another one, as in `Box<{ a: Box<number> | null }>`. */
-function holds(type: ts.Type, part: ts.Type, checker: ts.TypeChecker) {
-  const args = (t: ts.Type) => t.aliasTypeArguments ?? typeArguments(t, checker);
-  // The set grows in the loop. A type can contain itself, and `type Deep<T> = Box<Deep<T[]>>` has no last one.
-  const all = new Set(args(type));
+/** The arguments of a type and what it was declared with, also for an alias such as `type Box<T> = { value: T }`. */
+function instanceOf(type: ts.Type, checker: ts.TypeChecker) {
+  const { target } = type as ts.TypeReference;
+  // The type of `this` can come after the others.
+  const args = typeArguments(type, checker).slice(0, target?.typeParameters?.length);
+  return args.length
+    ? { of: type.symbol as ts.Symbol | undefined, args }
+    : { of: type.aliasSymbol, args: type.aliasTypeArguments ?? [] };
+}
+
+const membersOf = (type: ts.Type) => (type.isUnionOrIntersection() ? type.types : [type]);
+
+const names = (type: ts.Type) => membersOf(type).every(({ flags }) => flags & ts.TypeFlags.Literal);
+
+/** Whether a type is a name without arguments, or a choice of such names. The code has only so many of them. */
+const isNamed = (type: ts.Type, checker: ts.TypeChecker): boolean =>
+  type.isUnion()
+    ? type.types.every((t) => isNamed(t, checker))
+    : type.flags & ts.TypeFlags.Object
+      ? (type.isClassOrInterface() || !!type.aliasSymbol) && !instanceOf(type, checker).args.length
+      : !(type.flags & (ts.TypeFlags.Literal | ts.TypeFlags.Intersection | ts.TypeFlags.Instantiable)) ||
+        !!(type.flags & ts.TypeFlags.TypeParameter);
+
+const parts = new WeakMap<ts.Type, Set<ts.Type>>();
+/** The types that a type is written with, but not those inside a type that it names. */
+function partsIn(type: ts.Type, checker: ts.TypeChecker) {
+  const known = parts.get(type);
+  if (known) return known;
+  // The set grows in the loop. A type can contain itself, and `type Deep<T> = Box<Deep<T[]>>` has no last part.
+  const all = new Set([type]);
+  parts.set(type, all);
   for (const t of all) {
-    if (t === part) return true;
-    if (all.size > deepest) return false;
-    const parts = t.isUnionOrIntersection() ? t.types : args(t);
-    for (const inner of parts) all.add(inner);
-    if (t.isClassOrInterface() || typeArguments(t, checker).length || !(t.flags & ts.TypeFlags.Object)) continue;
+    if (all.size > deepest) break;
+    const { args } = instanceOf(t, checker);
+    for (const inner of t.isUnionOrIntersection() ? t.types : args) all.add(inner);
+    if (args.length || isNamed(t, checker) || !(t.flags & ts.TypeFlags.Object)) continue;
     for (const property of t.getProperties()) all.add(checker.getTypeOfSymbol(property));
-    for (const signature of t.getCallSignatures()) all.add(signature.getReturnType());
+    for (const signature of t.getCallSignatures()) {
+      all.add(signature.getReturnType());
+      for (const parameter of signature.parameters) all.add(checker.getTypeOfSymbol(parameter));
+    }
   }
-  return false;
+  all.delete(type);
+  return all;
+}
+
+/**
+ * Whether one argument of a generic type is made from another one, as `T[]`, `{ value: T }` and `T & { a: true }` are
+ * from `T`. Of the names in `Style<'color' | 'width'>`, a step can also leave one out.
+ */
+function madeFrom(type: ts.Type, before: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type === before) return false;
+  const [now, then] = [membersOf(type), membersOf(before)];
+  // `T | null` and `T | 'name'`
+  const added = type.isUnion() && then.every((t) => now.includes(t)) && now.filter((t) => !then.includes(t));
+  if (added && added.every(({ flags }) => flags & primitive)) return true;
+  if (isNamed(type, checker)) return false;
+  if (names(type)) return now.every((t) => then.includes(t));
+  const all = partsIn(type, checker);
+  return all.has(before) || then.every((t) => all.has(t));
+}
+
+/**
+ * Whether a generic type grows without end, as in `interface Box<T> { boxes: Box<T[]> }`. Then its arguments are made
+ * from those of the same generic type before it, and these from the ones before them. The answer is the place of the
+ * first of the three. A chain such as `Box<Order[]>`, `Box<Customer[]>` and `Box<Shop[]>` ends, as the code names each.
+ */
+function growsFrom(type: ts.Type, before: ts.Type[], checker: ts.TypeChecker): number | undefined {
+  const { of, args } = instanceOf(type, checker);
+  if (!of || !args.length) return;
+  const all = before.flatMap((t, at) => {
+    const one = instanceOf(t, checker);
+    return one.of === of ? [{ at, args: one.args }] : [];
+  });
+  const follows = (now: readonly ts.Type[], then: readonly ts.Type[]) =>
+    now.some((t, i) => madeFrom(t, then[i]!, checker)) &&
+    now.every((t, i) => t === then[i] || (names(t) && names(then[i]!)) || madeFrom(t, then[i]!, checker));
+  for (const [i, second] of [...all.entries()].reverse())
+    if (follows(args, second.args)) {
+      const first = all.slice(0, i).findLast((one) => follows(second.args, one.args));
+      if (first) return first.at;
+    }
 }
 
 /** The type of what a function gets at a place, also for a rest parameter. */
@@ -144,13 +212,16 @@ function reaches(overload: ts.Signature, wanted: ts.Signature, checker: ts.TypeC
   );
 }
 
-/** The most pairs of types that one comparison looks at, and how deep it goes. */
-const [mostPairs, deepest] = [2000, 100];
+/** The most pairs of types that one comparison looks at, how deep it goes, and how many types TypeScript makes for it. */
+const [mostPairs, deepest, mostTypes] = [2000, 100, 200_000];
+/** TypeScript has this method, but its declarations leave it out. */
+const typeCount = (checker: ts.TypeChecker) => (checker as { getTypeCount?(): number }).getTypeCount?.() ?? 0;
 
 type Misplaced = Set<Omit<ClassStandIn, 'node'>>;
 
 type Misfits = 'none' | 'classes' | 'all';
-const misplacements = new WeakMap<ts.TypeChecker, Record<Misfits, Map<ts.Type, Map<ts.Type, Misplaced>>>>();
+type Compared = Map<ts.Type, Map<ts.Type, Misplaced>>;
+const misplacements = new WeakMap<ts.TypeChecker, Record<Misfits, Compared>>();
 
 /** An interface or a class of a library names no class of the checked code, unless its type arguments do. */
 const ofLibrary = (type: ts.Type) =>
@@ -170,25 +241,36 @@ export function misplaced(
   misfits: Misfits,
 ): Misplaced {
   // A type can contain itself, as in `type Tree = Tree[]`.
-  const compared = new Map<ts.Type, Map<ts.Type, Misplaced>>();
+  const compared = { none: new Map(), classes: new Map(), all: new Map() } as Record<Misfits, Compared>;
   const typeOf = (symbol: ts.Symbol) => checker.getTypeOfSymbol(symbol);
   let pairs = 0;
+  const made = typeCount(checker);
+  // Where the path starts that made the last comparison stop early. From another place it would go on.
+  let start = Infinity;
   // The types of `path` are those whose members lead to these two.
   const compare = (own: ts.Type, declared: ts.Type, misfits: Misfits, path: [ts.Type, ts.Type][]): Misplaced => {
-    const known = compared.get(own) ?? new Map<ts.Type, Misplaced>();
+    const known: Map<ts.Type, Misplaced> = compared[misfits].get(own) ?? new Map();
     if (own === declared || known.has(declared)) return known.get(declared) ?? new Set();
-    if (++pairs > mostPairs || path.length > deepest) return new Set();
+    if (!partsOf(own, checker).some(({ flags }) => flags & object)) return new Set();
+    if (++pairs > mostPairs || path.length > deepest || typeCount(checker) > made + mostTypes) {
+      start = 0;
+      return new Set();
+    }
     const all: Misplaced = new Set();
-    compared.set(own, known.set(declared, all));
+    compared[misfits].set(own, known.set(declared, all));
+    const outer = start;
+    start = Infinity;
     const next = (a: ts.Type, b: ts.Type) => compare(a, b, misfits, path);
-    /** Whether a generic type grows without end, as in `interface Box<T> { boxes: Box<Box<T>> }`. */
     const grows = (type: ts.Type, side: 0 | 1) => {
-      if (!type.aliasTypeArguments && !typeArguments(type, checker).length) return false;
-      const same = path.map((pair) => pair[side]).filter((t) => t !== type && t.symbol && t.symbol === type.symbol);
-      return same.length > 1 && !holds(same.at(-1)!, type, checker);
+      const from = growsFrom(
+        type,
+        path.map((pair) => pair[side]),
+        checker,
+      );
+      if (from !== undefined) start = Math.min(start, from);
+      return from !== undefined;
     };
     const inside = (part: ts.Type, place: ts.Type) => {
-      if (grows(part, 0) || grows(place, 1)) return [];
       const found: Misplaced[] = [];
       const along: typeof path = [...path, [part, place]];
       const next = (a: ts.Type, b: ts.Type, what = misfits) => compare(a, b, what, along);
@@ -227,8 +309,9 @@ export function misplaced(
     };
     for (const part of partsOf(own, checker)) {
       // A value of type `any` is assumed to fit.
-      if (!(part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) continue;
+      if (!(part.flags & object)) continue;
       const named = partsOf(declared, checker).filter(({ flags }) => !(flags & primitive));
+      if (grows(part, 0) || named.some((type) => grows(type, 1))) continue;
       const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
       const open = () => classesOf(part, checker).some((c) => openBase(c, checker));
       const target = (type: ts.Type) => (type as ts.TypeReference).target;
@@ -260,6 +343,8 @@ export function misplaced(
       if (places.every((place) => place.some(({ size }) => size)))
         for (const wrong of places.flat()) for (const one of wrong) all.add(one);
     }
+    if (start < path.length) known.delete(declared);
+    start = Math.min(start, outer);
     return all;
   };
   const caches = misplacements.get(checker) ?? { none: new Map(), classes: new Map(), all: new Map() };
@@ -394,7 +479,8 @@ export function classStandIns(file: ts.SourceFile, checker: ts.TypeChecker) {
     if (ts.isCallExpression(node)) passes(node);
     if (ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer))
       store(node.initializer, itemsOf(checker.getTypeAtLocation(node.expression), checker));
-    if (!ts.isExpression(node)) return;
+    // The value of a property is an expression of its own.
+    if (!ts.isExpression(node) || (ts.isPropertyAssignment(node.parent) && node.parent.name === node)) return;
     // The type of `new (test ? Shape : Other)()` and of `new (Other as typeof Shape)()` names only Shape.
     if (ts.isNewExpression(node)) {
       const classes = classesOf(checker.getTypeAtLocation(node), checker);

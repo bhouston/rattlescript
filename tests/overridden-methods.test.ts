@@ -1468,6 +1468,45 @@ const q = x({ a: x({ a: x({ a: x(new <<Other|||B>>()) }) }) });
 const p: Y<{ a: Y<{ a: Y<{ a: Y<B> }> }> }> = q;`,
       'p.v.t.a.v.t.a.v.t.a.v.t',
     ],
+    ...[
+      ['a Set', 'new Set([_])', 'ReadonlySet<_>', '[..._][0]!'],
+      ['a Map', "new Map([['a', _]])", 'ReadonlyMap<string, _>', "_.get('a')!"],
+      ['a list in a class', 'new Box([_])', 'Ref<readonly _[]>', '_.v[0]!'],
+    ].map(([name, made, type, read]) => {
+      const fill = (text: string | undefined, by: string) => text!.replace('_', () => by);
+      const code = `class Box<T> { v: T; constructor(v: T) { this.v = v; } }
+interface Ref<T> { readonly v: T }
+class Group { all = ${fill(made, 'new <<Other|||B>>()')}; }
+class Layer { all = ${fill(made, 'new Group()')}; }
+class Scene { all = ${fill(made, 'new Layer()')}; }
+interface GroupView { all: ${fill(type, 'B')} }
+interface LayerView { all: ${fill(type, 'GroupView')} }
+const p: { all: ${fill(type, 'LayerView')} } = new Scene();`;
+      const last = [1, 2, 3].reduce((from) => fill(read, `${from}.all`), 'p');
+      return [`three levels of classes in ${name}`, code, last] as [string, string, string];
+    }),
+    [
+      'a type that is also deep inside a growing one',
+      `interface X<T> { v: T; more?: X<T[]>; y: Y }
+interface V<T> { v: T; more?: V<T[]>; y: W }
+class Y { b = new <<Other|||B>>(); }
+interface W { b: B }
+const q: { x: X<number>; y: Y } = { x: { v: 1, y: new Y() }, y: new Y() };
+const p: { x: V<number>; y: W } = q;`,
+      'p.y.b',
+    ],
+    [
+      'a type that is first found below three others',
+      `class Box<T> { v: T; constructor(v: T) { this.v = v; } }
+interface Ref<T> { readonly v: T }
+class Order { b = new Box(new <<Other|||B>>()); }
+class Customer { last = new Box(new Order()); }
+class Shop { owner = new Box(new Customer()); first = new Order(); }
+interface OrderView { b: Ref<B> }
+interface CustomerView { last: Ref<OrderView> }
+const p: { owner: Ref<CustomerView>; first: OrderView } = new Shop();`,
+      'p.first.b.v',
+    ],
     [
       'thirty levels',
       `const q = ${'{ a: '.repeat(30)}new <<Other|||B>>()${' }'.repeat(30)};
@@ -1496,6 +1535,42 @@ export const p = (q: X<${b}>): Y<B> => q;
     30_000,
   );
 
+  test('a type that adds a name in each step', async () => {
+    const names = Array.from({ length: 60 }, (_, i) => `k${i}`);
+    const code = (b: string) => `import { B } from './a.js';
+class Other { x: number = -1; constructor() {} v(): number { return -7; } }
+type Key = ${names.map((name) => `'${name}'`).join(' | ')};
+type Style<T, V> = { css: T; b: V } & { [K in Key]: Style<T & Record<K, true>, V> };
+const paint = (s: Style<{ k0: true }, B>): void => {};
+export const main = (start: Style<{}, ${b}>): void => {
+${names
+  .slice(1, 10)
+  .map((name) => `  paint(start.k0.${name});`)
+  .join('\n')}
+};
+`;
+    expect((await check({ 'a.ts': classes, 'b.ts': code('B') })).verified).toContain('H.f');
+    expect((await check({ 'a.ts': classes, 'b.ts': code('Other') })).verified).not.toContain('H.f');
+  }, 60_000);
+
+  const zero = '{ x: 0, v: () => 1 }';
+  test.each([
+    ['a function', `function make(): Z { return ${zero}; }\nconst z = make();`],
+    ['an arrow function', `const make = (): Z => (${zero});\nconst z = make();`],
+    [
+      'a function with two results',
+      `const make = (n: number): Z => { if (n) return ${zero}; return ${zero}; };\nconst z = make(1);`,
+    ],
+    ['a list', `const list: Z[] = [${zero}];\nconst z = list[0]!;`],
+    ['a property', `const { z }: { z: Z } = { z: ${zero} };`],
+    ['a conditional', `const z: Z = Date.now() > 0 ? ${zero} : ${zero};`],
+    ['a map', `const list: Z[] = [1].map(() => (${zero}));\nconst z = list[0]!;`],
+    ['an argument', `const first = (list: Z[]) => list[0]!;\nconst z = first([${zero}]);`],
+  ])('a store in an object literal from %s', async (_, code) => {
+    const store = `class Z { x: number = 0; constructor() {} v(): number { return 1; } }\n${code}\nz.x = -9;\n`;
+    expect((await check({ 'a.ts': classes, 'b.ts': "import './a.js';\n" + store })).verified).toContain('H.g');
+  });
+
   const shape = 'const s: { x: number; v(): number } = b;';
   test.each([
     ['a property', 'const q = { b };\nconst p: { b: Z } = q;', 'p.b'],
@@ -1505,6 +1580,10 @@ export const p = (q: X<${b}>): Y<B> => q;
     ['a variable with its shape', 'let s = { x: 1, v: () => 1 };\ns = b;\nconst z: Z = s;', 'z'],
     ['a literal with its shape', `${shape}\nconst q = { z: s };\nconst p: { z: Z } = q;`, 'p.z'],
     ['a list with its shape', `${shape}\nconst q = [{ z: s }];\nconst p: { z: Z }[] = q;`, 'p[0]!.z'],
+    ['a literal beside it', `${shape}\nconst p: Z[] = [s, { x: 0, v: () => 1 }];`, 'p[0]!'],
+    ['a list without a type beside a literal', 'const q = [{ x: 0, v: () => 1 }, b];\nconst p: Z[] = q;', 'p[1]!'],
+    ['a choice with a literal', 'const p: Z = Date.now() > 0 ? b : { x: 0, v: () => 1 };', 'p'],
+    ['a map with a literal', 'const p: Z[] = [1, 2].map((n) => (n > 1 ? b : { x: 0, v: () => 1 }));', 'p[1]!'],
     ['a function with its shape', `${shape}\nconst q = { z: () => s };\nconst p: { z(): Z } = q;`, 'p.z()'],
     [
       'a new property with its shape',

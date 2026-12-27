@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { changed, changedParameter, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
-import { classStandIns, misplaced } from './class-types.js';
+import { classesOf, classStandIns, misplaced } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
@@ -308,7 +308,8 @@ export function outsideStores(
           convert(constraint(own), checker.getTypeAtLocation(cls), named);
           // A value with the type `{ count: number }` can be an object of any class with that shape. A literal is a new
           // object, but what it holds can be any object.
-          if (own !== checker.getTypeAtLocation(node) || !literal(node))
+          const written = own.symbol?.declarations?.find(ts.isObjectLiteralExpression);
+          if (!(written && makes(node, written)) && (own !== checker.getTypeAtLocation(node) || !literal(node)))
             convert(constraint(own), checker.getTypeAtLocation(cls), shapes);
         }
       const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
@@ -358,6 +359,49 @@ export function outsideStores(
     if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
     return !!(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) && literal(declaration.initializer);
   };
+
+  /** The expressions of which one gives the value of another, as the items of a list and the results of a function. */
+  function choicesOf(node: ts.Node): ts.Expression[] | undefined {
+    if (wrapper(node)) return [(node as ts.AsExpression).expression];
+    if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
+    if (ts.isArrayLiteralExpression(node)) return [...node.elements];
+    if (ts.isBinaryExpression(node) && /^(\|\||&&|\?\?)$/.test(node.operatorToken.getText()))
+      return [node.left, node.right];
+    if (ts.isArrowFunction(node) && !ts.isBlock(node.body)) return [node.body];
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      const results: ts.Expression[] = [];
+      const visit = (at: ts.Node): void => {
+        if (ts.isReturnStatement(at) && at.expression) results.push(at.expression);
+        if (!ts.isFunctionLike(at) && !ts.isClassLike(at)) ts.forEachChild(at, visit);
+      };
+      visit(node.body);
+      return results;
+    }
+    // `list.map((x) => ({ x }))`
+    const [given] = ts.isCallExpression(node) ? node.arguments : [];
+    if (!given || !ts.isFunctionLike(given)) return;
+    const called = checker.getTypeAtLocation((node as ts.CallExpression).expression);
+    return declaredName(called, (owner) => /Array$/.test(owner)) === 'map' ? [given] : undefined;
+  }
+
+  /** Whether an object of the type of a literal in an expression is always the one that the literal makes. */
+  function makes(node: ts.Expression, object: ts.ObjectLiteralExpression): boolean {
+    if (node === object) return true;
+    const inside = (at: ts.Node) => !!ts.findAncestor(object, (n) => n === at);
+    if (ts.isObjectLiteralExpression(node)) {
+      const holder = node.properties.find(inside);
+      return !!holder && ts.isPropertyAssignment(holder) && makes(holder.initializer, object);
+    }
+    const all = choicesOf(node);
+    return !!all?.some(inside) && all.every((one) => (inside(one) ? makes(one, object) : makesAll(one)));
+  }
+  /** Whether each object in an expression is made there, or stands where a class is declared, which counts by itself. */
+  const makesAll = (node: ts.Expression): boolean =>
+    ts.isObjectLiteralExpression(node)
+      ? node.properties.every((p) => ts.isPropertyAssignment(p) && makesAll(p.initializer))
+      : !(typeOf(node).flags & (ts.TypeFlags.StructuredType | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
+        partsOf(checker.getContextualType(node) ?? checker.getVoidType()).some((t) => classesOf(t, checker).length) ||
+        !!choicesOf(node)?.every(makesAll);
 
   /** Whether a type names the class or the interface of another. `object` and a shape name none. */
   const names = (type: ts.Type, other: ts.Type): boolean => {
