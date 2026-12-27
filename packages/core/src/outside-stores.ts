@@ -1,15 +1,17 @@
 import ts from 'typescript';
-import { changed, changers, fieldChanges, type FieldChange } from './field-types.js';
+import { changed, changers, fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { classStandIns } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
+import { asDeclared } from './property-origin.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
 import { resolve } from 'node:path';
 import { javascriptFile } from './extensions.js';
+import { constantFits, numericAnnotationName, numericClaim, typeFits } from './jsdoc-numeric.js';
 import { MethodSources } from './method-source.js';
 import { topLevel } from './untrusted.js';
 
@@ -546,15 +548,86 @@ export function outsideStores(
     return own.members.every((m) => (m === maker || ts.isPropertyDeclaration(m) ? keeps(m) : true));
   }
 
+  const typeNodeOf = (d: ts.Declaration) => (d as ts.VariableDeclaration).type ?? ts.getJSDocType(d);
+  /** The numeric type that a declaration names directly. */
+  const numericType = (d: ts.Declaration | undefined) => d && numericAnnotationName(typeNodeOf(d), checker);
+
+  const wrong = new Set<ts.Declaration>();
+  const assumed = new Set<ts.Declaration>();
+  /**
+   * Whether a value is certainly one of a numeric type. TypeScript only knows that it is a number. The type of a
+   * parameter is an assumption about each call. The one of another field holds only if no store can break it.
+   */
+  function valueFits(given: ts.Expression, type: string): boolean {
+    let value = given;
+    while (wrapper(value)) value = value.expression;
+    if (ts.isConditionalExpression(value)) return valueFits(value.whenTrue, type) && valueFits(value.whenFalse, type);
+    if (ts.isBinaryExpression(value) && ['||', '??'].includes(value.operatorToken.getText()))
+      return valueFits(value.left, type) && valueFits(value.right, type);
+    const constant = constantFits(value, type);
+    if (constant !== undefined) return constant;
+    if (ts.isCallExpression(value)) {
+      const callee = checker.getResolvedSignature(value)?.declaration;
+      if (!callee || ts.isJSDocSignature(callee) || !hasContractTag(callee)) return false;
+      const name = numericAnnotationName(callee.type ?? ts.getJSDocReturnType(callee), checker);
+      return !!name && typeFits(name, type);
+    }
+    const symbol = isAccess(value)
+      ? checker.getPropertyOfType(typeOf(value.expression), keyOf(value) ?? '')
+      : ts.isIdentifier(value) && resolveSymbol(value, checker);
+    const declaration = symbol && asDeclared(symbol, checker) && symbol.valueDeclaration;
+    if (!declaration) return false;
+    if (ts.isVariableDeclaration(declaration))
+      return (
+        !!(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) &&
+        !!declaration.initializer &&
+        ts.isIdentifier(declaration.name) &&
+        valueFits(declaration.initializer, type)
+      );
+    const own = numericType(declaration);
+    if (!own || !typeFits(own, type)) return false;
+    if (ts.isParameter(declaration))
+      return !reassigned(declaration) && (!declaration.initializer || valueFits(declaration.initializer, type));
+    // Nothing looks for the values of an interface, and no check covers the result of a getter here.
+    if (!isAccess(value) || ts.isAccessor(declaration) || !ts.findAncestor(declaration, ts.isClassLike)) return false;
+    // Fields that get their values only from each other are fine. One wrong field ends what was assumed about others.
+    if (wrong.has(declaration) || assumed.has(declaration)) return !wrong.has(declaration);
+    assumed.add(declaration);
+    if (!rangeStore({ owner: typeOf(value.expression), key: keyOf(value)! }, own)) return true;
+    wrong.add(declaration);
+    assumed.clear();
+    return false;
+  }
+  function reassigned(parameter: ts.ParameterDeclaration) {
+    const visit = (node: ts.Node): boolean =>
+      (ts.isIdentifier(node) && node !== parameter.name && changed(node) && bindingOf(node) === parameter.name) ||
+      !!ts.forEachChild(node, visit);
+    return visit(parameter.parent);
+  }
+  /** A store that can give a field a value outside its numeric type. */
+  const rangeStore = (read: Read, type: string | undefined, ignored: (change: FieldChange) => boolean = () => false) =>
+    storeOf(read, (change) => {
+      const { node } = change;
+      if (ignored(change)) return true;
+      // The types that code outside the classes with contracts gives its values have no check.
+      if (!contractClass(topLevel(node))) return false;
+      // Without a type of its own, the field has no range.
+      if (!type || (ts.isPropertyDeclaration(node) && !node.initializer)) return true;
+      const operator = ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind;
+      if (operator && operator !== ts.SyntaxKind.EqualsToken) return false;
+      const value = placeValue(change);
+      return !!value && valueFits(value, type);
+    });
+
   type Broken = { node: ts.Node; key?: string } | undefined;
   const broken = new Map<ts.ClassDeclaration, Broken>();
   return {
-    /** A store in a field of a class from outside the classes with contracts. */
-    storeFrom: (cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) =>
-      storeOf(
-        { owner: checker.getTypeAtLocation(cls), key },
-        (change) => contractClass(topLevel(change.node)) || ignored(change),
-      ),
+    /** A store in code that is not checked and that can break the numeric type of a field. */
+    storeFrom(cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) {
+      const owner = checker.getTypeAtLocation(cls);
+      const [type] = (owner.getProperty(key)?.declarations ?? []).flatMap((d) => numericClaim(typeNodeOf(d)) ?? []);
+      return rangeStore({ owner, key }, type, ignored);
+    },
     /** A place that can break an invariant of the class, and the field that it changes. */
     breaks(cls: ts.ClassDeclaration): Broken {
       if (!broken.has(cls)) broken.set(cls, this.find(cls));

@@ -49,8 +49,8 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
- * Finds the stores of a value of another type in a field, in any code of the files, and each store outside the classes
- * with contracts that can break an invariant or the range of a numeric type.
+ * Finds the stores of a value of another type in a field, in any code of the files, and each store in code that is not
+ * checked that can break an invariant or the range of a numeric type.
  */
 export function wrongStores(
   program: ts.Program,
@@ -91,7 +91,6 @@ export function wrongStores(
     const place = placeOf(node.getSourceFile(), node.getStart());
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
   };
-  const move = 'Move the change to a method of a class with contracts';
   const numeric = (cls: ts.ClassDeclaration, key: string) =>
     checker
       .getTypeAtLocation(cls)
@@ -111,7 +110,7 @@ export function wrongStores(
       const broken = outside.breaks(cls);
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
-      return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. ${move}`;
+      return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. Move the change to a method of a class with contracts`;
     }
     for (const { source, misfits, stores } of (wrong ??= find()))
       for (const store of stores) {
@@ -124,7 +123,8 @@ export function wrongStores(
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
     const store = numeric(cls, key) && outside.storeFrom(cls, key, small);
-    if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
+    if (store)
+      return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
   };
 }
 
