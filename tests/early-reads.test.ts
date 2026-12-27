@@ -1390,6 +1390,84 @@ test.each<[name: string, body: string, members?: string, before?: string, heir?:
     'an argument that is one of two functions',
     `const s = ${setX}; const g = (h: () => void): void => h(); if (a > 5) g(s); g(a > 5 ? s : ${nothing});`,
   ],
+  [
+    'the default of a parameter',
+    `let f: (() => void) | undefined; if (a > 100) f = ${setX}; this.run(f);`,
+    `run(h: () => void = ${nothing}): void { h(); }`,
+  ],
+  [
+    'the default of a parameter for an object',
+    'let t: { x: number } | undefined; if (a > 100) t = this; const g = (o = { x: 0 }): void => { o.x = 1; }; g(t);',
+  ],
+  [
+    'the initializer of a derived class',
+    'this.init();',
+    'override init: () => void = list[0]!;',
+    `const list = [${nothing}];\nabstract class B { abstract x: number; init: () => void = ${setX}; }`,
+    'B',
+  ],
+  [
+    'Object.assign in a helper with type parameters',
+    `extend(this as C, { put: ${nothing} }); this.put();`,
+    putX,
+    'const extend = <T extends object>(o: T, p: Partial<T>): T => Object.assign(o, p);',
+  ],
+  [
+    'a store in a helper with type parameters',
+    `put(this as C, 'put', ${nothing}); this.put();`,
+    putX,
+    'const put = <T, K extends keyof T>(o: T, k: K, value: T[K]): void => { o[k] = value; };',
+  ],
+  [
+    'a loop in a helper with type parameters',
+    `extend(this as C, { put: ${nothing} }); this.put();`,
+    putX,
+    'const extend = <T extends object>(o: T, p: Partial<T>): void => { for (const k in p) o[k] = p[k]!; };',
+  ],
+  [
+    'Object.defineProperty in a helper',
+    `put(this, 'put', ${nothing}); this.put();`,
+    putX,
+    'const put = <T>(o: object, k: string, value: T): void => { Object.defineProperty(o, k, { value }); };',
+  ],
+  [
+    'Reflect.set in a helper',
+    `put(this, 'put', ${nothing}); this.put();`,
+    putX,
+    'const put = <T>(o: object, k: string, value: T): void => { Reflect.set(o, k, value); };',
+  ],
+  [
+    'Object.assign under another name',
+    `set([this][0]!, { put: ${nothing} }); this.put();`,
+    putX,
+    'const { assign: set } = Object;',
+  ],
+  [
+    'a pattern that gives a setter a function',
+    `const l = [${setX}]; l[0] = ${nothing}; [this.run] = l;`,
+    'set run(h: () => void) { h(); }',
+  ],
+  [
+    'a store under a calculated key of the object with another type',
+    `(this as unknown as Record<string, () => void>)['pu' + 't'] = ${nothing}; this.put();`,
+    putX,
+  ],
+  [
+    'a store into a dictionary that is the object',
+    `this.all = this as unknown as Record<string, () => void>; this.all['pu' + 't'] = ${nothing}; this.put();`,
+    `all: Record<string, () => void> = {}; ${putX}`,
+  ],
+  [
+    'a store into a dictionary that a calculated key makes the object',
+    `(this as unknown as Record<string, unknown>)['al' + 'l'] = this; this.all['pu' + 't'] = ${nothing}; this.put();`,
+    `all: Record<string, () => void> = {}; ${putX}`,
+  ],
+  [
+    'a store in the constructor of a class that gives the same object',
+    'new Second(this); this.put();',
+    putX,
+    'class First { constructor(o: object) { return o; } }\nclass Second extends First { put: () => void; constructor(o: object) { super(o); this.put = () => {}; } }',
+  ],
 ])('does not count what a function stores that can be replaced by %s', async (_, body, members, before, heir) => {
   const read = 'const q = this; this.y = q.x; this.x = a;';
   const { verified, diagnostics } = await check(typed(`${body} ${read}`, members, before, heir), { ext: 'ts' });
@@ -1408,6 +1486,34 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
     'a method that gets two functions',
     'this.run(() => {}); this.run(() => { this.x = 1; });',
     'run(/** @type {() => void} */ h) { this.then(h); } then(/** @type {() => void} */ h) { h(); }',
+  ],
+  [
+    'a method next to a dictionary of functions',
+    'this.put();',
+    '/** @type {Record<string, () => void>} */\nall = {}; put() { this.x = 1; } on(/** @type {string} */ k, /** @type {() => void} */ f) { this.all[k] = f; }',
+  ],
+  [
+    'a method next to a dictionary of the module',
+    'this.put();',
+    'put() { this.x = 1; }',
+    '/** @type {Record<string, () => void>} */\nconst all = {};\nexport function on(/** @type {string} */ k, /** @type {() => void} */ f) { all[k] = f; }',
+  ],
+  [
+    'a field that another class has too',
+    'this.f = () => { this.x = 1; }; this.f();',
+    '/** @type {() => void} */\nf;',
+    'export class D { constructor() { this.f = () => {}; } }',
+  ],
+  [
+    'a method next to a store of an object literal',
+    'this.put();',
+    'put() { this.x = 1; }',
+    'export function clear(/** @type {Record<string, object>} */ o, /** @type {string} */ k) { o[k] = {}; }',
+  ],
+  [
+    'an argument for a parameter with a default',
+    'const f = () => { this.x = 1; }; this.run(f);',
+    'run(/** @type {() => void} */ h = () => {}) { h(); }',
   ],
   ['a static method', 'H.set(this);', '', 'class H { static set(/** @type {{ x: number }} */ o) { o.x = 1; } }'],
   ['a constant object', 'H.set(this);', '', 'const H = { set(/** @type {{ x: number }} */ o) { o.x = 1; } };'],

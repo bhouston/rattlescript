@@ -215,41 +215,86 @@ function namesSetter(node: ts.Node): boolean {
   return setsFields.test(name.text) || (name.text === 'set' && /\bReflect\W*$/.test(node.expression.getText()));
 }
 
-const isFunctionType = (type: ts.Type, checker: ts.TypeChecker) =>
-  checker.getNonNullableType(type).getCallSignatures().length > 0;
+/** Whether a name is part of a call of such a function, or of another one of `Reflect`. */
+function isSetterCall(node: ts.Node): boolean {
+  const { parent } = node;
+  if (!isAccess(parent)) return isCalled(node);
+  return (parent.expression === node && !namesSetter(parent)) || isCalled(parent);
+}
 
-/** The names of the fields that a call of such a function sets, or `()` where any field can get a function. */
+const { StringLike, NumberLike, BooleanLike, BigIntLike } = ts.TypeFlags;
+const plainValue = StringLike | NumberLike | BooleanLike | BigIntLike;
+/** Whether a value of a type can be a function. The type any is trusted. */
+function canBeFunction(type: ts.Type, checker: ts.TypeChecker): boolean {
+  if (type.isUnion()) return type.types.some((one) => canBeFunction(one, checker));
+  // `T[K] & {}`, but not `string & { tag: 1 }`
+  if (type.isIntersection())
+    return type.getCallSignatures().length > 0 || type.types.every((one) => canBeFunction(one, checker));
+  const base = type.flags & ts.TypeFlags.Instantiable ? checker.getBaseConstraintOfType(type) : type;
+  if (!base || base.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Instantiable)) return true;
+  if (base !== type) return canBeFunction(base, checker);
+  return type.getCallSignatures().length > 0 || isOpen(type, checker);
+}
+/** Whether a type names no member, as `object` and `Partial<T>`, so that an object of it can have any. No class is one. */
+const isOpen = (type: ts.Type, checker: ts.TypeChecker) =>
+  !!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive)) &&
+  !checker.getPropertiesOfType(type).length &&
+  !type.getConstructSignatures().length &&
+  !checker.getIndexInfosOfType(type).length;
+const isGeneric = (type: ts.Type): boolean =>
+  !!(type.flags & ts.TypeFlags.Instantiable) || (type.isUnionOrIntersection() && type.types.some(isGeneric));
+
+/**
+ * The names of the fields that a call of such a function sets. `()` stands for any field that can get a function, and `*`
+ * for one that the types do not show.
+ */
 function definedKeys(node: ts.CallExpression, checker: ts.TypeChecker): string[] {
-  if (!namesSetter(unwrap(node.expression))) return [];
-  return node.arguments.slice(1).flatMap((arg, i) => {
-    const type = checker.getTypeAtLocation(arg);
-    if (type.isStringLiteral()) return type.value;
-    if (type.flags & ts.TypeFlags.String && !i) {
-      // `Reflect.set(o, key, f)`, `{ value: f }` and `{ get: () => f }`
-      const value = node.arguments[2] && checker.getTypeAtLocation(node.arguments[2]);
-      const [of, get] = ['value', 'get'].map((name) => value?.getProperty(name));
-      const given = [
-        value,
-        of && checker.getTypeOfSymbol(of),
-        ...(get ? checker.getTypeOfSymbol(get).getCallSignatures() : []).map((one) => one.getReturnType()),
-      ];
-      return given.some((one) => one && isFunctionType(one, checker)) ? '()' : [];
-    }
-    const index = type.getStringIndexType();
+  const callee = unwrap(node.expression);
+  if (!namesSetter(callee)) return [];
+  const [, first, second] = node.arguments;
+  const several = /(assign|defineProperties)\W*$/.test(callee.getText());
+  if (!several) {
+    const key = first && checker.getTypeAtLocation(first);
+    const keys = key?.isUnion() ? key.types : [key];
+    if (keys.every((one) => one?.isStringLiteral())) return keys.map((one) => (one as ts.StringLiteralType).value);
+    // `Reflect.set(o, key, f)`, `{ value: f }` and `{ get: () => f }`
+    const type = second && checker.getTypeAtLocation(second);
+    const given = ['value', 'get'].flatMap((name) => {
+      const part = type?.getProperty(name);
+      const of = part && checker.getTypeOfSymbol(part);
+      return name === 'get' ? (of?.getCallSignatures().map((one) => one.getReturnType()) ?? []) : (of ?? []);
+    });
+    const literal = second && ts.isObjectLiteralExpression(unwrap(second));
+    const types = given.length ? given : type ? [type] : [];
+    const any = !literal && types.some((one) => one.flags & ts.TypeFlags.Any);
+    return any || types.some((one) => canBeFunction(one, checker)) ? ['*', '()'] : ['*'];
+  }
+  return node.arguments.slice(1).flatMap((arg) => {
+    const given = checker.getTypeAtLocation(ts.isSpreadElement(arg) ? arg.expression : arg);
+    const type = (ts.isSpreadElement(arg) && given.getNumberIndexType()) || given;
+    const literal = ts.isObjectLiteralExpression(unwrap(arg));
     // An object does not have the methods of its class as fields.
     const own = checker
       .getPropertiesOfType(type)
       .filter(({ valueDeclaration: d }) => !d || !ts.isMethodDeclaration(d) || ts.isObjectLiteralExpression(d.parent));
-    return [...own.map(({ name }) => name), ...(index && isFunctionType(index, checker) ? ['()'] : [])];
+    const index = type.getStringIndexType();
+    const open = isGeneric(type) || (!literal && isOpen(type, checker)) || (index && canBeFunction(index, checker));
+    return [...own.map(({ name }) => name), ...(literal && !open ? [] : ['*']), ...(open ? ['()'] : [])];
   });
+}
+
+/** A place that code stores something in: the value, if it is written there, and the object that gets the field. */
+interface Write {
+  at: ts.Node;
+  value?: ts.Expression;
+  target?: ts.Expression;
 }
 
 /**
  * The values that the code of a file gives each variable after its declaration, or undefined where it is not written
- * out, and by name the fields that it sets. The name `*` stands for any field, as in `o[k] = v` and `Object.assign`, and
- * `()` for any field that gets a function.
+ * out, and by name the fields that it sets, with the names of `definedKeys`, and `{}` for any field that gets an object.
  */
-type Writes = Map<ts.Symbol | string, { value?: ts.Expression; at: ts.Node }[]>;
+type Writes = Map<ts.Symbol | string, Write[]>;
 const written = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, Writes>>();
 function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
   const files = written.get(checker) ?? new Map<ts.SourceFile, Writes>();
@@ -260,12 +305,15 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
   files.set(file, writes);
   const visit = (node: ts.Node): void => {
     ts.forEachChild(node, visit);
-    const add = (key: ts.Symbol | string, value?: ts.Expression) =>
-      writes.set(key, [...(writes.get(key) ?? []), { at: node, ...(value && { value }) }]);
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && setsFields.test(node.text)) add('*');
+    const add = (key: ts.Symbol | string, value?: ts.Expression, target?: ts.Expression) =>
+      writes.set(key, [...(writes.get(key) ?? []), { at: node, ...(value && { value }), ...(target && { target }) }]);
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && setsFields.test(node.text) && !isSetterCall(node))
+      add('*');
     // `Object.assign` that is not called there can get any object.
     if (isAccess(node) && namesSetter(node) && !isCalled(node)) add('()');
-    if (ts.isCallExpression(node)) definedKeys(node, checker).forEach((key) => add(key));
+    // `const { assign: set } = Object`
+    if (ts.isBindingElement(node) && node.propertyName && namesSetter(node.propertyName)) add('()');
+    if (ts.isCallExpression(node)) definedKeys(node, checker).forEach((key) => add(key, undefined, node.arguments[0]));
     if (!ts.isIdentifier(node) && !isAccess(node)) return;
     let at: ts.Node = node;
     while (wrapper(at.parent)) at = at.parent;
@@ -286,16 +334,66 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
       if (symbol) add(symbol, value);
       return;
     }
-    if (ts.isPropertyAccessExpression(node)) return void add(node.name.text, value);
+    if (ts.isPropertyAccessExpression(node)) return void add(node.name.text, value, node.expression);
     const key = checker.getTypeAtLocation(node.argumentExpression);
     if (key.flags & ts.TypeFlags.NumberLike) return;
-    if (key.isStringLiteral()) return void add(key.value, value);
-    add('*');
-    const types = [node, ...(value ? [value] : [])].map((one) => checker.getTypeAtLocation(one));
-    if (types.some((type) => isFunctionType(type, checker))) add('()');
+    if (key.isStringLiteral()) return void add(key.value, value, node.expression);
+    const type = checker.getTypeAtLocation(value ?? node);
+    if (type.flags & ts.TypeFlags.Any) add('*', value, node.expression);
+    else if (!makesObject(value) && canBeFunction(type, checker)) add('()', value, node.expression);
+    else if (!(type.flags & plainValue)) add('{}', value, node.expression);
   };
   visit(file);
   return writes;
+}
+
+/** Whether the constructor of a class can return another object. */
+function givesOther(cls: ts.ClassLikeDeclaration): boolean {
+  const returns = (node: ts.Node): boolean =>
+    ts.isReturnStatement(node)
+      ? !!node.expression
+      : !ts.isFunctionLike(node) && !ts.isClassLike(node) && !!ts.forEachChild(node, returns);
+  return cls.members.some((m) => ts.isConstructorDeclaration(m) && !!m.body && returns(m.body));
+}
+
+/** Whether an expression makes an object, so that it is no other one. */
+function makesObject(given: ts.Expression | undefined): boolean {
+  const node = given && unwrap(given);
+  return !!node && (ts.isObjectLiteralExpression(node) || /^Object\.create\(null\)$/.test(node.getText()));
+}
+
+/**
+ * Whether an object that code stores into is one that only literals make, as `handlers = {}` for `handlers[k] = f`.
+ * `seen` has the fields in question: a store into such an object replaces none of them.
+ */
+function isOwnObject(
+  given: ts.Expression,
+  files: Iterable<ts.SourceFile>,
+  checker: ts.TypeChecker,
+  seen: string[] = [],
+): boolean {
+  const node = unwrap(given);
+  if (makesObject(node)) return true;
+  const all = (writes: Write[] = []) => writes.every(({ value }) => makesObject(value));
+  if (ts.isIdentifier(node)) {
+    const symbol = resolveSymbol(node, checker);
+    const d = symbol?.valueDeclaration;
+    if (!d || !ts.isVariableDeclaration(d) || !ts.isVariableDeclarationList(d.parent)) return false;
+    if (symbol.declarations!.length > 1 || !makesObject(d.initializer)) return false;
+    return all(writesOf(d.getSourceFile(), checker).get(symbol));
+  }
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const key = node.name.text;
+  if (seen.includes(key)) return true;
+  const d = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (!d || !(ts.isPropertyDeclaration(d) || ts.isBinaryExpression(d))) return false;
+  if (ts.isPropertyDeclaration(d) && d.initializer && !makesObject(d.initializer)) return false;
+  const own = ({ target }: Write) => !!target && isOwnObject(target, files, checker, [...seen, key]);
+  return [...files].every((at) => {
+    if (at.isDeclarationFile) return true;
+    const writes = writesOf(at, checker);
+    return all(writes.get(key)) && ['()', '{}'].every((any) => (writes.get(any) ?? []).every(own));
+  });
 }
 
 /**
@@ -871,17 +969,32 @@ function walk(
     const m = key === undefined || replaced.has(key) ? undefined : member(key);
     return !!m && ts.isMethodDeclaration(m) && !m.asteriskToken;
   }
-  /** How many stores in some files set a field with a name, on any object. The one that a node is part of runs later. */
-  const storesOf = (key: string, all: Iterable<ts.SourceFile>, node?: ts.Node) =>
+  /** Whether `this` in some code is an object that `new` makes for a class outside the chain. */
+  const isOtherNew = (code: ts.Node | undefined) =>
+    !!code &&
+    (ts.isConstructorDeclaration(code) || (ts.isPropertyDeclaration(code) && !isStaticMember(code))) &&
+    !chain.includes(code.parent as ts.ClassLikeDeclaration) &&
+    !lineage(code.parent as ts.ClassLikeDeclaration, checker).some(givesOther);
+  /** Whether a store can be one into the new object, or into a constant. The one that a node is part of runs later. */
+  const reaches = ({ at, value, target }: Write, node?: ts.Node, constant?: ts.Symbol) => {
+    if (value && ts.findAncestor(node, (outer) => outer === value)) return false;
+    if (!target) return true;
+    const to = unwrap(target);
+    if (constant && ts.isIdentifier(to) && resolveSymbol(to, checker) === constant) return true;
+    if (to.kind === ts.SyntaxKind.ThisKeyword && isOtherNew(thisOf(at))) return false;
+    return !isOwnObject(to, files, checker);
+  };
+  /** How many stores in some files can set a field with a name. */
+  const storesOf = (key: string, all: Iterable<ts.SourceFile>, node?: ts.Node, constant?: ts.Symbol) =>
     [...all]
       .flatMap((at) => (!at.isDeclarationFile && writesOf(at, checker).get(key)) || [])
-      .filter(({ value }) => !value || !ts.findAncestor(node, (outer) => outer === value)).length;
-  const isStored = (key: string, all: Iterable<ts.SourceFile>, node?: ts.Node) =>
-    storesOf(key, all, node) + storesOf('()', all) > 0;
+      .filter((write) => reaches(write, node, constant)).length;
+  const isStored = (key: string, all: Iterable<ts.SourceFile>, node?: ts.Node, constant?: ts.Symbol) =>
+    storesOf(key, all, node, constant) + storesOf('()', all, undefined, constant) > 0;
 
   /** Whether a field certainly has the function of its initializer, or of the one statement that sets it. */
   function keepsFunction(key: string) {
-    if (storesOf('*', sources)) return false;
+    if (storesOf('*', sources) + storesOf('()', sources)) return false;
     return storesOf(key, files) === (placed.has(key) ? 1 : 0);
   }
 
@@ -925,7 +1038,10 @@ function walk(
     if (d.parent !== of && (d.parent !== literal || !ts.isObjectLiteralExpression(literal))) return false;
     if (literal && (literal as ts.ObjectLiteralExpression).properties.some(ts.isSpreadAssignment)) return false;
     const code = ts.isPropertyAssignment(d) ? d.initializer : d;
-    return (ts.isMethodDeclaration(code) || isFunctionValue(code)) && !isStored(key, [...sources, d.getSourceFile()]);
+    return (
+      (ts.isMethodDeclaration(code) || isFunctionValue(code)) &&
+      !isStored(key, [...sources, d.getSourceFile()], undefined, symbolOf(node.expression as ts.Identifier))
+    );
   }
   /** The function that a call runs. If it can be another one, what it stores does not count. */
   const certain = (value: Known | undefined, given: ts.Expression, self: boolean) =>
@@ -936,6 +1052,36 @@ function walk(
     const value = known(given, self);
     return value === 'object' && !sure(given, self) ? 'maybe' : certain(value, given, self);
   };
+  /** Whether an expression certainly has a value, so that the default of a parameter does not take its place. */
+  function isPresent(given: ts.Expression, self: boolean, seen: ts.Symbol[] = []): boolean {
+    const node = unwrap(given);
+    if (node.kind === ts.SyntaxKind.ThisKeyword || isFunctionValue(node)) return true;
+    if (ts.isConditionalExpression(node))
+      return isPresent(node.whenTrue, self, seen) && isPresent(node.whenFalse, self, seen);
+    if (ts.isCallExpression(node))
+      return sure(node, self) || (isAccess(node.expression) && keyOf(node.expression) === 'bind');
+    if (isAccess(node)) {
+      const m = known(node.expression, self) === 'object' && member(keyOf(node) ?? '');
+      return !!m && ts.isMethodDeclaration(m);
+    }
+    const symbol = ts.isIdentifier(node) && symbolOf(node);
+    const d = symbol && symbol.valueDeclaration;
+    if (!d || !ts.isVariableDeclaration(d)) return !!d && ts.isFunctionDeclaration(d);
+    if (seen.includes(symbol)) return false;
+    const writes = writesOf(d.getSourceFile(), checker).get(symbol) ?? [];
+    return [{ value: d.initializer }, ...writes].every(
+      ({ value }) => !!value && isPresent(value, self, [...seen, symbol]),
+    );
+  }
+  /** The arguments of a call. A default, or a list of other arguments before it, can take the place of one. */
+  const passed = (args: ts.Expression[], self: boolean, runs: Run[] = []) =>
+    args.map((arg, i): Known | undefined => {
+      if (wide && ts.isSpreadElement(arg)) return leads([arg.expression], self);
+      const value = valueOf(arg, self);
+      const moved = args.slice(0, i).some(ts.isSpreadElement);
+      const other = moved || (runs.some(({ code }) => code.parameters[i]?.initializer) && !isPresent(arg, self));
+      return other ? (value === 'object' ? 'maybe' : weaken(value)) : value;
+    });
   /** Run code whose stores count only if an expression is certainly the new object. */
   const through = (given: ts.Expression, self: boolean, code: () => void) => (sure(given, self) ? code() : maybe(code));
 
@@ -1183,7 +1329,7 @@ function walk(
       const fn = hasBody(code) && !platformFile(code.getSourceFile()) && code;
       const near = value === 'near' ? value : undefined;
       const given: Known | undefined = fn
-        ? { code: fn, self: ts.isArrowFunction(fn) && self && within(fn), guess: true }
+        ? { code: fn, self: ts.isArrowFunction(fn) && self && within(fn), guess: true, weak: true }
         : near;
       assign(to, self, otherwise ? orElse(given, known(otherwise, self)) : given, type);
     };
@@ -1286,22 +1432,20 @@ function walk(
         ? [...arg.expression.elements]
         : arg,
     );
-    const given = (arg: ts.Expression) =>
-      wide && ts.isSpreadElement(arg) ? leads([arg.expression], self) : valueOf(arg, self);
     if (callee.kind === ts.SyntaxKind.SuperKeyword) {
       for (const arg of args) visit(arg, self);
       const own = ts.findAncestor(node, ts.isClassLike)!;
       const at = chain.indexOf(own);
       if (at < 0) {
-        if (wide) create(lineage(own, checker).slice(1), args.map(given));
+        if (wide) create(lineage(own, checker).slice(1), passed(args, self));
         return;
       }
       const always = surely(node);
-      construct(
-        at + 1,
-        args.map((arg) => valueOf(arg, self)),
-        always,
-      );
+      const code = chain
+        .slice(at + 1)
+        .map(constructorOf)
+        .find(Boolean);
+      construct(at + 1, passed(args, self, code ? [{ code, self: true }] : []), always);
       initialize(chain[at]!, always);
       return;
     }
@@ -1313,7 +1457,7 @@ function walk(
     } else if (!target) visit(callee, self);
     for (const arg of args) if (!isFunctionValue(arg)) look(arg, self);
     if (!set) return;
-    const values = args.map(given);
+    const values = passed(args, self, typeof target === 'object' ? [target, ...(target.also ?? [])] : []);
     // `f.call(this, x)`
     if (isAccess(callee) && ['call', 'apply'].includes(keyOf(callee) ?? '')) {
       const fn = certain(known(callee.expression, self), callee.expression, self);
@@ -1322,7 +1466,7 @@ function walk(
         const code = (): void =>
           run(
             { ...fn, self: ts.isArrowFunction(fn.code) ? fn.self : !!bound },
-            keyOf(callee) === 'call' ? args.slice(1).map((arg) => valueOf(arg, self)) : [],
+            keyOf(callee) === 'call' ? passed(args.slice(1), self, [fn, ...(fn.also ?? [])]) : [],
           );
         if (bound) through(args[0]!, self, code);
         else code();
@@ -1616,7 +1760,7 @@ function walk(
       for (const value of values) look(value, self);
       const tag = certain(known(node.tag, self), node.tag, self);
       if (typeof tag !== 'object') return;
-      const code = () => run(tag, [undefined, ...values.map((value) => valueOf(value, self))]);
+      const code = () => run(tag, [undefined, ...passed([node.tag, ...values], self, [tag]).slice(1)]);
       const callee = unwrap(node.tag);
       if (isAccess(callee) && known(callee.expression, self) === 'object') through(callee.expression, self, code);
       else code();
@@ -1645,8 +1789,11 @@ function walk(
       const key = memberKey(m.name);
       const value = m.initializer && valueOf(m.initializer, true);
       if (m.initializer) visit(m.initializer, true);
-      if (key !== undefined && value) contents.set(key, value);
       if (key === undefined) continue;
+      // Without an initializer, the field keeps the value of the base class in some versions of JavaScript.
+      const kept = value ?? (m.initializer ? undefined : weaken(contents.get(key)));
+      if (kept) contents.set(key, kept);
+      else contents.delete(key);
       replaced.add(key);
       if (m.initializer && !hides(key, m.initializer)) {
         set?.add(key);
@@ -1659,6 +1806,7 @@ function walk(
     for (const p of constructorOf(own)?.parameters ?? [])
       if (ts.isParameterPropertyDeclaration(p, p.parent)) {
         set?.add(p.name.getText());
+        contents.delete(p.name.getText());
         if (sure) set?.add(certainly(p.name.getText()));
       }
   }
