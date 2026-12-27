@@ -1,15 +1,14 @@
 import ts from 'typescript';
 import { isClause } from './contract-expression.js';
-import { scalarAnnotation } from './declared-sorts.js';
+import { anything } from './declared-sorts.js';
 import { changedParameter } from './field-types.js';
 import { isFunctionValue, strip, type Inner } from './inner-functions.js';
 import { declaredName, needsProof, sortParts, type Fn, type Sort } from './ir.js';
-import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { isScalar } from './local-functions.js';
 import { marker, type Lowering, type Signature } from './lowering.js';
 import { functionBinding, resolveSymbol, type CheckedFunction } from './module-scope.js';
-import { isCallable, unreadParameter } from './read-keys.js';
+import { isCallable } from './read-keys.js';
 import { bindingOf } from './scopes.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -18,7 +17,6 @@ const same = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEq
 const loose = [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken];
 const chooses = [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken];
 const constants = [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword];
-const anything = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
 const tests = ['Object.is', 'Array.isArray'];
 
 /**
@@ -32,7 +30,7 @@ export function harmless(
   lowering: Lowering,
   given: ts.Expression,
   callee: string,
-  read: (id: ts.Identifier) => Typed,
+  read: (part: ts.Expression) => Typed,
 ): NonNullable<Fn['passes']> {
   const { checker } = lowering;
   const reached = new Set<string>();
@@ -56,7 +54,7 @@ export function harmless(
     const constant = !!from && (ts.getCombinedNodeFlags(from) & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
     if (parameter || constant) {
       const { sort, object } = read(id);
-      const any = parameter && checker.getTypeAtLocation(from).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown);
+      const any = parameter && anything(checker.getTypeAtLocation(from));
       if (!object && (isScalar(sort) || (sort === 'unknown' && any))) return sort;
     }
     return fail(
@@ -65,30 +63,37 @@ export function harmless(
     );
   };
   // No check reads the body of a literal, so nothing would prove what its code needs.
-  const claims = (type: ts.TypeNode | undefined, at: ts.Node) => {
-    const own = scalarAnnotation(type);
-    if (own && (numericAnnotationName(own, checker) || lowering.obligation(own, '#literal', at, undefined)))
-      fail(at, `Nothing proves the type ${own.getText()} in a function that this call passes. Leave the type out`);
-  };
   const casts = (node: ts.Expression) => {
     const cast =
       ts.isNonNullExpression(node) ||
       (ts.isAssertionExpression(node) && !ts.isConstTypeReference(node.type)) ||
       (ts.isParenthesizedExpression(node) && !!ts.getJSDocTypeTag(node));
-    if (cast && !(checker.getTypeAtLocation(node).flags & anything))
+    if (cast && !anything(checker.getTypeAtLocation(node)))
       fail(node, `Nothing proves the cast ${node.getText()} in a function that this call passes. Leave it out`);
   };
+  /** Whether the code around a literal proves that an argument has the sort of a parameter. Types say nothing here. */
+  const proves = (argument: ts.Expression, sort: Sort) => {
+    const part = strip(argument);
+    const constant =
+      ts.isLiteralExpression(part) ||
+      constants.includes(part.kind) ||
+      (ts.isPrefixUnaryExpression(part) && ts.isNumericLiteral(strip(part.operand)));
+    if (!constant && !(ts.isIdentifier(part) && !within(part, given as Inner))) return false;
+    const [from, to] = [sortParts(read(part).sort), sortParts(sort)];
+    const fits = !from.base || from.base === to.base || (from.base === 'number' && to.base === 'float64');
+    return fits && (to.null || !from.null) && (to.undefined || !from.undefined);
+  };
   const calls = (node: ts.CallExpression) => {
-    const { fn, declaration, trusted } = lowering.signatureOf(node.expression)!;
+    const { fn, declaration } = lowering.signatureOf(node.expression)!;
     called.set(fn.name, node);
-    if (trusted) return;
     for (const [i, param] of declaration.parameters.entries()) {
+      if (anything(checker.getTypeAtLocation(param))) continue;
       const sort = fn.params.find((p) => p.name === param.name.getText())?.sort;
-      const given = node.arguments[i];
-      const plain = sort === 'unknown' || (isScalar(sort) && sortParts(sort as Sort).base !== 'number');
-      // TypeScript accepts a value of type any for every type.
-      const fits = sort === 'unknown' || !given || !(checker.getTypeAtLocation(given).flags & ts.TypeFlags.Any);
-      if (!(sort ? plain && fits : unreadParameter(param, checker))) fail(node, needsProof(declaredName(fn.name)));
+      const argument = node.arguments[i];
+      // Without --safe-integer, only a narrower type such as `int` has this sort.
+      const plain =
+        isScalar(sort) && (sortParts(sort as Sort).base !== 'number' || lowering.policy.defaultSort === 'number');
+      if (!plain || (argument && !proves(argument, sort as Sort))) fail(node, needsProof(declaredName(fn.name)));
     }
   };
   const isRequires = (node: ts.Statement) =>
@@ -116,10 +121,7 @@ export function harmless(
     declaration.parameters.every((p, i) => {
       const type = checker.getTypeAtLocation(p);
       const argument = given?.arguments[i];
-      return (
-        !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
-        (!!argument && isCallable(type) && !!lowering.signatureOf(argument))
-      );
+      return anything(type) || (!!argument && isCallable(type) && !!lowering.signatureOf(argument));
     });
   function runs({ fn, declaration, methods, uncallable, trusted }: Signature, given?: ts.CallExpression): boolean {
     if (methods || uncallable || fn.spec || fn.lemma) return false;
@@ -186,8 +188,15 @@ export function harmless(
         ts.isPropertyAccessExpression(expression) &&
         tests.includes(expression.getText()) &&
         checker.getSymbolAtLocation(expression.expression)?.declarations?.every((d) => platformFile(d.getSourceFile()));
-      if (!(test || (ts.isIdentifier(expression) && named(expression, node))) || !node.arguments.every(value))
+      if (!test && !(ts.isIdentifier(expression) && named(expression, node))) {
+        if (declaration === given && lowering.signatureOf(expression)?.trusted)
+          fail(
+            node,
+            `Nothing proves what a call of ${expression.getText()} needs in a function that this call passes. There, call a trusted function only if it is part of the project, without @requires and with parameters of type unknown or any, and not with --isolated`,
+          );
         return false;
+      }
+      if (!node.arguments.every(value)) return false;
       if (!test && declaration === given) calls(node);
       return true;
     };
@@ -211,10 +220,8 @@ export function harmless(
     };
     const binds = (node: ts.VariableDeclaration | ts.ParameterDeclaration) => {
       const { name, initializer } = node;
-      if (declaration === given && initializer) claims(node.type ?? ts.getJSDocType(node), node);
       return noted(ts.isIdentifier(name), name) && (!initializer || value(initializer));
     };
-    if (declaration === given) claims(declaration.type ?? ts.getJSDocReturnType(declaration), declaration);
     return (
       parameters.every((p) => noted(!p.dotDotDotToken, p) && binds(p)) &&
       (ts.isBlock(body) ? statement(body) : value(body))

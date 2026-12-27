@@ -607,7 +607,7 @@ export const declaredName = (name: string) => name.split(' ')[0]!;
 
 /** The message for a call in a function literal that a caller with a proof would have to prove something for. */
 export const needsProof = (name: string) =>
-  `Nothing proves what a call of ${name} needs in a function that this call passes. There, call only functions that did verify, without @requires and with parameters of type unknown, any, number, bigint, boolean or string, and give a value of type any only to unknown or any`;
+  `Nothing proves what a call of ${name} needs in a function that this call passes. There, call only functions that did verify, without @requires and with parameters of type unknown, any, number, bigint, boolean or string. A parameter that is not unknown or any takes only a constant such as 1 or 'a', or a number, bigint, boolean or string of the code around that function`;
 
 /** The name of a function in reports, where a method is `Line3.at` instead of `Line3$at`. */
 export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {

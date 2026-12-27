@@ -1004,6 +1004,11 @@ export function one(k: 1 | 2): number { return k; }
 export function id(k: number): number { return k; }
 /** @ensures result === 5 */
 export function wrong(k: number): number { return k; }
+export function lies(x: unknown): x is number { return true; }
+export function asserts(x: unknown): asserts x is number {}
+/** @trusted
+ * @ensures true */
+export function trustNum(k: number): number { return k; }
 export function forever(k: number): number { return forever(k); }
 `;
   const needs = (name: string) => `Nothing proves what a call of ${name} needs in a function that this call passes`;
@@ -1019,15 +1024,26 @@ export function forever(k: number): number { return forever(k); }
     ['run((x: unknown) => x as number)', 'Nothing proves the cast x as number in'],
     ['run((x: unknown) => <number>x)', 'Nothing proves the cast <number>x in'],
     ['run(() => u!)', 'Nothing proves the cast u! in'],
-    ['run((): uint8 => n)', 'Nothing proves the type uint8 in'],
-    ['run(() => { const y: uint8 = n; return y; })', 'Nothing proves the type uint8 in'],
+    // A type in the literal proves nothing.
+    ['run(() => { const y: number = w; return id(y); })', needs('id')],
+    ['run((x: unknown, y: number = w) => id(y))', needs('id')],
+    ['run((x: any) => { const y: number | undefined = x; return id(y ?? 0); })', needs('id')],
+    ['run((x: number) => id(x))', needs('id')],
+    ['run((x: unknown) => lies(x) ? id(x) : 0)', needs('id')],
+    ['run((x: unknown) => { asserts(x); return id(x); })', needs('id')],
+    ['run(() => id(id(n)))', needs('id')],
+    ['run((x: any) => id(x ? n : 1))', needs('id')],
+    ['run(() => lies(s) ? id(s) : 0)', needs('id')],
+    ['run(() => lies(w) ? id(w) : 0)', 'w can be something other than number'],
+    ['run(() => lies(u) ? id(u) : 0)', 'u can be undefined'],
+    ['run(() => trustNum(n))', needs('trustNum') + '. There, call a trusted function only if'],
     ['run((x: number) => -x)', 'It does more in -x'],
     ['run(() => m)', 'because it comes from a destructured parameter. Store it in a const before the call'],
     ['run(n > 1 ? () => 1 : () => n)', 'n > 1 is unsupported in an argument that has a function in it. Store it in'],
   ];
   const functions = refused.map(
     ([call], i) =>
-      `/** @ensures typeof result === 'number' */\nexport function f${i}(n: number, { m }: { m: number }, u?: number): number { return ${call}; }\n`,
+      `/** @ensures typeof result === 'number' */\nexport function f${i}(n: number, { m }: { m: number }, w: any, s: string, u?: number): number { return ${call}; }\n`,
   );
   const { verified, problems } = await check(code + functions.join(''));
   expect(verified.filter((name) => /^f\d/.test(name))).toEqual([]);
@@ -1036,6 +1052,15 @@ export function forever(k: number): number { return forever(k); }
 export function f({ m }: { m: number }, n: number): number { const k = m; const c = n > 1; return run(c ? () => id(k) : () => -k); }
 `;
   expect((await check(code + use)).verified).toContain('f');
+  const calls = `/** @trusted
+ * @ensures result === true */
+function run(cb: unknown): boolean { return true; }
+export function id(k: number): number { return k; }
+/** @ensures result === true */
+export function f(n: number): boolean { return run((x: any) => { const y: number = x; return id(n) || id(-1) || y; }); }
+`;
+  for (const numericMode of ['mixed', 'safe-integer'] as const)
+    expect((await check(calls, { numericMode })).verified, numericMode).toEqual(['id', 'f']);
   const js = `/** @trusted
  * @param {any} cb
  * @returns {number}
@@ -1044,10 +1069,13 @@ function run(cb) { return cb('a') === 1 ? 1 : 2; }
 /** @returns {number}
  * @ensures typeof result === 'number' */
 export function f() { return run((/** @type {any} */ x) => CAST); }
+/** @param {number} k */
+export function num(k) { return k; }
 `;
   for (const [cast, holds] of [
     ['/** @type {number} */ (x)', false],
     ['/** @type {unknown} */ (x)', true],
+    ['{ /** @type {number} */ const y = x; return num(y); }', false],
   ] as const) {
     const { verified: found } = await check({ 'a.js': js.replace('CAST', cast) });
     expect(found.includes('f'), cast).toBe(holds);
