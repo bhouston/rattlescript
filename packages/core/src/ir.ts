@@ -68,6 +68,7 @@ export type StringMethod =
   | 'toLowerCase'
   | 'toUpperCase'
   | 'test'
+  | 'search'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
@@ -231,8 +232,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
-  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace` and `split` it stands
-  // for args[1], which has its text.
+  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace`, `split` and `search` it
+  // stands for args[1], which has its text.
   | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
   | {
       kind: 'call';

@@ -138,7 +138,7 @@ import {
   type SMTArray,
   type AnySort,
 } from 'z3-solver';
-import { parseRegex, regexTerm } from './regex.js';
+import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
 import { exactReplacement, splitParts, stringOperation, type StringTerm } from './strings.js';
 import {
@@ -578,9 +578,11 @@ function select(
     const integer =
       a.integer?.sort === 'number' && b.integer?.sort === 'number' && select(ctx, test, a.integer, b.integer, loc);
     const [p, q] = [a, b].map((x) => x.sum ?? (x.integer && fp.part(x.integer.z)));
+    const [m, n] = [fp.bitsOf(a), fp.bitsOf(b)];
     return {
       ...fp.floating(ctx.If(test, a.z, b.z)),
       ...fp.unitBounds(ctx, 'select', [a, b]),
+      bits: m && n && Math.max(m, n),
       ...(integer
         ? { integer }
         : p && q && { sum: { z: ctx.If(test, p.z, q.z), nonnegative: p.nonnegative && q.nonnegative } }),
@@ -2662,7 +2664,10 @@ class Execution {
         }
         if (e.op === '~' && (v.sort === 'number' || v.sort === 'float64')) return complement(toWord(v));
         if (v.sort === 'float64') {
-          if (e.op === '-') return v.choices ? fp.choose(this.ctx, v.choices, (x) => -x) : fp.floating(v.z.neg());
+          if (e.op === '-')
+            return v.choices
+              ? fp.choose(this.ctx, v.choices, (x) => -x)
+              : { ...fp.floating(v.z.neg()), bits: fp.bitsOf(v) };
           throw new Unsupported(loc, 'Expected numeric negation');
         }
         if (e.op === '-' && (v.sort === 'number' || v.sort === 'bigint'))
@@ -2887,7 +2892,8 @@ class Execution {
             if (nonnegative || (leftPart && rightPart))
               result.sum = { z: e.op === '+' ? x.z.add(y.z) : x.z.sub(y.z), nonnegative };
           }
-          if (result) return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b) };
+          if (result)
+            return { ...result, ...quotient, scaledUnit: fp.scaleUnit(e.op, a, b), bits: fp.resultBits(e.op, a, b) };
           throw new Unsupported(loc, 'Unsupported floating-point operation ' + e.op);
         }
         if (a.sort === 'object' && b.sort === 'object' && this.heap) {
@@ -3225,6 +3231,8 @@ class Execution {
         );
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
         if (e.regex && e.method === 'split().length') this.fresh++;
+        // The same holds for the index of a match that is only known to be there.
+        if (e.method === 'search' && !exactMatch(e.regex!)) this.fresh++;
         // The same holds for a replacement whose text is unknown.
         if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
           this.fresh++;
