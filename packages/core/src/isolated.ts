@@ -159,8 +159,10 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   }
   const clause = (text: string) => ts.createSourceFile('clause.js', '(' + text + ')', ts.ScriptTarget.ES2022, true);
   // The clauses of the contract go to the start of the body, before its locals.
+  // A word in the text of @param or @returns is no use of a constant.
+  const clauses = /^(requires|ensures|decreases|invariant|assert|lemma|snapshot|reads|writes|preserves)$/;
   for (const tag of ts.getJSDocTags(host))
-    if (typeof tag.comment === 'string') visit(clause(tag.comment), fn, fn, body);
+    if (clauses.test(tag.tagName.text) && typeof tag.comment === 'string') visit(clause(tag.comment), fn, fn, body);
   // An invariant goes to the start of the body of its loop or callback, before the locals of that body. An assertion
   // goes before its statement, or to the end of its block.
   for (const { node, tags, loop, callback, end } of bodyComments(ts.isArrowFunction(fn) ? fn.parent.parent.parent : fn))

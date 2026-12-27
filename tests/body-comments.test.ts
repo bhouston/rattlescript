@@ -1176,3 +1176,19 @@ function atMost(a, b) {}
   expect(await isolatedCheck(negative)).toEqual(['user']);
   expect(await isolatedCheck(negative.replace('x <= -3n ?', 'x < -3n ?'))).toEqual(['', 'Postcondition failed']);
 });
+
+test('with --isolated, a word in the text of @param is no use of a module constant', async () => {
+  expect(
+    await isolatedCheck(`const limit = [Math.random()];
+/**
+ * @param {int} n the limit
+ * @returns {int}
+ * @requires 0 <= n && n <= 100
+ * @ensures result === n + 3
+ */
+export function f(n) {
+  return n + 3;
+}
+`),
+  ).toEqual(['f']);
+});
