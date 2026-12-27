@@ -171,3 +171,51 @@ test.each([
   expect(verified).toEqual(right ? ['f'] : []);
   if (!right) expect(messages).toContain('Type invariant failed: uint8');
 });
+
+const replaced = (name: string, value: string) =>
+  `${name} is never undefined here, because its default ${value} replaces undefined before the contract reads it`;
+test.each([
+  ["s: string | undefined = ''", "@ensures s !== undefined || result === 'anything'", replaced('s', "''")],
+  ["s: string | undefined = ''", '@requires s === undefined', replaced('s', "''")],
+  ["s: string | undefined = ''", "@ensures typeof s !== 'undefined'", replaced('s', "''")],
+  ["s: string | undefined = ''", "@ensures 'undefined' === typeof (s) || true", replaced('s', "''")],
+  ['s: string | null | undefined = null', '@ensures undefined !== s', replaced('s', 'null')],
+  ['a: number, n: number = a + 1', '@requires n !== undefined', replaced('n', 'a + 1')],
+  ['{ s = 1 }: { s?: number }', '@ensures s !== undefined', replaced('s', '1')],
+  // These comparisons say something.
+  ['s?: string', '@ensures s !== undefined || true', ''],
+  ['s: string | null = null', '@ensures s !== null || true', ''],
+  ["s: string | undefined = ''", "@ensures s !== '' || true", ''],
+  ["s: string | undefined = ''", "@ensures typeof s === 'string'", ''],
+  ['s: number = 1, t?: number', '@ensures t !== undefined || true', ''],
+])('f(%s) with %s', async (parameters, clause, message) => {
+  const { verified, messages } = await check(
+    `/** ${clause} */\nexport function f(${parameters}): string { return ''; }`,
+  );
+  expect(messages).toBe(message);
+  expect(verified).toEqual(message ? [] : ['f']);
+});
+
+test('a default in a method and in an async function', async () => {
+  const path = join(dir, 'replaced.js');
+  writeFileSync(
+    path,
+    `export class C {
+  /**
+   * @param {number} [s]
+   * @returns {number}
+   * @ensures s !== undefined
+   */
+  f(s = 1) { return s; }
+}
+/**
+ * @param {number} [s]
+ * @returns {Promise<number>}
+ * @ensures old(s) !== undefined
+ */
+export async function g(s = 1) { return s; }`,
+  );
+  const { verified, diagnostics } = await verify([path]);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([replaced('s', '1'), replaced('s', '1')]);
+});
