@@ -1,3 +1,4 @@
+import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import { registerClasses, registerMissing } from './class-fields.js';
 import ts from 'typescript';
@@ -39,7 +40,7 @@ import { usedClasses } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic } from './ir.js';
 import type { Settings } from './settings.js';
-import type { WrongStore } from './wrong-stores.js';
+import type { SeenAs, WrongStore } from './wrong-stores.js';
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
@@ -52,6 +53,8 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
+  /** The other classes whose type the code of that run gives to an object of a class. */
+  seenAs: SeenAs;
   /** The fields that `new` can leave without a value in that run. */
   unsetField: UnsetField;
   /** Every file that runs, and the generated ones. */
@@ -82,7 +85,7 @@ export function diagnostic(error: ts.Diagnostic): Diagnostic {
     column: (position?.character ?? 0) + 1,
     message:
       error.code === 2304 && error.length === 3 && error.file?.text.startsWith('old', error.start)
-        ? 'old() is available only in @ensures of class methods'
+        ? entryOnly
         : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
   };
 }
@@ -271,6 +274,7 @@ function rewriteProgram(
     () => (libs ??= loadContracts(readPacks(), packs).libs),
     classes?.generated,
     classes?.wrongStore,
+    classes?.seenAs,
     classes?.unsetField ?? unsetField,
     classes?.running ?? inputs.files,
   );

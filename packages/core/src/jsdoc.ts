@@ -21,6 +21,7 @@ import {
 } from './contract-expression.js';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
+import { declaredNames, entryDeclaration } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
 import type { Diagnostic } from './ir.js';
@@ -100,19 +101,6 @@ function hides(body: ts.Block, params: Set<string>, names: Set<string>) {
     ts.isVariableStatement(s) ? s.declarationList.declarations.map((d) => d.name.getText()) : [],
   );
   return locals.some((name) => names.has(name)) && !locals.some((name) => params.has(name));
-}
-
-/** Names that a statement declares or imports. */
-export function declaredNames(node: ts.Statement): Set<string> {
-  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
-  const bindings = clause?.namedBindings;
-  const names: (ts.Node | undefined)[] = [
-    (node as ts.DeclarationStatement).name,
-    clause?.name,
-    ...(!bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings.name] : bindings.elements.map((e) => e.name)),
-    ...(ts.isVariableStatement(node) ? node.declarationList.declarations.map((d) => d.name) : []),
-  ];
-  return new Set(names.flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : [])));
 }
 
 /** The contract tag that `name` spells, ignoring case and one wrong, missing, extra or swapped letter. */
@@ -259,7 +247,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
   ]);
   for (const { node, name, fn, comment } of items) {
     const loop = comment?.loop;
-    const body = loop?.statement ?? fn?.body;
+    const body = loop?.statement ?? comment?.callback?.body ?? fn?.body;
     const cls = ts.isClassDeclaration(node) ? node : undefined;
     const method = !comment && (!fn || ts.isClassElement(fn));
     const concise = body && !ts.isBlock(body) ? body : undefined;
@@ -316,11 +304,14 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         // The type of an overloaded function has the results of its overloads, and they are not checked.
         const own = !method && overloaded(node);
         const declared = (method || generic || own || params.has(name)) && written;
-        const resultType = declared
+        let resultType = declared
           ? own && declared.kind === predicate
             ? 'boolean'
             : declared.getText()
           : 'ReturnType<typeof ' + name + '>';
+        // The contract of an async function describes the value that its promise is fulfilled with.
+        if (!method && fn && ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
+          resultType = 'Awaited<' + resultType + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';
@@ -606,7 +597,11 @@ export function annotate(
     contractImports(
       (name) => (projected && quantifiers.includes(name)) || source.statements.some((s) => declaredNames(s).has(name)),
     ) +
-    " } from '@rattlescript/core';\n";
+    " } from '@rattlescript/core';\n" +
+    // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
+    (projected || !/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
+      ? ''
+      : entryDeclaration(file));
   let generated: ts.SourceFile | undefined;
   return {
     text,

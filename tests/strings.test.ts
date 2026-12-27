@@ -490,7 +490,7 @@ test('a character of a concatenation is not taken from the wrong part', async ()
   expect((await check(body('(i < s.length ? s.charAt(i) : t.charAt(i - s.length))'))).verified).toEqual(['f']);
 });
 
-// 2^53 - 1 is the largest length. A sum of lengths can be larger, and then two different sums can round to one number.
+// A sum of lengths stays far below 2^53, so it is exact.
 test.each([
   ['true', "('#' + a).length === a.length + 1", true],
   ['true', "('(' + a + ', ' + b + ')').length === a.length + b.length + 4", true],
@@ -498,10 +498,10 @@ test.each([
   ['a.length + 1 === b.length', 'b.length - 1 === a.length', true],
   ['a.length + 2 > b.length', 'a.length + 1 >= b.length', true],
   ['a.length + 2 > b.length', 'a.length >= b.length', false],
-  ['a.length === 9007199254740991', 'a.length + 1 > a.length', true],
-  ['a.length === 9007199254740991', 'a.length + 2 !== a.length + 1', false],
-  ['a.length === 9007199254740991', 'a.length + 1 + 1 !== a.length + 1', false],
-  ['a.length === 9007199254740991 && b.length === 9007199254740989', 'a.length + 2 - b.length !== 3', false],
+  ['a.length === 4294967295', 'a.length + 1 > a.length', true],
+  ['a.length === 4294967295', 'a.length + 2 !== a.length + 1', true],
+  ['a.length === 4294967295 && b.length === 4294967293', 'a.length + 2 - b.length !== 3', true],
+  ['a.length === 4294967295 && b.length === 4294967293', 'a.length + 2 - b.length !== 4', false],
 ])('compares sums of lengths in float64 mode: %s, %s', async (requires, ensures, holds) => {
   const { verified, messages } = await check(
     `export function f(a: string, b: string): void { requires(${requires}); ensures(() => ${ensures}); }`,

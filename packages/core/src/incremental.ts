@@ -9,6 +9,8 @@ export type Wider = [Fn, Fn][];
 export interface Proof {
   members: Fn[];
   dependencies: Proof[];
+  /** Whether it needs that a string cannot be too long. */
+  limited?: boolean;
   /** For each member that was proved with fewer integers, the functions in that form. */
   widened: Map<string, Fn[]>;
 }
@@ -52,7 +54,7 @@ export class ProofPass {
     const widened: Proof['widened'] = new Map();
     const diagnostic = await check(widened);
     if (diagnostic !== undefined) return { diagnostic };
-    const proof = { members: input, dependencies, widened };
+    const proof: Proof = { members: input, dependencies, widened };
     this.next.set(key, proof);
     return { proof };
   }

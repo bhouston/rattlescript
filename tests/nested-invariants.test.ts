@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
+import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-nested-invariants-'));
@@ -560,6 +561,20 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
         'c.ts': "import { Holder, List } from './a.js';\nexport { Holder, List };\n" + code,
       },
     ];
+    const overloaded = `
+class Z { xs: Array<number> = []; }
+class G {
+  g(h: Holder, k: number): Z;
+  g(h: Holder, k: string): Holder;
+  g(h: Holder, _k: number | string): any { return h; }
+  z(h: Holder, k: number): Z;
+  z(h: Holder, k: string): Z;
+  z(_h: Holder, _k: number | string): any { return new Z(); }
+}
+export function g(h: Holder, k: number): Z;
+export function g(h: Holder, k: string): Holder;
+export function g(h: Holder, _k: number | string): any { return h; }
+`;
     const verdicts = async (members: string, code: string) => {
       const verified = [];
       for (const files of layouts(members, code))
@@ -587,6 +602,40 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
         '',
         'export class S extends Holder { constructor(public ys: Array<number>) { super(); } }',
       ],
+      [
+        'a copy through an overloaded method',
+        '',
+        overloaded + 'export function f(h: Holder, l: List) { new G().g(h, 1).xs = [...l.a]; }',
+      ],
+      [
+        'a store in the result of an overloaded method that never returns the class',
+        '',
+        overloaded + "export function f(h: Holder, l: List) { new G().z(h, 'a').xs = l.a; }",
+      ],
+      [
+        'a copy with Object.assign',
+        '',
+        'export function f(h: Holder, l: List) { Object.assign(h, { xs: [...l.a] }); }',
+      ],
+      [
+        'a copy with a second name of Object.assign',
+        '',
+        'const { assign } = Object;\nexport function f(h: Holder, l: List) { assign(h, { xs: [...l.a] }); }',
+      ],
+      [
+        'another function with the name assign',
+        '',
+        'const { assign } = { assign: (_h: unknown, _v: unknown) => 1 };\nexport function f(h: Holder, l: List) { assign(h, { xs: l.a }); }',
+      ],
+      ...[
+        ['another class of the same shape', 'export function f(z: Z, l: List) { z.xs = l.a; }'],
+        ['a copy through one', 'export function f(h: Holder, l: List) { const z: Z = h; z.xs = [...l.a]; }'],
+        [
+          'the constructor of one',
+          'class Y { xs: Array<number>; constructor(xs: Array<number>) { this.xs = xs; } }\nexport function f(h: Holder, l: List) { const y: Y = h; return [y, new Y(l.a)]; }',
+        ],
+        ['an object literal as one', 'export function f(l: List) { const z: Z = { xs: [] }; z.xs = l.a; }'],
+      ].map(([name, code]) => [name!, '', 'class Z { xs: Array<number> = []; }\n' + code]),
     ])('holds with %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([true, true, true]);
     });
@@ -612,6 +661,33 @@ export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
       ],
       ['an element', '', 'export function f(hs: Holder[], l: List) { hs[0]!.xs = l.a; }'],
       ['a result', '', 'function g(): Holder { return new Holder(); }\nexport function f(l: List) { g().xs = l.a; }'],
+      [
+        'the result of an overloaded method',
+        '',
+        overloaded + "export function f(h: Holder, l: List) { new G().g(h, 'a').xs = l.a; }",
+      ],
+      [
+        'the result of an overloaded function',
+        '',
+        overloaded + "export function f(h: Holder, l: List) { g(h, 'a').xs = l.a; }",
+      ],
+      ...[
+        ['const { assign } = Object;', 'assign(h, { xs: l.a })'],
+        ['const { assign: put } = Object;', 'put(h, { xs: l.a })'],
+        ['const put = Object.assign;', 'put(h, { xs: l.a })'],
+        ['const { set } = Reflect;', "set(h, 'xs', l.a)"],
+        ['const R = Reflect;', "R.set(h, 'xs', l.a)"],
+        ['const lib = { O: globalThis.Object };', 'const Object = lib.O; Object.assign(h, { xs: l.a })'],
+      ].map(([name, call]) => [name!, '', `${name}\nexport function f(h: Holder, l: List) { ${call}; }`]),
+      // TypeScript accepts a `Holder` as an object of another class of the same shape.
+      ...[
+        'export function f(h: Holder, l: List) { const z: Z = h; z.xs = l.a; }',
+        'function g(h: Holder): Z { return h; }\nexport function f(h: Holder, l: List) { g(h).xs = l.a; }',
+        'function g(z: Z, l: List) { Object.assign(z, { xs: l.a }); }\nexport function f(h: Holder, l: List) { g(h, l); }',
+        'interface I { xs: Array<number> }\nexport function f(h: Holder, l: List) { const i: I = h; const z: Z = i; z.xs = l.a; }',
+        'class Y { xs: Array<number> = []; }\nexport function f(h: Holder, l: List) { const z: Z = h; const y: Y = z; y.xs = l.a; }',
+        'export function f(h: Holder[], l: List) { const zs: Z[] = h; zs[0]!.xs = l.a; }',
+      ].map((code) => [`another class: ${code}`, '', 'class Z { xs: Array<number> = []; }\n' + code]),
     ])('can be broken by a store in %s', async (_, members, code) => {
       expect(await verdicts(members, code)).toEqual([false, false, false]);
     });
@@ -647,4 +723,168 @@ export class B {
   });
   expect((await checkFiles(files("'abc'"), ['b.js'])).verified).toEqual([]);
   expect((await checkFiles(files('7'), ['b.js'])).verified).toEqual(['B.r']);
+});
+
+// A name that a file declares or imports changes nothing in another file, and hides nothing that the file does.
+describe.each([
+  'const Math = 1;',
+  'const Date = 1;',
+  'const Object = 1;',
+  'class Object {}',
+  'function Object() {}',
+  "import { Object } from './own.js';",
+])('a file with %s still shows', (own) => {
+  /** The names that verify in each mode: all files, for JavaScript also the first one, and a project. */
+  const modes = async (files: Record<string, string>) => {
+    const extension = Object.keys(files)[0]!.slice(-3);
+    const all: Record<string, string> = { ...files, [`own${extension}`]: 'export const Object = 1;\n' };
+    const names = Object.keys(all);
+    const runs = [await checkFiles(all, names, false)];
+    if (extension === '.js')
+      for (const isolated of [true, false]) runs.push(await checkFiles(all, names.slice(0, 1), isolated));
+    const compilerOptions = { strict: true, allowJs: true, target: 'es2024', module: 'nodenext', noEmit: true };
+    const folder = mkdtempSync(join(directory, 'project-'));
+    for (const [name, text] of Object.entries({ ...all, 'tsconfig.json': JSON.stringify({ compilerOptions }) }))
+      writeFileSync(join(folder, name), text);
+    const project = loadProject([], { project: folder });
+    runs.push(await verify(project.files, { compilerOptions: project.compilerOptions }));
+    return runs.map(({ verified }) => verified);
+  };
+  type Files = (own: string, code: string) => Record<string, string>;
+  const shows = async (name: string, files: Files, bad: string, good: string, names = [own]) => {
+    for (const other of ['', ...names])
+      for (const verified of await modes(files(other, good))) expect(verified).toContain(name);
+    for (const other of ['', own])
+      for (const verified of await modes(files(other, bad))) expect(verified).not.toContain(name);
+    // In the same file the name is refused.
+    const [first, second] = Object.entries(files(own, good)) as [[string, string], [string, string]];
+    const text = [first[1], second[1]].join('\n').replace(/^import .*'\.\/[abc]\.js';$/gm, '');
+    for (const verified of await modes({ [first[0]]: text })) expect(verified).not.toContain(name);
+  };
+
+  test('its classes with an invariant', () =>
+    shows(
+      'Inner.m',
+      (own, code) => ({
+        'b.js': "import './c.js';\n" + inner(method({ params: v, body: 'this.n = v;' })),
+        'c.js': `import { Inner } from './b.js';\n${own}\n${code}`,
+      }),
+      outer(),
+      outer({ invariant: 'this.k.other <= 5' }),
+      // The invariant itself cannot be checked in a file with such a name.
+      [],
+    ));
+
+  test('its getters', () =>
+    shows(
+      'User.m',
+      (own, code) => ({
+        'b.js':
+          "import { Inner } from './c.js';\n" +
+          outer({ invariant: 'this.k.v <= 5' }) +
+          user({ params: b, body: 'b.n = 100;' }),
+        'c.js': `${own}\n${inner(code)}`,
+      }),
+      '\n  get v() { return this.n; }',
+      '\n  get v() { return this.other; }',
+      // A class cannot be used from a file with such a name.
+      [],
+    ));
+
+  test('a number that it stores', () =>
+    shows(
+      'B.r',
+      (own, value) => ({
+        'b.js': `import './c.js';
+export class B {
+  constructor() { this.n = 0; }
+  /** @ensures result === true */
+  r() { return this.n <= 5 || this.n > 5 || this.n !== this.n; }
+}
+`,
+        'c.js': `import { B } from './b.js';\n${own}\n/** @param {B} b */\nexport function go(b) { b.n = ${value}; }\n`,
+      }),
+      "'abc'",
+      '7',
+    ));
+
+  test('an array that it shares', () =>
+    shows(
+      'Holder.m',
+      (own, value) => ({
+        'a.ts': `/** @invariant this.a.length === 2
+ * @invariant this.a[0] <= 5 */
+export class List { a: Array<number>; constructor() { this.a = [0, 1]; }
+  /** @requires this.a.length === 2
+   * @ensures result === true */
+  r(): boolean { return this.a[0]! <= 5; } }
+export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
+  /** @requires this.xs.length === 2
+   * @ensures true */
+  m(): number { this.xs[0] = 100; return 1; }
+}
+`,
+        // The contract makes it a file of the project.
+        'c.ts': `import { Holder, List } from './a.js';
+${own}
+export function f(h: Holder, l: List): void { h.xs = ${value}; }
+/** @ensures result === 1 */
+export function one(): number { return 1; }
+`,
+      }),
+      'l.a',
+      '[...l.a]',
+    ));
+});
+
+test.each([
+  ['a file with a syntax error', "import './c.js';", { 'c.js': 'export function f( {' }, false],
+  ['a file that does not exist', "import './c.js';", {}, true],
+  ['a JSON file', "import data from './c.json' with { type: 'json' };", { 'c.json': '{ "a": 1 }' }, true],
+  ['a declaration file', "/** @import { K } from './c.js' */", { 'c.d.ts': 'export type K = number;' }, true],
+])('%s', async (_, first, others, verifies) => {
+  const text = `${first}\n${inner(method({ params: v, body: 'this.n = v;' }))}`;
+  const { verified, diagnostics } = await checkFiles({ 'b.js': text, ...others }, ['b.js']);
+  expect(verified.includes('Inner.m')).toBe(verifies);
+  if (!verifies) expect(diagnostics.map(({ message }) => message)).toContainEqual(expect.stringContaining('c.js'));
+});
+
+// A type that a file declares itself is never the built-in or numeric type of the same name.
+test.each([
+  ['an alias', 'type Map = Holder;', 'Map'],
+  ['an alias with a parameter', 'type Date<T> = Holder & { t?: T };', 'Date<number>'],
+  ['an interface', 'interface Promise extends Holder {}', 'Promise'],
+  ['a class with a parameter', 'class Array<T> extends Holder { t?: T }', 'Array<number>'],
+  ['an import', "import type { Named as Array } from './b.js';", 'Array<number>'],
+  ['a numeric name', 'type int = Holder;', 'int'],
+])('a store through a type with the name of a built-in: %s', async (_, own, type) => {
+  const files = (value: string) => ({
+    'a.ts': `/** @invariant this.a.length === 2
+ * @invariant this.a[0] <= 5 */
+export class List { a: Array<number>; constructor() { this.a = [0, 1]; } }
+export class Holder { xs: Array<number>; constructor() { this.xs = [0, 1]; }
+  /** @requires this.xs.length === 2
+   * @ensures true */
+  m(): number { this.xs[0] = 100; return 1; }
+}
+`,
+    'b.ts': "import { Holder } from './a.js';\nexport type Named<T> = Holder & { t?: T };\n",
+    'c.ts': `import { Holder, List } from './a.js';
+${own}
+export function f(h: ${type}, l: List): void { h.xs = ${value}; }
+`,
+  });
+  const names = ['a.ts', 'b.ts', 'c.ts'];
+  expect((await checkFiles(files('l.a'), names, false)).verified).not.toContain('Holder.m');
+  expect((await checkFiles(files('[...l.a]'), names, false)).verified).toContain('Holder.m');
+});
+
+test('a numeric name that a file declares as a number is no error', async () => {
+  const text = `type int = number;
+/** @ensures Object.is(result, x) */
+export function same(x: int): int { return x; }
+/** @ensures Number.isInteger(result) */
+export function whole(x: int): int { return x; }
+`;
+  expect((await checkFiles({ 'a.ts': text }, ['a.ts'], false)).verified).toEqual(['same']);
 });

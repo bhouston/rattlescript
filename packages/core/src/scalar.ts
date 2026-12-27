@@ -50,6 +50,8 @@ export interface ObjectType {
   array?: true;
   /** The class of the elements of an array of objects. */
   elements?: ClassRef;
+  /** The numeric type of the elements of an array of numbers, if it says more than `number`. */
+  items?: string;
   /** An array of records that a contract declares. See lower-sequences.ts. */
   sequence?: true;
   /** A Float64Array. See lower-views.ts. */
@@ -81,6 +83,8 @@ export function convert(
   if (value.sort === 'unknown')
     return fail(node, `Expected ${sort}, got a value that can have another type. ${testFirst}`);
   if (sort === 'unknown') {
+    // TypeScript only assumes the type of `x.length`, and nothing relies on it here.
+    if (value.expr.kind === 'convert' && value.expr.operand.kind === 'lengthOf') return value.expr.operand;
     const { base, ...nil } = sortParts(value.sort);
     if (base === 'object' || isGeneric(base)) fail(node, mismatch(sort, value.sort));
     // Every number is a binary64 value there.

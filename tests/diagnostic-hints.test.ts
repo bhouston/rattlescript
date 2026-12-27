@@ -41,10 +41,16 @@ test.each([
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
     'Number.EPSILON is unsupported in this mode. Try --float64',
   ],
-  [fn('number', 'number', 'result === old(x)', 'return x;'), 'old() is available only in @ensures of class methods'],
   [
-    fn('number', 'Promise<number>', 'true', 'return x;').replace('export function', 'export async function'),
-    'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
+    fn('number', 'number', 'result === old(x)', 'return x;'),
+    'old() is available only in @ensures of class methods and of functions that change an object parameter',
+  ],
+  [
+    fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
+      'export function',
+      'export async function',
+    ),
+    'Unsupported await of Promise.resolve(x). Await a parameter of the type Promise<T>, a call of a checked async function, or a value that is not an object',
   ],
   [fn('number', 'number', 'result === x', 'do { return x; } while (true);'), 'Unsupported statement: DoStatement'],
 ])('explains unsupported input %#', async (code, message) => {
@@ -116,19 +122,19 @@ test('a reduce without an invariant explains its model and labels it abstract', 
   const report = await verify([fixture(code('return cents.reduce((sum, c) => sum + c, 0n);'))]);
   expect(report.diagnostics).toEqual([
     expect.objectContaining({
-      message: 'Postcondition failed. Nothing is known about sum until the reduce callback starts with invariant(...)',
+      message: 'Postcondition failed. Nothing is known about sum until the reduce callback has an invariant',
       abstract: true,
     }),
   ]);
   // A failure that does not depend on the accumulator gets no hint.
   const other = code('const sum = cents.reduce((s, c) => s + c, 0n);\n  return cents.length > 0 ? -1n : 0n;');
   expect(await messages(fixture(other))).toEqual(['Postcondition failed']);
-  // Isolated functions cannot import invariant, so the hint does not suggest it.
+  // The hint is the same for an isolated function, which states the invariant in a comment.
   const isolated = fixture(
     '/**\n * @returns {number}\n * @ensures result === 4\n */\nexport function f() { const xs = [1, 2]; return xs.reduce((a, b) => a + b, 0); }\n',
   );
   expect(await messages(isolated, { isolated: true })).toEqual([
-    'Postcondition failed. Nothing is known about a between reduce steps',
+    'Postcondition failed. Nothing is known about a until the reduce callback has an invariant',
   ]);
 });
 

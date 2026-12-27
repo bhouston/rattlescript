@@ -677,13 +677,14 @@ test.each([
 });
 
 // A field with only null or undefined, or with one of several types, in the other forms of a record.
-const nested = `type P = { x: null; y?: undefined; u: string | number; n: number };
+const nested = `import type { int } from '@rattlescript/core';
+type P = { x: null; y?: undefined; u: string | number; n: number };
 type Keys = { [key: string]: null };
 type Item = { id: number; size: number };
 /** @ensures p === null || result */
 function isNull(p: { x: null } | null): boolean { return p === null || p.x === null; }
 /** @ensures result === p.v.length */
-function long(p: { v: string }): number { return p.v.length; }
+function long(p: { v: string }): int { return p.v.length; }
 /** @ensures result === undefined || result.size > 1 */
 function big(items: readonly Item[]): Item | undefined { return items.find((it) => it.size > 1); }
 `;

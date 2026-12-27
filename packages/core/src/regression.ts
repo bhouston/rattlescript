@@ -33,6 +33,10 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
       if (expr.test === 'typeof') return `(typeof ${operand} === ${JSON.stringify(expr.of)})`;
       return expr.test === 'isArray' ? `Array.isArray(${operand})` : `(${operand} instanceof ${expr.of})`;
     }
+    case 'lengthOf': {
+      const operand = print(expr.operand);
+      return operand && `(${operand}).length`;
+    }
     case 'date': {
       if (expr.of !== 'time' && expr.of !== 'new') return;
       const operand = print(expr.operand);
@@ -138,6 +142,8 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     if (!declaration) return { reason: 'unsupported-declaration' };
     const flags = ts.getCombinedModifierFlags(declaration);
     if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
+    // The result is a promise, and the test reads the value at once.
+    if (flags & ts.ModifierFlags.Async) return { reason: 'unsupported-declaration' };
     if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {

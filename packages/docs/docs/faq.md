@@ -58,7 +58,7 @@ Floating point, products of several variables and complex string conditions can 
 
 JSDoc contracts are comments. They need no imports, add no runtime cost, and `rts check` never rewrites your source. There are two other cases:
 
-- Imported helpers such as `invariant(...)` are real function calls. They stay in your code, and most of them throw when a condition is false. They also make `@rattlescript/core` a runtime dependency, with Z3 and TypeScript: about 64 MB installed, and startup of an empty script went from 0.03 s to 0.10 s in one measurement. Where startup or size matters, [use comments](jsdoc.md#loop-invariants-and-assertions) for loop invariants and assertions.
+- Imported helpers such as `invariant(...)` are real function calls. They stay in your code, and most of them throw when a condition is false. They also make `@rattlescript/core` a runtime dependency, with Z3 and TypeScript: about 64 MB installed, and startup of an empty script went from 0.03 s to 0.10 s in one measurement. Where startup or size matters, [use comments](jsdoc.md#loop-invariants-and-assertions) for the invariants of loops and of `reduce`, and for assertions.
 - `rts build` compiles `.rts` files to JavaScript and turns the contracts into comments, unless you ask for [runtime validation](rts.md#validate-callers-of-a-native-module). It can [add the checks](jsdoc.md#check-calls-at-run-time) to `.ts` and `.js` files too.
 
 As a development dependency it is not small. A fresh install took about 70 MB, mostly Z3 and TypeScript.
@@ -69,7 +69,7 @@ No. Z3 runs locally as WebAssembly. `rts check` does not execute your code or co
 
 ## Will it work on my existing code?
 
-On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Async code, exceptions and most object mutation are outside it. In a TypeScript project, `rts check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
+On some functions. RattleScript handles a subset of JavaScript and rejects the rest with an error. Most async code and most object mutation are outside it. In a TypeScript project, `rts check` without files checks only the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked). For JavaScript files, use `--isolated`, so that unrelated code does not stop the check. See [Will it work on my code?](supported.md) Some features, such as enums, are [left out on purpose](unsupported.md).
 
 As one data point, 610 of 3,909 eligible declarations in Three.js verify (15.6%), including 369 of 541 functions and methods in its math code (68.2%). Those contracts were written for this project on a fork, not inferred by RattleScript, and many of them restate the formula. No fix has been accepted upstream. The [case study](case-studies/threejs.md) covers what the numbers do and do not show.
 

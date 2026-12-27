@@ -3,6 +3,7 @@ import { sourceProgram } from './class-types.js';
 import { contractDocs, Inexpressible, type ContractSource } from './contract-docs.js';
 import { isLemma, isNative, proofOnly } from './syntax.js';
 import ts from 'typescript';
+import { isEntryDeclaration } from './entry-value.js';
 
 // Statements that both the module and its compiled text contain, in the same order.
 const documented = (source: ts.SourceFile) =>
@@ -12,7 +13,8 @@ const documented = (source: ts.SourceFile) =>
         ts.isInterfaceDeclaration(s) ||
         ts.isTypeAliasDeclaration(s) ||
         ts.isVariableStatement(s)) &&
-      !proofOnly(s),
+      !proofOnly(s) &&
+      !isEntryDeclaration(s),
   );
 
 const comments = (node: ts.Node) => node.getChildren().filter(ts.isJSDoc);
@@ -247,6 +249,7 @@ export function emit(
         if (binding && bindings.has(binding)) return context.factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword);
       }
       if ((ts.isVariableStatement(node) || ts.isFunctionDeclaration(node)) && proofOnly(node)) return undefined;
+      if (isEntryDeclaration(node)) return undefined;
       if (ts.isImportDeclaration(node) && imports.has(node)) {
         const names = types.get(node);
         if (!names) return undefined;

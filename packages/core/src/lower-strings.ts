@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { isArray, nullable, type ArraySort, type Expr, type Sort, type Stmt, type StringMethod } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, type Lowering, type Mode } from './lowering.js';
-import { namedConstant } from './module-scope.js';
+import { namedConstant, regexOf } from './module-scope.js';
 import { coversSet, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { namesOf } from './scopes.js';
 import { maxRepeat, overlaps } from './strings.js';
@@ -61,12 +61,13 @@ type Pattern = { text: string; regex?: string; match?: Match };
 
 /** The pattern of a split or a replacement. One that matches a single text is that text. */
 function patternOf(lowering: Lowering, node: ts.Expression | undefined, global: boolean): Pattern | undefined {
-  if (!node || !ts.isRegularExpressionLiteral(node)) {
+  const literal = node && regexOf(node, lowering.checker, lowering.constants);
+  if (!node || !literal) {
     const value = written(lowering, node);
     return value === undefined ? undefined : { text: value };
   }
   // The g flag changes which matches a method uses, not what matches.
-  const regex = global ? node.text.replace(/g(?=[a-z]*$)/, '') : node.text;
+  const regex = global ? literal.text.replace(/g(?=[a-z]*$)/, '') : literal.text;
   try {
     const match = parseMatch(regex);
     const value = fixedText(match);
@@ -376,7 +377,8 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
         : undefined;
   if (!access) return;
   const call = access === node ? undefined : (node as ts.CallExpression);
-  if (ts.isRegularExpressionLiteral(access.expression)) {
+  const tested = regexOf(access.expression, checker, lowering.constants);
+  if (tested) {
     if (
       !call ||
       !ts.isPropertyAccessExpression(access) ||
@@ -387,7 +389,7 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
       call.arguments.length !== 1
     )
       fail(node, 'Only regex.test(s) with a regular expression literal and a string argument is supported');
-    const regex = access.expression.text;
+    const regex = tested.text;
     try {
       parseRegex(regex);
     } catch (error) {
@@ -442,9 +444,9 @@ export function text(lowering: Lowering, node: ts.Expression, scope: Scope, mode
     fail(node, `Invalid argument count for String method ${name}`);
   if (name === 'replace' || name === 'replaceAll') {
     const [first, replacement] = call.arguments as unknown as [ts.Expression, ts.Expression];
-    const literal = ts.isRegularExpressionLiteral(first) ? first : undefined;
+    const literal = regexOf(first, checker, lowering.constants);
     const global = !!literal && /g[a-z]*$/.test(literal.text);
-    const pattern = literal && patternOf(lowering, literal, global);
+    const pattern = literal && patternOf(lowering, first, global);
     if (literal && name === 'replaceAll' && !global) fail(first, 'replaceAll throws a TypeError without the g flag');
     const around = ts.isFunctionLike(replacement) && aroundMatch(lowering, replacement, scope, mode);
     if (pattern || around) {

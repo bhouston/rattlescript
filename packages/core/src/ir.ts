@@ -193,6 +193,8 @@ export type Expr = { loc: Location } & (
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
+  // `x.length` of an unknown value. Oblige it not to be null or undefined.
+  | { kind: 'lengthOf'; operand: Expr }
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
@@ -260,7 +262,8 @@ export type Expr = { loc: Location } & (
       upper?: Expr;
     }
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
-  | { kind: 'apply'; name: string; sort: Sort; args: Expr[] }
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
+  | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
@@ -338,6 +341,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'date':
       return { ...e, operand: f(e.operand), ...('args' in e && { args: e.args.map((x) => f(x)) }) };
     case 'convert':
+    case 'lengthOf':
     case 'unary':
     case 'increase':
     case 'parts':
@@ -409,7 +413,8 @@ export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'fil
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
-  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
+  // A build erases a `ghost`.
+  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr; ghost?: true }
   | { kind: 'lemma'; expr: Expr }
   // Without a value, the field gets an unknown one.
   | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr }
@@ -540,6 +545,8 @@ export interface FunctionType {
   params: (Sort | ArraySort)[];
   sort: Sort;
   void?: true;
+  /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
+  promise?: true;
 }
 
 export interface Fn {

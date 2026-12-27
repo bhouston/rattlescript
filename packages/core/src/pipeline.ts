@@ -21,6 +21,7 @@ import type { CheckedSignature } from './lowering.js';
 import { diagnostic, loadProgram, type ClassInputs, type LoadedProgram } from './load-program.js';
 import type { Parsed } from './syntax.js';
 import { ignoredTags, inClause, inReplacedParam } from './jsdoc.js';
+import { entryOnly, strayEntryValues } from './entry-value.js';
 import { guardExports, guardName } from './guards.js';
 import { Inexpressible } from './contract-docs.js';
 import { emit, emitSources } from './emit.js';
@@ -33,7 +34,7 @@ import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
-import { wrongStores } from './wrong-stores.js';
+import { seenAs, wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -309,6 +310,7 @@ function checkTypes(
       const { others, ...first } = rejection;
       diagnostics.push(...(others ? [first, ...others] : [rejection]));
     }
+    for (const use of strayEntryValues(source, checker)) diagnostics.push({ ...location(use), message: entryOnly });
     if (acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;
@@ -831,9 +833,10 @@ function classInputs(
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
+  const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(
     program,
-    [...running].flatMap((file) => program.getSourceFile(file) ?? []),
+    sources,
     written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
     contractsOnly,
@@ -846,6 +849,7 @@ function classInputs(
       globals,
       distrusted,
       wrongStore,
+      seenAs: seenAs(sources, checker),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       running: [...running, ...generated.keys()],
     } satisfies ClassInputs,

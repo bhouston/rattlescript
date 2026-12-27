@@ -67,12 +67,38 @@ A top-level `const` with a string literal as its value counts as a literal.
 
 `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace` and `split` with a character class or quantifier in a regular expression cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
 
+### The longest string
+
+RattleScript assumes that a string has fewer than 2^32 characters, which is also the limit for the elements of an array. Real engines stop below 2^31. The limit holds for every string that the code has: parameters, fields, elements, `Map` values and the results of operations and calls. So `s.length + 10` is a safe integer, also in an array callback. A callback gets no other use from the limit, so `xs.every((x) => x.length < 2 ** 32)` cannot be proved. An example:
+
+```ts
+/** @ensures result.length === text.length + 10 */
+export function yellow(text: string): string {
+  return '\u001b[33m' + text + '\u001b[39m';
+}
+```
+
+`+`, templates, `repeat`, `padStart`, `padEnd`, `replace` and `replaceAll` throw a `RangeError` where the result would be longer. As after a [`throw`](supported.md#functions-that-throw), the code that follows does not run, and postconditions hold whenever the function returns:
+
+- The report does not say `May throw` for this, because nearly every function that makes a string would be named.
+- After code that reads `(s + s).length`, a proof can use that `s` has fewer than 2^31 characters. The limit is used only for strings whose length the code or a contract reads, and only if the proof fails without it.
+- A proof that uses the limit also needs an input for which, as far as the checker knows, the function returns. If every permitted input makes a string that is too long, as in `'ab'.repeat(2 ** 40).length`, the check fails with `Every permitted input throws, so the postconditions say nothing`. If only some inputs do, the postconditions say nothing about those.
+
+A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
+
+A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. Store the result in a `const` and use that in the assertion:
+
+```text
+Only code that runs can call label, which throws if a string gets too long. An assertion can use a const with the result
+```
+
 ### Computed replacements
 
 A replacement can contain `$&`, `$1` or another `$` pattern that stands for a part of the string. So the result is an unknown string if the replacement contains `$` or is not a string literal. The same holds for `replaceAll` with a pattern that is empty or not a string literal, and for a [regular expression with the `g` flag](#replace-and-split-with-a-regular-expression) that matches more than one text. RattleScript then knows only that:
 
 - without a match, the result is the string itself. An empty pattern always has a match.
 - `replace` changes only the first match, and a replacement without `$` is put there as it is.
+- `replaceAll` does not make the string shorter if the pattern is a string and the replacement is at least as long and has no `$`, or if the replacement is a function such as `(match) => open + match + close`. Only functions that keep the whole match are supported.
 - the same call gives the same result.
 
 ```ts
@@ -172,7 +198,7 @@ A contract about the case of a non-ASCII letter, such as `'é'.toUpperCase() ===
 
 ## Regular expressions
 
-`/pattern/flags.test(s)` is checked exactly when the receiver is a regular-expression literal and the pattern is regular. As in JavaScript, the pattern matches UTF-16 code units, and without anchors it succeeds if any substring matches. `/[0-9]+/.test(s)` therefore does not imply `/^[0-9]+$/.test(s)`.
+`/pattern/flags.test(s)` is checked exactly when the receiver is a regular-expression literal, or a [constant](#name-a-regular-expression) that holds one, and the pattern is regular. As in JavaScript, the pattern matches UTF-16 code units, and without anchors it succeeds if any substring matches. `/[0-9]+/.test(s)` therefore does not imply `/^[0-9]+$/.test(s)`.
 
 ```ts
 export function joinSlug(a: string, b: string): string {
@@ -195,6 +221,21 @@ The supported flags are:
 Everything else is rejected with `Unsupported regular expression`: the `g` and `y` flags, which make `test` depend on `lastIndex`, the `u`, `v` and `d` flags, backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`. A regular expression stored in a variable, `exec`, `match`, `matchAll` and `search` are unsupported.
 
 Mixing membership with other string operations can exceed the solver budget, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`. The checker then reports an inconclusive result. JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.rts` contracts accept any supported pattern.
+
+### Name a regular expression
+
+A top-level function can use a constant of its file:
+
+```ts
+const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** @ensures !result || !s.includes(' ') */
+export function isSlug(s: string): boolean {
+  return slug.test(s);
+}
+```
+
+The constant stands for its literal in `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)` and `s.split(slug)`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
 
 ### Replace and split with a regular expression
 

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -31,8 +31,15 @@ async function build(files: Record<string, string>, options: CompileOptions = {}
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, javascript);
   }
-  const load = (name = report.outputs[0]!.name) =>
-    import(/* @vite-ignore */ pathToFileURL(join(dir, 'out', name + '.js')).href);
+  // An output can import the contract functions, so the project has the package installed, as a user's has.
+  const load = (name = report.outputs[0]!.name) => {
+    const scope = join(dir, 'node_modules', '@rattlescript');
+    if (!existsSync(join(scope, 'core'))) {
+      mkdirSync(scope, { recursive: true });
+      symlinkSync(resolve('packages/core'), join(scope, 'core'), 'junction');
+    }
+    return import(/* @vite-ignore */ pathToFileURL(join(dir, 'out', name + '.js')).href);
+  };
   return { dir, ...report, messages: report.diagnostics.map((d) => d.message), load };
 }
 
@@ -392,7 +399,7 @@ describe('unsupported forms', () => {
     [
       'a.ts',
       'export async function f(x: bigint): Promise<bigint> { return x; }',
-      'Unsupported top-level statement: an async function. Checked functions must be synchronous, so move the calculation to one',
+      'Checked exports do not support async functions. Check it without --checked-exports',
     ],
     [
       'a.ts',
