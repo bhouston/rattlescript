@@ -211,9 +211,10 @@ test.each([
   ['Schema.Number.pipe(Schema.greaterThan(1, notes))', annotation],
   ["Schema.Number.pipe(Schema.greaterThan(1, { title: 'a', ...notes }))", annotation],
   ['Schema.Number.pipe((own) => own.pipe(Schema.greaterThan(1)))', written],
-  ['Schema.Number.pipe(Schema.filter((n) => n > 1))', 'Schema.filter is unsupported in a schema'],
   ["Schema.Number.pipe(Schema.brand('B'))", 'Schema.brand is unsupported in a schema'],
   ['Schema.Number.pipe(Schema.clamp(2, 3))', 'Schema.clamp is unsupported in a schema'],
+  ['Schema.Number.pipe(Schema.filter((n) => n > 1, notes))', annotation],
+  [`Schema.Array(${above}).pipe(Schema.filter((l) => l.push(0) > 0))`, 'Schema.filter after a Struct is read only'],
   [`${above}.pipe(Schema.optional)`, written],
   [
     `Schema.transform(Schema.Number, ${above}, { strict: true, decode: (n) => n, encode: (n) => n })`,
@@ -239,11 +240,29 @@ export function other(s: typeof S.Type): number { return s.y; }`);
   expect(messages.join('\n')).toContain(message);
 });
 
+// A filter accepts true and undefined, and rejects each text. It gets the object itself.
+test.each([
+  '(o) => (o.a > 1 ? undefined : false)',
+  "(o) => (o.a > 1 ? 'not this' : true)",
+  '(o) => { o.a = 0; return true; }',
+  '(o) => o.a > 1, notes',
+])('a filter %s has a message and gives no fact', async (test) => {
+  const { verified, messages } = await check(`import { Either, Schema } from 'effect';
+const notes = { decodingFallback: () => Either.right({ a: -5 }) };
+const T = Schema.Struct({ a: Schema.Number }).pipe(Schema.filter(${test}));
+/** @ensures result > 1 */
+export function f(o: typeof T.Type): number { return o.a; }`);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toMatch(/Schema\.filter after a Struct is read only|An annotation of a schema is read only/);
+});
+
 test('Node shows why these parts would give false facts', () => {
   const Least = Schema.Number.pipe(Schema.greaterThan(1, { decodingFallback: () => Either.right(-5) }));
   expect(Schema.decodeUnknownSync(Least)(0)).toBe(-5);
   expect(Schema.decodeUnknownSync(Schema.Literal(0))(-0)).toBe(-0);
   expect(Schema.decodeUnknownSync(Schema.Number)(NaN)).toBeNaN();
+  const texts = Schema.Struct({ a: Schema.Number }).pipe(Schema.filter((o) => (o.a > 1 ? 'not this' : undefined)));
+  expect(Schema.decodeUnknownSync(texts)({ a: 0 })).toEqual({ a: 0 });
 });
 
 test.each([

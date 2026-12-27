@@ -3,6 +3,8 @@ import { resolveSymbol } from './module-scope.js';
 import { fail } from './unsupported.js';
 import {
   compare,
+  conditionForm,
+  conditionOf,
   exactly,
   literalOf,
   math,
@@ -49,7 +51,7 @@ function exported(node: ts.Node, checker: ts.TypeChecker): string | undefined {
 
 /** What is read of the schema module. */
 export const effectParts =
-  'Struct, Array, Union, Literal, optional, String, Number and Boolean, and the rules int, between, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, positive, nonNegative, negative, nonPositive, nonNaN, finite, minLength, maxLength, minItems and maxItems';
+  'Struct, Array, Union, Literal, optional, String, Number and Boolean, and the rules int, between, greaterThan, greaterThanOrEqualTo, lessThan, lessThanOrEqualTo, positive, nonNegative, negative, nonPositive, nonNaN, finite, minLength, maxLength, minItems, maxItems and filter';
 const unread = (name: string) => `Schema.${name} is unsupported in a schema. Only ${effectParts} are read`;
 
 const textual = /^(?:title|description|identifier|message)$/;
@@ -100,6 +102,20 @@ function withRule(inner: Schema, given: ts.Expression, checker: ts.TypeChecker):
   if (!name || !ts.isCallExpression(given))
     return fail(given, 'A rule in .pipe is read only where it is written there, as in .pipe(Schema.greaterThan(0))');
   if (given.typeArguments || given.arguments.some(ts.isSpreadElement)) fail(given, unread(name));
+  if (name === 'filter') {
+    const [test, notes] = given.arguments;
+    if (!test || given.arguments.length > 2) fail(given, unread(name));
+    onlyText(notes);
+    // It gets the value itself, which it cannot change if it is not an object.
+    if (inner.scalars) return { ...inner, node: given };
+    const condition = inner.nil.undefined || !inner.fields ? undefined : conditionOf(test, checker);
+    if (!condition)
+      fail(
+        given,
+        `Schema.filter after a Struct is read only with ${conditionForm}. Another one can change the fields after their rules were checked`,
+      );
+    return { ...inner, node: given, conditions: [...(inner.conditions ?? []), condition] };
+  }
   const only = inner.open && inner.scalars![0]!;
   /** The limits of a rule. NaN stands for one that cannot be read. A text can follow them. */
   const limits = (count: number) => {

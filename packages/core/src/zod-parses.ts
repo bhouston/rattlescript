@@ -6,7 +6,17 @@ import { bindPath } from './lower-records.js';
 import { executable, type Lowering, type RecordPath } from './lowering.js';
 import { explain } from './records.js';
 import { fail, location } from './unsupported.js';
-import { inputsIn, isParse, parseCall, readParse } from './zod-schemas.js';
+import { inputsIn, isParse, parseCall, readParse, type ReadCondition } from './zod-schemas.js';
+
+/** Reads the condition of a schema as the callback of `every` is read, where only expressions without effects count. */
+export const readCondition =
+  (lowering: Lowering): ReadCondition =>
+  (inputs, { parameters: [param], body }, name, sort, index) => {
+    // Only the value and the constants of its own file have a meaning in the schema.
+    const scope: Scope = new Map(inputs.map((input) => [input.name, input.sort]));
+    bindPath(lowering, param!.name, { name, sort, ...(index && { index }) }, scope);
+    return lowering.expected(body, scope, { quantified: true, inCallback: true }, 'boolean');
+  };
 
 const compare = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
 
@@ -31,7 +41,7 @@ export function parsed(
   if (fn.spec || fn.lemma) fail(call, `Schema.${method} is supported only in executable code`);
   if (ts.isOptionalChain(call) || call.arguments.length !== 1 || call.typeArguments)
     fail(call, `Expected Schema.${method}(value) with one argument`);
-  const { part, trusted, facts } = readParse(node, checker, policy);
+  const { part, trusted, facts } = readParse(node, checker, policy, readCondition(lowering));
   const loc = location(call);
   const fresh = (sort: Sort | ArraySort, ensures: Expr[] = [], length?: Expr): ExternalCall => ({
     kind: 'external',

@@ -147,6 +147,39 @@ export const forms = [
     '$.length >= 1 && $.every((v) => v.a >= 1)',
     '$.length >= 2',
   ),
+  // A condition between the fields of an object.
+  {
+    rule: 'Schema.Struct({ a: Schema.Number, b: Schema.Number }).pipe(Schema.filter((o) => o.a <= o.b, { message: () => "order" }))',
+    type: '{ a: number, b: number }',
+    fact: '$.a <= $.b',
+    more: '$.a < $.b',
+  },
+  {
+    rule: 'Schema.Struct({ a: Schema.Number, b: Schema.Number }).pipe(Schema.filter(({ a, b }) => a <= b)).pipe(Schema.filter((o) => o.a > 0))',
+    type: '{ a: number, b: number }',
+    fact: '$.a <= $.b && $.b > 0',
+    more: '$.a < $.b',
+  },
+  {
+    rule: 'Schema.Struct({ a: Schema.Number, b: Schema.optional(Schema.Number) }).pipe(Schema.filter((o) => o.b === undefined || o.a <= o.b))',
+    type: '{ a: number, b: number | undefined }',
+    fact: '$.b === undefined || $.a <= $.b',
+    more: '$.b !== undefined',
+  },
+  {
+    rule: 'Schema.optional(Schema.Struct({ a: Schema.Number, b: Schema.Number }).pipe(Schema.filter((o) => o.a <= o.b)))',
+    type: '{ a: number, b: number } | undefined',
+    fact: '$ === undefined || $.a <= $.b',
+    more: '$ !== undefined',
+  },
+  {
+    rule: 'Schema.Array(Schema.Struct({ a: Schema.Number, b: Schema.Number }).pipe(Schema.filter((o) => o.a <= o.b)))',
+    type: '{ a: number, b: number }[]',
+    fact: '$.every((v) => v.a <= v.b)',
+    more: '$.every((v) => v.a < v.b)',
+  },
+  // The function of a filter gets a scalar itself, so it only accepts or rejects it.
+  form(`${N}.pipe(Schema.filter((v) => v !== 2), Schema.greaterThan(1))`, 'number', '$ > 1', '$ > 2'),
 ];
 
 /** The part of Effect that a comparison uses. */
