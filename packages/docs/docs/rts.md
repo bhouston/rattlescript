@@ -333,7 +333,7 @@ export function nine(): number {
 - `const { side } = s` works after a test of the tag. The tag must allow the field wherever `side` is used.
 - A [check that every member is handled](supported.md#a-check-that-every-case-is-handled), such as `assertNever(s)`, is proved.
 - An object can have more fields than its type says, so nothing is known about `side` if `kind` is `'none'`. For the same reason, `'side' in s` is rejected. Compare the tag.
-- The union must be the type of a named parameter. Results, fields, elements of arrays, destructured parameters and `Shape | null` cannot have such a type, and neither can the parameters of package functions.
+- The union must be the type of a named parameter, or of the [elements of an array](#read-an-array-of-records). Fields, destructured parameters and `Shape | null` cannot have such a type, and neither can the parameters of package functions. A result can have it only if the function returns an element of such an array.
 - With `--checked-exports`, an exported function tests the tag first and then the fields of that member.
 
 ### Destructure a parameter
@@ -384,15 +384,21 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 
 - Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
 - An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
+- `let best = items[0]` keeps an element that an assignment can replace, as in `if (item.price < best.price) best = item`. The new value is another element of the same array, such as `items[i]`, the name of a `for...of` loop over it or the result of `items.find(...)`, or `undefined`. An element of another array, also of a `filter` or `slice` of the first one, is rejected. In a loop, an invariant can say that there is an element with `best !== undefined`. A loop needs none if each assignment gives `best` the element at its counter, or the one of `for...of`, and it started as `items[0]`.
 - `every`, `some`, `find`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
+- `items.includes(e)` and `items.indexOf(e)` look for an element by identity, where `e` is an element such as `other[i]` or the result of `find`. `indexOf` gives the first position of an object that is there twice. An `e` that is `undefined` is never found. A new object such as `{ price: 1, tag: '' }` is rejected there, because it is never found either. Use `some` or `findIndex` to compare fields.
 - `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. So does a chain, as in `items.filter(...).slice(0, 3)`. The result needs no name where a statement always reads it, as in `return items.filter(...)[0]`.
 - The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
 - A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. An alias can name the type, and without a type the inferred one counts if an array parameter has these elements. The value is an element, `undefined`, the array, `[]`, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
 - `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object, as in JavaScript. Equal fields do not prove that, and one object can be in an array twice or in two arrays. The same object has the same fields. A counterexample has a line such as `items[0] === items[1]: true` for elements that are one object.
-- An element is only a way to its fields. Storing one with `let` is rejected, and so is comparing it with a [record parameter](#pass-a-record) or an object inside an element. So are `includes`, `indexOf`, spread and changes to the result of `filter` or `slice`.
+- An element is only a way to its fields. Storing one in an object, in an array literal or with `push` is rejected, and so is comparing it with a [record parameter](#pass-a-record) or an object inside an element. So are spread, `map` to new objects and changes to the result of `filter` or `slice`.
 - An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }` or a type without a required field. Compare it with `undefined`.
-- Elements that can be `null`, reading an array in a field of an element, generic functions, functions of a package and class methods are rejected too.
+- The elements can have a [tagged union](#pass-a-tagged-union) as their type, as in `readonly Shape[]`. A field that only some members have is read where the tag of that element is known, as in `shapes.filter((s) => s.kind === 'square' && s.side > 3)`, and its range holds for the elements with that tag. A function can return such an element or an array of them. A field with different types in the members cannot be read.
+- A [function of a package](contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`. A call proves the range of every field of every element.
+- A function that [changes a record](#change-a-record), or calls one that does, cannot take an array of records, because an element could be the object that changes.
+- An element can have a field with an array, but no function can read that field. Give the function the array as a parameter of its own.
+- Elements that can be `null` and class methods are rejected too.
 
 ## Check array callbacks
 
@@ -715,7 +721,7 @@ The guesses come from the loop index `i`, its limit, the locals the body assigns
 - The declared type of each assigned local or parameter that has a range or [lists its values](supported.md#literal-types), such as `uint8` or `'up' | 'down'`.
 - The [bounds from the start of the scan](#infer-bounds-and-progress-for-an-integer-scan), such as `start <= i`.
 
-This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from the solver's wall-clock backstop.
+This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from the solver's limit on processor time.
 
 A sum's exact value needs a recursive specification, which RattleScript cannot guess. Use [`reduce` with an invariant](#fold-an-array-with-reduce) or write the loop invariant. Apart from `count === r.length`, these guesses are only made for loops that have no explicit `invariant`. When a proof still fails after inference dropped guesses, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 

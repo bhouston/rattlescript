@@ -124,12 +124,13 @@ export function long(x) { return /^${'[aA][bB]'.repeat(1500)}$/.test(x); }
   expect(control.modules).toBe(2);
 });
 
-// Leave less room in the heap than Z3 may use, so that an allocation passes its end.
+// Leave less room in the heap than Z3 may use, so that an allocation passes its end. Each check starts two threads with
+// a stack of 21 MB, which can stay for a while after it. So `good` can need 170 MB, and `heavy` needs more than 300 MB.
 test('a crash of Z3 at the end of the heap is an inconclusive result', async () => {
   control.megabytes = 1500;
   control.inject = (_, em) => {
     control.inject = undefined;
-    expect(em._malloc(2_030_000_000)).toBeGreaterThan(0);
+    expect(em._malloc(1_930_000_000)).toBeGreaterThan(0);
   };
   const file = save(light('good', 'result >= 0') + heavy('heavy') + light('later', 'result >= 0', 'result >= 5'));
   const report = await verify([file], { queryResourceLimit: 3_000_000 });

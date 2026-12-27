@@ -144,7 +144,7 @@ import {
 } from './dates.js';
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { patienceMs } from './solver-limits.js';
+import { watch } from './solver-limits.js';
 import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
 import type { GenericTerm } from './generics.js';
 
@@ -225,8 +225,12 @@ export function getContext() {
         };
     // Without memory the answer is unknown, and only the error tells why.
     const { solver_check_assumptions: solverCheck } = Z3;
-    Z3.solver_check_assumptions = (c, ...rest) => {
-      const answer = solverCheck(c, ...rest).then((result) => {
+    const nothing = () => {};
+    let interrupt = nothing;
+    Z3.solver_check_assumptions = (c, solver, ...rest) => {
+      // Z3.interrupt would also cancel the calls after a check that has just ended.
+      interrupt = () => Z3.solver_interrupt(c, solver);
+      const answer = solverCheck(c, solver, ...rest).then((result) => {
         check(c, Z3_error_code.Z3_MEMOUT_FAIL);
         return result;
       });
@@ -261,9 +265,8 @@ export function getContext() {
           em.async_cancel(error);
         }
       });
-      // Z3 can run on past both of its limits, and then only stopping its thread ends the call.
-      const timer = setTimeout(() => crash(endless), patienceMs());
-      const done = () => clearTimeout(timer);
+      const done = watch(interrupt, () => crash(endless));
+      interrupt = nothing;
       answer.then(done, done);
       return answer;
     };
@@ -545,7 +548,16 @@ function select(
     const limit = x && y && Math.max(x.limit, y.limit);
     if (limit && limit <= Number.MAX_SAFE_INTEGER && !x.minusZero && !y.minusZero)
       return fp.fromWhole({ valid: ctx.If(test, x!.valid, y!.valid), z: ctx.If(test, x!.z, y!.z), limit });
-    return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
+    const integer =
+      a.integer?.sort === 'number' && b.integer?.sort === 'number' && select(ctx, test, a.integer, b.integer, loc);
+    const [p, q] = [a, b].map((x) => x.sum ?? (x.integer && fp.part(x.integer.z)));
+    return {
+      ...fp.floating(ctx.If(test, a.z, b.z)),
+      ...fp.unitBounds(ctx, 'select', [a, b]),
+      ...(integer
+        ? { integer }
+        : p && q && { sum: { z: ctx.If(test, p.z, q.z), nonnegative: p.nonnegative && q.nonnegative } }),
+    };
   }
   if ((a.sort === 'number' || a.sort === 'bigint') && a.sort === b.sort) {
     return {
@@ -634,6 +646,8 @@ class Execution {
   private inClause = false;
   /** Whether the function is a lemma or a specification. Its arguments can be such strings too. */
   private imagined = false;
+  /** Whether each fact that a proof uses has to be named. */
+  private evidence = false;
   /** The strings of {@link stored}. */
   private readonly existing = new Map<number, { z: Seq; path: Bool }>();
   /** Whether the code reads the length of a string, so that the limit can matter. */
@@ -1475,6 +1489,31 @@ class Execution {
     return this.ctx.And(path, ...texts.map((z) => (fn.lemma ? lengthBound({ sort: 'string', z }) : engineBound(z))));
   }
 
+  /**
+   * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
+   * an integer. With only the equality, the solver has to go through the bits of the result to get that integer back.
+   */
+  private sameInteger(e: Expr, name: string, result: fp.FloatTerm, env: Env, symbol: string): fp.FloatTerm | undefined {
+    if (e.kind !== 'binary') return;
+    const { op, left, right } = e;
+    const within = (part: Expr) => this.sameInteger(part, name, result, env, symbol);
+    if (op === '&&') return within(left) ?? within(right);
+    const value = (part: Expr) => this.clause(part, new Map(env).set(name, result), this.ctx.Bool.val(false));
+    if (op === '||')
+      return left.kind === 'unary' && left.op === '!' && this.ctx.isTrue(predicate(value(left.operand), left.loc))
+        ? within(right)
+        : undefined;
+    if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
+    if ((right.kind === 'convert' ? right.operand : right).kind !== 'var') return;
+    const same = value(right);
+    if (same.sort !== 'float64' || !same.integer) return;
+    if (op === 'is') return same;
+    const { z } = same.integer;
+    // The two zeros are equal.
+    const negativeZero = z.eq(0).and(this.ctx.Bool.const(symbol + 'MinusZero'));
+    return { ...fp.floating(fp.promote(z, negativeZero)), integer: { sort: 'number', z, negativeZero } };
+  }
+
   /** Evaluate a part of a contract, an invariant, a measure, an assertion or a ghost. */
   private clause(e: Expr, env: Env, path: Bool): Term {
     return this.executingIn(undefined, () => this.unexecuted(() => this.expr(e, env, path)));
@@ -2241,6 +2280,19 @@ class Execution {
             });
             return { sort: 'number', z, original: source.z, negativeZero };
           }
+          const negativeZero = value.isZero().and(value.isNegative());
+          if (source.sort === 'float64' && source.sum) {
+            // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
+            const { z } = source.sum;
+            this.queries.push({
+              loc,
+              kind: e.message ? 'needed-integer' : undefined,
+              message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
+              formula: path.and(safe(z).not()),
+            });
+            return { sort: 'number', original: value, z, negativeZero };
+          }
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
           const guard =
             product &&
@@ -2251,13 +2303,17 @@ class Execution {
             // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
             // integer over-approximates that result; all other inputs retain
             // the exact floating-point projection and conversion check.
+            // For t < 1 and n >= 1, the result is below n: t is at most 1 - 2^-53, so t*n is at most n - n/2^53. For
+            // n = 2^k, that is the next binary64 value below n. For 2^k < n < 2^(k+1), n/2^53 is more than half of the
+            // step 2^(k-52) below n, so t*n rounds to at most n - 2^(k-52).
             const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
             this.queries.push({
               assume: path.and(guard).implies(
                 abstract
                   .ge(0)
                   .and(abstract.le(product.bound.z))
-                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0))),
+                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0)))
+                  .and(product.factor.z.lt(1).and(product.bound.z.ge(1)).implies(abstract.lt(product.bound.z))),
               ),
             });
             projected = this.ctx.If(guard, abstract, projected);
@@ -2273,7 +2329,7 @@ class Execution {
             sort: 'number',
             original: value,
             z: projected,
-            negativeZero: value.isZero().and(value.isNegative()),
+            negativeZero,
           };
         }
         if (e.target === 'float32') {
@@ -3660,6 +3716,15 @@ class Execution {
         result = term;
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(domain) });
       } else result = this.symbol(this.termSort(fn.sort), symbol);
+      if (result.sort === 'float64' && !this.inClause)
+        for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
+      // Evidence keeps a variable so that support can name the callee.
+      if (this.evidence && result.sort === 'float64' && result.integer) {
+        const { z, negativeZero } = result.integer;
+        const integer: IntegerTerm = { sort: 'number', z: this.ctx.Int.const(symbol + 'Integer'), negativeZero };
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(integer.z.eq(z)) });
+        result = { ...fp.floating(fp.promote(integer.z, negativeZero)), integer };
+      }
       if (parts.length && result.sort === 'number') {
         const { z } = result;
         arrays = parts.map(({ name, sort }) => freshArray(this.ctx, sort, symbol + name, z));
@@ -3926,6 +3991,7 @@ class Execution {
 
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
+    this.evidence = evidence;
     this.words = this.usesWords(fn);
     this.imagined = !!this.limited && !!(fn.lemma || fn.spec);
     dependencies(fn, (e) => {

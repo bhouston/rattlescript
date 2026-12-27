@@ -105,7 +105,7 @@ At a call, the caller must prove the callee's `requires` clauses and may then as
 
 - `unsat` on a violation: no permitted input causes it, within the model.
 - `sat` on a violation: the model is a counterexample. `display` prints its values.
-- `unknown`: the check fails with `Inconclusive solver result`. An exhausted limit is never treated as a proof. Each attempt has a deterministic resource limit from [solver-limits.ts](packages/core/src/solver-limits.ts) and a wall-clock backstop, and the message says which one was reached. The engine first retries some queries, sometimes with extra restrictions that can find a counterexample but cannot establish a proof. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
+- `unknown`: the check fails with `Inconclusive solver result`. An exhausted limit is never treated as a proof. Each attempt has a deterministic resource limit from [solver-limits.ts](packages/core/src/solver-limits.ts) and a backstop on processor time, and the message says which one was reached. The engine first retries some queries, sometimes with extra restrictions that can find a counterexample but cannot establish a proof. If Z3 runs out of memory, the function is inconclusive, and the engine discards the Z3 module and checks the remaining functions in a new one.
 
 ### 6. Report
 
