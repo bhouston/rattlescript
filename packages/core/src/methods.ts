@@ -657,6 +657,9 @@ const includesClass = (classes: ts.ClassLikeDeclaration[], cls: ts.ClassLikeDecl
 /** The key of an element whose index the code calculates. It is no name of a field. */
 export const anyIndex = '[]';
 
+/** What a subclass can declare again so that the contracts of the two can be compared. */
+export type Overridable = ts.MethodDeclaration | ts.GetAccessorDeclaration;
+
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
   private readonly parsed: Map<string, ts.SourceFile>;
@@ -1424,48 +1427,64 @@ export class Methods {
   }
 
   /**
-   * The methods that a call of `member` on an object declared as `cls` can run instead, which subclasses declare. Each
-   * is checked against the contract of `member`. Throws if one cannot be.
+   * The subclasses of `cls` in files that it does not import which declare a member of `owner`, one of its base classes,
+   * again. Throws if the contracts of one cannot be compared.
    */
-  overriding(cls: ts.ClassDeclaration, member: ts.MethodDeclaration): ts.MethodDeclaration[] {
+  private overriders(cls: ts.ClassDeclaration, owner: ts.ClassDeclaration, key: string) {
+    return (this.checked?.overridden?.(owner, key) ?? []).flatMap(({ file, name, problem }) => {
+      const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
+      const other = this.read(form).statements.find(
+        (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
+      );
+      // It can derive from the class that has the member, but not from this one.
+      if (other && !this.mayDerive(other, cls)) return [];
+      if (!other || problem) throw new Error(problem ?? `${owner.name?.text}.${key} is overridden in ${name}`);
+      return other;
+    });
+  }
+
+  /**
+   * The methods, or getters, that a use of `member` on an object declared as `cls` can run instead, which subclasses
+   * declare. Each is checked against the contract of `member`. Throws if one cannot be.
+   */
+  overriding<T extends Overridable>(cls: ts.ClassDeclaration, member: T): T[] {
     const key = memberKey(member.name)!;
     const label = `${(member.parent as ts.ClassDeclaration).name?.text ?? 'class'}.${key}`;
     const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
     const all = [...this.subclasses(cls, ({ members }) => members.some(declares))];
-    for (const { file, name } of this.checked?.overridden?.(member.parent as ts.ClassDeclaration, key) ?? []) {
-      const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
-      const other = this.read(form).statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === name);
-      if (!other) throw new Error(`${label} is overridden in ${name}`);
-      // It can derive from the class that has the method, but not from this one.
-      if (!includesClass(all, other as ts.ClassDeclaration) && this.mayDerive(other as ts.ClassDeclaration, cls))
-        all.push(other as ts.ClassDeclaration);
-    }
+    for (const other of this.overriders(cls, member.parent as ts.ClassDeclaration, key))
+      if (!includesClass(all, other)) all.push(other);
     return all.map((other) => {
       const reject = (reason = ''): never => {
         const name = other.name?.text.replace(/\$$/, '') ?? 'a class expression';
         throw new Error(`${label} is overridden in ${name}${reason && ', ' + reason}`);
       };
       if (!hasContractTag(member) || !ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent)) return reject();
-      const [found, ...more] = other.members.filter(declares);
-      if (more.length || !found || !ts.isMethodDeclaration(found) || memberKey(found.name) !== key) return reject();
+      const own = other.members.filter(declares);
+      const getter = ts.isGetAccessorDeclaration(member);
+      if (getter && own.every(ts.isSetAccessorDeclaration))
+        return reject('which has only a setter, so a read gives undefined');
+      const [found, ...more] = own.filter((m) => m.kind === member.kind);
+      const others = own.filter((m) => m !== found && !(getter && ts.isSetAccessorDeclaration(m)));
+      if (more.length || others.length || !found || own.some((m) => memberKey(m.name!) !== key)) return reject();
       if (!hasContractTag(found)) return reject(`where it has no contract. Give it one to check it against ${label}`);
       const chain = [...this.chain(other)];
       const at = chain.findIndex((c) => includesClass([cls], c));
       if (at < 0) return reject();
       // A caller knows only the invariants of `cls`.
       if (chain.slice(0, at).some((c) => classInvariants(c).length)) return reject('which has a class invariant');
-      const replaced = this.replacement(chain, key, 'properties');
+      const replaced = this.replacement(chain, key, getter ? 'redefined' : 'properties');
       if (replaced) throw new Error(`${label} may be replaced: ${replaced}`);
-      return found;
+      return found as ts.ClassElement as T;
     });
   }
 
-  /** The methods with a contract in the base classes that a method overrides, nearest first. */
-  overridden(cls: ts.ClassDeclaration, { name }: ts.MethodDeclaration) {
+  /** The methods, or getters, with a contract in the base classes that a member overrides, nearest first. */
+  overridden<T extends Overridable>(cls: ts.ClassDeclaration, { name, kind }: T) {
     const key = memberKey(name);
     return [...this.chain(cls)]
       .slice(1)
-      .flatMap(({ members }) => members.filter(ts.isMethodDeclaration))
+      .flatMap(({ members }) => members.filter((m): m is T => m.kind === kind))
       .filter((m) => !isStaticMember(m) && memberKey(m.name) === key && hasContractTag(m));
   }
 
@@ -1501,7 +1520,7 @@ export class Methods {
         throw new Error(label + ' is replaced by a field of ' + c.name?.text);
     }
     if (above) return;
-    if (ts.isMethodDeclaration(member)) this.overriding(receiver, member);
+    if (!ts.isSetAccessorDeclaration(member)) this.overriding(receiver, member);
     else {
       const derived = this.override(receiver, key, () => true);
       if (derived)
@@ -1511,8 +1530,9 @@ export class Methods {
 
   // What reading or writing `key` on an instance of `type` does. Plain data
   // yields undefined. A getter is returned so that a caller can expand its
-  // body. Anything else that could run code or hold a function is refused.
-  accessor(type: ClassRef | undefined, key: string): ts.GetAccessorDeclaration | undefined {
+  // body. Anything else that could run code or hold a function is refused. With `any`, subclasses can override the
+  // getter, and the caller uses `overriding`.
+  accessor(type: ClassRef | undefined, key: string, any = false): ts.GetAccessorDeclaration | undefined {
     if (type?.element) return;
     // A declaration without a class says nothing about accessors, but the
     // objects that the enclosing class stores may.
@@ -1556,9 +1576,12 @@ export class Methods {
         else throw new Error(label + ' may be a method or a computed member of ' + c.name?.text + ', not a data field');
       }
     }
-    const derived = this.override(cls, key, (m) => !ts.isPropertyDeclaration(m));
+    const derived = any && accessors.length ? undefined : this.override(cls, key, (m) => !ts.isPropertyDeclaration(m));
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
+    for (const c of any && accessors.length ? [] : this.chain(cls))
+      for (const other of this.overriders(cls, c, key))
+        throw new Error(`${label} is overridden in ${other.name!.text}`);
     if (!accessors.length) return;
     const first = accessors.filter((m) => m.parent === accessors[0]!.parent);
     const getters = first.filter(ts.isGetAccessorDeclaration);

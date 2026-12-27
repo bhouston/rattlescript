@@ -17,7 +17,7 @@ import type { Permissions, MethodFields } from './field-access.js';
 import ts from 'typescript';
 import { tableOf, tableProblem } from './constant-tables.js';
 import { viewClause } from './lower-views.js';
-import { Methods, reserved, stable, isStaticMember } from './methods.js';
+import { Methods, reserved, stable, isStaticMember, type Overridable } from './methods.js';
 import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
 import { fieldChanges } from './field-types.js';
 import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
@@ -360,7 +360,7 @@ function project(
     cls: ts.Identifier,
     method?: ts.MethodDeclaration | ts.AccessorDeclaration,
     /** The method of a base class whose contract this one has to keep. */
-    base?: ts.MethodDeclaration,
+    base?: Overridable,
   ) {
     const kind = !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
     const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
@@ -371,6 +371,16 @@ function project(
     checkNumericBindings(source.fileName, result.texts.join('\n'), read, packTypes);
     lowered.push(result);
     return result;
+  }
+  /** Check a member against each contract that it overrides, since code that knows only the base class can run it. */
+  function compare(cls: ts.ClassDeclaration, name: ts.Identifier, member: Overridable) {
+    for (const base of direct.overridden(cls, member))
+      try {
+        lower(name, member, base);
+      } catch (e) {
+        const { message: _, ...at } = inSource({ ...location(e instanceof Unsupported ? e.node : member), message: '' });
+        lowered.push(refusedOverride(member, base, at, (e as Error).message));
+      }
   }
   /** The problem that stops a check, at the code that has it. */
   function stopped(node: ts.Node, e: unknown): Diagnostic {
@@ -535,6 +545,7 @@ function project(
           if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
             throw new Error('Expected a plain accessor without a numeric mode override');
           lower(statement.name, method);
+          if (tags.length && ts.isGetAccessorDeclaration(method)) compare(statement, statement.name, method);
         } catch (e) {
           leaveOut(method, e, tags.length ? '' : unkept);
         }
@@ -573,17 +584,7 @@ function project(
           permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         if (usage && Object.keys(permissions).length)
           (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
-        // A call that knows only the base class can run this method.
-        for (const base of tags.length ? direct.overridden(statement, method) : [])
-          try {
-            lower(statement.name, method, base);
-          } catch (e) {
-            const { message: _, ...at } = inSource({
-              ...location(e instanceof Unsupported ? e.node : method),
-              message: '',
-            });
-            lowered.push(refusedOverride(method, base, at, (e as Error).message));
-          }
+        if (tags.length) compare(statement, statement.name, method);
       } catch (e) {
         leaveOut(method, e, tags.length ? '' : unkept);
       }

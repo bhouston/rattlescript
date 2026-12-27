@@ -43,6 +43,7 @@ import {
   mayReplace,
   memberPlace,
   comparable,
+  type Overrider,
   overrides,
   readable,
   usedClasses,
@@ -1505,8 +1506,8 @@ export function lower(
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
-  /** The classes in other files that override a method, by its `memberPlace`. Their check compares the contracts. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
+  /** The classes in other files that override a member, by its `memberPlace`. The check of the classes uses them. */
+  overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
@@ -2353,7 +2354,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
-  const overriders = new Map<string, { file: string; name: string }[]>();
+  const overriders = new Map<string, Overrider[]>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
   // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
@@ -2420,20 +2421,18 @@ export function lower(
             overrides(c, member) &&
             mayDerive(c, member.cls, checker),
         );
-        // The check of the classes compares the two contracts.
+        // The check of the classes compares the two contracts, or refuses the code that uses the member.
         const compared = (c: ts.ClassLikeDeclaration) =>
           !member.data && sources.includes(c.getSourceFile()) && comparable(c, member);
-        const other = others.find((c) => !compared(c));
-        if (!other && others.length)
+        if (others.length)
           overriders.set(
             memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
-            others.map((c) => ({ file: resolve(c.getSourceFile().fileName), name: c.name!.text })),
-          );
-        if (other)
-          reject(
-            cls,
-            `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${other.name?.text ?? 'a class expression'}, at ${basename(other.getSourceFile().fileName)}:${location(other).line}`,
-            member.at,
+            others.map((c) => {
+              const { fileName } = c.getSourceFile();
+              const name = c.name?.text ?? 'a class expression';
+              const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}`;
+              return { file: resolve(fileName), name, ...(!compared(c) && { problem }) };
+            }),
           );
       }
       for (const [file, writes] of written) {
