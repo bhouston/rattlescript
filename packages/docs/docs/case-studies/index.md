@@ -4,41 +4,38 @@ title: Case studies
 
 # Case studies
 
-Each study says what was checked, what failed and what was left unproved. Pick one by what you want to do.
+Each study adds contracts to code that was not written for a verifier, and reports two results: how much of the code verifies, and which bugs the work found. Each page has the same form: how RattleScript was integrated, what it verified, the bugs, or two or three of them, each with the contract, the error and the correct behavior, and where the contracts and fixes are.
 
-## Learn the workflow
+| Project                                 | How it was integrated                                     | Verified                                   | Bugs found                                                                                                                                                  |
+| --------------------------------------- | --------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Three.js](threejs.md)                  | JSDoc contracts on a fork, each source file checked alone | 881 of 3,909 eligible declarations (22.5%) | 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers, and 26 cases with mostly extreme numbers |
+| [lodash](lodash.md)                     | JSDoc contracts on a fork, one project file               | 104 of 478 functions (22%)                 | 1: [`lastIndexOf` returns an index outside the array](lodash.md#lastindexof-returns-an-index-outside-the-array)                                             |
+| [date-fns](open-source.md#date-fns)     | Contracts on a fork, the project's own `tsconfig.json`    | 120 of 360 functions (33%)                 | 1: [`getDaysInMonth` returns 1 for a month of 30 days](open-source.md#getdaysinmonth-returns-1-for-a-month-of-30-days)                                      |
+| [es-toolkit](open-source.md#es-toolkit) | Contracts on a fork, the project's own `tsconfig.json`    | 154 of 643 functions (24%)                 | 0                                                                                                                                                           |
+| [PixiJS](open-source.md#pixijs)         | Contracts on a fork, the project's own `tsconfig.json`    | 94 of 2,763 functions and methods (3%)     | 0                                                                                                                                                           |
+| [Hono](open-source.md#hono)             | Contracts on a fork, the project's own `tsconfig.json`    | 28 of 567 functions and methods (5%)       | 0                                                                                                                                                           |
+| [Recharts](open-source.md#recharts)     | Contracts on a fork, the project's own `tsconfig.json`    | 134 of 1,167 functions and methods (11%)   | 0                                                                                                                                                           |
+| [Checkout](checkout.md)                 | Five functions written for this site, with contracts      | 5 of 5 functions                           | 5 that we planted. A worked example, not someone else's code                                                                                                |
 
-| Study                   | Code                                       | Result                                                                                          |
-| ----------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| [Checkout](checkout.md) | Five small functions written for this site | Five planted bugs that a few ordinary tests miss, each with a counterexample and a verified fix |
+The Three.js results are called findings on their page, because the maintainers of Three.js may not consider each case a bug. The last five open-source projects share [one page](open-source.md): together, 530 of their 5,500 functions verify.
 
-Start here to see how contracts work: a promise in a comment, an input that breaks it, a fix and a passing check.
-
-## Reproduce a surprising result
-
-| Result                                                                          | Code                 | Where                                                                                  |
-| ------------------------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------- |
-| The midpoint of 1 and 5 comes out as 4 when a method writes into its own input  | Three.js, unmodified | [Three.js](threejs.md)                                                                 |
-| `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array    | lodash-es 4.18.1     | [lodash](lodash.md#a-bug-in-lastindexof)                                               |
-| `getDaysInMonth(new Date(1844, 11, 10))` returns 1 in the time zone Asia/Manila | date-fns v4.4.0      | [Five open-source projects](open-source.md#a-failed-proof-that-pointed-at-a-real-case) |
-
-Each page has the call to run.
-
-## Estimate adoption effort
-
-These studies add contracts to code that was never written for a verifier, and count how much of it verifies.
-
-| Study                                       | Code                                                                                        | Result                                                                                                                                                                                                |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Five open-source projects](open-source.md) | Annotated forks of date-fns, es-toolkit, PixiJS, Hono and Recharts, each checked as a whole | 530 of 5,500 functions verified, 396 of them with the original code                                                                                                                                   |
-| [lodash](lodash.md)                         | An annotated fork of a real library                                                         | 104 of 478 functions verified, 53 of them resting on 11 trusted helpers, 20 changed lines of code, and one bug found in `lastIndexOf`, with a [fix pending](lodash.md#a-bug-in-lastindexof) in lodash |
-| [Three.js](threejs.md)                      | An annotated fork of a real library                                                         | 881 of 3,909 eligible declarations (22.5%) verified                                                                                                                                                   |
+The contracts and the fixes are on our forks, `bhouston/<project>` on GitHub. Each page links its fork.
 
 These numbers describe these projects. [Will it work on my code?](../supported.md) helps with yours.
+
+## Three results to reproduce
+
+| Result                                                                          | Code                 | Where                                                                      |
+| ------------------------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------------- |
+| The midpoint of 1 and 5 comes out as 4 when a method writes into its own input  | Three.js, unmodified | [Three.js](threejs.md#the-midpoint-of-1-and-5-comes-out-as-4)              |
+| `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array    | lodash-es 4.18.1     | [lodash](lodash.md#lastindexof-returns-an-index-outside-the-array)         |
+| `getDaysInMonth(new Date(1844, 11, 10))` returns 1 in the time zone Asia/Manila | date-fns v4.4.0      | [date-fns](open-source.md#getdaysinmonth-returns-1-for-a-month-of-30-days) |
+
+Each page has the call to run.
 
 ## Supporting evidence
 
 The [inventories](inventories.md) hold the tables behind these studies, and two smaller checks:
 
-- [A fixed sample](inventories.md#a-fixed-sample). Twelve functions from d3-ease, simple-statistics and lodash-es, chosen before we looked at their implementations. Seven verified, four used unsupported constructs, and the study found no new upstream bugs.
+- [A fixed sample](inventories.md#a-fixed-sample). Twelve functions from d3-ease, simple-statistics and lodash-es, chosen before we looked at their implementations. Seven verified, four used unsupported constructs, and the study found no new bugs in these packages.
 - [RattleScript itself](inventories.md#checking-its-own-helpers). CI checks arithmetic and validation helpers in this project: 27 of 1,148 declarations verified.
