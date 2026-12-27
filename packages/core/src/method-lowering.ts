@@ -2117,7 +2117,7 @@ function lowerWith(
       }
       const map = !optional && mapOf(lowering, callee.expression, scope, {});
       if (map) {
-        const [, root, key] = /^(.+)\.(\w+)$/.exec(map.object!.path ?? '') ?? [];
+        const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
         accesses.push({ root, key: key ?? '#map', kind: 'write', element: true });
         return mapUpdate(mapUse(lowering, scope, effect), effect, map, temporaries++);
       }

@@ -181,9 +181,9 @@ A store rounds nothing, because every other element type is rejected. The view m
 
 ## Maps in fields
 
-A `Map`, `Set`, `WeakMap` or `WeakSet` in a field is an object. [lower-maps.ts](../../packages/core/src/lower-maps.ts) gives it hidden fields: `#size`, `#has K` and `#value K V`, where K and V are the sorts of the key and the value. The last two have a value for each key, which is the `index` in the IR. Keys are normalized as `SameValueZero` does. Two accesses name the same place if the object and the key are equal, so aliases and calls need no rule of their own.
+A `Map`, `Set`, `WeakMap` or `WeakSet` in a field is an object. [lower-maps.ts](../../packages/core/src/lower-maps.ts) gives it hidden fields: `#map size`, `#has K` and `#value K V`, where K and V are the sorts of the key and the value. The last two have a value for each key, which is the `index` in the IR. Keys are normalized as `SameValueZero` does. Two accesses name the same place if the object and the key are equal, so aliases and calls need no rule of their own.
 
-- `get(k) === v` is `#has K && #value K V === v`, and `set`, `add` and `delete` write `#size` and the entry of the key. A write without a key changes the entries of all keys, as for `clear` and `new Map()`.
+- `get(k) === v` is `#has K && #value K V === v`, and `set`, `add` and `delete` write `#map size` and the entry of the key. A write without a key changes the entries of all keys, as for `clear` and `new Map()`.
 - Code that is not checked can give one map to fields with different types. So `clear` writes `#has` for every sort of key, and `set` forgets the value of the key in every other sort. The engine skips a write to a field that nothing reads.
 - The heap knows one relation at entry: a map with a key has a size of at least 1. No other fact lists keys or values, and the types that would allow such a claim are rejected.
 - A map cannot leave its field, and a `ReadonlyMap` parameter is a value and no object. So a method that uses a map in a field cannot have such a parameter.

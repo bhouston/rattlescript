@@ -492,7 +492,7 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 - Keys compare as in JavaScript: `NaN` is one key, `0` and `-0` are one key, and objects compare by identity. The value `NaN` equals nothing, also not itself.
 - `old(this.names.get(k) === v)` and `old(this.names.has(k))` read the map at entry. `old(this.names).has(k)` reads the map that the field held at entry as it is now.
 
-Keys are `number`, a numeric type, `string` or a class that is found. Values are `number`, `float64`, `string` or such a class. A `boolean`, a numeric type with a range such as `uint8`, a literal union, a value that can be `null`, an array and another map are rejected as values, because code that is not checked can store something else. The keys of a `WeakMap` or `WeakSet` are objects, and these have no `size` or `clear`.
+Keys are `number`, a numeric type, `bigint`, `string` or a class that is found. Values are `number`, `float64`, `bigint`, `string` or such a class. A `boolean`, a numeric type with a range such as `uint8`, a literal union, a value that can be `null`, an array and another map are rejected as values, because code that is not checked can store something else. The keys of a `WeakMap` or `WeakSet` are objects, and these have no `size` or `clear`.
 
 Two fields can hold the same map, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`. That holds for a `Map` and a `Set` too. Code that is not checked can also change the map between two calls of a method. So a method knows about its content only what its `@requires` says, and an `@invariant` cannot use a map. The other fields of the class can have an invariant.
 

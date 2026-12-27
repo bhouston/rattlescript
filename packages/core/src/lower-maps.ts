@@ -43,7 +43,7 @@ export function mapType(
   });
   const only = (what: string, type: ts.TypeNode) =>
     refuse(
-      `The ${what} of this ${name} have the type ${type.getText()}. Only number, string and a class that is found are supported here`,
+      `The ${what} of this ${name} have the type ${type.getText()}. Only number, bigint, string and a class that is found are supported here`,
     );
   // Code that is not checked can store any key and any value. So no claim may depend on the list of all values of a
   // type, as of a boolean. The range of a key does not matter, because nothing says that a stored key has it.
@@ -54,7 +54,7 @@ export function mapType(
   return {
     name,
     // Equal numbers of any two numeric types are one key.
-    key: keys.sort === 'object' || keys.sort === 'string' ? keys : { sort: number },
+    key: ['object', 'string', 'bigint'].includes(keys.sort) ? keys : { sort: number },
     ...(values && { value: values }),
     ...(text !== name && { readonly: true }),
   };
@@ -64,13 +64,15 @@ const literal = (value: number | boolean, loc: Expr['loc']): Expr => ({ kind: 'l
 const variable = (name: string, loc: Expr['loc']): Expr => ({ kind: 'var', name, loc });
 const operation = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
 
-const sorts: Sort[] = ['object', 'string', 'number', 'float64'];
+const sorts: Sort[] = ['object', 'string', 'bigint', 'number', 'float64'];
+// A private field of a class can have any name without a space.
+const sizeField = '#map size';
 const hasField = (key: Sort) => '#has ' + key;
 const valueField = (key: Sort, value: Sort) => `#value ${key} ${value}`;
 
 /** The hidden fields of a map of this type. */
 function hidden({ key: { sort: key }, value }: MapType, slot: MapSlot) {
-  const names = { size: '#size', has: hasField(key), value: value ? valueField(key, value.sort) : '' };
+  const names = { size: sizeField, has: hasField(key), value: value ? valueField(key, value.sort) : '' };
   // No engine has a map with 2^32 entries.
   slot(names.size, { sort: 'number', refinement: 'uint32' });
   slot(names.has, { sort: 'boolean', keys: key });
@@ -209,8 +211,8 @@ const writer =
 
 /** A field with another type of key can hold the same map, so no key of any type is left. */
 const emptied = (write: ReturnType<typeof writer>) => {
-  const { loc } = write('#size');
-  return [write('#size', literal(0, loc)), ...sorts.map((sort) => write(hasField(sort), literal(false, loc)))];
+  const { loc } = write(sizeField);
+  return [write(sizeField, literal(0, loc)), ...sorts.map((sort) => write(hasField(sort), literal(false, loc)))];
 };
 
 /** Make an empty map in a local of this name. */

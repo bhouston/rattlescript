@@ -21,6 +21,7 @@ const fields = {
   nodes: 'Map<Node, Node>',
   names: 'Set<string>',
   numbers: 'Set<number>',
+  big: 'Map<bigint, bigint>',
   data: 'WeakMap<Node, Node>',
   seen: 'WeakSet<Node>',
   texts: 'Map<string, string>',
@@ -91,6 +92,7 @@ const verified: [string, string, string][] = [
     '@requires a !== b\n@ensures this.nodes.get(a) === b && this.nodes.has(b) === old(this.nodes.has(b))',
     'this.nodes.set(a, b);',
   ],
+  ['bigints', '@ensures this.big.get(1n) === 2n && !this.big.has(3n)', 'this.big.clear(); this.big.set(1n, 2n);'],
   ['a weak map', '@ensures this.data.get(a) === b', 'this.data.set(a, b);'],
   ['a weak map without a key', '@ensures !this.data.has(a)', 'this.data.delete(a);'],
   ['a weak set', '@ensures this.seen.has(a)', 'this.seen.add(a);'],
@@ -323,7 +325,8 @@ export class Cache {
 }
 `;
   const map = 'Map<string, number>';
-  const values = (type: string) => `The values of this Map have the type ${type}. Only number, string and a class`;
+  const values = (type: string) =>
+    `The values of this Map have the type ${type}. Only number, bigint, string and a class`;
   // `has(true) || has(false) || size === 0` lists every key only if all code is checked, and so for a value.
   test.each<[string, string, string]>([
     ['a Boolean value', one('Map<string, boolean>'), values('boolean')],
@@ -388,6 +391,46 @@ export class Cache {
     expect(await check(text)).toMatchObject({ messages: [], verified: expect.arrayContaining(['Cache.add']) });
     const wrong = await check(text.replace('this.count = 1', 'this.count = -1'));
     expect(wrong.verified).not.toContain('Cache.add');
+  });
+
+  test('reads a private map beside a private field with the name of a method', async () => {
+    const text = `
+export class C {
+  /** @type {Set<string>} */
+  #names = new Set();
+  #size = 0;
+  /**
+   * @param {string} k
+   * @requires !this.#names.has(k)
+   * @ensures this.#names.has(k) && this.#names.size === old(this.#names.size) + 1 && Object.is(this.#size, old(this.#size))
+   */
+  add(k) { this.#names.add(k); }
+}
+`;
+    expect(await check(text)).toEqual({ verified: ['C.add'], messages: [] });
+    expect((await check(text.replace('old(this.#size)', 'old(this.#size) + 1'))).verified).toEqual([]);
+  });
+
+  test('uses the map of a base class', async () => {
+    const text = `
+export class Base {
+  constructor() {
+    /** @type {Set<string>} */
+    this.names = new Set();
+  }
+}
+export class C extends Base {
+  /** @ensures this.names.size === 1 && this.names.has('a') */
+  constructor() { super(); this.names.add('a'); }
+  /**
+   * @param {string} k
+   * @ensures !this.names.has(k)
+   */
+  remove(k) { this.names.delete(k); }
+}
+`;
+    expect(await check(text)).toEqual({ verified: ['C.constructor', 'C.remove'], messages: [] });
+    expect((await check(text.replace('size === 1', 'size === 0'))).verified).toEqual(['C.remove']);
   });
 
   test('rejects a read of a map that the constructor does not set first', async () => {

@@ -270,7 +270,7 @@ export class Heap {
       const domain = host.domain(field, value);
       if (domain) host.assume(domain);
       // A map with a key has an entry.
-      const size = !shown && field.keys && value.sort === 'boolean' && this.entry.get('#size');
+      const size = !shown && field.keys && value.sort === 'boolean' && this.entry.get('#map size');
       if (size) host.assume((value.z as Bool).implies((size.read({ sort: 'object', z: object.z }).z as Arith).ge(1)));
       return value;
     };
