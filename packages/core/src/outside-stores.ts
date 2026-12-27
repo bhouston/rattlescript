@@ -306,8 +306,10 @@ export function outsideStores(
       for (const { node, own, classes } of classStandIns(file, checker))
         for (const cls of classes) {
           convert(constraint(own), checker.getTypeAtLocation(cls), named);
-          // A value with the type `{ count: number }` can be an object of any class with that shape.
-          if (!literal(node)) convert(constraint(own), checker.getTypeAtLocation(cls), shapes);
+          // A value with the type `{ count: number }` can be an object of any class with that shape. A literal is a new
+          // object, but what it holds can be any object.
+          if (own !== checker.getTypeAtLocation(node) || !literal(node))
+            convert(constraint(own), checker.getTypeAtLocation(cls), shapes);
         }
       const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
       const visit = (node: ts.Node): void => {

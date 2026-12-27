@@ -1418,12 +1418,21 @@ class Y extends X { static override b(): <<Other|||B>> { return new <<Other|||B>
     ],
   ])('%s with an object of another class', refuses);
 
+  const shape = 'const s: { x: number; v(): number } = b;';
   test.each([
     ['a property', 'const q = { b };\nconst p: { b: Z } = q;', 'p.b'],
     ['a function', 'const q = () => b;\nconst p: () => Z = q;', 'p()'],
     ['a cast', 'const q = { b };\nconst p = q as { b: Z };', 'p.b'],
     ['a cast of an array', 'const p = [b] as unknown as Z[];', 'p[0]!'],
     ['a variable with its shape', 'let s = { x: 1, v: () => 1 };\ns = b;\nconst z: Z = s;', 'z'],
+    ['a literal with its shape', `${shape}\nconst q = { z: s };\nconst p: { z: Z } = q;`, 'p.z'],
+    ['a list with its shape', `${shape}\nconst q = [{ z: s }];\nconst p: { z: Z }[] = q;`, 'p[0]!.z'],
+    ['a function with its shape', `${shape}\nconst q = { z: () => s };\nconst p: { z(): Z } = q;`, 'p.z()'],
+    [
+      'a new property with its shape',
+      `${shape}\nconst q = { z: { x: 1, v: () => 1 } };\nq.z = s;\nconst p: { z: Z } = q;`,
+      'p.z',
+    ],
   ])('a store against an invariant through %s', async (_, code, place) => {
     const store = (b: string) => `import { B, H } from './a.js';
 class Z { x: number = 0; constructor() {} v(): number { return 1; } }
