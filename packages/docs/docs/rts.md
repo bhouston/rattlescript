@@ -87,7 +87,7 @@ export function largerHalf(n: bigint): bigint
 
 Use a fresh object literal with inline `readonly` fields of type `bigint`, `boolean`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](numbers.md), whose range is checked when the record is returned. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
 
-Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
+Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. A function that returns `null` beside an object, or an object literal for a named type, follows [other rules](supported.md#arrays-and-objects-that-can-be-missing), which allow nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
 ## Pass a record
 
@@ -265,7 +265,7 @@ export function none(): bigint {
 - A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`, which is `undefined` if there is none. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`. The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
 - An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. RattleScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
 - A counterexample shows `view = null`, or `view = {…}` with the fields.
-- An element of an array, a tagged union, a record that is changed, and a parameter of a package function or a field of one cannot be missing in this way. Neither can the result of a function, except an [element of an array](#read-an-array-of-records).
+- An [element of an array and a result](supported.md#arrays-and-objects-that-can-be-missing) can be missing too. A tagged union, a record that is changed, and a parameter of a package function or a field of one cannot.
 
 ### Read a key of an index signature
 
@@ -392,7 +392,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 - `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. So does a chain, as in `items.filter(...).slice(0, 3)`. The result needs no name where a statement always reads it, as in `return items.filter(...)[0]`.
 - The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
 - Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
-- A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. An alias can name the type, and without a type the inferred one counts if an array parameter has these elements. The value is an element, `undefined`, the array, `[]`, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
+- A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. An alias can name the type, and without a type the inferred one counts if an array parameter has these elements. The value is an element, `undefined`, the array, `[]`, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A function that returns [new objects](supported.md#arrays-and-objects-that-can-be-missing) follows other rules.
 - `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object, as in JavaScript. Equal fields do not prove that, and one object can be in an array twice or in two arrays. The same object has the same fields. A counterexample has a line such as `items[0] === items[1]: true` for elements that are one object.
 - An element is only a way to its fields. Storing one in an object, in an array literal or with `push` is rejected, and so is comparing it with a [record parameter](#pass-a-record) or an object inside an element. So are spread, `map` to new objects and changes to the result of `filter` or `slice`.
 - An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }` or a type without a required field. Compare it with `undefined`.
@@ -400,7 +400,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 - A [function of a package](contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`. A call proves the range of every field of every element.
 - A function that [changes a record](#change-a-record), or calls one that does, cannot take an array of records, because an element could be the object that changes.
 - An element can have a field with an array, but no function can read that field. Give the function the array as a parameter of its own.
-- Elements that can be `null` and class methods are rejected too.
+- Elements can be [`null` or `undefined`](supported.md#arrays-and-objects-that-can-be-missing), as in `readonly (Item | null)[]`. Class methods with an array of records are rejected.
 
 ## Check array callbacks
 
@@ -798,7 +798,7 @@ The checker treats the local as a fresh array with its own length. `push(a, b)` 
 
 A function can return `readonly number[]` or `number[]`. The type decides what code that is not checked can do with the result:
 
-- With `readonly number[]`, the function can return any array, also a parameter.
+- With `readonly number[]`, the function can return any array, also a parameter. The result can also be [`null` or `undefined`](supported.md#arrays-and-objects-that-can-be-missing).
 - With `number[]` or `Array<number>`, the caller can change the array, so each `return` needs a new one: an array literal, `[...xs]`, `map`, `filter`, `slice`, `split`, a local array that the function made, or a call of another checked function with such a result. To return a parameter, copy it, as in `[...xs]`, or `xs.slice()` for an array of objects.
 
 ```ts

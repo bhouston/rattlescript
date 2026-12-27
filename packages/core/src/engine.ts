@@ -1754,7 +1754,11 @@ class Execution {
     }
     const { length, at, facts } = same;
     this.queries.push({ assume: facts });
-    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
+    const read = (i: Arith) => array.read(at(i));
+    const sort = elementSort(e.sort!);
+    if (!isNullable(array.sort) || isNullable(sort)) return { length, sort: array.sort, read };
+    // The callback has the obligation to keep no null and no undefined.
+    return { length, sort, read: (i) => (read(i) as NullableTerm).value! };
   }
 
   /**
@@ -2077,8 +2081,8 @@ class Execution {
       }
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
-      // Nothing reads the elements of an array that is missing.
-      const none = x.kind === 'elements' ? this.arrayValue(x, env, path) : undefined;
+      // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
+      const none = x.kind === 'elements' || x.kind === 'iterate' ? this.arrayValue(x, env, path) : undefined;
       const value =
         local?.sort === 'cells'
           ? view(this.ctx, local)

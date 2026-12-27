@@ -92,7 +92,12 @@ describe('tests and reads', () => {
     ],
     ["v: { k: 'a' } | { k: 'b' } | null", 'return 0n;', 'without null and undefined'],
     ["v?: { k: 'a' } | { k: 'b' }", 'return 0n;', 'plain object parameter can be optional'],
-    ['v: (View | null)[]', 'return 0n;', 'Elements that are objects cannot be null or undefined'],
+    ["v: ({ k: 'a' } | { k: 'b' } | null)[]", 'return 0n;', 'null or undefined need the type of one plain object'],
+    [
+      'v: ({ a?: bigint } | null)[]',
+      'return v.some((x) => !x) ? 1n : 0n;',
+      "TypeScript accepts values such as '' and 0",
+    ],
     ['v: { at: View | null }', 'return v.at!.x;', 'v.at can be null'],
     ['v: HTMLElement | null', 'return 0n;', 'HTMLElement'],
   ])('rejects %s in %s', async (param, body, message) => {

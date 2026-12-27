@@ -4,7 +4,7 @@ import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { bindPath, firstField, mapUses, recordPath } from './lower-records.js';
+import { bindPath, firstField, mapUses, recordPath, visitedPath } from './lower-records.js';
 import { unnamed } from './record-results.js';
 import { splitArray } from './lower-strings.js';
 import { contract, executable, generated, loopTest, marker, type Lowering } from './lowering.js';
@@ -293,7 +293,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   };
   const head = (body: Scope) => {
     if (records) {
-      bindPath(lowering, element, { ...records, name: records.name + '[]', array: undefined, index: counter }, body);
+      bindPath(lowering, element, visitedPath(records, counter, element), body);
       return [];
     }
     body.set(item, elementSort(array));

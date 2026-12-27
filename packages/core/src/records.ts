@@ -26,6 +26,7 @@ import {
 } from './declared-sorts.js';
 import { arrayOf, identities, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Field, Fn, Location, Nullable, Param, Shape, Sort, When } from './ir.js';
+import { presentType } from './tagged-unions.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
@@ -953,17 +954,20 @@ export function elementShape(
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
-  const shape = recordShape(element, checker, policy);
   if (!element) return;
-  if (shape) return elementFields(shape, element);
   const given = checker.getTypeFromTypeNode(element);
+  const nil = nilOf(given);
+  const missing = nil.null || nil.undefined;
+  const present = missing ? presentType(element, checker) : element;
+  const shape = recordShape(present, checker, policy);
+  if (shape && missing) return maybeElement(elementFields(shape, element), nullable('boolean', nil) as Nullable);
+  if (shape) return elementFields(shape, element);
   const isObject = (t: ts.Type): boolean =>
     t.isUnionOrIntersection()
       ? t.types.every(isObject)
       : !!(t.flags & ts.TypeFlags.Object) && !checker.isArrayType(t) && !checker.isTupleType(t);
   if (anything(given) || !isObject(checker.getNonNullableType(given))) return;
-  const nil = nilOf(given);
-  if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
+  if (missing) unsupported(element, 'Elements that can be null or undefined need the type of one plain object');
   refuseObjects(given, element);
   if (given.isIntersection())
     unsupported(
@@ -974,6 +978,13 @@ export function elementShape(
 }
 
 /** The input for each scalar field of an object. `outer` says when there is an object. */
+/** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
+const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
+
+/** What an element that can be null or undefined is, for the shape of the elements of an array. */
+export const maybeOf = (shape: Shape) =>
+  shape[0]?.name === '' ? { sort: shape[0].sort as Shape, nil: shape[0].nil! } : undefined;
+
 export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { sort: Sort })[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases }) => {
@@ -988,7 +999,7 @@ export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { s
             ...(cases && { cases: cases.map((one) => ({ ...one, when: at(one.when) })) }),
           },
         ]
-      : objectLeaves(prefix + '.' + name, { sort, ...(nil && { nil }) }, when);
+      : objectLeaves(name ? prefix + '.' + name : prefix, { sort, ...(nil && { nil }) }, when);
   });
 }
 

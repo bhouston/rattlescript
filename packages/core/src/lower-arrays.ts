@@ -3,6 +3,7 @@ import { callbackArgument } from './inner-functions.js';
 import {
   arraySort,
   declared,
+  nilOf,
   nullableElements,
   primitive,
   refuseAny,
@@ -23,7 +24,7 @@ import {
   statements,
 } from './ir.js';
 import { unsupportedMethod } from './array-reads.js';
-import type { ArrayMethod, ArraySort, Expr, Sort, Stmt } from './ir.js';
+import type { ArrayMethod, ArraySort, Expr, Scalar, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { resolveSymbol } from './module-scope.js';
@@ -31,15 +32,26 @@ import {
   convert,
   executable,
   marker,
+  narrowTo,
   once,
   parameterName,
   type Lowering,
   type Mode,
   type RecordPath,
 } from './lowering.js';
-import { bindPath, counted, firstField, recordPath, unsupportedCall } from './lower-records.js';
+import {
+  bindPath,
+  counted,
+  elementPath,
+  firstField,
+  recordPath,
+  there,
+  unsupportedCall,
+  visitedPath,
+} from './lower-records.js';
 import { splitArray } from './lower-strings.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
+import { canBe, checked } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
 export function aliasing(operation: string) {
@@ -289,7 +301,7 @@ function visited(
     const inner = new Map(scope);
     if (typed) return inner.set(element, typed.sort);
     const at: Expr = { kind: 'var', name: position!, loc: location(item!) };
-    bindPath(lowering, name, { ...records!, name: records!.name + '[]', array: undefined, index: at }, inner);
+    bindPath(lowering, name, visitedPath(records!, at, name), inner);
     return inner;
   };
   const check = (body: Typed) => {
@@ -319,6 +331,15 @@ export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: S
 // Lower an inline pure arrow over a readonly dense array. The body is a
 // single expression evaluated for every index, so its obligations are
 // checked for all elements, including ones after a short-circuit.
+const keepsMissing = (sort: Sort) => `${canBe('An element', sort)} where this filter keeps it`;
+
+/** Whether TypeScript takes the elements of `xs.filter(...)` for values that are neither null nor undefined. */
+export function dropsMissing({ checker }: Lowering, node: ts.CallExpression): boolean {
+  const element = checker.getIndexTypeOfType(checker.getTypeAtLocation(node), ts.IndexKind.Number);
+  const nil = element && nilOf(element);
+  return !!nil && !nil.null && !nil.undefined;
+}
+
 export function iterate(
   lowering: Lowering,
   node: ts.CallExpression,
@@ -361,7 +382,38 @@ export function iterate(
   let value = callbackBody(lowering, body, enter(), { ...mode, quantified: true, inCallback: true }, method !== 'map');
   value = typedResult(lowering, arrow, value);
   if (wanted) value = { sort: wanted, expr: convert(value, wanted, body) };
-  const result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
+  let result = method === 'map' ? newArrayOf(value.sort, body) : method === 'filter' ? sort : undefined;
+  if (method === 'filter' && !(target && isNullable(target)) && dropsMissing(lowering, node)) {
+    // The callback has to keep only elements that are there.
+    let kept: Expr | undefined;
+    if (records) {
+      const own = elementPath(records, { kind: 'var', name: position!, loc });
+      if (own.nil)
+        kept = checked(
+          lowering.freshCallbackBinding(),
+          { kind: 'literal', value: true, loc },
+          there(lowering, own, loc),
+          keepsMissing(own.nil),
+          loc,
+        );
+    } else if (isNullable(elementSort(sort))) {
+      const { base } = sortParts(elementSort(sort));
+      result = arrayOf(base as Scalar);
+      const present = narrowTo(
+        { sort: elementSort(sort), expr: { kind: 'var', name: element, loc } },
+        base!,
+        keepsMissing(elementSort(sort)),
+      );
+      kept = {
+        kind: 'binding',
+        name: lowering.freshCallbackBinding(),
+        value: present.expr,
+        body: { kind: 'literal', value: true, loc },
+        loc,
+      };
+    }
+    if (kept) value = { sort: 'boolean', expr: { kind: 'binary', op: '&&', left: value.expr, right: kept, loc } };
+  }
   const expr: Expr = {
     kind: 'iterate',
     loc,
@@ -696,17 +748,7 @@ export function arrayValue(
     if (records && method !== 'map') fail(node, unsupportedCall(method));
     if (method === 'slice') result = { sort, expr: sliced(lowering, node, name, scope, mode) };
     else {
-      const mapped = iterate(
-        lowering,
-        node,
-        scope,
-        mode,
-        name,
-        sort,
-        method,
-        method === 'map' && target ? elementSort(target) : undefined,
-        records,
-      );
+      const mapped = iterate(lowering, node, scope, mode, name, sort, method, target && elementSort(target), records);
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
   } else if (naming && isChoice(lowering, node)) {
@@ -718,8 +760,30 @@ export function arrayValue(
     if (!result) return;
   }
   if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
-  if (target && result.sort !== target) fail(original, `Expected readonly ${target}, got ${result.sort}`);
-  return result;
+  if (!target || result.sort === target) return result;
+  const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
+  if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);
+  // The caller gets the array itself, not the copy that the checker makes.
+  if (returning && !isNewArray(lowering, result.expr)) refuseSharedArray(lowering, node);
+  return { sort: target, expr: wide };
+}
+
+/** The elements of an array under a name for a place where they can also be null or undefined, or no value. */
+export function widened(
+  lowering: Lowering,
+  node: ts.Expression,
+  name: string,
+  given: ArraySort,
+  wanted: ArraySort,
+): Expr | undefined {
+  const [own, other] = [sortParts(elementSort(given)), sortParts(elementSort(wanted))];
+  if (own.base !== other.base || (own.null && !other.null) || (own.undefined && !other.undefined)) return;
+  if (lowering.isSet(node)) return;
+  const loc = location(node);
+  const element = lowering.freshCallbackBinding();
+  const value: Typed = { sort: elementSort(given), expr: { kind: 'var', name: element, loc } };
+  const body = convert(value, elementSort(wanted), node);
+  return { kind: 'iterate', method: 'map', name, element, body, sort: wanted, loc };
 }
 
 /** Whether the function made the array that an expression gives, so that nothing else holds it. */

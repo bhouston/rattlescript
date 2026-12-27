@@ -191,7 +191,12 @@ const first = 'Compare it with null or undefined first';
 test.each([
   ['x: number[][] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
   ['x?: ReadonlyMap<string, number>', 'number', 'return 0;', optional],
-  ['x: number | null', 'readonly number[] | null', 'return null;', 'string beside null'],
+  [
+    'x: number | null',
+    'ReadonlySet<number> | null',
+    'return null;',
+    'Expected bigint, number, boolean or string beside null',
+  ],
   ['x: number | null', 'string', 'return `${x}`;', first],
   ['x: number | null', 'number', 'requires((x ?? f(x)) > 0); return 0;', 'Calls inside contracts are unsupported'],
   ['x: number | null', 'number', 'return x as number;', 'as is supported only on a value of type unknown or any'],

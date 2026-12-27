@@ -19,20 +19,20 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 
 ### Where another tool does more
 
-| Gap in RattleScript                                               | Tools that do it                                                     | Issue                                                       |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `null` for whole arrays, and for objects in arrays and results    | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525) |
-| Storing the objects of an array                                   | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598) |
-| Calls that give a type parameter a record                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
-| Closures and function parameters                                  | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
-| Calls to a method that a subclass overrides, static methods       | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811) |
-| Objects and arrays in async functions, `Promise.all`              | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/rattlescript/issues/894) |
-| `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
-| Iterating a local `Map` or `Set`                                  | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
-| Loop invariants for steps that are not constant                   | Theorem suggests them. RefScript infers refinements                  | [#997](https://github.com/bhouston/rattlescript/issues/997) |
-| Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910) |
-| Lemmas about specification functions outside `.rts` files         | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993) |
-| Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
+| Gap in RattleScript                                               | Tools that do it                                                     | Issue                                                         |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `null` for a whole `Map` or `Set`, their keys and tagged unions   | LemmaScript                                                          | [#1025](https://github.com/bhouston/rattlescript/issues/1025) |
+| Storing the objects of an array                                   | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598)   |
+| Calls that give a type parameter a record                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392)   |
+| Closures and function parameters                                  | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491)   |
+| Calls to a method that a subclass overrides, static methods       | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811)   |
+| Objects and arrays in async functions, `Promise.all`              | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/rattlescript/issues/894)   |
+| `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637)   |
+| Iterating a local `Map` or `Set`                                  | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497)   |
+| Loop invariants for steps that are not constant                   | Theorem suggests them. RefScript infers refinements                  | [#997](https://github.com/bhouston/rattlescript/issues/997)   |
+| Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910)   |
+| Lemmas about specification functions outside `.rts` files         | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993)   |
+| Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503)   |
 
 The home page also links [#932](https://github.com/bhouston/rattlescript/issues/932), for the annotations that cannot be a comment: an `assert` at the end of a block and the tolerance helpers.
 

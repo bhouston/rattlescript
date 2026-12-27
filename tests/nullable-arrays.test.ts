@@ -67,6 +67,12 @@ describe('tests and reads', () => {
     [R, 'boolean', 'return xs?.some((x) => x.id === 3) ?? false;', 'xs != null || !result'],
     [R, 'number', 'return xs && xs.length > 0 ? xs[0].id : 0;', 'xs != null || result === 0'],
     [R, 'number', 'const ys = xs ?? []; return ys.length;', 'result === (xs?.length ?? 0)'],
+    [
+      'xs: readonly (I | null)[] | null',
+      'boolean',
+      'if (xs) for (const x of xs) if (x === null) return true; return false;',
+      'xs !== null || !result',
+    ],
   ])('f(%s): %s { %s }', async (param, result, body, post) => {
     expect(await one(param, result, body, post)).toEqual({ ok: true, messages: [] });
     const wrong = await one(param, result, body, `!(${post})`);
@@ -76,7 +82,7 @@ describe('tests and reads', () => {
   const missing = 'xs can be null or undefined';
   test.each([
     [B, 'number', 'return xs!.length;', missing],
-    ['xs?: bigint[]', 'number', 'return xs!.length;', 'xs can be undefined'],
+    ['xs?: readonly bigint[]', 'number', 'return xs!.length;', 'xs can be undefined'],
     ['xs: bigint[] | null', 'number', 'return xs!.length;', 'xs can be null'],
     [B, 'number', 'if (xs) { const n = xs.length; } return xs!.length;', missing],
     [B, 'number', 'if (xs === null) return 0; return xs!.length;', missing],
@@ -103,8 +109,6 @@ describe('tests and reads', () => {
   test.each([
     ['xs?: bigint[]', 'number', 'if (!xs) xs = []; return xs.length;'],
     ['xs: number[][] | null', 'number', 'return 0;'],
-    ['xs: readonly (I | null)[] | null', 'number', 'return 0;'],
-    ['n: number', 'bigint[] | null', 'return n > 0 ? [1n] : null;'],
   ])('rejects f(%s): %s { %s }', async (param, result, body) => {
     const { ok, messages } = await one(param, result, body);
     expect(ok).toBe(false);

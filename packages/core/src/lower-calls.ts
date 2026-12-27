@@ -26,7 +26,7 @@ import type { ArraySort, Expr, Fn, Param, Scalar, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
-import { typedParameter } from './lower-arrays.js';
+import { typedParameter, widened } from './lower-arrays.js';
 import { aliasCall } from './lower-math.js';
 import {
   armOf,
@@ -602,7 +602,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     // An array of records for a type parameter. See `givenRecords`.
     const given = lowered.get(arg);
     if (given && `${given.sort}[]` === sort) return given.expr;
-    if (!lowering.isName(arg) || arrayArgument(lowering, arg, scope) !== sort)
+    const own = arrayArgument(lowering, arg, scope);
+    const wide = own !== sort && isArray(own) && widened(lowering, arg, lowering.nameOf(arg), own, sort);
+    if (own !== sort && !wide)
       return fail(
         arg,
         target.fn.params.some((p) => p.name === input && p.set)
@@ -615,7 +617,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
         arg,
         'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
       );
-    return { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
+    return wide || { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
   };
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
