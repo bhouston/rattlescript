@@ -195,6 +195,8 @@ export function guess(
   down: Expr | undefined,
   // Tried after the others, so the limit never drops another guess for one of these.
   bounds: Expr[],
+  // The counter as the guard compares it with a float64 limit.
+  counter?: Expr,
 ): { guesses: Expr[]; filled: Expr[] } {
   const { loc } = limit;
   const num = (value: number, s: Sort | undefined = sort): Expr => ({
@@ -312,14 +314,20 @@ export function guess(
       for (const e of [c, ...quantified(c)]) parts.push({ result: post.result, expr: e });
   }
   // The index itself is a common result, as in a search that returns it.
-  const results = [...modified, index].filter((v) => scope.get(v) === (fn.arrayResult ?? fn.sort));
+  const sorted = fn.arrayResult ?? fn.sort;
+  const results = [...modified, index].filter(
+    (v) => scope.get(v) === sorted || (counter && sorted === 'float64' && scope.get(v) === 'number'),
+  );
+  // An integer local can be a number that the function returns.
+  const value = (v: string): Expr =>
+    scope.get(v) === sorted ? ref(v) : { kind: 'convert', target: 'float64', operand: ref(v), loc };
   for (const { result, expr } of parts) {
     // A limit that the contract does not name can be a local with the length of an array.
     const local = limit.kind === 'var' && !mentions(expr, limit.name);
     for (const v of [undefined, ...results]) {
       let changed = false;
       const weak = rewrite(expr, (e) => {
-        if (e.kind === 'var' && e.name === result && v) return ((changed = true), ref(v));
+        if (e.kind === 'var' && e.name === result && v) return ((changed = true), value(v));
         // A loop that fills the result keeps what holds for all its elements.
         if ((e.kind === 'length' || e.kind === 'index' || e.kind === 'iterate') && e.name === result && v)
           return ((changed = true), { ...e, name: v });
@@ -327,7 +335,7 @@ export function guess(
           return e.kind === 'quantifier' && e.lower.kind === 'literal' && e.lower.value === 0
             ? ((changed = true), { ...e, lower: bin('+', i, num(1)) })
             : undefined;
-        if (key(e) === key(limit)) return ((changed = true), i);
+        if (key(e) === key(limit)) return ((changed = true), counter ?? i);
         if (e.kind === 'length' && (local || (limit.kind === 'length' && e.name === limit.name)))
           return ((changed = true), i);
         // xs.every/some over the scanned array becomes forall/exists over the prefix.

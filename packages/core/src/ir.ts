@@ -455,7 +455,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
       test: Expr;
       invariants: Expr[];
       decreases: Expr;
-      inferred: { invariant?: string; decreases?: string };
+      // `hint` belongs to an overflow in the step of `counter`, which can only happen if nothing bounds the limit.
+      inferred: { invariant?: string; decreases?: string; counter?: string; hint?: string };
       body: Stmt[];
       /** The last statements of the body, which run after a `continue` too. */
       update: Stmt[];

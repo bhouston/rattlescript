@@ -14,6 +14,8 @@ import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
+import { mirrored } from './linear-invariants.js';
+import { LoopLimits } from './loop-limits.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
@@ -669,6 +671,11 @@ class Execution {
   private readonly equalities: Equality[] = [];
   /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  /** The float64 values that the test of a loop compares with an integer. */
+  private readonly loopLimits: LoopLimits;
+  /** Whether this is the test of a loop. */
+  private testing = false;
+  private eager = false;
   private fresh = 0;
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
@@ -750,7 +757,9 @@ class Execution {
     // so that incremental sessions can still compare it.
     private dropped = new WeakSet<Expr>(),
     private houdini = false,
-  ) {}
+  ) {
+    this.loopLimits = new LoopLimits(ctx);
+  }
 
   private createHeap(fields: HeapField[], params: number) {
     return new Heap(
@@ -2952,6 +2961,11 @@ class Execution {
           }
           const rounded = fp.compare(e.op, a.z, b.z);
           if (rounded) {
+            if (!leftPart !== !rightPart && e.op !== 'is') {
+              const [n, x] = leftPart ? [leftPart.z, b.z] : [rightPart!.z, a.z];
+              const loop = this.testing && !this.ctx.isIntVal(n) && !this.checked(x);
+              this.loopLimits.comparison(leftPart ? e.op : (mirrored[e.op] ?? e.op), n, x, rounded, loop);
+            }
             const unit = fp.unitImplies(e.op, a, b);
             // An ordering says that neither side is NaN. With a sum of squares, whose NaN test is one of its inputs,
             // the solver would find that out only from the rounded sum.
@@ -2978,6 +2992,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
+          if (result) this.loopLimits.from(e.op, result.z, [a, b]);
           if (result && wholes) return { ...result, whole: wholes };
           const quotient = e.op === '/' &&
             a.integer &&
@@ -3148,7 +3163,9 @@ class Execution {
           }
           if (value.sort === 'float64') {
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
-            return bool(fp.classify(e.method, value));
+            const test = fp.classify(e.method, value);
+            if (e.method === 'isInteger') this.loopLimits.whole(value, test);
+            return bool(test);
           }
           if (value.sort === 'generic') {
             if (e.method !== 'isNaN') throw new Unsupported(loc, 'Unsupported test of a type parameter');
@@ -3230,6 +3247,7 @@ class Execution {
           const value = e.method === 'fround' ? fp.fround(args[0]) : fp.math(this.ctx, e.method, args);
           if (e.method === 'fround' && value) return { ...fp.floating(value), binary32: true };
           if (!value) throw new Unsupported(loc, 'Unsupported float64 Math.' + e.method);
+          this.loopLimits.from(e.method, value, terms as fp.FloatTerm[]);
           // Extrema select an input unless any argument is NaN.
           if (e.method === 'min' || e.method === 'max') {
             const inputs = terms as fp.FloatTerm[];
@@ -3633,7 +3651,10 @@ class Execution {
     for (const inv of candidates)
       guessing(inv, () => (path = path.and(predicate(this.clause(inv, env, this.ctx.Bool.val(false)), inv.loc))));
     path = this.begin(stmt, env, path);
+    this.testing = true;
     const condition = predicate(this.expr(test, env, path), test.loc);
+    this.testing = false;
+    this.eager ||= !!inferred.counter;
     const running = path.and(condition);
     const before = this.clause(decreases, env, running);
     if (before.sort !== 'number' && before.sort !== 'bigint')
@@ -3677,6 +3698,16 @@ class Execution {
     // The update runs outside each `try` that the `continue` leaves, and after its `finally`.
     for (const { env: state, path: from, loc } of jumps.continue)
       back(state, this.block(stmt.update, state, from, exits), loc);
+    const step = body.find((s) => s.kind === 'assign' && s.name === inferred.counter);
+    for (const q of this.queries.slice(first))
+      if (
+        inferred.hint &&
+        !('assume' in q) &&
+        q.kind === 'overflow' &&
+        step?.kind === 'assign' &&
+        q.loc === step.expr.loc
+      )
+        q.hint = inferred.hint;
     // Inner loops label their own queries first.
     for (const q of this.queries.slice(first)) if (!('assume' in q)) q.state ??= start;
     // A break leaves with its own state. It assumes neither the invariant nor the negated test.
@@ -4576,6 +4607,7 @@ class Execution {
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     if (rounding.length) this.omitRounding(rounding);
     const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, touched, relaxed } = this;
+    const limits = this.loopLimits.used();
     return {
       fn,
       args,
@@ -4590,6 +4622,8 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      limits,
+      eager: this.eager && limits.length > 0,
       ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
@@ -4854,7 +4888,9 @@ async function solveAlone(
       clean = true;
       if (certify) break;
       if (goals) items!.push(...goals);
-      if (!diagnostic || !lines.size || diagnostic.kind === 'needed-integer') return diagnostic;
+      // Without a bound of the limit, no invariant helps.
+      const unbounded = diagnostic?.kind === 'overflow' && diagnostic.hint;
+      if (!diagnostic || !lines.size || unbounded || diagnostic.kind === 'needed-integer') return diagnostic;
       return {
         ...diagnostic,
         message:

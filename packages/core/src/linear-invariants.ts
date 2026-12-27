@@ -1,4 +1,4 @@
-import { sourceNames, statements, type Expr, type Stmt } from './ir.js';
+import { arrayName, children, mapChildren, sourceNames, statements, type Expr, type Stmt } from './ir.js';
 
 type Scope = Map<string, unknown>;
 
@@ -14,6 +14,8 @@ export interface Inferred {
   down: Expr | undefined;
   guesses: Expr[];
   start: boolean;
+  /** The counter as the guard compares it, if that is a float64. */
+  counter?: Expr;
 }
 
 /** A local that holds the value of `of` before the loop. */
@@ -53,15 +55,17 @@ function steps(body: Stmt[], scope: Scope): Map<string, Step> {
   return out;
 }
 
-const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=': '<=', '!==': '!==' };
+const conjuncts = (e: Expr): Expr[] =>
+  e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
+
+/** The same comparison with its operands exchanged. */
+export const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=': '<=', '!==': '!==' };
 
 // A guard that compares a counter with a limit that the body leaves alone, for the forms that `inferGuard` does not
 // know: a counter that goes down to any limit, `<=`, `!==` and a limit on the left.
 function guard(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
   const step = steps(body, scope);
   const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
-  const conjuncts = (e: Expr): Expr[] =>
-    e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
   for (const part of conjuncts(test)) {
     if (part.kind !== 'binary' || !(part.op in mirrored)) continue;
     const flip = part.left.kind !== 'var' || !step.has(part.left.name);
@@ -122,6 +126,89 @@ function guard(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred 
   return undefined;
 }
 
+// The source of an expression over numbers. It is undefined for one that this does not know, such as a call.
+function textOf(e: Expr): string | undefined {
+  if (e.kind === 'var') return e.name;
+  if (e.kind === 'length') return arrayName(e.name) + '.length';
+  if (e.kind === 'convert') return textOf(e.operand);
+  if (e.kind === 'literal')
+    return typeof e.value === 'bigint' ? e.value + 'n' : typeof e.value === 'number' ? String(e.value) : undefined;
+  const parts = children(e).map((child) => {
+    const text = textOf(child);
+    return text && child.kind === 'binary' && e.kind !== 'math' ? `(${text})` : text;
+  });
+  if (parts.includes(undefined)) return undefined;
+  if (e.kind === 'binary') return parts.join(` ${e.op} `);
+  if (e.kind === 'unary') return e.op + parts[0];
+  if (e.kind === 'math') return `${e.method in Math ? 'Math.' : ''}${e.method}(${parts.join(', ')})`;
+  return e.kind === 'string' && e.method === 'length' ? parts[0] + '.length' : undefined;
+}
+
+// Any other comparison of a counter that steps by a literal, as `i < n` for a float64 `n`, `i < xs.length - 1` and
+// `x < y` with two counters. After a pass, the test held for the values before their steps. That compares as the loop
+// does, so it is right for a limit that is NaN, infinite or a fraction.
+function previous(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
+  const step = steps(body, scope);
+  const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
+  const counterOf = (e: Expr): Expr =>
+    e.kind === 'convert'
+      ? counterOf(e.operand)
+      : e.kind === 'binary' && (e.op === '+' || e.op === '-') && e.right.kind === 'literal'
+        ? counterOf(e.left)
+        : e;
+  for (const part of conjuncts(test)) {
+    if (part.kind !== 'binary' || !(part.op in mirrored) || !textOf(part)) continue;
+    const { loc } = part;
+    const bin = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+    let fixed = true;
+    const undo = (e: Expr): Expr => {
+      if (!('name' in e) || !changed.has(e.name)) return mapChildren(e, undo);
+      const by = step.get(e.name);
+      if (e.kind !== 'var' || typeof by !== 'bigint') return ((fixed = false), e);
+      const size = by < 0n ? -by : by;
+      const value = scope.get(e.name) === 'bigint' ? size : Number(size);
+      return bin(by < 0n ? '+' : '-', e, { kind: 'literal', value, loc });
+    };
+    const before = undo(part);
+    if (!fixed) continue;
+    for (const [side, limit, op] of [
+      [part.left, part.right, part.op],
+      [part.right, part.left, mirrored[part.op]!],
+    ] as const) {
+      const left = counterOf(side);
+      const by = left.kind === 'var' && step.get(left.name);
+      if (left.kind !== 'var' || typeof by !== 'bigint') continue;
+      const down = by < 0n;
+      const sort = scope.get(left.name) as 'number' | 'bigint';
+      // A bigint that starts past the limit of `!==` never reaches it.
+      if (op === '!==' ? sort === 'bigint' : down !== (op === '>' || op === '>=')) continue;
+      const first: Expr = { kind: 'var', name: start, loc };
+      // A step of an integer has to stay in the safe range, so the distance to its end is a measure for any limit.
+      const last: Expr = { kind: 'literal', value: BigInt(Number.MAX_SAFE_INTEGER), loc };
+      const wide: Expr = { kind: 'convert', target: 'bigint', operand: left, loc };
+      const measure =
+        sort === 'number' ? bin(down ? '+' : '-', last, wide) : down ? bin('-', side, limit) : bin('-', limit, side);
+      const lower = down ? bin('<=', left, first) : bin('<=', first, left);
+      const invariant = bin('&&', lower, bin('||', bin('===', left, first), before));
+      const text = (e: Expr) => sourceNames(textOf(e)!).replaceAll(sourceNames(start), 'start');
+      return {
+        index: left.name,
+        sort,
+        limit,
+        invariant,
+        bounds: `${text(lower)} && (${left.name} === start || ${text(before)})`,
+        decreases: measure,
+        distance: text(measure),
+        down: down ? bin('-', first, left) : undefined,
+        guesses: [bin(down ? '>=' : '<=', side, limit)],
+        start: true,
+        ...(side.kind === 'convert' && { counter: { ...side, operand: left } }),
+      };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Adds the linear relations between the counter and the other integers that step by a constant, as in
  * `s - s0 === 3 * (i - i0)`, where `s0` and `i0` are the values before the loop. `found` is the guard that
@@ -134,9 +221,11 @@ export function linear(
   body: Stmt[],
   start: string,
 ): (Inferred & { relations: Expr[]; entry: Entry[] }) | undefined {
-  const loop = found ?? guard(test, scope, body, start);
-  if (!loop) return undefined;
   const step = steps(body, scope);
+  // In `x < y`, the first test bounds a `y` that steps too.
+  const both = found?.limit.kind === 'var' && step.has(found.limit.name) && previous(test, scope, body, start);
+  const loop = both || (found ?? guard(test, scope, body, start) ?? previous(test, scope, body, start));
+  if (!loop) return undefined;
   const by = step.get(loop.index);
   const entry: Entry[] = [];
   const relations: Expr[] = [];

@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { elementSort, isArray, statements as allStatements } from './ir.js';
+import { elementSort, isArray, sourceNames, statements as allStatements } from './ir.js';
 import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
@@ -102,7 +102,7 @@ function loop(
   lowering.loops++;
   const body = [...head(inner), ...statements.slice(annotations).flatMap((s) => lowering.statement(s, inner)), ...tail];
   lowering.loops--;
-  const inferred: { invariant?: string; decreases?: string } = {};
+  const inferred: Extract<Stmt, { kind: 'while' }>['inferred'] = {};
   const candidates: Expr[] = [];
   const filled: Expr[] = [];
   // Unique, so that no loop inside this one changes it.
@@ -123,9 +123,13 @@ function loop(
     if (!invariants.length) {
       const { index, sort, limit, guesses } = candidate;
       inferred.invariant = candidate.bounds;
+      if (candidate.counter) {
+        inferred.counter = index;
+        inferred.hint = `If nothing bounds the limit, the loop may not end, because ${sourceNames(index)} is exact only up to Number.MAX_SAFE_INTEGER. Bound the limit, for example with @requires n <= 1000000`;
+      }
       // Ahead of the other guesses, whose number is limited.
       candidates.push(...candidate.relations);
-      const found = guess(index, sort, limit, scope, body, fn, candidate.down, guesses);
+      const found = guess(index, sort, limit, scope, body, fn, candidate.down, guesses, candidate.counter);
       candidates.push(...found.guesses);
       filled.push(...found.filled);
       const loc = location(node);

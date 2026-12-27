@@ -656,6 +656,24 @@ A guard `i >= 0` with a final `i--` also needs no annotations. The invariant is 
 
 Other guards that compare an integer counter with a limit need no annotations either: `i > limit` and `i >= limit` for a counter that goes down, `i <= limit` for one that goes up, `i !== limit` for a step of one, and each of them with the limit on the left, as in `0n < i`. The body must change the counter in one place, outside any branch, by adding or subtracting an integer literal. The limit is an integer literal or a variable that the body does not assign. Counter and limit are both `bigint` or both safe integers such as `int`. For `while (i > 0n)` with `i = i - 1n`, the invariant is `0n <= i || i === start` and the measure is `i - 0n`. A larger step moves the bound, so `i -= 2n` gives `-1n <= i || i === start`. A guard `i !== limit` gets no way out for another start: `limit <= i` for a counter that goes down, which must hold before the loop, because a counter that starts past the limit never reaches it. RattleScript also guesses the bound without the start, here `0n <= i`, and `i <= start`.
 
+Any other comparison of such a counter is enough too, if the body changes no other variable in it, or only by adding or subtracting an integer literal in one place. Examples are a limit of type `number`, `i < xs.length - 1`, `i < Math.min(n, 100)`, and `x < y` with `x++` and `y--`. The invariant is that the loop is at its start, or that the comparison held before the last step. For `i < n` and `i++` from zero, that is `start <= i && (i === start || i - 1 < n)`:
+
+```js
+/**
+ * @param {number} n
+ * @returns {number}
+ * @requires n <= 1000000
+ * @ensures result >= n || Number.isNaN(n)
+ */
+export function roundUp(n) {
+  let i = 0;
+  while (i < n) i++;
+  return i;
+}
+```
+
+This is the comparison that the loop makes, so it is exact for a limit that is NaN, infinite or a fraction. The limit needs an upper bound, or a lower one for a counter that goes down. Without it, the loop may not end: from `2 ** 53`, `i++` does not change a `number`. The checker then reports `Unsafe integer arithmetic` at the step.
+
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. The first-match example also verifies without its loop annotations, because the [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `allZero(items, index)`. Inferred clauses add no runtime checks.
 
 ### Update the counter in the condition
