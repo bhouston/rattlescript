@@ -609,6 +609,7 @@ function receiver(
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
     return receiver(lowering, node.expression, scope, mode, naming, target);
   if (!lowering.isName(node)) return naming?.(node, target);
+  if (lowering.isSet(node)) fail(node, setUses);
   const path = recordPath(lowering, node, scope, mode);
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
