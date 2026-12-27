@@ -3,6 +3,7 @@ import { arrayWrites } from './array-reads.js';
 import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
+import { platformFile } from './library.js';
 import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
 import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
 import { resultAnnotation } from './lower-await.js';
@@ -75,9 +76,10 @@ const collects = (node: ts.Expression) =>
  * module that a caller can have too.
  */
 export function changedObject(
-  { body, parameters }: CheckedFunction,
+  fn: CheckedFunction,
   checker: ts.TypeChecker,
 ): { target: ts.Expression; argument: boolean } | undefined {
+  const { body, parameters } = fn;
   const found: [of: ts.Symbol | undefined, target: ts.Expression, whole: boolean][] = [];
   const replaced = new Set<ts.Symbol | undefined>();
   const symbol = (node: ts.Node) =>
@@ -89,16 +91,18 @@ export function changedObject(
     const holder = declaration && ts.findAncestor(declaration, (at) => ts.isParameter(at) || ts.isBlock(at));
     return !!holder && ts.isParameter(holder) && parameters.includes(holder);
   };
-  /** Whether a write to `target`, which starts at a name of the module, changes an object that a caller can have. */
+  /** Whether a write to `target`, which starts at a name outside of the function, changes an object that a caller can have. */
   const shared = (of: ts.Symbol | undefined, target: ts.Expression, whole: boolean): boolean => {
     const from = of && of.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(of) : of;
     const at = from?.valueDeclaration;
-    if (!at || at.getSourceFile().isDeclarationFile) return false;
-    if (ts.isSourceFile(at)) return true;
-    if (!ts.isVariableDeclaration(at) || !ts.isSourceFile(at.parent.parent.parent)) return false;
+    if (!at || at.getSourceFile().isDeclarationFile || ts.findAncestor(at, (node) => node === fn)) return false;
     const place = unwrap(target);
-    const direct = whole ? place : (place as ts.PropertyAccessExpression).expression;
-    return from !== of || !ts.isIdentifier(unwrap(direct)) || !keepsObject(at, checker);
+    const direct = unwrap(whole ? place : (place as ts.PropertyAccessExpression).expression);
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(direct));
+    const platform = type.getSymbol()?.valueDeclaration;
+    // Checked code cannot read an object such as `document`.
+    if (!whole && platform && platformFile(platform.getSourceFile()) && !checker.isArrayLikeType(type)) return false;
+    return from !== of || !ts.isIdentifier(direct) || !ts.isVariableDeclaration(at) || !keepsObject(at, checker);
   };
   const root = (node: ts.Expression): ts.Expression => {
     const at = unwrap(node);
@@ -226,7 +230,7 @@ function bodyOf(fn: Inner): ts.Expression {
 }
 
 const scalars = ['bigint', 'number', 'float64', 'boolean', 'string'];
-const isScalar = (sort: Param['sort'] | undefined) =>
+export const isScalar = (sort: Param['sort'] | undefined) =>
   typeof sort === 'string' && !isArray(sort) && !isCollection(sort) && scalars.includes(sortParts(sort).base ?? '');
 
 const lowerings = new WeakMap<Lowering, Set<Inner>>();
