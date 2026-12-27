@@ -292,6 +292,9 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
             ? `, found ${array}${elements ? ' of ' + elements[0] : ''}. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as number[]`
             : `, found ${array}`;
   }
+  if (!found && type.getCallSignatures().length)
+    found =
+      ', found a function. A function can be a parameter that the contract names with @pure, but no result, local or field';
   return fail(written(node), 'Expected bigint, number, boolean or string' + (nil ? ' beside ' + nil : '') + found);
 }
 

@@ -110,16 +110,19 @@ test.each([
   expect(messages).toContain(message);
 });
 
-test('refuses a call of a function that takes a function', async () => {
-  const { verified, messages } = await check(`/** @pure g
+test('checks what a call passes to a function that takes a function', async () => {
+  const source = (argument: string) => `/** @pure g
  * @ensures result === g(1) */
 export function inner(g: (n: number) => boolean): boolean { return g(1); }
 let calls = 0;
-/** @ensures true */
-export function outer(): boolean { return inner((n) => n > 1); }
-`);
-  expect(verified).toEqual(['inner']);
-  expect(messages).toContain('Calls to functions with a function parameter are unsupported');
+/** @ensures result === false */
+export function outer(): boolean { return inner(${argument}); }
+`;
+  expect(await check(source('(n) => n > 1'))).toEqual({ verified: ['inner', 'outer'], messages: '' });
+  // A function that counts its calls is not the same function at each call. See tests/local-functions.test.ts.
+  const counting = await check(source('(n) => n > calls++'));
+  expect(counting.verified).toEqual(['inner']);
+  expect(counting.messages).toContain('calls is a module variable that can change');
 });
 
 const every = (argument: string) => `/**
