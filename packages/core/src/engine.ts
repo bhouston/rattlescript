@@ -2047,7 +2047,7 @@ class Execution {
     // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
     switch (e.kind) {
       case 'array': {
-        const value = this.array(e.name, env);
+        const value = e.of ? this.contentOf(env.get(e.name) as Coll, path)['.' + e.of] : this.array(e.name, env);
         if (!value) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
         return value;
       }

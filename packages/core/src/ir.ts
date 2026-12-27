@@ -285,7 +285,8 @@ export type Expr = { loc: Location } & (
   // records: the values are the arrays of the fields, and `elements` is the array of `identities`.
   | { kind: 'record'; sort: Generic; values: Expr[]; elements?: string }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
-  | { kind: 'array'; name: string }
+  // With `of`, the keys or the values that a local Map or Set has now, in an unknown order.
+  | { kind: 'array'; name: string; of?: 'key' | 'value' }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
   | { kind: 'join'; arrays: Expr[]; sort: ArraySort }

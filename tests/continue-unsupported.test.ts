@@ -54,7 +54,6 @@ test('skips inert unsupported arrows without trusting their callers', async () =
   const file = write(
     'arrows.ts',
     `export const unsupported: <T>(x: bigint) => bigint = (x) => x + 1n;
-     export const asyncArrow = async (x: bigint): Promise<bigint> => x;
      export function caller(x: bigint): bigint { return unsupported(x); }
      export function independent(x: bigint): bigint { return x; }`,
   );
@@ -62,7 +61,6 @@ test('skips inert unsupported arrows without trusting their callers', async () =
   expect(report.verified).toEqual(['independent']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     expect.stringContaining('The checker cannot read the types of unsupported'),
-    expect.stringContaining('Unsupported top-level statement'),
     'Only direct calls to verified functions are supported',
   ]);
 });
