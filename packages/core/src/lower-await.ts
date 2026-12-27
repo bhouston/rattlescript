@@ -1,19 +1,40 @@
 import ts from 'typescript';
 import { scalarSort, type Policy } from './declared-sorts.js';
+import { isEntryCall } from './entry-value.js';
 import { builtIn } from './extensions.js';
-import { isGeneric, isNullable, type FunctionType } from './ir.js';
-import { numericAnnotationName } from './jsdoc-numeric.js';
+import {
+  blocks,
+  children,
+  collectionParts,
+  elementSort,
+  expressions,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  sortParts,
+  statements,
+  type Expr,
+  type FunctionType,
+  type Location,
+  type Param,
+  type Stmt,
+} from './ir.js';
+import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Use } from './lowering.js';
 import { overloaded } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { resultType } from './signature-types.js';
 import { fail, location } from './unsupported.js';
+import { localDeclaration } from './var-scope.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
-// a rejection is a throw. Other code runs while it waits, so it may hold nothing that other code can change. Every
-// parameter and local is a number, a bigint, a boolean, a string, null or undefined, and a parameter can also be a
-// promise of one of the first four. Such a promise is the only one that the function can name.
+// a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`
+// is a statement, and after it the fields and elements of these parameters have any values of their types. Such an
+// object has no second name in a local that is in use at an `await`. An array, a Map or a Set that the function makes
+// has no name outside it, so nothing changes it. A parameter can also be a promise of a number, a bigint, a boolean or a
+// string. Such a promise is the only one that the function can name.
 
 /** Whether a function is declared with `async`. */
 export const isAsync = (node: ts.Node): boolean =>
@@ -83,6 +104,39 @@ export function promiseType(
   return { params: [], sort, promise: true };
 }
 
+const collections = ['Array', 'ReadonlyArray', 'Map', 'ReadonlyMap', 'Set', 'ReadonlySet'];
+
+/**
+ * Whether a value of the type is an object whose fields or elements say all that a check reads of it. An instance of a
+ * class or of a built-in object such as Date has a state that they do not show.
+ */
+function isPlain(type: ts.Type): boolean {
+  if (type.isUnion()) return type.types.every((part) => immutable(part) || isPlain(part));
+  if (type.isIntersection()) return type.types.every(isPlain);
+  const { symbol } = type as { symbol?: ts.Symbol };
+  if (!(type.flags & ts.TypeFlags.Object) || type.getCallSignatures().length) return false;
+  // The library declares Readonly<T> and the like as type literals.
+  if (!symbol || symbol.flags & ts.SymbolFlags.TypeLiteral) return true;
+  return (
+    !(symbol.flags & ts.SymbolFlags.Class) && (!symbol.declarations?.some(builtIn) || collections.includes(symbol.name))
+  );
+}
+
+/** The parameters of an async function that stand for an object of the caller, which other code can change. */
+const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
+  node.parameters.filter((p) => {
+    const type = checker.getTypeAtLocation(p);
+    return ts.isIdentifier(p.name) && !immutable(type) && !fulfilled(type, checker);
+  });
+
+/** The first `await` from `start` on that the function itself has in this code. */
+const waits = (node: ts.Node, start = 0): ts.Node | undefined =>
+  ts.isAwaitExpression(node) && node.pos >= start
+    ? node
+    : ts.isFunctionLike(node)
+      ? undefined
+      : ts.forEachChild(node, (child) => waits(child, start));
+
 /** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
 export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
@@ -90,35 +144,206 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
   const signature = checker.getSignatureFromDeclaration(node);
   const result = signature && checker.getAwaitedType(checker.getReturnTypeOfSignature(signature));
-  if (!result || !(result.flags & ts.TypeFlags.Void || immutable(result)))
+  // Only the function that makes an array and the one that gets it know a new array.
+  const made = result && checker.isArrayType(result) && result.symbol.name === 'Array';
+  const [value] = made ? checker.getTypeArguments(result as ts.TypeReference) : [result];
+  if (!value || !(value.flags & ts.TypeFlags.Void || immutable(value)))
     fail(
       node.type ?? node,
-      'An async function can only return a number, a bigint, a boolean, a string, null, undefined or nothing',
+      'An async function can only return a number, a bigint, a boolean, a string, null, undefined, nothing, or a new array of such values, as in Promise<number[]>',
     );
+  for (const param of node.parameters)
+    for (const id of boundNames(param.name)) {
+      const type = checker.getTypeAtLocation(id);
+      if (!immutable(type) && !(id === param.name && (fulfilled(type, checker) || isPlain(type))))
+        fail(
+          param,
+          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string, an object with fields, an array, a Map or a Set, which can be null or undefined, or a promise of one of the first four`,
+        );
+    }
+  const held = shared(node, checker).map((p) => p.name.getText());
   const visit = (n: ts.Node): void => {
     if (ts.isForOfStatement(n) && n.awaitModifier)
       fail(n, 'for await is unsupported. Write a loop that reads each value with await');
     if (n !== node && isAsync(n))
       fail(n, 'An async function inside a checked function is unsupported. Declare it at the top level');
-    const declares = ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n);
-    // The caught value is unknown, and the only use of it is to throw it again.
-    if (declares && !ts.isCatchClause(n.parent)) {
-      const type = checker.getTypeAtLocation(n);
-      const promise = fulfilled(type, checker);
-      if (promise && n.parent !== node)
+    if (ts.isVariableDeclaration(n) && fulfilled(checker.getTypeAtLocation(n), checker))
+      fail(
+        n,
+        `Only a parameter can hold a promise. Read the value with await, as in const ${n.name.getText()} = await ...`,
+      );
+    if (held.length && ts.isAwaitExpression(n) && !standsAlone(n))
+      fail(
+        n,
+        `Other code can change ${held.join(' and ')} during this await, so it has to be a statement of its own, a value that a name gets, or the value after return. Give the value a name first, as in const value = ${n.getText()}`,
+      );
+    if (held.length && ts.isForOfStatement(n) && waits(n.statement)) {
+      let from = n.expression;
+      if (ts.isCallExpression(from) && ts.isPropertyAccessExpression(from.expression))
+        from = from.expression.expression;
+      const declared = ts.isIdentifier(from) && localDeclaration(from, checker);
+      // `checkLocal` finds a local array that is not new.
+      if (!declared || !ts.isVariableDeclaration(declared))
         fail(
-          n,
-          `Only a parameter can hold a promise. Read the value with await, as in const ${n.name.getText()} = await ...`,
-        );
-      if (!immutable(type) && !promise)
-        fail(
-          n,
-          `Other code can change an object or an array while an async function waits, so ${n.name.getText()} is unsupported here. Its parameters and locals can be numbers, bigints, booleans and strings, which can be null or undefined, and a parameter can be a promise of one`,
+          n.expression,
+          `Other code can change ${from.getText()} while this loop waits. Make an array of its values before the loop, and use that one`,
         );
     }
     ts.forEachChild(n, visit);
   };
   visit(node);
+}
+
+/** Whether the statement of an `await` evaluates everything else before it waits. */
+function standsAlone(node: ts.AwaitExpression): boolean {
+  if (waits(node.expression)) return false;
+  const parent = skipParentheses(node);
+  if (ts.isVariableDeclaration(parent))
+    return (
+      ts.isVariableStatement(parent.parent.parent) && parent.parent.parent.declarationList.declarations.length === 1
+    );
+  if (ts.isBinaryExpression(parent))
+    return (
+      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+      ts.isExpressionStatement(parent.parent)
+    );
+  return ts.isExpressionStatement(parent) || ts.isReturnStatement(parent);
+}
+
+/**
+ * Reject a local that an async function has while it waits, if the local stands for an object that other code can have
+ * too. A new array, Map or Set has no other name.
+ */
+export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
+  const { checker, declaration, mutable, newArrays, collections: made } = lowering;
+  if (!isAsync(declaration)) return;
+  const scope = ts.findAncestor(
+    d.parent,
+    (n) => ts.isBlock(n) || ts.isCaseBlock(n) || ts.isIterationStatement(n, false) || ts.isFunctionLike(n),
+  );
+  if (!scope || !ts.forEachChild(scope, (child) => waits(child, d.end))) return;
+  for (const id of boundNames(d.name)) {
+    const type = checker.getTypeAtLocation(id);
+    const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
+    if (!path && immutable(type)) continue;
+    const name = lowering.irName(id);
+    const own = !path && (mutable.has(name) || newArrays.has(name) || made.has(name));
+    if (!own || !checker.getTypeArguments(type as ts.TypeReference).every(immutable))
+      fail(
+        d,
+        immutable(type)
+          ? `Other code can change the object that ${id.text} is read from while the function waits. Declare each field on its own, as in const ${id.text} = value.${id.text}`
+          : `Other code can run while an async function waits, so ${id.text} is unsupported here. A local that is in use at an await can be a number, a bigint, a boolean, a string, null, undefined, or an array, a Map or a Set of such values that this function makes. Read the fields that you need into constants, or declare ${id.text} after the last await`,
+      );
+  }
+}
+
+/** The inputs that hold the fields and elements of the objects that other code can change. */
+function sharedInputs({ checker, declaration, fn }: Lowering): Param[] {
+  if (!isAsync(declaration)) return [];
+  const names = shared(declaration, checker).map((p) => p.name.getText());
+  return fn.params.filter(({ name }) =>
+    names.some((own) =>
+      // An input with the name of an object says whether there is one, which stays the same.
+      name === own
+        ? !fn.records?.some((r) => r.name === own && r.nil)
+        : name.startsWith(own + '.') || name.startsWith(own + '[]'),
+    ),
+  );
+}
+
+/**
+ * Whether the type of an input is a numeric type such as int or uint8. TypeScript takes it for a number, so it lets other
+ * code store any number. It does check the values that a type such as `0 | 1` lists.
+ */
+function isNarrow({ sort, refinement, cases }: Param): boolean {
+  const types = [refinement, ...(cases ?? []).map((c) => c.refinement)].flatMap(
+    (type) => type?.replace('[]', '') ?? [],
+  );
+  const sorts: (string | undefined)[] = isCollection(sort)
+    ? Object.values(collectionParts(sort)).map((part) => sortParts(part).base)
+    : [sortParts(isArray(sort) ? elementSort(sort) : sort).base];
+  return types.some(knownNumericType) || sorts.includes('float32') || (!types.length && sorts.includes('number'));
+}
+
+/** After a wait, each object that other code can change has any values. Nothing for a function that has none. */
+export function afterWait(lowering: Lowering, loc: Location): Stmt[] {
+  const inputs = sharedInputs(lowering);
+  if (!inputs.length) return [];
+  const facts = lowering.requirements(inputs.filter((input) => !isNarrow(input)));
+  return [{ kind: 'wait', names: inputs.map((p) => p.name), facts, loc }];
+}
+
+/** The same after a statement that has an `await` and no statement inside it. */
+export const afterStatement = (lowering: Lowering, node: ts.Statement): Stmt[] =>
+  isAsync(lowering.declaration) && (ts.isVariableStatement(node) || ts.isExpressionStatement(node)) && waits(node)
+    ? afterWait(lowering, location(node))
+    : [];
+
+/** The same at the start of a `catch` or `finally`, where one of these blocks can stop at an `await`. */
+export const afterBlocks = (lowering: Lowering, start: ts.Node, before: ts.Node[]): Stmt[] =>
+  isAsync(lowering.declaration) && before.some((block) => waits(block)) ? afterWait(lowering, location(start)) : [];
+
+/** Refuse to read a number after a wait where the check would rely on a type that TypeScript does not enforce. */
+export function checkNarrow(lowering: Lowering) {
+  const { declaration, fn } = lowering;
+  const narrow = new Map(
+    sharedInputs(lowering)
+      .filter(isNarrow)
+      .map((p) => [p.name, p]),
+  );
+  if (!narrow.size) return;
+  const refuse = (e: Expr): void => {
+    // The length of an array is an integer whatever other code does.
+    const input = 'name' in e && e.kind !== 'length' && e.kind !== 'size' ? narrow.get(e.name) : undefined;
+    if (input) {
+      const { line, column } = e.loc;
+      const find = (n: ts.Node): ts.Node | undefined => {
+        const at = location(n);
+        return n !== declaration && at.line === line && at.column === column ? n : ts.forEachChild(n, find);
+      };
+      const type = input.refinement ?? input.sort.replace('number', 'int');
+      fail(
+        find(declaration) ?? declaration,
+        `${input.name} has the type ${type}, but TypeScript does not stop other code from storing another value there while the function waits. Read it into a constant before the first await`,
+      );
+    }
+    children(e).forEach(refuse);
+  };
+  /** Whether a list of statements can reach its end after a wait. */
+  const visit = (body: Stmt[], waited: boolean): boolean => {
+    let after = waited;
+    for (const s of body) {
+      if (s.kind === 'wait') after = true;
+      else {
+        // An iteration can follow one that waits.
+        if (s.kind === 'while') after ||= [...statements(s.body)].some((inner) => inner.kind === 'wait');
+        if (after) expressions(s).forEach(refuse);
+        const ends = blocks(s).map((inner) => visit(inner, after));
+        after ||= ends.includes(true);
+      }
+    }
+    return after && !['return', 'throw'].includes(body.at(-1)?.kind ?? '');
+  };
+  visit(fn.body, false);
+}
+
+/** A caller goes on after other code has run, so a postcondition can only say what an object was at the call. */
+export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
+  const { checker, declaration } = lowering;
+  if (!isAsync(declaration) || isEntryCall(node, checker)) return;
+  if (ts.isIdentifier(node)) {
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    if (shared(declaration, checker).some((p) => p === symbol?.valueDeclaration))
+      fail(
+        node,
+        `Other code can change ${node.text} before the caller of an async function goes on. Write old(...) around what the postcondition reads of it, which gives the values at the call`,
+      );
+  }
+  ts.forEachChild(node, (child) => checkPostcondition(lowering, child));
 }
 
 /**
@@ -136,8 +361,8 @@ export function refuseUnawaited({ declaration }: Lowering, node: ts.CallExpressi
 }
 
 /**
- * Lower `await e`, and a returned promise, which the caller gets like `return await e`. Nothing that the function can
- * hold changes while it waits, so the value of a promise is all that is new. Undefined for any other expression.
+ * Lower `await e`, and a returned promise, which the caller gets like `return await e`. What changes while the function
+ * waits is in the statement after this one, see `afterWait`. Undefined for any other expression.
  */
 export function awaited(
   lowering: Lowering,

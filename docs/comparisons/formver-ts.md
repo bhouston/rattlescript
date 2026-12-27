@@ -17,7 +17,7 @@ The price depends on the signature. The [runtime](https://github.com/n3m6/formve
 
 ## What certification covers
 
-RattleScript already credits formver-ts for [checked linear certificates](../../packages/docs/docs/api.md#require-checked-linear-certificates). This optional mode independently checks arithmetic contradictions but trusts symbolic execution to generate the right queries. In formver-ts, [the kernel checks the translated function against its specification](https://github.com/n3m6/formver-ts/blob/a76c4eb811d492ae2c7e37a9e2f55607047f097d/README.md). That adds scrutiny to how individual proofs fit together. The source translation and runtime instrumentation remain trusted.
+RattleScript already credits formver-ts for [checked linear certificates](../../packages/docs/docs/api.md#require-checked-certificates). This optional mode independently checks arithmetic contradictions but trusts symbolic execution to generate the right queries. In formver-ts, [the kernel checks the translated function against its specification](https://github.com/n3m6/formver-ts/blob/a76c4eb811d492ae2c7e37a9e2f55607047f097d/README.md). That adds scrutiny to how individual proofs fit together. The source translation and runtime instrumentation remain trusted.
 
 Copying the integer guards wholesale would break valid RattleScript programs. In [sample](../../examples/native/samples.rts), the index must be a safe integer while fractional array entries are legitimate and the result rounds to binary32. The [emitter](../../packages/core/src/emit.ts) erases these numeric distinctions from declarations. Any guard generator needs access to them before erasure.
 

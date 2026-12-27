@@ -61,7 +61,7 @@ interface Contracted {
 export const contractImports = (bound: (name: string) => boolean) =>
   [
     ...[...markers, 'invariant', 'assert', 'lemma'].map((name) => name + ' as ' + prefix + name),
-    ...operations.filter((name) => !bound(name)),
+    ...[...operations, ...errorChecks].filter((name) => !bound(name)),
   ].join(', ');
 
 /** Whether a position is in a clause from a comment. JavaScript never runs it, so `x!` is allowed there. */
@@ -288,8 +288,9 @@ function insertClauses(file: string, input: string, functions: readonly Contract
         expr = '';
       }
 
-      const at = body ? body.getStart() + (concise ? 0 : 1) : comment ? node.getStart() : node.end - 1;
-      close(at);
+      const at = body ? body.getStart() + (concise ? 0 : 1) : comment && !comment.end ? node.getStart() : node.end - 1;
+      // An assertion at the end of a block stays inside the braces that are added for a body with a hiding local.
+      close(comment?.end ? at - 1 : at);
       text += input.slice(cursor, at);
       cursor = at;
       if (cls && !wrapped) wrap(';' + invariantMethod + '() {', at);
@@ -403,9 +404,7 @@ export function methodContracts(source: ts.SourceFile) {
   if (inserted.malformed) fail(inserted.malformed, expressionExpected(inserted.malformed.tagName.text));
   const bound = (name: string) => source.statements.some((s) => declaredNames(s).has(name));
   // Only the verifier knows the state at entry, so these are no exports.
-  const relations = [...sequenceRelations, ...viewRelations, ...errorChecks]
-    .filter((name) => !bound(name))
-    .map((name) => name + ', ');
+  const relations = [...sequenceRelations, ...viewRelations].filter((name) => !bound(name)).map((name) => name + ', ');
   const imports = relations.join('') + contractImports(bound);
   const text =
     inserted.text + '\nimport { snapshot as ' + prefix + 'snapshot, ' + imports + " } from '@rattlescript/core';\n";

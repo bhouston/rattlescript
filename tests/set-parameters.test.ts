@@ -288,11 +288,11 @@ ${full}`);
   expect(report.verified).toEqual(['has']);
 });
 
-test('an async function cannot read a Set after it waits', async () => {
+test('a postcondition of an async function reads a Set through old', async () => {
   const report = await check(`/** @ensures result === set.size */
 export async function f(set: ReadonlySet<string>, p: Promise<number>): Promise<number> { await p; return set.size; }`);
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0]!.message).toContain('Other code can change an object or an array');
+  expect(report.diagnostics[0]!.message).toContain('Other code can change set before the caller');
 });
 
 test('checked exports read a Set as the array of its values', async () => {
