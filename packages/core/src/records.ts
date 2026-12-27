@@ -728,7 +728,7 @@ export function missingField(
   if (member)
     try {
       const { nil } = recordField(member, checker, { mixed: false, floating: true, defaultSort: 'float64' });
-      if (nil) unsupported(node, 'This object can be null or undefined. Give it a name and test it first');
+      if (nil) unsupported(node, given ?? 'This object can be null or undefined. Give it a name and test it first');
     } catch (e) {
       if (e instanceof Unsupported) unsupported(node, e.message);
       throw e;

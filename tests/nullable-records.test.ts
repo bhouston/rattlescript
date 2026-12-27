@@ -193,6 +193,25 @@ describe('calls', () => {
   });
 });
 
+// The parameters need the fields that the called function reads, also through a choice.
+test.each([
+  ['c ? n : m', '(c && n.z ? result === n.z.x : true) && (!c && !m.z ? result === 0n : true)'],
+  ['n ?? m', '(n && n.z ? result === n.z.x : true) && (!n && !m.z ? result === 0n : true)'],
+])('passes the fields that can be missing of %s', async (arg, post) => {
+  const run = (ensures: string) =>
+    check(`interface N { z: { x: bigint } | null }
+/** @ensures result === (n.z ? n.z.x : 0n) */
+function at(n: N): bigint { return n.z ? n.z.x : 0n; }
+/** @ensures ${ensures} */
+export function f(c: boolean, n: N${arg === 'n ?? m' ? ' | null' : ''}, m: N): bigint { return at(${arg}); }`);
+  expect(await run(post)).toEqual({
+    verified: ['at', 'f'],
+    messages: [],
+  });
+  const wrong = await run('m.z ? result === m.z.x : true');
+  expect(wrong).toEqual({ verified: ['at'], messages: ['Postcondition failed'] });
+});
+
 test('JSDoc types', async () => {
   const source = (value: string) => `/** @typedef {{ x: bigint }} View */
 /** @param {?View} v

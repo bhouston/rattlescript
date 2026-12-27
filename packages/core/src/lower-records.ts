@@ -18,6 +18,7 @@ import {
   type Stmt,
   type When,
 } from './ir.js';
+import { isObject } from './generic-fields.js';
 import type { Scope } from './loop-inference.js';
 import {
   contract,
@@ -179,7 +180,10 @@ export function optionalPath(
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
   const type = symbol && checker.getTypeOfSymbol(symbol);
   if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
-  const other = 'In a union, give this field the same scalar type in each member that has it, or another name in each';
+  const other =
+    type && isObject(checker.getNonNullableType(type))
+      ? 'An object in a field of a tagged union is unsupported. Give the function the object as a parameter of its own'
+      : 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
 }
 
