@@ -346,8 +346,9 @@ function floatingLiteral(expr: Expr) {
   if (arg.kind === 'literal' && typeof arg.value === 'number') return arg.value;
 }
 
-// Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4).
-const lengthBound = (term: StringTerm) => term.z.length().le(Number.MAX_SAFE_INTEGER);
+// Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4). With one less, the number of its parts is a safe
+// integer too, and no engine makes one of either length.
+const lengthBound = (term: StringTerm) => term.z.length().lt(Number.MAX_SAFE_INTEGER);
 // Every engine throws a RangeError from 2^31 on. The limit is the one of arrays, so that the code units of a string fit
 // in one. Z3 can take a hundred times as long if it sees a limit of 32 bits, so only a proof that reads the length gets
 // it, as a limit of the quotient. A smaller divisor would make counterexamples of its size.
@@ -546,7 +547,16 @@ function select(
     const limit = x && y && Math.max(x.limit, y.limit);
     if (limit && limit <= Number.MAX_SAFE_INTEGER && !x.minusZero && !y.minusZero)
       return fp.fromWhole({ valid: ctx.If(test, x!.valid, y!.valid), z: ctx.If(test, x!.z, y!.z), limit });
-    return { ...fp.floating(ctx.If(test, a.z, b.z)), ...fp.unitBounds(ctx, 'select', [a, b]) };
+    const integer =
+      a.integer?.sort === 'number' && b.integer?.sort === 'number' && select(ctx, test, a.integer, b.integer, loc);
+    const [p, q] = [a, b].map((x) => x.sum ?? (x.integer && fp.part(x.integer.z)));
+    return {
+      ...fp.floating(ctx.If(test, a.z, b.z)),
+      ...fp.unitBounds(ctx, 'select', [a, b]),
+      ...(integer
+        ? { integer }
+        : p && q && { sum: { z: ctx.If(test, p.z, q.z), nonnegative: p.nonnegative && q.nonnegative } }),
+    };
   }
   if ((a.sort === 'number' || a.sort === 'bigint') && a.sort === b.sort) {
     return {
@@ -634,8 +644,12 @@ class Execution {
   private inClause = false;
   /** Whether the function is a lemma or a specification. Its arguments can be such strings too. */
   private imagined = false;
+  /** Whether the function makes an array that can be too long for JavaScript, which its own code can still read. */
+  private long = false;
   /** The strings of the parameters, which exist. A clause that calls the function proves {@link lengthBound} first. */
   private readonly given = new Set<number>();
+  /** Whether each fact that a proof uses has to be named. */
+  private evidence = false;
   /** The strings of {@link stored}. */
   private readonly existing = new Map<number, { z: Seq; path: Bool }>();
   /** Whether the proof can fail only because it does not use that JavaScript throws for what is too long. */
@@ -1453,9 +1467,30 @@ class Execution {
     return z.children().every((part) => !this.ctx.isString(part) || this.short(part));
   }
 
-  /** Code goes on only with what is not too long. The first proof has to show this. See {@link usesLimit}. */
-  private reach(what: string, test: Bool, path: Bool, loc: Location) {
-    if (this.inClause || this.imagined) return;
+  /**
+   * JavaScript throws for an array that is too long, but the first proof cannot use that. The code can still read the
+   * array, for which any length is fine, but others expect a real one. See {@link returned} and {@link proved}.
+   */
+  private locally(array: ArrayValue, path: Bool, loc: Location): ArrayValue {
+    if (this.limited) this.reach('array', array.length.le(maxLength), path, loc);
+    else this.long = true;
+    return array;
+  }
+
+  /** The arrays that a function returns. Its callers expect a real length. */
+  private returned(arrays: ArrayValue[] | undefined, path: Bool, loc: Location) {
+    // The caller of a body that stands in its place goes on with any length.
+    if (this.long && !this.limited && !this.callDepth)
+      for (const { length } of arrays ?? []) this.reach('array', length.le(maxLength), path, loc);
+    return arrays;
+  }
+
+  /**
+   * Code goes on only with what is not too long. The first proof has to show this, if it is not known. See
+   * {@link usesLimit}.
+   */
+  private reach(what: string, test: Bool, path: Bool, loc: Location, known = false) {
+    if (known || this.inClause || this.imagined) return;
     if (!this.limited) {
       this.readsLength = true;
       this.queries.push({
@@ -1515,10 +1550,44 @@ class Execution {
     const texts = args.flatMap((arg) => stringIn(arg)?.z ?? []);
     for (const z of fn.lemma ? [] : texts) for (const assume of this.limits(z, path)) this.queries.push({ assume });
     const open = fn.trusted ? texts : texts.filter((z) => !this.short(z));
-    if (open.length) this.readsLength = true;
+    const lengths = this.long
+      ? fn.params.flatMap(({ sort }, i) => (isArray(sort) ? [(args[i] as IntegerTerm).z] : []))
+      : [];
+    if (open.length || lengths.length) this.readsLength = true;
     // Nobody proved the contract of a library for strings that no engine can make.
     const engine = fn.trusted || (this.limited && !fn.lemma);
-    return this.ctx.And(path, ...open.map((z) => (engine ? engineBound(z) : lengthBound({ sort: 'string', z }))));
+    return this.ctx.And(
+      path,
+      ...open.map((z) => (engine ? engineBound(z) : lengthBound({ sort: 'string', z }))),
+      ...lengths.map((length) => length.le(maxLength)),
+    );
+  }
+
+  /**
+   * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
+   * an integer, or that `result === xs.length` gives. With only the equality, the solver has to go through the bits of the result to get that integer back.
+   */
+  private sameInteger(e: Expr, name: string, result: fp.FloatTerm, env: Env, symbol: string): fp.FloatTerm | undefined {
+    if (e.kind !== 'binary') return;
+    const { op, left, right } = e;
+    const within = (part: Expr) => this.sameInteger(part, name, result, env, symbol);
+    if (op === '&&') return within(left) ?? within(right);
+    const value = (part: Expr) => this.clause(part, new Map(env).set(name, result), this.ctx.Bool.val(false));
+    if (op === '||')
+      return left.kind === 'unary' && left.op === '!' && this.ctx.isTrue(predicate(value(left.operand), left.loc))
+        ? within(right)
+        : undefined;
+    if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
+    const whole = right.kind === 'convert' ? right.operand : right;
+    const read = whole.kind === 'string' && whole.method === 'length' ? whole.args[0]! : whole;
+    if (!['var', 'length', 'size'].includes(read.kind)) return;
+    const same = value(right);
+    if (same.sort !== 'float64' || !same.integer) return;
+    if (op === 'is') return same;
+    const { z } = same.integer;
+    // The two zeros are equal.
+    const negativeZero = z.eq(0).and(this.ctx.Bool.const(symbol + 'MinusZero'));
+    return { ...fp.floating(fp.promote(z, negativeZero)), integer: { sort: 'number', z, negativeZero } };
   }
 
   /** Evaluate a part of a contract, an invariant, a measure, an assertion or a ghost. */
@@ -1730,8 +1799,9 @@ class Execution {
         this.fresh++;
         const array = splitParts(this.ctx, z, e, (assume) => this.queries.push({ assume }));
         // JavaScript throws a RangeError for more parts than an array can hold.
-        this.reach('array', array.length.le(maxLength), path, e.loc);
-        return array;
+        this.reach('string', lengthBound({ sort: 'string', z }), path, e.loc, this.short(z));
+        this.queries.push({ assume: array.length.le(z.length().add(1)) });
+        return this.locally(array, path, e.loc);
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -1760,18 +1830,15 @@ class Execution {
           return { read: (index: Arith) => array.read(index.sub(start)), end: length };
         });
         // JavaScript throws a RangeError for a longer array, so the code after it can use the bound.
-        this.reach('array', length.le(maxLength), path, e.loc);
-        return {
-          length,
-          sort,
-          read: (index) =>
-            parts
-              .slice(0, -1)
-              .reduceRight(
-                (rest, { read, end }) => select(this.ctx, index.lt(end), read(index), rest, e.loc),
-                parts.at(-1)!.read(index),
-              ),
-        };
+        this.reach('array', length.le(Number.MAX_SAFE_INTEGER), path, e.loc, !this.long);
+        const read = (index: Arith) =>
+          parts
+            .slice(0, -1)
+            .reduceRight(
+              (rest, { read, end }) => select(this.ctx, index.lt(end), read(index), rest, e.loc),
+              parts.at(-1)!.read(index),
+            );
+        return this.locally({ length, sort, read }, path, e.loc);
       }
       case 'slice': {
         const array = this.array(e.name, env);
@@ -2242,6 +2309,19 @@ class Execution {
             });
             return { sort: 'number', z, original: source.z, negativeZero };
           }
+          const negativeZero = value.isZero().and(value.isNegative());
+          if (source.sort === 'float64' && source.sum) {
+            // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
+            const { z } = source.sum;
+            this.queries.push({
+              loc,
+              kind: e.message ? 'needed-integer' : undefined,
+              message: e.message ?? 'Conversion to int requires a safe integer',
+              hint: e.hint,
+              formula: path.and(safe(z).not()),
+            });
+            return { sort: 'number', original: value, z, negativeZero };
+          }
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
           const guard =
             product &&
@@ -2252,13 +2332,17 @@ class Execution {
             // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
             // integer over-approximates that result; all other inputs retain
             // the exact floating-point projection and conversion check.
+            // For t < 1 and n >= 1, the result is below n: t is at most 1 - 2^-53, so t*n is at most n - n/2^53. For
+            // n = 2^k, that is the next binary64 value below n. For 2^k < n < 2^(k+1), n/2^53 is more than half of the
+            // step 2^(k-52) below n, so t*n rounds to at most n - 2^(k-52).
             const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
             this.queries.push({
               assume: path.and(guard).implies(
                 abstract
                   .ge(0)
                   .and(abstract.le(product.bound.z))
-                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0))),
+                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0)))
+                  .and(product.factor.z.lt(1).and(product.bound.z.ge(1)).implies(abstract.lt(product.bound.z))),
               ),
             });
             projected = this.ctx.If(guard, abstract, projected);
@@ -2274,7 +2358,7 @@ class Execution {
             sort: 'number',
             original: value,
             z: projected,
-            negativeZero: value.isZero().and(value.isNegative()),
+            negativeZero,
           };
         }
         if (e.target === 'float32') {
@@ -2959,7 +3043,7 @@ class Execution {
         // A position in a string is a safe integer only if its length is one.
         if (result.sort === 'number' && !/CodeAt|codePointAt/.test(e.method) && !this.limited) {
           const string = args[0] as StringTerm;
-          if (!this.short(string.z)) this.reach('string', lengthBound(string), path, loc);
+          this.reach('string', lengthBound(string), path, loc, this.short(string.z));
         }
         if (e.method === 'length' && this.limited) {
           const z = args[0]!.z as Seq;
@@ -3379,7 +3463,7 @@ class Execution {
         exits.push({
           path,
           result: { sort: 'number', z: array.length },
-          arrays: [array],
+          arrays: this.returned([array], path, stmt.loc),
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -3406,7 +3490,11 @@ class Execution {
         exits.push({
           path,
           result: value,
-          arrays: records ? stmt.fields!.map((x) => this.arrayValue(x, env, path)) : undefined,
+          arrays: this.returned(
+            records ? stmt.fields!.map((x) => this.arrayValue(x, env, path)) : undefined,
+            path,
+            stmt.loc,
+          ),
           fields: records ? undefined : stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
           env,
           loc: stmt.loc,
@@ -3662,6 +3750,15 @@ class Execution {
         result = term;
         this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: holds.implies(domain) });
       } else result = this.symbol(this.termSort(fn.sort), symbol);
+      if (result.sort === 'float64' && !this.inClause)
+        for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
+      // Evidence keeps a variable so that support can name the callee.
+      if (this.evidence && result.sort === 'float64' && result.integer) {
+        const { z, negativeZero } = result.integer;
+        const integer: IntegerTerm = { sort: 'number', z: this.ctx.Int.const(symbol + 'Integer'), negativeZero };
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(integer.z.eq(z)) });
+        result = { ...fp.floating(fp.promote(integer.z, negativeZero)), integer };
+      }
       if (parts.length && result.sort === 'number') {
         const { z } = result;
         arrays = parts.map(({ name, sort }) => freshArray(this.ctx, sort, symbol + name, z));
@@ -3929,6 +4026,7 @@ class Execution {
 
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
+    this.evidence = evidence;
     this.words = this.usesWords(fn);
     this.imagined = !!(fn.lemma || fn.spec);
     dependencies(fn, (e) => {

@@ -52,6 +52,30 @@ test('quotes the source line under a diagnostic', () => {
     expect(print(missing).err).toHaveLength(1);
 });
 
+test('lists at most ten type errors that stop contracts', () => {
+  const lines = (n: number, strictNullChecks?: false) => {
+    const typeErrors = Array.from({ length: n }, (_, i) => ({
+      file: resolve('x.ts'),
+      line: i + 1,
+      column: 1,
+      message: 'TS2322 Wrong type\n  More',
+      contracts: n - i,
+    }));
+    using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    printReport({ verified: [], diagnostics: [], typeErrors, ...(strictNullChecks === false && { strictNullChecks }) });
+    return log.mock.calls.map(([line]) => line as string);
+  };
+  expect(lines(1).slice(1)).toEqual(['1 type error stops contracts:', '  x.ts:1 stops 1 contract. TS2322 Wrong type']);
+  const many = lines(12, false);
+  expect(many.filter((line) => line.includes('Wrong type'))).toHaveLength(10);
+  expect(many.slice(1, 3)).toEqual([
+    '12 type errors stop contracts:',
+    '  x.ts:1 stops 12 contracts. TS2322 Wrong type',
+  ]);
+  expect(many[12]).toBe('  and 2 more');
+  expect(many[13]).toMatch(/strictNullChecks, so tsc may not report/);
+});
+
 test('leaves out inputs that do not matter and adds the hint', () => {
   const some = { counterexample: { x: 'NaN', y: '1' }, irrelevant: ['y'], hint: 'Require finite inputs' };
   expect(print(some).err.slice(1)).toEqual(['  Counterexample  x = NaN', '  Require finite inputs']);
@@ -278,21 +302,25 @@ test('commands without files use the nearest tsconfig.json', () => {
     'one.js': source('1n'),
     'two.rts': native('1n').replace('one', 'two'),
     'plain.ts': 'export const plain = 1;',
+    'plain.test.ts': 'export const plain = 2;',
   });
   const run = (...args: string[]) => {
     const { stdout, stderr, status } = spawnSync(process.execPath, [...cli, ...args], { cwd, encoding: 'utf8' });
     return { stdout, stderr, status };
   };
   const checked = run('check');
-  expect(checked.stdout).toMatch(/2 verified, 0 diagnostics\nNot checked: 1 other project file\n$/);
+  expect(checked.stdout).toMatch(
+    /2 verified, 0 diagnostics\nNot checked: 2 other project files, of which 1 test file assumed not to run with the program\n$/,
+  );
   expect(checked.status).toBe(0);
   expect(JSON.parse(run('check', '-p', 'tsconfig.json', '--isolated', '--json').stdout)).toMatchObject({
     verified: ['one'],
-    skippedFiles: [expect.stringMatching(/plain\.ts$/), expect.stringMatching(/two\.rts$/)],
+    skippedFiles: [/plain\.ts$/, /two\.rts$/, /plain\.test\.ts$/].map((name) => expect.stringMatching(name)),
+    testFiles: [expect.stringMatching(/plain\.test\.ts$/)],
   });
   const built = run('build', '--project', '.');
   expect(built.stdout).toMatch(
-    /Wrote build[\\/]two\.js[^]*1 verified, 0 diagnostics\nNot checked: 2 other project files\n$/,
+    /Wrote build[\\/]two\.js[^]*1 verified, 0 diagnostics\nNot checked: 3 other project files, of which 1 test file assumed not to run with the program\n$/,
   );
   expect(existsSync(join(cwd, 'build/two.js'))).toBe(true);
   expect(run('check', 'one.js').stdout).toMatch(/1 verified, 0 diagnostics\n$/);

@@ -1184,8 +1184,8 @@ export class Methods {
   /** The first place that may store an array in the field which is not new. */
   private oldArray(cls: ts.ClassDeclaration, field: string): ts.Node | undefined {
     const files = this.program();
-    // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So the rest
-    // counts where the original has it.
+    // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So only the
+    // classes count there. The original counts as a whole, as only it has the constants and types of the module.
     const generated = files.filter((file) => this.checked?.generated?.has(resolve(file.fileName)));
     const kept = new Set(
       generated.flatMap((file) => file.statements.filter(ts.isClassDeclaration).map((c) => classPlace(c))),
@@ -1194,7 +1194,7 @@ export class Methods {
       const file = node.getSourceFile();
       const top = ts.findAncestor(node, ({ parent }) => parent === file)!;
       const checked = ts.isClassDeclaration(top) && kept.has(classPlace(top));
-      return generated.includes(file) ? checked : !checked;
+      return !generated.includes(file) || checked;
     };
     // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
     const isNew = (value: ts.Expression) =>
@@ -1292,7 +1292,7 @@ export class Methods {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
     for (const file of own) yield { file, ...moduleWrites(file) };
     for (const file of this.others())
-      if (!own.has(file)) yield { file, ...moduleWrites(file), properties: moduleWrites(file).foreign };
+      if (!own.has(file)) yield { file, ...moduleWrites(file), properties: new Set(moduleWrites(file).foreign.keys()) };
   }
 
   // What replaces the member `key` of a class, which is given with its base classes.
@@ -1391,6 +1391,10 @@ export class Methods {
     // Assigning to an accessor calls its setter and does not replace it.
     const replaced = this.replacement([...this.chain(receiver)], key, accessor ? 'redefined' : 'properties');
     if (replaced) throw new Error(label + ' may be replaced: ' + replaced);
+    for (const c of this.chain(receiver)) {
+      const elsewhere = this.checked?.replaced?.(c, key);
+      if (elsewhere) throw new Error(`${label} ${elsewhere}`);
+    }
     let inherited = receiver !== cls;
     for (const c of this.chain(receiver)) {
       if (c === cls) inherited = false;
@@ -1628,6 +1632,14 @@ export class Methods {
   field(type: ClassRef, key: string) {
     const declared = fieldType(this.fieldTypeNode(type, key));
     return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
+  }
+
+  /** Refuse a field of a generic class if some code gives it a value of another type. */
+  checkStores(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    if (!cls || this.fieldTypeNode(type, key)) return;
+    const problem = this.consult(() => this.misfit(cls, key));
+    if (problem) throw new Error(problem);
   }
 
   // A field read as a number must not be declared as something else. A union
@@ -2233,7 +2245,9 @@ export class Methods {
         const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
         // A call can take any overload, so the result is known only if all declare the same one.
         const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
-        return new Set(overloads.map((m) => m.type?.getText())).size > 1 ? [undefined] : overloads.slice(0, 1);
+        return new Set(overloads.map((m) => (ts.getJSDocReturnType(m) ?? m.type)?.getText())).size > 1
+          ? [undefined]
+          : overloads.slice(0, 1);
       }
       return [];
     });
@@ -2455,8 +2469,11 @@ function excludes(type: Member, value: ts.Expression) {
   return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
 }
 
-/** An error in the code around a store, or where a variable that this code uses gets a wrong value. */
-export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
+/**
+ * An error in the code around a store, or where a variable that this code uses gets a wrong value. Set `value` to follow
+ * only the variables in it.
+ */
+export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.Expression) {
   const whole = around(node);
   // The code that gives a variable its value, without the functions in it, which do not run there.
   const givers = new Set<ts.Node>();
@@ -2478,7 +2495,7 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
   };
   const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
   if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
-  follow(whole);
+  follow(value ?? whole);
   const given = (giver: ts.Node, misfit: Misfit): boolean =>
     within(giver, misfit) &&
     !ts.isFunctionLike(giver) &&

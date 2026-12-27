@@ -27,6 +27,7 @@ async function check(files: Record<string, string>, contractsOnly = true) {
     verified: report.verified.toSorted(),
     problems: report.diagnostics.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.message}`),
     without: report.withoutContract,
+    errors: report.typeErrors?.map((d) => `${d.file.slice(dir.length + 1)}:${d.line} ${d.contracts}`),
     calls: report.uncheckedCalls?.map((c) => `${c.file.slice(dir.length + 1)}:${c.line} ${c.name}`),
   };
 }
@@ -122,6 +123,7 @@ export class Small {
   get(): number { return this.n; }
 }
 `;
+const smallWith = (member: string) => small.replace(/}\n$/, `  ${member}\n}\n`);
 const load = (name: string) => `import { ${name} } from './a';\n${one}`;
 
 test('a module can ask whether it runs as CommonJS, but not change its exports', async () => {
@@ -440,6 +442,59 @@ test.each<[string, string[]]>([
     'class Same { n = 0; }\nexport function f(o: Leaf): Same { return o; }\nexport function g(s: Same): void { s.n++; }',
     both,
   ],
+  // An interface with a member that only a subclass has.
+  [
+    'class Sub extends Leaf { z = 1; }\ninterface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = 100; }',
+    both,
+  ],
+  [
+    'class Sub extends Leaf { z = 1; }\ninterface Z { n: number; y: number }\nexport function f(o: Z): void { o.n = 100; }',
+    [],
+  ],
+  [
+    "class Sub extends Leaf { z = 1; }\ninterface Z { n: string; z: number }\nexport function f(o: Z): void { o.n = 'a'; }",
+    [],
+  ],
+  [
+    'const mix = <T extends new (...a: any[]) => object>(C: T) => class extends C { z = 1; };\ninterface Z { n: number; z: number }\nexport function f(o: Z): void { o.n = 100; }',
+    both,
+  ],
+  [
+    'interface Z { n: number; z: number }\nfunction put(o: Z): void { o.n = 100; }\nexport function f(o: Leaf): void { put(Object.assign(o, { z: 1 })); }',
+    both,
+  ],
+  ['interface Z<T> { n: number; w: T }\nexport function f<T>(o: Z<T>): void { o.n = 100; }', both],
+  ['interface Z<T> { n: number; z: T }\nexport function f<T>(o: Z<T>): void { o.n = 100; }', []],
+  // A cast of the target of an assignment gives the object there no other type. It puts one of the type in its place.
+  [
+    'class Same { n = 0; }\nexport function f(h: { o?: Leaf; s: Same }): void { (h.o as undefined) = undefined; h.s.n = 100; }',
+    [],
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { (h.s as unknown as Leaf) = o; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { (h.s as unknown as Leaf) ??= o; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf, h: { s: Same }): void { [((h.s as unknown as Leaf)!)] = [o]; h.s.n = 100; }',
+    both,
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(h: { o: Leaf }): void { ((h.o as unknown as Same) ??= new Same()).n = 100; }',
+    both,
+  ],
+  // A comparison stores nothing.
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): void { const h = { s: new Same() }; if ((h.s as unknown as Leaf) === o) return; h.s.n = 100; }',
+    [],
+  ],
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): void { const v = o as unknown as null; (v as unknown as Same).n = 100; }',
+    both,
+  ],
   // `Object.assign` with a source whose type does not say what it has.
   ['function f<T extends object>(o: T, p: Partial<T>): void { Object.assign(o, p); }', both],
   ['function f(o: Leaf, p: object): void { Object.assign(o, p); }', both],
@@ -652,6 +707,36 @@ test('a class with a static field that has a value is checked', async () => {
   }
 }, 60000);
 
+test('the report counts the contracts that depend on each type error', async () => {
+  const cls = (name: string, body: string) => `export class ${name} {\n  size(): number { ${body} }\n}\n`;
+  const files = {
+    'low.ts': cls('Low', "return 'a';"),
+    'high.ts': cls('High', 'return missing;'),
+    'unused.ts': cls('Unused', "return 'a';"),
+    'use.ts':
+      "import { Low } from './low';\nimport { High } from './high';\nimport { Unused } from './unused';\n" +
+      `${one}export const all = [Unused];\n` +
+      '/** @ensures result === 1 */\nexport function first(x: number): number { new Low().size(); return 1; }\n' +
+      '/** @ensures result === 1 */\nexport function second(x: number): number { new Low().size(); new High().size(); return 1; }\n',
+  };
+  // `second` depends on both errors.
+  expect(await check(files)).toMatchObject({ verified: ['one'], errors: ['low.ts:2 2', 'high.ts:2 1'] });
+  // Each error behind the global interface stops every contract.
+  const hook =
+    "import { Low } from './low';\nimport { High } from './high';\nexport const hook = 1;\n" +
+    "declare global { interface Array<T> { a: ReturnType<Low['size']>; b: ReturnType<High['size']> } }\n";
+  const use = "import { hook } from './hook';\nexport const h = hook;\n" + one;
+  const stopped = await check({
+    'low.ts': files['low.ts'],
+    'high.ts': files['high.ts'],
+    'hook.ts': hook,
+    'use.ts': use,
+  });
+  expect(stopped).toMatchObject({ verified: [], errors: ['low.ts:2 1', 'high.ts:2 1'] });
+  expect(stopped.problems).toHaveLength(1);
+  expect((await check({ 'use.ts': one })).errors).toBeUndefined();
+});
+
 test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });
   const run = (...args: string[]) => {
@@ -675,4 +760,108 @@ test('rts check leaves functions without a contract out of a project, unless --a
     expect(run(...args)).toMatchObject({ status: 1, stderr: contains('generator function') });
   writeFileSync(join(cwd, 'a.ts'), broken);
   expect(run()).toMatchObject({ status: 2, stdout: '', stderr: contains('No file with contracts') });
+}, 60000);
+
+const other = (member: string, base = '') => `${small}export class Other ${base}{
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+  ${member}
+}
+`;
+
+test.each([
+  ['a static method', smallWith('static set(s: Small, k: number): void { s.n = k; }')],
+  ['a method', smallWith('set(k: number): void { this.n = k; }')],
+  ['an arrow function', smallWith('set = (k: number): void => { this.n = k; };')],
+  ['a setter', smallWith('set all(k: number) { this.n = k; }')],
+  ['a constructor', smallWith('constructor(k: number) { this.n = k; }')],
+  ['a method of a subclass', other('set(k: number): void { this.n = k; }', 'extends Small ')],
+  ['a method of another class', other('set(s: Small, k: number): void { s.n = k; }')],
+  ['an arrow function of another class', other('set = (s: Small, k: number): void => { s.n = k; };')],
+  ['a static method of another class', other('static set(s: Small, k: number): void { s.n = k; }')],
+  ['an increment', smallWith('up(): void { this.n++; }')],
+  ['a parameter with another value', smallWith('set(k: uint8): void { k = k * 2; this.n = k; }')],
+  ['a parameter with a wrong default', smallWith('set(k: uint8 = 300): void { this.n = k; }')],
+  ['a wider type', smallWith('set(k: int): void { this.n = k; }').replace('uint8 }', 'uint8, int }')],
+  [
+    'a field with a wrong value',
+    smallWith('m: uint8 = 0;\n  a(k: number): void { this.m = k; }\n  b(): void { this.n = this.m; }'),
+  ],
+  [
+    'a field with a wrong value, through a third one',
+    smallWith(`a: uint8 = 0;
+  b: uint8 = 0;
+  c: uint8 = 0;
+  /** @ensures result <= 255 */
+  other(): number { return this.c; }
+  set(k: number): void { this.b = this.a; this.a = this.b; this.a = k; this.c = this.a; this.n = this.b; }`),
+  ],
+])(
+  'a field cannot get a number outside the range of its type in %s without a contract',
+  async (_, code) => {
+    const { verified, problems } = await check({ 'a.ts': code });
+    expect(verified).not.toContain('Small.get');
+    expect(problems).toContainEqual(contains('can break the range of its type'));
+  },
+  60000,
+);
+
+test.each([
+  ['a constant', 'set(): void { this.n = 255; }'],
+  ['a parameter of the type', 'set(k: uint8, b: boolean): void { this.n = b ? k : 9; }'],
+  ['the field of another object', 'copy(s: Small): void { const n = this.n; this.n = s.n; s.n = n; }'],
+  ['a constant variable', 'copy(s: Small): void { const k = s.n || 5; this.n = k; }'],
+  ['fields that depend on each other', 'm: uint8 = 0;\n  swap(s: Small): void { this.m = s.n; this.n = this.m; }'],
+  ['a method with a contract', '/** @requires this.n < 255\n   * @ensures true */\n  up(): void { this.n++; }'],
+])(
+  'a field can get a number in the range of its type: %s',
+  async (_, member) => {
+    expect((await check({ 'a.ts': smallWith(member) })).verified).toContain('Small.get');
+  },
+  60000,
+);
+
+test('a copy from one subclass is no proof of a copy from the base class', async () => {
+  const code = (value: string) => `${small}export class A extends Small {}
+export class B extends Small {}
+export class Top {
+  m: uint8 = 0;
+  /** @ensures result <= 255 */
+  get(): number { return this.m; }
+  fromA(a: A): void { this.m = a.n; }
+  from(s: Small): void { this.m = s.n; }
+}
+export function set(b: B, x: number): void { ${value} }
+`;
+  expect((await check({ 'a.ts': code('void b.n;') })).verified).toContain('Top.get');
+  expect(await check({ 'a.ts': code('b.n = x;') })).toMatchObject({
+    verified: [],
+    problems: [contains('Field n is changed in line 16'), contains('Field m is changed in line 14')],
+  });
+}, 60000);
+
+test('an integer field can get the length of an array, but no sum with any number', async () => {
+  // As the pool of PixiJS.
+  const pool = (add: string) => `import type { NonNegativeInteger } from '@rattlescript/core';
+export class Pool {
+  private _count: NonNegativeInteger = 0;
+  /** @ensures Number.isInteger(result) */
+  get totalSize(): number { return this._count; }
+  ${add}
+}
+`;
+  const verified = ['Pool.get.totalSize'];
+  expect(await check({ 'a.ts': pool('fill(items: string[]): void { this._count = items.length; }') })).toMatchObject({
+    verified,
+    problems: [],
+  });
+  const files = { 'a.ts': pool('prepopulate(total: number): void { this._count += total; }') };
+  for (const contractsOnly of [true, false])
+    expect(await check(files, contractsOnly)).toMatchObject({
+      verified: [],
+      problems: [contains('Field _count is changed in line 6 of a.ts by code that is not checked')],
+    });
+  expect((await check({ 'a.ts': pool('fill(items: any): void { this._count = items.length; }') })).verified).toEqual(
+    [],
+  );
 }, 60000);

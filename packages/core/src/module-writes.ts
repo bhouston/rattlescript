@@ -15,21 +15,29 @@ import { fail, replacesNames, Unsupported } from './unsupported.js';
 export type Stored = ts.Expression | 'unseen';
 
 /** A change of a class that the code names. Without a key it is under names that the code does not write. */
-type ClassChange = { name: ts.MemberName | ts.LiteralExpression; key?: string; accessors: boolean };
+type ClassChange = {
+  name: ts.MemberName | ts.LiteralExpression;
+  key?: string;
+  accessors: boolean;
+  /** The object that `Object.assign` copies the members of. */
+  source?: ts.Expression;
+};
 
 export type ModuleWrites = {
   /** Functions, classes and other bindings assigned or declared again. */
   bindings: Set<string>;
   /** Property names assigned, deleted or redefined. */
   properties: Set<string>;
-  /** The part of `properties` that may reach an instance of a class from another file. */
-  foreign: Set<string>;
+  /** The part of `properties` that may reach an instance of a class from another file, with the objects that get it. */
+  foreign: Map<string, ts.Expression[]>;
   /** What the module stores under a name, on any object. */
   stores: Map<string, Stored[]>;
-  /** Property names that may be defined as accessors. */
-  accessors: Set<string>;
+  /** The names that `Object.assign` gives a constant with an object literal, with that constant. */
+  added: Map<string, ts.Expression[]>;
+  /** Property names that may be defined as accessors, with the objects that get them. */
+  accessors: Map<string, ts.Expression[]>;
   /** Property names defined in any way, or deleted from a prototype. Unlike an assignment, both replace an accessor. */
-  redefined: Set<string>;
+  redefined: Map<string, ts.Expression[]>;
   /** What changes in a class that is known, as in `Object.assign(Counter.prototype, methods)`. */
   classes: ClassChange[];
   /** Properties of the global object, such as `one` in `window.one = f`. A function of a script is one of them. */
@@ -38,6 +46,8 @@ export type ModuleWrites = {
   refused: Map<ts.Node, Unsupported>;
   /** The names that the file declares or imports in place of a built-in or a contract function. */
   shadowing: Unsupported[];
+  /** Code that runs a text, which can change anything. */
+  text?: Unsupported;
 };
 
 /** Whether a change of a class can replace a member: a method, an accessor or a field. */
@@ -76,7 +86,7 @@ export const wrapper = (
   ts.isSatisfiesExpression(node) ||
   ts.isNonNullExpression(node);
 
-function unwrap(givenNode: ts.Expression): ts.Expression {
+export function unwrap(givenNode: ts.Expression): ts.Expression {
   let node = givenNode;
   while (wrapper(node)) node = node.expression;
   return node;
@@ -169,10 +179,16 @@ export function reflected(node: ts.Node) {
     // `const { assign } = Object`
     const { propertyName, dotDotDotToken, parent } = name.parent;
     const from = !dotDotDotToken && ts.isVariableDeclaration(parent.parent) && parent.parent.initializer;
-    return from && reflects(from) ? memberKey(propertyName ?? name) : undefined;
+    const key = propertyName ?? name;
+    if (!from || !reflects(from)) return;
+    return ts.isComputedPropertyName(key) ? constantKey(key.expression) : key.text;
   }
-  return isAccess(callee) && reflects(callee.expression) ? accessKey(callee)?.text : undefined;
+  if (!isAccess(callee) || !reflects(callee.expression)) return;
+  return ts.isPropertyAccessExpression(callee) ? callee.name.text : constantKey(callee.argumentExpression);
 }
+
+/** The text of a key, also of one in a constant, as in `Object[key]` with `const key = 'assign'`. */
+const constantKey = (key: ts.Expression) => literalKey(constantValue(key));
 
 /** Whether an expression is `Object` or `Reflect`, or one that another module may export. */
 function reflects(expression: ts.Expression) {
@@ -604,15 +620,23 @@ export function moduleWrites(file: ts.SourceFile): ModuleWrites {
 
 /** What a file changes. The names that a module declares or imports have no effect on other files. */
 export function foreignWrites(file: ts.SourceFile): ModuleWrites {
+  const writes = namedWrites(file);
+  if (writes.text) throw writes.text;
+  return writes;
+}
+
+/** What the code of a file names as changed. A text that it runs is assumed to change nothing. */
+export function namedWrites(file: ts.SourceFile): ModuleWrites {
   const cached = cache.get(file);
   if (cached) return cached;
   const writes: ModuleWrites = {
     bindings: new Set(),
     properties: new Set(),
-    foreign: new Set(),
+    foreign: new Map(),
     stores: new Map(),
-    accessors: new Set(),
-    redefined: new Set(),
+    added: new Map(),
+    accessors: new Map(),
+    redefined: new Map(),
     classes: [],
     globals: new Map(),
     refused: new Map(),
@@ -630,18 +654,18 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
   const refuse = (changed: ReturnType<typeof builtin>) => {
     if (changed && !(isAccess(changed.parent) && isOwnMember(changed.parent))) reject(changed, replaced(changed.text));
   };
-  const store = (key: string, value: Stored) => writes.stores.set(key, [...(writes.stores.get(key) ?? []), value]);
+  const put = <T>(names: Map<string, T[]>, key: string, value: T) => names.set(key, [...(names.get(key) ?? []), value]);
   function property(key: string, object: ts.Expression, value?: Stored) {
     writes.properties.add(key);
-    if (value) store(key, value);
-    if (!ownInstance(object)) writes.foreign.add(key);
+    if (value) put(writes.stores, key, value);
+    if (!ownInstance(object)) put(writes.foreign, key, object);
     // `window.one = one` keeps the function.
     if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
     writes.globals.set(key, object);
     const replaces = (node: ts.Statement) => ts.isFunctionDeclaration(node) && node.name?.text === key;
     if (!ts.isExternalModule(file) && file.statements.some(replaces)) writes.bindings.add(key);
   }
-  function unknownNames(object: ts.Expression, accessors: boolean) {
+  function unknownNames(object: ts.Expression, accessors: boolean, source?: ts.Expression) {
     const name = className(object);
     if (!name) return;
     // A global that the file does not declare, such as `performance`, is a built-in object of the platform.
@@ -651,15 +675,15 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
         ? globalObject(parent.expression)
         : ts.isIdentifier(name) && !['exports', 'module'].includes(name.text) && isGlobal(name);
     if (platform) reject(name, replaced(name.text));
-    writes.classes.push({ name, accessors });
+    writes.classes.push({ name, accessors, source });
   }
   /** A definition or a deletion, which can replace an accessor. It counts for one class if that is known. */
   function redefine(key: string, object: ts.Expression, accessors: boolean) {
     const named = className(object);
     const name = ownInstance(object) ? instanceClass(object)!.name : named && classBinding(named) && named;
     if (name) return writes.classes.push({ name, key, accessors });
-    if (accessors) writes.accessors.add(key);
-    if (accessors || !isNewObject(object)) writes.redefined.add(key);
+    if (accessors) put(writes.accessors, key, object);
+    if (accessors || !isNewObject(object)) put(writes.redefined, key, object);
   }
   function target(givenNode: ts.Expression, value?: Stored): void {
     const node = unwrap(givenNode);
@@ -692,11 +716,12 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
     const [object, key, value] = old ? [callee.expression, call.arguments[0]] : call.arguments;
     const name = old ? 'defineProperty' : reflected(call);
     if (!name || !object) return;
-    const change = (key: string | undefined, value?: Stored, accessor = false) => {
+    const change = (key: string | undefined, value?: Stored, accessor = false, source?: ts.Expression) => {
       if (!globalObject(object)) refuse(builtin(object, true));
       else if (key === undefined || intrinsics.has(key)) reject(object, replaced(key ?? object.getText()));
-      if (key === undefined) return unknownNames(object, accessor);
+      if (key === undefined) return unknownNames(object, accessor, source);
       if (name !== 'assign' || !isNewObject(object)) property(key, object, value);
+      else put(writes.added, key, object);
     };
     const define = (key: string | undefined, descriptor?: ts.Expression) => {
       change(key, describedValue(descriptor), true);
@@ -716,7 +741,8 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
       remove(object, literal);
       change(literal);
     } else if (name === 'assign')
-      for (const source of call.arguments.slice(1)) each(source, (key, value) => change(key, value ?? 'unseen'));
+      for (const source of call.arguments.slice(1))
+        each(source, (key, value) => change(key, value ?? 'unseen', false, source));
   }
   function variable(name: ts.BindingName): void {
     if (ts.isIdentifier(name)) writes.bindings.add(name.text);
@@ -731,7 +757,10 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
       const local = !trusted && !isGlobal(node) && !ts.findAncestor(node, ts.isModuleDeclaration);
       (local ? note : reject)(node, shadowed(node.text));
     }
-    if (ts.isIdentifier(node) && runsText(node)) reject(node, replacesNames(node));
+    if (ts.isIdentifier(node) && runsText(node)) {
+      if (trusted) reject(node, replacesNames(node));
+      else writes.text ??= new Unsupported(node, replacesNames(node));
+    }
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))

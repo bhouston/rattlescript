@@ -1,8 +1,8 @@
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { memberKey, wrapper } from './module-writes.js';
 import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
-import { location, type Unsupported } from './unsupported.js';
+import { location, Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
 
 // Code that no check reads can replace a built-in object or method, or a method of a checked class. `moduleWrites` finds
@@ -60,6 +60,14 @@ function inheritedField(node: ts.Node, checker: ts.TypeChecker) {
   }
   if (!ts.isPropertyAccessExpression(node)) return;
   return optional(checker.getSymbolAtLocation(node.name)) ? node.name : undefined;
+}
+
+/** Fails at a syntax error, because the rest of such a file can be anything. */
+export function readable(file: ts.SourceFile) {
+  const [error] = (file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics;
+  if (!error) return;
+  const at = file.statements.find(({ end }) => end >= error.start!) ?? file.endOfFileToken;
+  throw new Unsupported(at, `TS${error.code} ${ts.flattenDiagnosticMessageText(error.messageText, ' ')}`);
 }
 
 export function mayReplace({ node, message }: Unsupported) {
@@ -140,6 +148,10 @@ export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, 
   search(user);
   return { found, members };
 }
+
+/** A name for a member of a class in a file. */
+export const memberPlace = (file: string, cls: ts.ClassDeclaration, key: string) =>
+  [resolve(file), cls.name?.text, key].join('\0');
 
 const baseOf = (cls: ts.ClassLikeDeclaration) =>
   cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];

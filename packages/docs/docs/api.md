@@ -26,9 +26,11 @@ const { outputs, diagnostics } = await compile(['pixel.rts']);
 ```ts
 import { loadProject, verify } from '@rattlescript/core';
 
-const { files, compilerOptions } = loadProject([], { project: 'packages/a' });
-const report = await verify(files, { compilerOptions });
+const { files, compilerOptions, skipped } = loadProject([], { project: 'packages/a' });
+const report = await verify(files, { compilerOptions, otherFiles: skipped });
 ```
+
+`otherFiles` names files that are not checked. Without it, `verify` does not see [code in them that makes a proof wrong](tsconfig.md#which-files-are-checked), such as a subclass that overrides a method.
 
 The programmatic compiler returns JavaScript and declarations in memory.
 
