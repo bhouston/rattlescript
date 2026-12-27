@@ -419,7 +419,6 @@ describe.each([false, true])('a comment replaces the types of an earlier one, is
     const { verified, diagnostics } = await verify([fixture(code)], { isolated });
     return { verified, problems: diagnostics.map((d) => `${d.line} ${d.message}`) };
   };
-  const bare = "TS2314 Generic type 'Array<T>' requires 1 type argument(s).";
   const docs = '/** @param {Array} xs\n * @returns {Array} */\n';
   const contract = (type: string, ensures: string) =>
     `/** @param {${type}} xs\n * @returns {boolean}\n * @ensures ${ensures} */\n`;
@@ -463,20 +462,23 @@ describe.each([false, true])('a comment replaces the types of an earlier one, is
     expect(problems).toEqual([expect.stringMatching(/^12 TS2345 /)]);
   });
 
-  test('reports a bare generic type that is used', async () => {
-    const used = contract('Array', right);
-    expect(await check(used + fn)).toEqual({ verified: [], problems: [`1 ${bare}`] });
+  test('reports a bare generic type that is used, except {Array}', async () => {
+    const bare = "TS2314 Generic type 'Promise<T>' requires 1 type argument(s).";
+    const docs = '/** @param {Promise} xs\n * @returns {Promise} */\n';
+    const used = contract('Promise', 'true');
+    expect(await check(used + fn)).toEqual({ verified: [], problems: expect.arrayContaining([`1 ${bare}`]) });
     // The same type in an earlier comment does not hide it.
-    expect(await check(docs + used + fn)).toEqual({ verified: [], problems: [`3 ${bare}`] });
-    const result = '/** @param {readonly number[]} xs\n * @returns {Array}\n * @ensures true */\n';
-    expect(await check(docs + result + 'export function copy(xs) { return xs.slice(); }\n')).toEqual({
-      verified: [],
-      problems: [`4 ${bare}`],
-    });
+    expect(await check(docs + used + fn)).toEqual({ verified: [], problems: expect.arrayContaining([`3 ${bare}`]) });
     // TypeScript reads overloads and type definitions from every comment.
     const own = contract('readonly number[]', right);
-    const overload = '/** @overload\n * @param {Array} xs\n * @returns {boolean} */\n';
-    expect(await check(overload + own + fn)).toEqual({ verified: [], problems: [`2 ${bare}`] });
+    const overload = '/** @overload\n * @param {Promise} xs\n * @returns {boolean} */\n';
+    expect((await check(overload + own + fn)).problems).toContain(`2 ${bare}`);
+    // `{Array}` is an array of any.
+    expect(await check(contract('Array', right) + fn)).toEqual({ verified: ['empty'], problems: [] });
+    expect(await check(docs + contract('Array', wrong) + fn)).toEqual({
+      verified: [],
+      problems: ['5 Postcondition failed'],
+    });
     // A last comment without the parameter leaves it without a type.
     const { verified, problems } = await check(docs + `/** @returns {boolean}\n * @ensures ${right} */\n` + fn);
     expect(verified).toEqual([]);

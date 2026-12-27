@@ -23,9 +23,9 @@ export const sequenceClause = new RegExp('\\b(?:' + facts.join('|') + ')\\s*\\('
  */
 const fields = {
   length: { sort: 'number', refinement: 'uint32' },
-  '#contents': { sort: 'bigint' },
+  '#array contents': { sort: 'bigint' },
   // A dense, extensible array with the standard methods and no other observable behavior.
-  '#ordinary': { sort: 'boolean' },
+  '#array ordinary': { sort: 'boolean' },
 } satisfies Record<string, Omit<HeapField, 'name'>>;
 export const lengthField = fields.length;
 type Key = keyof typeof fields;
@@ -112,7 +112,7 @@ export function sequenceFact(
   if (!object?.sequence) return fail(target, 'Expected an array that a precondition or an invariant declares');
   const boolean = (expr: Expr): Typed => ({ sort: 'boolean', expr });
   if (!relation) {
-    const ordinary = read(array, '#ordinary', slot, mode.entry);
+    const ordinary = read(array, '#array ordinary', slot, mode.entry);
     if (op === 'writableRanges') return boolean(ordinary);
     const capacity = lowering.expected(rest[0]!, scope, mode, 'number');
     const length = read(array, 'length', slot, mode.entry);
@@ -124,8 +124,8 @@ export function sequenceFact(
       ),
     );
   }
-  const before = read(array, '#contents', slot, true);
-  const contents = read(array, '#contents', slot);
+  const before = read(array, '#array contents', slot, true);
+  const contents = read(array, '#array contents', slot);
   if (op === 'shifted') {
     const nonempty = binary('>', read(array, 'length', slot, true), literal(0, array));
     const rest: Expr = { kind: 'sequence', op: 'shift', args: [before], loc: array.loc };
@@ -156,17 +156,17 @@ export function sequenceEffect(
 ): Stmt[] {
   const { expr: array } = target;
   const loc = location(node);
-  const contents = read(array, '#contents', slot);
+  const contents = read(array, '#array contents', slot);
   const length = read(array, 'length', slot);
   const statements: Stmt[] = [
-    { kind: 'assert', expr: read(array, '#ordinary', slot), refinement: 'writableRanges', loc },
+    { kind: 'assert', expr: read(array, '#array ordinary', slot), refinement: 'writableRanges', loc },
   ];
   const change = (op: string, inputs: Expr[]) =>
-    statements.push(write(array, '#contents', { kind: 'sequence', op, args: [...inputs, contents], loc }, slot));
+    statements.push(write(array, '#array contents', { kind: 'sequence', op, args: [...inputs, contents], loc }, slot));
   if (method === 'push' && args.length) {
     // All arguments are evaluated before the first element is written, and none of them can write.
     for (const record of args)
-      statements.push(write(array, '#contents', append(lowering, record, contents, scope, {}), slot));
+      statements.push(write(array, '#array contents', append(lowering, record, contents, scope, {}), slot));
     const longer = binary('+', length, literal(args.length, length));
     const fits = binary('<=', longer, literal(maxLength, length));
     statements.push({ kind: 'assert', expr: fits, refinement: 'uint32', loc });
@@ -191,7 +191,10 @@ export function sequenceEffect(
     statements.push({ kind: 'assert', expr, refinement: 'uint32', loc });
     change('resize', [value]);
     // A longer array has holes at the end.
-    statements.push(write(array, '#ordinary', binary('<=', value, length), slot), write(array, 'length', value, slot));
+    statements.push(
+      write(array, '#array ordinary', binary('<=', value, length), slot),
+      write(array, 'length', value, slot),
+    );
   } else return fail(node, 'Expected push(...records), shift() or an assignment to the length');
   return statements;
 }
@@ -202,7 +205,7 @@ export function newArray(name: string, loc: Expr['loc'], slot: Slot): Stmt[] {
   return [
     { kind: 'const', name, expr: { kind: 'new', loc }, loc },
     write(array, 'length', literal(0, array), slot),
-    write(array, '#contents', { kind: 'sequence', op: 'empty', args: [], loc }, slot),
-    write(array, '#ordinary', literal(true, array), slot),
+    write(array, '#array contents', { kind: 'sequence', op: 'empty', args: [], loc }, slot),
+    write(array, '#array ordinary', literal(true, array), slot),
   ];
 }
