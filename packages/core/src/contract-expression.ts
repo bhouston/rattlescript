@@ -97,37 +97,67 @@ export const loopMarkers = ['invariant', 'decreases'];
 /** The tags of a comment before a statement: a fact to prove there, and a lemma to use there. */
 const statementTags = ['assert', 'lemma'];
 
-/** Whether a node is a statement in a list of statements: in a block, or after a `case` of a `switch`. */
-const inBlock = (node: ts.Node) => !!node.parent && (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent));
+/** A list of statements: a block, or the statements after a `case` or `default` of a `switch`. */
+type StatementList = ts.Block | ts.CaseOrDefaultClause;
+const isList = (node: ts.Node): node is StatementList => ts.isBlock(node) || ts.isCaseOrDefaultClause(node);
 
-const ends = new WeakMap<ts.Block, ts.JSDocTag[]>();
 /**
- * The tags of the last JSDoc comment between the last statement of a block and its closing brace. TypeScript attaches
- * that comment to no node, so it is parsed here, in a text that has it at the same line and offset.
+ * Whether a statement is the whole branch of an `if` or the whole body of a loop, without braces. The rewrite puts it
+ * in braces together with the calls of the comment before it. A declaration is left out: the braces would give
+ * `if (c) let x = 1;`, which no program can have, a meaning. So is the statement of a label, which `continue` can name.
  */
-function endTags(block: ts.Block): ts.JSDocTag[] {
-  let tags = ends.get(block);
+export function bare(node: ts.Node): boolean {
+  const { parent } = node;
+  if (!parent) return false;
+  const whole = ts.isIfStatement(parent)
+    ? node === parent.thenStatement || node === parent.elseStatement
+    : ts.isIterationStatement(parent, false) && node === parent.statement;
+  let inner = node;
+  while (ts.isLabeledStatement(inner)) inner = inner.statement;
+  const declares =
+    ts.isDeclarationStatement(inner) ||
+    (ts.isVariableStatement(inner) && !!(inner.declarationList.flags & ts.NodeFlags.BlockScoped));
+  return whole && !declares;
+}
+
+/** Whether a comment before a statement can state something there: the statement is in a list, or is a whole branch. */
+const placed = (node: ts.Node) => (!!node.parent && isList(node.parent)) || bare(node);
+
+/** Where a list of statements ends: at the closing brace of a block, or at the next `case` or the brace of a `switch`. */
+export function listEnd(list: ts.Node): number {
+  if (!ts.isCaseOrDefaultClause(list)) return list.end - 1;
+  const { clauses } = list.parent;
+  return clauses[clauses.indexOf(list) + 1]?.getStart() ?? list.parent.end - 1;
+}
+
+const ends = new WeakMap<StatementList, ts.JSDocTag[]>();
+/**
+ * The tags of the last JSDoc comment between the last statement of a list and its end. TypeScript attaches that comment
+ * to no statement, so it is parsed here, in a text that has it at the same line and offset.
+ */
+function endTags(list: StatementList): ts.JSDocTag[] {
+  let tags = ends.get(list);
   if (tags) return tags;
-  const { text, fileName } = block.getSourceFile();
+  const { text, fileName } = list.getSourceFile();
   // Like the comment before a statement: one on the line of the token before it belongs to that token.
   const range = ts
-    .getLeadingCommentRanges(text, block.statements.end)
+    .getLeadingCommentRanges(text, list.statements.end)
     ?.findLast(({ pos }) => text.startsWith('/**', pos));
   tags = [];
-  if (range && text.slice(range.end).trimStart().startsWith('}')) {
+  if (range && range.end + /^\s*/.exec(text.slice(range.end))![0].length === listEnd(list)) {
     const padded = text.slice(0, range.pos).replaceAll(/[^\r\n]/g, ' ') + text.slice(range.pos, range.end) + ';';
     const [statement] = ts.createSourceFile(fileName, padded, ts.ScriptTarget.ES2022, true).statements;
     if (statement) tags = [...ts.getJSDocTags(statement)];
   }
-  ends.set(block, tags);
+  ends.set(list, tags);
   return tags;
 }
 const endAssertions = (node: ts.Node) =>
-  ts.isBlock(node) ? endTags(node).filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
+  isList(node) ? endTags(node).filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
 
-/** Whether the last statement of a block leaves it, so that nothing gets to its closing brace. */
+/** Whether the last statement of a list leaves it, so that nothing gets to its end. */
 function leaves(node: ts.Node): boolean {
-  const last = ts.isBlock(node) && node.statements.at(-1);
+  const last = isList(node) && node.statements.at(-1);
   return !!last && (ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isBreakOrContinueStatement(last));
 }
 
@@ -149,7 +179,7 @@ export interface BodyComment {
   /** Absent for assertions and callbacks. */
   loop?: ts.IterationStatement;
   callback?: ts.ArrowFunction;
-  /** Set for assertions at the end of the block `node`, where no statement follows. */
+  /** Set for assertions at the end of the list of statements `node`, where no statement follows. */
   end?: true;
 }
 
@@ -170,9 +200,9 @@ export function bodyComments(host: ts.Node): BodyComment[] {
     }
     if (ts.isClassLike(node)) return;
     const loop = ts.isIterationStatement(node, false) && node;
-    if (loop || inBlock(node)) {
+    if (loop || placed(node)) {
       const tags = ts.getJSDocTags(node);
-      const assertions = inBlock(node) ? tags.filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
+      const assertions = placed(node) ? tags.filter(({ tagName }) => statementTags.includes(tagName.text)) : [];
       if (assertions.length) found.push({ node, tags: assertions });
       const clauses = tags.filter(({ tagName }) => loopMarkers.includes(tagName.text));
       if (loop && clauses.length) found.push({ node, tags: clauses, loop });
@@ -185,7 +215,7 @@ export function bodyComments(host: ts.Node): BodyComment[] {
   if (body) visit(body);
   // The calls of a loop go into its body, after those of a callback in its head.
   const place = ({ node, loop, callback, end }: BodyComment) =>
-    end ? node.end - 1 : (loop?.statement ?? callback?.body ?? node).getStart();
+    end ? listEnd(node) : (loop?.statement ?? callback?.body ?? node).getStart();
   return found.sort((a, b) => place(a) - place(b));
 }
 
@@ -219,13 +249,13 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
   const loop = ts.isIterationStatement(node, false);
   const callback = reduceCallback(node);
   let measured = false;
-  const before = loop || callback || inBlock(node) ? ts.getJSDocTags(node) : [];
+  const before = loop || callback || placed(node) ? ts.getJSDocTags(node) : [];
   for (const tag of [...before, ...endAssertions(node)]) {
     const name = tag.tagName.text;
     if (loop && (name === 'requires' || name === 'ensures'))
       return { tag, message: `@${name} belongs to a function. Use @invariant before a loop` };
     const read = statementTags.includes(name)
-      ? inBlock(node) || !before.includes(tag)
+      ? placed(node) || !before.includes(tag)
       : callback
         ? name === 'invariant'
         : loop && loopMarkers.includes(name);
