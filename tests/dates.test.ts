@@ -124,7 +124,7 @@ test.each([
   ['d: Date', 'd.setHours(0); return 1;', 'Date.setHours ' + change],
   ['d: Date', 'return d.setTime(0);', 'Date.setTime ' + change],
   ['d: Date', 'return d.toISOString().length;', 'Date.toISOString is unsupported. Use getTime'],
-  ['d: Date', 'return `${d}`.length;', 'Conversion to string requires'],
+  ['d: Date', 'const t = `${d}`; return +d;', 'd can be an object, whose own code runs in this conversion'],
   // A Date that the function makes stays in the function.
   ['x: number', 'let d = new Date(x); return +d;', 'A local for new Date(x) must be a const'],
   ['x: number', 'const e: Date | null = new Date(x); return +e;', 'A local for new Date(x) must have the type Date'],

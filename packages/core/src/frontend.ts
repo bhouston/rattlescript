@@ -20,7 +20,7 @@ import {
 } from './records.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
-import { genericField } from './generic-fields.js';
+import { genericField, resultField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
@@ -49,7 +49,6 @@ import {
 import {
   either,
   opaque,
-  textOnly,
   parameterName as typeParameterName,
   scalar,
   numeric,
@@ -117,6 +116,7 @@ import {
   search,
   withoutName,
 } from './lower-arrays.js';
+import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
 import { assign, variables } from './lower-locals.js';
 import {
   chained,
@@ -440,7 +440,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const updated = lowering.updates.get(node);
   if (updated) return updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
-  const own = methods?.expression(lowering, node, scope, mode) ?? awaited(lowering, node, scope, mode, use);
+  const own =
+    methods?.expression(lowering, node, scope, mode) ??
+    awaited(lowering, node, scope, mode, use) ??
+    localFunction(lowering, node, scope, mode);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -595,6 +598,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const ofParameter = genericField(lowering, node, scope, mode);
   if (ofParameter) return ofParameter;
+  const ofResult = resultField(lowering, node, scope, mode);
+  if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
   const field = recordValue(lowering, node, scope, mode);
@@ -831,10 +836,9 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
       return [...parts(part.left), ...parts(part.right)];
     // A message can name a value that TypeScript has ruled out, as in the last branch over a union.
     const { sort, expr } = expression(lowering, part, scope, executable, {});
-    // Its toString method can throw or do anything else.
     if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
     if (sort !== 'unknown') return [expr];
-    return [oneOf(lowering, expr, 'string|number|bigint|boolean|null|undefined', textOnly).expr];
+    return [{ kind: 'coerce', to: 'string', operand: expr, loc: expr.loc }];
   };
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
@@ -925,6 +929,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
+  if (ts.isFunctionDeclaration(node) && innerDeclaration(lowering, node, scope)) return [];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
   if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);
   // A plain block runs once. Its own scope keeps shadowing locals apart.
@@ -961,8 +966,18 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
-    if (!call.questionDotToken && lowering.signatureOf(call.expression)?.fn.lemma) {
-      const { expr } = lowering.expression(call, scope, contract, { lemma: true });
+    // A `@lemma` comment is a call of the marker with the call of the lemma.
+    const comment = !call.questionDotToken && generated(call) && marker(checker, call) === 'lemma';
+    const use = comment ? call.arguments.at(0) : call;
+    const proved =
+      use && ts.isCallExpression(use) && !use.questionDotToken && lowering.signatureOf(use.expression)?.fn.lemma;
+    if (comment && (!proved || call.arguments.length !== 1))
+      fail(call, 'Expected the call of one lemma after @lemma, as in @lemma name(a, b)');
+    if (proved && ts.isCallExpression(use)) {
+      // Such a call would run, and the proof takes it for erased.
+      if (!comment && !lowering.fn.lemma && !isNative(node.getSourceFile()))
+        fail(call, 'Use a lemma in a comment before a statement, as in /** @lemma name(a, b) */, so that no call runs');
+      const { expr } = lowering.expression(use, scope, contract, { lemma: true });
       return [{ kind: 'lemma', expr, loc }];
     }
     const updated = collectionUpdate(lowering, call, scope);
@@ -988,7 +1003,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       const expr = lowering.expected(condition || arg, scope, assertion, 'boolean');
       return [{ loc: condition ? location(condition) : loc, kind: 'assert', expr }];
     }
-    if (!call.questionDotToken && (lowering.signatureOf(call.expression) || calledParameter(lowering, call))) {
+    const known =
+      !!lowering.signatureOf(call.expression) || !!calledParameter(lowering, call) || callsInner(lowering, call);
+    if (!call.questionDotToken && known) {
       const name = `#call:${loc.line}:${loc.column}`;
       const { expr } = lowering.expression(call, scope, executable, { statement: true, bind: name, array: true });
       return [{ loc, kind: 'const', name, expr }];
@@ -2031,11 +2048,12 @@ export function lower(
         const result = (isAsync(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
+        if (lemma && trusted) fail(node, 'A lemma cannot have @trusted. Only its proof makes it true');
         if (
           lemma &&
           (node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword) ||
             objects.size ||
-            node.type?.kind !== ts.SyntaxKind.VoidKeyword)
+            (isNative(file) ? node.type?.kind !== ts.SyntaxKind.VoidKeyword : !returnsVoid))
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');

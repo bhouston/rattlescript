@@ -273,13 +273,13 @@ function named(p?: Props): number { return p ? 1 : 0; }
     expect(await f(param, result, body, post)).toEqual({ verified: true, messages: [] });
     expect(await f(param, result, body, `!(${post})`)).toEqual({ verified: false, messages: ['Postcondition failed'] });
   });
-  const kinds = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+  const kinds = 'u can be an object, whose own code runs in this conversion';
   test.each([
     ['p?: Props', 'string | number', 'return p!.gap;', 'p can be undefined'],
     ['p?: Props', 'number', 'return named(p);', 'Precondition failed calling named'],
     ['p?: Props', 'number', "return typeof p?.gap === 'string' ? 1 : p!.n;", 'p can be undefined'],
     ['u: any', 'string | number', 'return gapOf({ gap: u as string | number, n: 1 });', 'Precondition failed calling'],
-    ['u: any', 'string', "return typeof u === 'number' ? 'n' : `${u}`;", kinds],
+    ['p: Props, u: any', 'string', "return typeof u === 'number' ? 'n' : `${u}`;", kinds],
     ["p?: { kind: 'n'; v: number } | { kind: 's'; v: string }", 'number', 'return p ? 1 : 0;', 'can be optional'],
   ])('refuses f(%s): %s { %s }', async (param, result, body, message) => {
     const { verified, messages } = await f(param, result, body);

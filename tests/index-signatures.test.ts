@@ -494,7 +494,7 @@ function first(x: string | number): number { return typeof x === 'string' ? 1 : 
     expect(await f(param, result, body, post)).toEqual({ verified: true, messages: [] });
     expect(await f(param, result, body, `!(${post})`)).toEqual({ verified: false, messages: ['Postcondition failed'] });
   });
-  const kinds = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+  const kinds = 'r.a can be an object, whose own code runs in this conversion';
   test.each([
     // A missing key.
     ['r: Values', 'string | number', 'return r.a;', 'Return type invariant failed: number|string'],

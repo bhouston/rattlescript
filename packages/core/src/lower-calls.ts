@@ -4,7 +4,8 @@ import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sort
 import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
-import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
+import { functionArgument } from './local-functions.js';
+import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   byPlace,
   children,
@@ -18,7 +19,7 @@ import {
   nullable,
   sortParts,
 } from './ir.js';
-import type { Expr, Fn, Param, Shape, Sort } from './ir.js';
+import type { ArraySort, Expr, Fn, Param, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -49,7 +50,7 @@ import {
   type Signature,
   type Use,
 } from './lowering.js';
-import { checkFieldConstraints } from './generic-fields.js';
+import { checkFieldConstraints, givenRecord, givenRecords } from './generic-fields.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { isAsync, refuseUnawaited } from './lower-await.js';
@@ -306,11 +307,15 @@ function instantiation(
     if (!isGeneric(base)) continue;
     let given: Sort;
     if (isArray(sort)) {
+      const records = givenRecords(lowering, arg, typeParameterName(base), declaredName(fn.name));
+      if (records) lowered.set(arg, records);
       const array = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
-      if (!isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
-      given = elementSort(array);
+      if (!records && !isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
+      given = records?.sort ?? elementSort(array as ArraySort);
     } else {
-      const value = lowering.expression(arg, scope, mode);
+      const value =
+        givenRecord(lowering, arg, typeParameterName(base), declaredName(fn.name)) ??
+        lowering.expression(arg, scope, mode);
       lowered.set(arg, value);
       given = value.sort;
     }
@@ -326,6 +331,12 @@ function instantiation(
       null: parts.null && !nil.null,
       undefined: parts.undefined && !nil.undefined,
     });
+    const before = types[base] && sortParts(types[base]).base;
+    if (before && parts.base && before !== parts.base && (recordFields(before) || recordFields(parts.base)))
+      fail(
+        arg,
+        `The arguments give the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} objects of different types. Declare them with one type, or with the same fields of the same types`,
+      );
     if (value) types[base] = types[base] ? common(types[base], value, arg, fail) : value;
   }
   for (const sort of [...fn.params.map((p) => p.sort), fn.arrayResult ?? fn.sort]) {
@@ -437,11 +448,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
-  if (target.fn.functions)
-    fail(
-      node,
-      `Calls to functions with a ${isAsync(target.declaration) ? 'promise' : 'function'} parameter are unsupported`,
-    );
+  const functionTypes = target.fn.functions ?? {};
+  if (isAsync(target.declaration) && target.fn.functions)
+    fail(node, 'Calls to functions with a promise parameter are unsupported');
   if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
@@ -546,10 +555,24 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     lowering.expected(value, scope, mode, 'bigint');
   }
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  const elements = target.fn.arrayResult && sortParts(elementSort(sortOf(target.fn.arrayResult))).base;
+  if (recordFields(elements))
+    fail(
+      node,
+      `${declaredName(target.fn.name)} returns an array of a type parameter that this call gives an object. Only a result that is one object, or no object, is supported there`,
+    );
   if (types) checkFieldConstraints(node, types, { ...target, name: declaredName(target.fn.name) }, lowering, checker);
   const unread: Expr[] = [];
+  const functions = Object.entries(functionTypes).map(([name, type]) => {
+    const at = inputs.indexOf(name);
+    if (at < 0 || unreadInputs[at] || node.arguments.some(ts.isSpreadElement))
+      return fail(node, `Cannot tell which function this call passes for ${name}`);
+    const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
+    return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
+  });
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
+    if (functionTypes[input]) return [];
     if (unreadInputs[i]) {
       if (!passed || isUndefined(lowering, passed, scope)) return [];
       const locals =
@@ -599,6 +622,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
     if (isArray(sort)) {
+      // An array of records for a type parameter. See `givenRecords`.
+      const records = lowered.get(arg);
+      if (records && `${records.sort}[]` === sort) return [records.expr];
       if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
         fail(arg, `Expected the name of a ${sort} array`);
       // The callee reads the current state. Only an array result could keep a reference to it.
@@ -624,6 +650,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       args: [...args, ...unread],
       ...((target.fn.fields ?? target.fn.recordResult) && { bind: use.bind }),
       ...(callback && { callback }),
+      ...(functions.length && { functions: Object.fromEntries(functions) }),
     },
   };
   return overloadResult(lowering, node, target, result, use);

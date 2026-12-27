@@ -258,7 +258,7 @@ test.each([
     [{ a: 0n, b: 1n }, 5n],
   ],
   ['the default of a given field', 'result === 1n', '{ a = 1n }: { a?: bigint }', 'a', [{ a: 2n }]],
-  ['an update as the entry value', 'result === a', '{ a }: { a: bigint }', '(() => a)()', undefined],
+  ['a function that reads a field', 'result === a', '{ a }: { a: bigint }', '(() => a + 1n)()', [{ a: 1n }]],
   ['a parameter with the name of the function', 'result === 1n', '{ f }: { f: bigint }', 'f', [{ f: 2n }]],
   [
     'two reads of one object',
@@ -276,7 +276,6 @@ test.each([
 export function f(${params}): bigint { return ${value}; }`;
   const report = await verify([save(source)]);
   expect(report.verified).toEqual([]);
-  if (!args) return;
   expect(messages(report)).toEqual(['Postcondition failed']);
   const { f } = await load(source);
   const result = f(...([...args] as unknown[]));

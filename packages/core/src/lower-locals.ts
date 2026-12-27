@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { innerDeclaration } from './local-functions.js';
 import { arraySort, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
@@ -8,6 +9,7 @@ import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.j
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
+import { heldRecord } from './generic-fields.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
 import { chained, createdLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
@@ -25,6 +27,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   // A var here behaves like let. See `checkVars`.
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
+    if (!ghost && innerDeclaration(lowering, d, scope)) return [];
     const record =
       !ghost &&
       d.initializer &&
@@ -93,6 +96,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
     });
+    const held = !ghost && heldRecord(lowering, d, name, initial, scope, flags === ts.NodeFlags.Const);
+    if (held) return held;
     if (initial.expr.kind === 'call' && initial.expr.bind) {
       scalarOnly(false);
       bindRecord(lowering, d.name, signatures.get(initial.expr.name)!.fn.fields!);

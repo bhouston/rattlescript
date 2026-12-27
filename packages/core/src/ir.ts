@@ -190,6 +190,9 @@ export type Expr = { loc: Location } & (
   // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
   // `hint` names a type that makes the conversion unnecessary.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
+  // `Number(x)` or `String(x)` of an unknown value that is none of the kinds whose result is known. For an object, it
+  // runs code of that object, and a symbol has no number.
+  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
@@ -235,6 +238,8 @@ export type Expr = { loc: Location } & (
       bind?: string;
       args: Expr[];
       callback?: { name: string; loc: Location };
+      /** What the call passes to each parameter that is a function. */
+      functions?: { [parameter: string]: FunctionArgument };
     }
   // An inline pure arrow over a readonly dense array. `map` is array-valued and
   // appears only as a const initializer, a return value or inside another array value.
@@ -264,6 +269,10 @@ export type Expr = { loc: Location } & (
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
   // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
   | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
+  // An object as a value of a type parameter: a value that has these fields, in the order of `recordFields`. Nothing
+  // says that it is another object than any other. With `elements`, it is the array of the objects in an array of
+  // records: the values are the arrays of the fields, and `elements` is the array of `identities`.
+  | { kind: 'record'; sort: Generic; values: Expr[]; elements?: string }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
@@ -326,11 +335,20 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'string':
     case 'sequence':
     case 'apply':
-    case 'call':
       return { ...e, args: e.args.map((x) => f(x)) };
+    case 'call': {
+      const args = e.args.map((x) => f(x));
+      if (!e.functions) return { ...e, args };
+      const functions = Object.entries(e.functions).map(([name, given]) => [
+        name,
+        'body' in given ? { ...given, body: f(given.body) } : given,
+      ]);
+      return { ...e, args, functions: Object.fromEntries(functions) };
+    }
     case 'elements':
     case 'fresh':
     case 'push':
+    case 'record':
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
@@ -341,6 +359,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'date':
       return { ...e, operand: f(e.operand), ...('args' in e && { args: e.args.map((x) => f(x)) }) };
     case 'convert':
+    case 'coerce':
     case 'lengthOf':
     case 'unary':
     case 'increase':
@@ -539,6 +558,12 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
 
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
+
+/**
+ * A function that a call passes: a function parameter of the caller, or an expression over parameters of its own and
+ * values of the caller. The expression changes nothing, and the engine proves that it has a value for all arguments.
+ */
+export type FunctionArgument = { parameter: string } | { params: { name: string; sort: Sort }[]; body: Expr };
 
 /** The type of a parameter that is a function. */
 export interface FunctionType {

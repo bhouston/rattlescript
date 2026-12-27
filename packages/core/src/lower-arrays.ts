@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { callbackArgument } from './inner-functions.js';
 import {
   arraySort,
   declared,
@@ -219,7 +220,7 @@ export const typedParameter = (lowering: Lowering, param: ts.ParameterDeclaratio
   typedAs(lowering, typeOf(param), name, { sort, expr: { kind: 'var', name, loc: location(param) } });
 
 /** {@link typedAs} for the result of a callback. */
-function typedResult(lowering: Lowering, arrow: ts.ArrowFunction, value: Typed): Typed {
+export function typedResult(lowering: Lowering, arrow: ts.SignatureDeclaration, value: Typed): Typed {
   const name = '#returned';
   const { sort, check } = typedAs(lowering, arrow.type ?? ts.getJSDocReturnType(arrow), name, value);
   return check ? check({ sort, expr: { kind: 'var', name, loc: value.expr.loc } }) : value;
@@ -335,7 +336,7 @@ export function iterate(
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
   if (!['every', 'some', 'find', 'findIndex', 'map', 'filter'].includes(method)) fail(node, unsupportedMethod(method));
-  const arrow = node.arguments[0];
+  const arrow = callbackArgument(lowering, node.arguments[0], scope);
   if (
     node.typeArguments ||
     node.arguments.length !== 1 ||
@@ -440,7 +441,8 @@ export function reduce(
 ): Typed {
   const { checker } = lowering;
   const loc = location(node);
-  const [arrow, initial] = node.arguments;
+  const initial = node.arguments[1];
+  const arrow = callbackArgument(lowering, node.arguments[0], scope);
   if (node.arguments.length !== 2 || !initial)
     return fail(node, 'Expected reduce((acc, x) => e, init) with an explicit initial value');
   if (

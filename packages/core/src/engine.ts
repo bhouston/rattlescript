@@ -67,6 +67,8 @@ import {
 } from './arrays.js';
 import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type Coll } from './collections.js';
 import { resultArrays } from './records.js';
+import { conversions, converts } from './conversions.js';
+import { numberOnly, testFirst, textOnly } from './scalar.js';
 import type { Settings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
@@ -143,7 +145,16 @@ import {
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { watch } from './solver-limits.js';
-import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
+import {
+  admitted,
+  instantiate,
+  isValue,
+  NullableElements,
+  parameterOf,
+  recordFields,
+  special,
+  strictlyEqual,
+} from './generics.js';
 import type { GenericTerm } from './generics.js';
 
 let context: Promise<Context> | undefined;
@@ -388,6 +399,8 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 
 // A field map has the key '.' + its name, which no binding has.
 type Env = Map<string, AnyTerm | Cells | Coll | FieldMap>;
+/** What a function parameter of a callee is in a call: a function parameter of the checked function, or what the caller wrote. */
+type Given = { name: string } | { params: { name: string; sort: Sort }[]; body: Expr; env: Env };
 /** A path that leaves a list of statements before its end, with the locals and fields as they are there. */
 interface Leave {
   path: Bool;
@@ -568,7 +581,8 @@ function select(
   throw new Unsupported(loc, 'Mismatched branch types');
 }
 
-const named = (e: Expr) => (e.kind === 'var' && !e.name.startsWith('#') ? sourceNames(e.name) : 'The value');
+const named = (e: Expr) =>
+  e.kind === 'var' && !/^(?:#|__rattlescript)/.test(e.name) ? sourceNames(e.name) : 'The value';
 
 interface Live {
   object: ObjectTerm;
@@ -666,12 +680,19 @@ class Execution {
   /** Where a field got one of these objects. */
   private readonly leaks: { path: Bool; loc: Location }[] = [];
 
+  /** The function whose body runs now, if it runs on its own and is no contract. */
+  private executing?: Fn;
+
   constructor(
     private ctx: Context,
     private functions: Fn[],
     private options: Partial<Settings>,
     private groups: Map<string, Fn[]>,
     private throws: ReadonlySet<string>,
+    /** Those that can throw without a conversion. */
+    private throwing: ReadonlySet<string>,
+    /** See `conversions`. */
+    private converting: ReadonlyMap<string, ReadonlySet<string>>,
     /** The functions whose proof needs the limit of a length, or undefined if this one may not use it. */
     private limited: ReadonlySet<string> | undefined,
     // Candidates dropped by earlier rounds. The lowered IR stays unchanged
@@ -778,6 +799,72 @@ class Execution {
 
   /** The arguments of function parameters that some call gives a number that is not known to be an integer. */
   private readonly fractional = new Set<string>();
+
+  /** What each function parameter of the function that a call runs stands for. The checked function has none. */
+  private given = new Map<string, Given>();
+
+  /** What a call passed for the function parameter that an expression calls, if a call runs. */
+  private passed({ name, loc }: Extract<Expr, { kind: 'apply' }>): Given | undefined {
+    // A field such as `.id` of a type parameter is no function parameter.
+    if (name.startsWith('.')) return;
+    const given = this.given.get(name);
+    if (!given && this.callDepth) throw new Unsupported(loc, `Expected the function that the call passes for ${name}`);
+    return given;
+  }
+
+  /** What the function parameters of a callee stand for in a call. The caller proves that each one is a function. */
+  private functionArguments(fn: Fn, e: Extract<Expr, { kind: 'call' }>, env: Env, path: Bool): Map<string, Given> {
+    const given = new Map<string, Given>();
+    for (const [name, value] of Object.entries(e.functions ?? {})) {
+      if ('parameter' in value) {
+        given.set(name, this.given.get(value.parameter) ?? { name: value.parameter });
+        if (this.callDepth && !this.given.has(value.parameter))
+          throw new Unsupported(e.loc, `Expected the function that the call passes for ${value.parameter}`);
+        continue;
+      }
+      const own = { ...value, env: new Map(env) };
+      // It has to give a value of its type for every argument, because the callee was proved for such a function.
+      let domain = path;
+      const args = value.params.map(({ sort }) => {
+        const name = 'argument' + this.fresh++;
+        if (isMixed(sort)) {
+          const { term, domain: admitted } = this.arbitrary(sort, name);
+          domain = domain.and(admitted);
+          return term;
+        }
+        const term = this.symbol(this.termSort(sort), name);
+        if (term.sort === 'number') domain = domain.and(safe(term.z));
+        if (term.sort === 'string') domain = domain.and(lengthBound(term));
+        return term;
+      });
+      this.computed(own, args, domain, e.loc);
+      given.set(name, own);
+    }
+    for (const name of Object.keys(fn.functions ?? {}))
+      if (!given.has(name)) throw new Unsupported(e.loc, `Expected the function that the call passes for ${name}`);
+    return given;
+  }
+
+  /** The value of a function that a call passed. It is an expression that assumes nothing, like an array callback. */
+  private computed({ params, body, env }: Extract<Given, { body: Expr }>, args: AnyTerm[], path: Bool, loc: Location) {
+    if (args.length !== params.length) throw new Unsupported(loc, 'Incorrect argument count');
+    const scope = new Map(env);
+    params.forEach(({ name, sort }, i) => {
+      if (!this.fits(args[i]!, sort))
+        throw new Unsupported(loc, 'Incorrect argument type for a function that is passed');
+      scope.set(name, args[i]!);
+    });
+    const first = this.queries.length;
+    this.quantifierDepth++;
+    try {
+      const result = this.anyExpr(body, scope, path);
+      for (let i = first; i < this.queries.length; i++)
+        if ('assume' in this.queries[i]!) throw new Unsupported(loc, 'Impure function argument');
+      return result;
+    } finally {
+      this.quantifierDepth--;
+    }
+  }
 
   /** The result of a parameter that is a function. It has no assumptions, so that a quantifier can have one. */
   private apply({ name, sort, loc, args: given, fresh }: Extract<Expr, { kind: 'apply' }>, args: Term[]): Term {
@@ -1510,7 +1597,41 @@ class Execution {
 
   /** Evaluate a part of a contract, an invariant, a measure, an assertion or a ghost. */
   private clause(e: Expr, env: Env, path: Bool): Term {
-    return this.unexecuted(() => this.expr(e, env, path));
+    return this.executingIn(undefined, () => this.unexecuted(() => this.expr(e, env, path)));
+  }
+
+  private executingIn<R>(fn: Fn | undefined, run: () => R): R {
+    const { executing } = this;
+    this.executing = fn;
+    try {
+      return run();
+    } finally {
+      this.executing = executing;
+    }
+  }
+
+  /** Whether a value can be an object whose own code runs here in a conversion. See `conversions`. */
+  private runs(e: Expr): boolean {
+    return !!this.executing && e.kind === 'var' && !!this.converting.get(this.executing.name)?.has(e.name);
+  }
+
+  /** `Number(x)` or `String(x)` where the kind of the value does not say the result. */
+  private coerce(e: Extract<Expr, { kind: 'coerce' }>, env: Env, path: Bool): Term {
+    const value = this.untyped(this.anyExpr(e.operand, env, path), e.loc);
+    const refuse = (message: string, ...names: string[]) =>
+      this.queries.push({ loc: e.loc, message, formula: path.and(hasTag(value, ...names)) });
+    const code = `${named(e.operand)} can be an object, whose own code runs in this conversion and can change what the check relies on. ${testFirst}`;
+    // A contract needs one result, and each round of a callback has its own.
+    if (!this.executing || this.quantifierDepth) {
+      refuse(e.to === 'string' ? textOnly : numberOnly, 'object', 'function', 'symbol');
+      if (e.to === 'string') refuse('Number to string conversion requires a safe integer', 'number');
+      else refuse(numberOnly, 'string', 'bigint');
+      return this.unread(e.to, e.loc, env, path);
+    }
+    if (!this.runs(e.operand)) refuse(code, 'object', 'function');
+    const result = this.symbol(e.to, 'converted' + this.fresh++);
+    if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
+    return result;
   }
 
   private unexecuted<R>(run: () => R): R {
@@ -1685,8 +1806,34 @@ class Execution {
     return at(count.z);
   }
 
+  /** What is known of an object as a value of a type parameter: what its sort says, and each of its fields. */
+  private recordFacts(
+    e: Extract<Expr, { kind: 'record' }>,
+    term: GenericTerm,
+    fields: AnyTerm[],
+    env: Env,
+    path: Bool,
+  ) {
+    const { loc } = e;
+    const first = this.queries.length;
+    const scope = new Map(env).set('#record', term);
+    const [object, value]: Expr[] = [
+      { kind: 'var', name: '#record', loc },
+      { kind: 'var', name: '#field', loc },
+    ];
+    const facts = recordFields(e.sort)!.map(({ name, sort }, i) => {
+      scope.set('#field', fields[i]!);
+      const own: Expr = { kind: 'apply', name: '.' + name, sort, args: [object!], loc };
+      return predicate(this.expr({ kind: 'binary', op: 'is', left: own, right: value!, loc }, scope, path), loc);
+    });
+    // The facts hold on every path, so nothing may depend on this one.
+    if (this.queries.length > first) throw new Unsupported(loc, 'Unsupported field of an object for a type parameter');
+    return this.ctx.And(admitted(e.sort, term.z), ...facts);
+  }
+
   private isArrayExpr(e: Expr): boolean {
     return (
+      (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
       e.kind === 'elements' ||
@@ -1719,6 +1866,28 @@ class Execution {
         // JavaScript throws a RangeError for more parts than an array can hold.
         if (!this.inClause && !this.imagined) this.queries.push({ assume: path.implies(array.length.le(maxLength)) });
         return array;
+      }
+      case 'record': {
+        const ids = this.array(e.elements!, env);
+        if (!ids) throw new Unsupported(e.loc, 'Expected an array of objects');
+        const fields = e.values.map((x) => this.arrayValue(x, env, path));
+        const read = (index: Arith): GenericTerm => ({
+          sort: 'generic',
+          type: e.sort,
+          z: (ids.read(index) as Term).z as Arith,
+        });
+        // The array is a parameter, so each object in it has its fields on every path.
+        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const facts = this.recordFacts(
+          e,
+          read(index),
+          fields.map((field) => field.read(index)),
+          env,
+          path,
+        );
+        const inside = index.ge(0).and(index.lt(ids.length));
+        this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
+        return { length: ids.length, sort: e.sort, read };
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -1866,17 +2035,30 @@ class Execution {
       this.notNull(args[0] as ObjectTerm, 'The object can be null', receiver!.loc, path);
     // Arguments belong to the caller. Only calls in the callee consume
     // another level, even when the callee itself has no postconditions.
+    const functions = this.functionArguments(fn, e, env, path);
+    const { given } = this;
     this.callDepth++;
     this.arrays = arrays;
+    this.given = functions;
     try {
       if (fn.spec) {
         const statement = fn.body[0];
         if (fn.body.length !== 1 || statement?.kind !== 'return')
           throw new Unsupported(loc, 'Expected a single specification expression');
         const scope: Env = new Map(fn.params.map((p, i) => [p.name, args[i]!]));
-        return { result: this.anyExpr(statement.expr, scope, path) };
+        return { result: this.executingIn(undefined, () => this.anyExpr(statement.expr, scope, path)) };
       }
       if (this.quantifierDepth) throw new Unsupported(loc, 'Expected a specification function');
+      if (this.converting.has(fn.name))
+        fn.params.forEach(({ name }, i) => {
+          const arg = args[i]!;
+          if (arg.sort !== 'unknown' || !this.converting.get(fn.name)!.has(name) || this.runs(e.args[i]!)) return;
+          this.queries.push({
+            loc: e.args[i]!.loc,
+            message: `${named(e.args[i]!)} can be an object, whose own code runs in ${declaredName(fn.name)} and can change what the check relies on. ${testFirst}`,
+            formula: path.and(hasTag(arg, 'object', 'function')),
+          });
+        });
       const { result, output, arrays: made } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
@@ -1890,6 +2072,7 @@ class Execution {
     } finally {
       this.callDepth--;
       this.arrays = caller;
+      this.given = given;
     }
   }
 
@@ -1924,6 +2107,7 @@ class Execution {
 
   /** Whether an expression can throw although its checks hold. Methods record their own throws. */
   private risky(e: Expr, env: Env): boolean {
+    if (e.kind === 'coerce') return true;
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
     if (this.handler?.guarded) {
@@ -2682,6 +2866,8 @@ class Execution {
       }
       case 'test':
         return bool(this.typeTest(e, env, path));
+      case 'coerce':
+        return this.coerce(e, env, path);
       case 'lengthOf':
         return this.unknownLength(e, env, path);
       case 'date':
@@ -2985,11 +3171,19 @@ class Execution {
         );
         return { sort: 'bigint', z: apply.call(...args) as Arith };
       }
-      case 'apply':
-        return this.apply(
-          e,
-          e.args.map((x) => evaluate(x)),
-        );
+      case 'apply': {
+        const args = e.args.map((x) => evaluate(x));
+        const given = this.passed(e);
+        if (!given) return this.apply(e, args);
+        return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);
+      }
+      case 'record': {
+        const term: GenericTerm = { sort: 'generic', type: e.sort, z: this.ctx.Int.const('#record' + this.fresh++) };
+        const fields = e.values.map((x) => evaluate(x));
+        // The values are those of the fields of one object, so some value has them, whatever the path is.
+        this.queries.push({ assume: this.recordFacts(e, term, fields, env, path) });
+        return term;
+      }
       case 'external': {
         const result = this.external(e, env, path);
         if (!result) throw new Unsupported(loc, 'Expected a non-void external method');
@@ -3718,7 +3912,7 @@ class Execution {
     const outer = this.preserved;
     const kept = fn.preserves?.map((slot) => ({ ...slot, object: this.object(slot.object, env, path) }));
     if (kept) this.preserved = [...outer, ...kept];
-    const fallthrough = this.block(fn.body, new Map(env), path, exits);
+    const fallthrough = this.executingIn(fn, () => this.block(fn.body, new Map(env), path, exits));
     this.preserved = outer;
     const throws = this.throws.has(fn.name);
     const thrown = handler?.thrown.slice(thrownBefore) ?? [];
@@ -3767,7 +3961,8 @@ class Execution {
       }
     for (const exit of exits) for (const term of [exit.result, ...(exit.fields ?? [])]) this.stored(term, exit.path);
     path = this.ctx.Or(...exits.map((exit) => exit.path));
-    if (!call && throws && !this.limited && fn.ensures.length)
+    // A conversion can always return as well, and the solver can be slow with the text of a value of any type.
+    if (!call && this.throwing.has(fn.name) && !this.limited && fn.ensures.length)
       this.queries.push({
         loc,
         message: 'Every permitted input throws, so the postconditions say nothing',
@@ -4141,14 +4336,20 @@ function escaping(body: Stmt[]): Stmt[] {
 
 /**
  * The functions with a throw statement, or with a call of such a function, where no `catch` guards it. A package
- * function is one of them, because its contract does not say that it returns.
+ * function is one of them, because its contract does not say that it returns. With `conversions`, one that can run the
+ * code of an object is too.
  */
-export function mayThrow(functions: Fn[]): Set<string> {
+export function mayThrow(functions: Fn[], conversions = true): Set<string> {
   const throws = new Set<string>();
   for (const { name, body, trusted, functions: called = {} } of functions) {
     // A promise can be rejected. Nothing but the function that takes it reads it.
     const waits = Object.values(called).some(({ promise }) => promise);
-    if (trusted || waits || [...statements(escaping(body))].some((s) => s.kind === 'throw')) throws.add(name);
+    if (
+      trusted ||
+      waits ||
+      [...statements(escaping(body))].some((s) => s.kind === 'throw' || (conversions && converts(s)))
+    )
+      throws.add(name);
   }
   if (!throws.size) return throws;
   const calls = functions.map(({ name, body }) => [name, [...calledIn(escaping(body)).keys()]] as const);
@@ -4198,6 +4399,8 @@ async function solveAlone(
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
   const throws = mayThrow(functions);
+  const throwing = mayThrow(functions, false);
+  const converting = conversions(functions);
   // The functions that are proved only because a string cannot be too long, and those that call one of them.
   const limited = new Set<string>();
   // These and the functions that are checked, if they may use that.
@@ -4222,7 +4425,18 @@ async function solveAlone(
     let answering: Answering | undefined;
     try {
       const ctx = await contexts.create();
-      execution = new Execution(ctx, functions, settings, groups, throws, limits, dropped, houdini);
+      execution = new Execution(
+        ctx,
+        functions,
+        settings,
+        groups,
+        throws,
+        throwing,
+        converting,
+        limits,
+        dropped,
+        houdini,
+      );
       execution.integers.allowed = integers;
       const problem = execution.build(fn, !!items);
       ({ used } = execution.integers);
