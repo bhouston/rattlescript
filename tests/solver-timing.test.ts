@@ -5,7 +5,13 @@ import { afterAll, expect, test, vi } from 'vitest';
 import type { Solver } from 'z3-solver';
 import { getContext } from '../packages/core/src/engine.js';
 import { limitSolver, resourceCount } from '../packages/core/src/solver-limits.js';
-import { createVerificationSession, verify, type Options, type QueryTiming } from '../packages/core/src/verify.js';
+import {
+  createVerificationSession,
+  verify,
+  verifyWithEvidence,
+  type Options,
+  type QueryTiming,
+} from '../packages/core/src/verify.js';
 import { sharedContext } from './shared-context.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'rattlescript-limits-'));
@@ -240,6 +246,72 @@ export function round(value: number, precision: number): number {
     Array.from({ length: 3 }, () => ['sample', 'sat']),
   );
   for (const { resources } of checks) expect(resources).toBeLessThan(100_000);
+});
+
+// The contract of `toDate` for a number is about a float64, and the goals are about a Date.
+test('facts about a float64 that a goal does not name leave it provable and refutable', async () => {
+  const file = join(directory, 'unrelated.ts');
+  const code = (hours: number) => `import type { int } from '@rattlescript/core';
+type DateArg<D extends Date> = D | number | string;
+/** @trusted
+ * @fresh
+ * @ensures date: implies(argument instanceof Date, Object.is(+result, +argument))
+ * @ensures number: implies(typeof argument === 'number', Object.is(+result, +new Date(argument))) */
+export function toDate<T extends Date>(argument: DateArg<T>): T { return Reflect.construct(Date, [argument]) as T; }
+/** @fresh
+ * @ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15 && hours >= 0 && hours <= 23, +result >= +date - ${hours} * 3600000) */
+export function setHours<T extends Date>(date: DateArg<T>, hours: int): T { const d = toDate(date); d.setHours(hours); return d; }
+/** @fresh
+ * @ensures implies(date instanceof Date && !Number.isNaN(+date) && !Number.isNaN(+result), +result < +date + ${hours} * 3600000) */
+export function startOfHour<T extends Date>(date: DateArg<T>): T { const d = toDate(date); d.setMinutes(0, 0, 0); return d; }`;
+  const run = async (hours: number) => {
+    writeFileSync(file, code(hours));
+    const { verified, diagnostics } = await verify([file], { queryResourceLimit: 300_000 });
+    return { verified, diagnostics: diagnostics.map(({ message, counterexample }) => ({ message, counterexample })) };
+  };
+  expect(await run(75)).toEqual({ verified: ['setHours', 'startOfHour'], diagnostics: [] });
+  const failed = {
+    message: 'Postcondition failed',
+    counterexample: expect.objectContaining({ date: expect.stringContaining('new Date(') }),
+  };
+  expect(await run(-24)).toEqual({ verified: [], diagnostics: [failed, failed] });
+
+  // Evidence and certificates are about the goal with all of its facts, whichever attempt proved it.
+  writeFileSync(file, code(75));
+  const { evidence } = await verifyWithEvidence([file], { queryResourceLimit: 300_000 });
+  const goals = evidence.map(({ goals }) => goals.find(({ violation }) => violation === 'Postcondition failed'));
+  const proved = expect.objectContaining({
+    result: 'unsat',
+    support: expect.objectContaining({ used: [{ kind: 'callee', name: 'toDate' }] }),
+  });
+  expect(goals).toEqual([proved, proved]);
+  const certified = await verify([file], { queryResourceLimit: 300_000, requireCertificates: true });
+  expect(certified.verified).toEqual([]);
+  expect(certified.diagnostics).toHaveLength(2);
+});
+
+test('a violation without the facts about a float64 is no counterexample', async () => {
+  const file = join(directory, 'needed.ts');
+  // The result is 1 only because the cube of a number from 1 to 2 is at least 1, which takes many steps.
+  writeFileSync(
+    file,
+    `import type { int } from '@rattlescript/core';
+/** @trusted
+ * @ensures result >= 1 && result <= 2 */
+function some(): number { return 1; }
+/** @trusted
+ * @ensures implies(x * x * x >= 1, result === 1) */
+function pick(x: number): int { return 1; }
+/** @ensures result === 1 */
+export function one(): int { return pick(some()); }`,
+  );
+  const events: QueryTiming[] = [];
+  const { diagnostics } = await verify([file], { queryResourceLimit: 100_000, onQuery: (event) => events.push(event) });
+  expect(events).toContainEqual(expect.objectContaining({ strategy: 'retry', outcome: 'sat' }));
+  expect(diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringMatching(/^Inconclusive solver result for Postcondition failed/) }),
+  ]);
+  expect(diagnostics[0]).not.toHaveProperty('counterexample');
 });
 
 test('an impossible contract is found if that takes millions of steps', async () => {
