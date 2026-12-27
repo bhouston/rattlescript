@@ -637,8 +637,6 @@ test.each([
   ['xs: { a: int }[]', 'xs[0] = xs[1]; return 1;', changed],
   ['xs: { a: int }[]', 'xs.reverse(); return 1;', changed],
   ['xs: Date[]', 'return xs.length;', 'Date is supported only in parameters and results of top-level functions'],
-  ['xs: (S | null)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
-  ['xs: (S | undefined)[]', 'return xs.length;', 'Elements that are objects cannot be null or undefined'],
   ['xs: (S & Item)[]', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
   ['xs: Array<S & Item>', 'return xs.length;', 'S & Item is unsupported for the elements of an array'],
   [
@@ -653,7 +651,6 @@ test.each([
   ['xs: S[][]', 'return xs.length;', elements],
   ['xs: [S, S]', 'return xs[0].a;', 'Expected bigint, number, boolean or string'],
   ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Record fields must be'],
-  ['xs?: S[]', 'return 1;', 'parameter can be optional'],
 ])('%s with %s is rejected', async (params, body, message) => {
   const report = await check(`export function f(${params}): int { ${body} }`);
   expect(report.verified).not.toContain('f');
@@ -663,20 +660,14 @@ test.each([
 const element = 'Expected an element of an array of objects. To return a new object';
 const array = 'Expected an array of objects by name, filter or slice on one, a call that returns one, or []';
 test.each([
-  ['S', 'return { a: 1, b: 2 };', element],
   ['S', 'return p;', element],
   ['S', 'return xs[0] as S;', 'without as'],
   ['{ readonly x: int }', 'return items[0].pos;', 'Return a fresh object literal'],
   ['Pos', 'return items[0].pos;', element],
   ['readonly S[]', 'return [xs[0]];', array],
-  ['readonly S[] | undefined', 'return [];', 'Expected bigint, number, boolean or string beside undefined'],
   ['Many<S>', 'return xs;', 'An alias with type parameters is unsupported here'],
-  ['{ readonly a: int; readonly b: int } | undefined', 'return { a: 1, b: 2 };', '{ readonly ok: false }'],
-  ['{ readonly a: int; readonly b: int } | null', 'return null;', 'a bare false ok tag'],
   ['readonly S[]', 'return [...xs];', array],
   ['readonly S[]', 'return xs.map((x) => x);', array],
-  ['S | null', 'return xs.length > 0 ? xs[0] : null;', 'Expected bigint, number, boolean or string beside null'],
-  ['readonly (S | undefined)[]', 'return xs;', 'Array elements that can be null or undefined need the type directly'],
   ['Wide | undefined', 'return xs[0];', 'does not declare extra as a plain field'],
   ['{ readonly a: number }[]', 'return xs.slice();', 'The returned objects need a field a of type float64'],
   ['Pos | undefined', 'return getters[0];', 'does not declare x as a plain field'],

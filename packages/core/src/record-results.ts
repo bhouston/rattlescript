@@ -679,10 +679,11 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
   return naming;
 }
 
-/** Whether an expression makes or chooses an array: `a ?? b`, a call of filter, slice or map, or of a function. */
+/** Whether an expression makes an array, by a call of filter, slice, map or a function, or chooses one as `a ?? b`. */
 export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const node = strip(given);
-  if (isChoice(lowering, node)) return lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node));
+  if (ts.isBinaryExpression(node) && isChoice(lowering, node))
+    return lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node));
   if (!ts.isCallExpression(node) || node.questionDotToken) return false;
   const made = lowering.signatureOf(node.expression)?.fn;
   if (made) return !!made.arrayResult || !!made.recordResult?.array;
