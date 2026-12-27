@@ -660,7 +660,7 @@ A method can also take an array of numbers, strings, booleans or bigints that it
 
 ## Read an array of objects in a method
 
-A method can read an array of plain objects in a parameter and in a field of `this`, with the [forms of a function](rts.md#read-an-array-of-records): lengths, fields of elements, loops, searches with a callback, `filter` and results such as `Item | undefined`.
+A method can read an array of plain objects in a parameter and in a field of `this`, with these [forms of a function](rts.md#read-an-array-of-records): lengths, fields of elements, loops, searches with a callback, `map` to numbers, `filter`, and results such as `Item | undefined`. For another form, such as `[...this.items]`, use a function.
 
 ```ts
 export interface Item {
