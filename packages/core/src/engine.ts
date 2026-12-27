@@ -639,6 +639,8 @@ class Execution {
   private inClause = false;
   /** Whether the function is a lemma or a specification. Its arguments can be such strings too. */
   private imagined = false;
+  /** Whether each fact that a proof uses has to be named. */
+  private evidence = false;
   /** The strings of {@link stored}. */
   private readonly existing = new Map<number, { z: Seq; path: Bool }>();
   /** Whether the code reads the length of a string, so that the limit can matter. */
@@ -3623,6 +3625,13 @@ class Execution {
       } else result = this.symbol(this.termSort(fn.sort), symbol);
       if (result.sort === 'float64' && !this.inClause)
         for (const post of fn.ensures) result = this.sameInteger(post.expr, post.result, result, env, symbol) ?? result;
+      // Evidence keeps a variable so that support can name the callee.
+      if (this.evidence && result.sort === 'float64' && result.integer) {
+        const { z, negativeZero } = result.integer;
+        const integer: IntegerTerm = { sort: 'number', z: this.ctx.Int.const(symbol + 'Integer'), negativeZero };
+        this.queries.push({ source: { kind: 'callee', name: fn.name }, assume: path.implies(integer.z.eq(z)) });
+        result = { ...fp.floating(fp.promote(integer.z, negativeZero)), integer };
+      }
       if (parts.length && result.sort === 'number') {
         const { z } = result;
         arrays = parts.map(({ name, sort }) => freshArray(this.ctx, sort, symbol + name, z));
@@ -3889,6 +3898,7 @@ class Execution {
 
   /** Execute the function on arbitrary inputs. For evidence, keep each declared field range as a separate assumption. */
   build(fn: Fn, evidence: boolean): Problem {
+    this.evidence = evidence;
     this.words = this.usesWords(fn);
     this.imagined = !!this.limited && !!(fn.lemma || fn.spec);
     dependencies(fn, (e) => {
