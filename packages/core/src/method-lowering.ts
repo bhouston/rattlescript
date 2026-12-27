@@ -385,6 +385,8 @@ function lowerWith(
   const heap: HeapField[] = [];
   /** A read of the size of an object without a known class, which can be a map. */
   let sized: ts.Node | undefined;
+  /** Whether the method changes a map in a field or makes one. */
+  let changesMap = false;
   interface Body {
     method: Callable;
     /** What the caller knows of array lengths and arguments, if the body depends on it. */
@@ -760,7 +762,6 @@ function lowerWith(
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
     const said = fieldType(annotation);
-    if (said?.map?.problem) fail(node, said.map.problem);
     // Nothing checks what other code stores in the array.
     const typed = said?.items ? undefined : said;
     // An object without a class can be any object that the program stores in the field.
@@ -1262,6 +1263,9 @@ function lowerWith(
         const own = type && classSequences(type);
         const states = (kind: 'arrays' | 'capacities') =>
           sequences[kind].has(path + '.' + key) || own?.[kind].has('this.' + key);
+        const through = ts.isPropertyAccessExpression(
+          ts.findAncestor(node.parent, (n) => !ts.isParenthesizedExpression(n))!,
+        );
         const layouts = { view: views.views, integer: views.integers, flag: views.flags, owner: views.owners };
         const stated = states('arrays')
           ? 'sequence'
@@ -1270,15 +1274,14 @@ function lowerWith(
             : ((Object.keys(layouts) as (keyof typeof layouts)[]).find((kind) => layouts[kind].has(path + '.' + key)) ??
               (widths.has(path + '.' + key) ? 'array' : undefined) ??
               // A field that the code reads through holds an object.
-              (ts.isPropertyAccessExpression(ts.findAncestor(node.parent, (n) => !ts.isParenthesizedExpression(n))!) &&
-              !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))
+              (through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))
                 ? 'owner'
                 : undefined));
         // The capacity and the length are integers.
         if (stated && stated !== 'array') found.numeric = true;
         const declared = use(object, key, node, stated);
-        // Code that is not checked can change the map of another object that holds it, at any time.
-        if (declared.map && code) fail(node, `A ${declared.map.name} is unsupported in an invariant`);
+        // Code that is not checked can change the map of another object that holds it, at any time, but not the field.
+        if (declared.map && code && through) fail(node, `A ${declared.map.name} is unsupported in an invariant`);
         access(object, key, kind, node, mode);
         return { object, key, declared };
       }
@@ -1546,8 +1549,7 @@ function lowerWith(
       const stated = !annotation && views.nulls.has(path + '.' + key);
       const domain: NullableDomain | undefined = stated ? { null: true, undefined: false } : nullableDomain(annotation);
       const whole = !domain?.numeric && !stated ? fieldType(annotation) : undefined;
-      // A comparison with null needs no more of a map with unsupported types.
-      if (!domain || (whole && !whole.map?.problem)) return;
+      if (!domain || whole) return;
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
       if (methods.accessor(type, key) || (stated && (methods.stringFields(type)?.has(key) || methods.field(type, key))))
         fail(node, 'Expected an ordinary untyped null field');
@@ -2071,6 +2073,7 @@ function lowerWith(
         if (places.length > 1) fail(right, `Expected a new ${map.name} for each field`);
         const { object, key: field, id } = first!;
         const local = name(id, '#new');
+        changesMap = true;
         return [
           ...newMap(checker, right, map, '#new' + id, slot(right)),
           { kind: 'write', object, field, value: local, loc },
@@ -2311,6 +2314,7 @@ function lowerWith(
       if (map) {
         const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
         accesses.push({ root, key: key ?? '#map', kind: 'write', element: true });
+        changesMap = true;
         return mapUpdate(mapUse(lowering, scope, effect), effect, map, temporaries++);
       }
       const { expr } = call(lowering, effect, scope, {}, true);
@@ -2444,13 +2448,13 @@ function lowerWith(
   } else if ((storesCell || resizes) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
     // A readonly array can be the array of a field.
     fail((storesCell ?? resizes)!, 'A write to an array is unsupported in a method with a readonly array');
-  if (sized && heap.some(({ keys }) => keys))
+  if (sized && changesMap)
     fail(
       sized,
       `${sized.getText()} can be the size of a map in a field. Declare the type of the object as a class or a map`,
     );
   // The parameter is a value here, and it can be the map of a field.
-  if (heap.some(({ keys }) => keys) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isCollection(sort))))
+  if (changesMap && bodies.some(({ fn }) => fn.params.some(({ sort }) => isCollection(sort))))
     fail(
       root,
       'A map in a field is unsupported in a method with a Map or a Set as a parameter, because both can be the same object. Use the field in a method without this parameter',
