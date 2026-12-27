@@ -61,7 +61,7 @@ import {
 import { checkFieldConstraints, givenRecord, givenRecords } from './generic-fields.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
-import { isAsync, refuseUnawaited } from './lower-await.js';
+import { givesPromise, isAsync, refuseUnawaited } from './lower-await.js';
 
 // Admit a small syntactic subset whose runtime behaviour cannot depend on
 // captures, exceptions, calls or writes. The solver still has to prove growth.
@@ -459,14 +459,14 @@ export function functionCall(
   const target = lowering.signatureOf(node.expression);
   // A postcondition reads the parameters as they are at entry, so the value is that of the argument.
   if (isEntryCall(node, checker))
-    return isAsync(declaration) && mode.inContract
+    return givesPromise(declaration) && mode.inContract
       ? lowering.expression(node.arguments[0]!, scope, mode, use)
       : fail(node, entryOnly);
   if (!target)
     return (
       aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')
     );
-  if (isAsync(target.declaration)) refuseUnawaited(lowering, node);
+  if (givesPromise(target.declaration)) refuseUnawaited(lowering, node);
   if (target.uncallable)
     fail(
       node,

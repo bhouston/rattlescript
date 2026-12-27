@@ -55,7 +55,7 @@ Code that is not checked can still change what a proof relies on. RattleScript l
 - If a script, a file without imports and exports, declares a name such as `Math`, functions that use a built-in object are errors. The names that a module declares or imports, such as its own `isNaN`, change nothing in other files, and neither does an assignment to a local variable.
 - If it writes a property called `every`, functions that read or call a built-in member of that name are errors.
 - If it changes a class, as `Counter.prototype.next = f` and `Object.assign(Counter.prototype, methods)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of the changed class.
-- If it has a subclass that overrides a method without a contract, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. With a contract, the override is [checked against that of the base class](classes.md#override-a-method). A subclass that only adds other members is accepted.
+- If it has a subclass that overrides a method or a getter without a contract, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. With a contract, the override is [checked against that of the base class](classes.md#override-a-method). A subclass that only adds other members is accepted.
 - If it gives a checked function another value, as in `(clamp as any) = other`, that function is an error.
 
 ```text
@@ -863,7 +863,7 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 
 - **`await p` gives any value of the type of the promise.** Here `raw` is any bigint. Each `await` of a promise gives a value of its own, also two of the same parameter, because an object of a subclass of `Promise` can answer differently each time. Await once and keep the value in a `const`.
 - **A rejected promise throws at the `await`.** A `try` around it reaches its `catch` and `finally`, and the function is listed as one that [may throw](#functions-that-throw).
-- **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`.
+- **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`. `f` can also be a function with `@trusted` or of a package that [gives a promise](contracts.md#a-function-that-gives-a-promise).
 - **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise. In a `try` statement they are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - **`await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.**
 - **A new array can be the result.** `Promise<bigint[]>` is a result type if the function makes the array itself, and `const ys = await f(n)` gives the caller an array that nothing else can change. An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
@@ -920,18 +920,19 @@ export async function before(o: { balance: bigint }): Promise<bigint> {
 }
 ```
 
-- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map` or a `Set`. A scalar or an object with fields can be `null` or `undefined`. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `unknown` are rejected.
+- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map`, a `Set` or a value of type `unknown`. A scalar, an object with fields or an array can be `null` or `undefined`. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `any` are rejected.
+- **Values of type `unknown`.** After an `await`, the check still knows a scalar and what `typeof x` gives, but nothing that can change in an object, such as the `length` of an array or the time of a `Date`. Parse the value with a [Zod schema](contracts.md#zod-schemas) to use its fields, as in `async (x: unknown) => S.parse(x).q`.
 - **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/rattlescript/issues/1017)).
 - **Read what you need into constants.** A check such as `if (o.x === null) return 0n;` or `if (s.kind === 'circle')` says nothing about `o.x` or `s.kind` after an `await`. Read the field into a `const` first, or repeat the check.
-- **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`. A `@trusted` function or a function of a package that gets such an array is trusted not to keep it and change it later. The check relies on that in `const ys = [1n]; keep(ys); await null; return ys.length;`.
-- **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` follows in its scope. Write `const x = items[i].x`.
+- **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`. The result of `Schema.parse(x)` and `Schema.safeParse(x)` stays as it is too, with the objects and arrays in it. A `@trusted` function or a function of a package that gets one of these is trusted not to change it, neither during the call nor later. This also holds if it gets only a part of the value, or gets it through another checked function. The check relies on that in `const ys = [1n]; keep(ys); await null; return ys.length;`.
+- **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` or a `return Promise.all(...)` follows in its scope. Write `const x = items[i].x`.
 - **`await` is a statement of its own.** In a function that gets an object, write `await f(x);`, `const v = await f(x);`, `v = await f(x);` or `return await f(x);`. In another place of an expression, it is rejected.
 - **Numeric types.** After an `await`, a field or element of a type such as `int` or `uint8` cannot be read, because TypeScript lets other code store any number there. Read it into a `const` before the first `await`.
 - **`@ensures` needs `old`.** More code can run before the caller goes on. So a postcondition reads an object in `old(...)`, as in `old(o.balance)`, which gives the values at the call.
 
 A module variable declared with `let` is rejected in every checked function.
 
-These are not checked: async functions inside a function, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files and with `@trusted`, overloads of an async function, and functions of a package that return a promise. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
+These are not checked: async functions inside a function, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files, and overloads of an async function. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
 
 ### Calls as statements
 
@@ -1101,15 +1102,15 @@ export function clamp(n: bigint): bigint {
 
 ## Classes
 
-| Feature                                    | Status      | Notes                                                                                                                                                   |
-| ------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                                                |
-| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                                              |
-| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).                              |
-| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. An [override](classes.md#override-a-method) has to keep the contract of the base method. |
-| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                                                   |
-| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                                            |
-| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                                                     |
+| Feature                                    | Status      | Notes                                                                                                                                                             |
+| ------------------------------------------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                                                          |
+| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods), also for an [override](classes.md#override-a-method).  |
+| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).                                        |
+| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. An [override](classes.md#override-a-method) has to keep the contract of the base method or getter. |
+| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                                                             |
+| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                                                      |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                                                               |
 
 ## Common rejections and what to do
 

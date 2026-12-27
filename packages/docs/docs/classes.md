@@ -141,7 +141,7 @@ RattleScript reports `Counter.constructor`, `Counter.get`, `Stepper.constructor`
 - **Invariants are inherited.** An object of a subclass keeps the invariants of its base classes and its own. So every method, accessor and constructor of the subclass is checked, also without a contract, like those of a class that states an invariant itself.
 - **Constructors.** `super(...)` has to be the first statement and the only such call. It runs the constructor of the base class with these arguments, which must meet its `@requires`. Then the fields of the subclass get their values, then the rest of the body runs, and then every invariant must hold. The arguments cannot use `this`. A base class without a constructor and without a base class of its own only gives its fields their values, if it is in the same file. A subclass needs a constructor that is written out, as in `constructor() { super(); }`, wherever one is checked or a method creates an object with `new`.
 - **Inherited methods.** `this.get()` and `super.get()` run the method of the base class on the same object. Its class invariants must hold at the call.
-- **Overridden methods.** A subclass can override a method if [both have a contract](#override-a-method). A getter that a checked method uses and a subclass overrides is rejected with `Counter.total is overridden in Stepper`. An abstract method cannot be called.
+- **Overridden methods.** A subclass can override a method or a getter if [both have a contract](#override-a-method). A subclass that replaces a field with an accessor, or an accessor with a field, stops the methods that use it, with a message such as `Counter.total is overridden in Stepper`. An abstract method cannot be called.
 - **A field with the name of a field of the base class** is the same field. Its initializer runs after `super(...)` and replaces the value. Without an initializer, the field is `undefined` in a new object, and the methods that read it are [rejected](#set-a-field-before-you-read-it).
 - **Base classes that are not found** are rejected with `Cannot resolve Error, the base class of …`: built-in classes such as `Error` and `Array`, classes of packages, and expressions such as `mixin(Base)`. A subclass must have a name and must name its base class directly, as in `class Stepper extends Counter`. If the base is a constant such as `const Base = Counter`, is in parentheses or is `ns.Counter`, a store in the subclass to a field that an invariant of the base class reads stops the use of that invariant.
 - **A class expression or a class in a function** that can extend a class with an `@invariant` stops the use of that invariant, with `Cannot use the invariant of Counter, because a class expression may extend Counter …`, unless all its members are static. Only the members of a class at the top level of a file are checked. Declare the subclass there, as in `class Stepper extends Counter { … }`.
@@ -152,7 +152,7 @@ In a check of named files, a subclass needs a contract tag of its own, on the cl
 
 ### Override a method
 
-An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. Each override in the checked files then has to keep that contract:
+An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. If the declared class only inherits the method, the overrides in the other subclasses of its base class count too, because TypeScript accepts their objects there. Each override in the checked files then has to keep that contract:
 
 ```js
 export class Shape {
@@ -205,7 +205,7 @@ If no checked method calls `area` on a `Shape`, the two contracts can differ. Fo
 
 After a call, a field in `@writes` has an unknown value that fits the `@ensures`, where `old(this.x)` is the value before the call. The other fields keep theirs.
 
-A call that runs one body for certain does not need this. Examples are `super.area()` and a call on an object whose class has no subclass that overrides the method. It [runs the code of the method](#follow-calls-between-methods).
+A call that runs one body for certain does not need this. Examples are `super.area()` and a call of a method that no subclass overrides. It [runs the code of the method](#follow-calls-between-methods).
 
 RattleScript rejects the calls, and not the base method itself, in these cases:
 
@@ -218,6 +218,13 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 - The call is in a constructor, or can lead back to the method that contains it, as in a tree whose nodes call the method of their children.
 - The result is an object, unless the contract has the clause `@ensures result === this` or names a parameter in this way, or the result is an array or can be `null` or `undefined`.
 - `@writes` lists a field that holds an object or an array.
+
+The same rules hold for a getter. A read such as `this.shape.area` then knows only the `@ensures` of the getter in the class of `this.shape`. These are the differences:
+
+- A getter that overrides another one, or that a subclass overrides, cannot change a field, so a cache such as `this.cached = ...` is rejected.
+- If the subclass declares only a setter, a read gives `undefined`, so it is rejected. A subclass that declares only the getter of a pair is accepted.
+- A read in a contract, in `old(...)` or in a callback is rejected.
+- `super.area` is rejected. Move the code to a method, which `super` can call.
 
 ### Private fields and methods
 
@@ -486,7 +493,7 @@ class Counter {
 
 After a loop, a field that the loop can write has only its declared type and what the invariant says, in every object. A method called in the loop counts too. If `other` can be `this`, a loop that writes `this.total` also forgets `other.total`. Other fields keep their values. The invariant runs with the loop, so it cannot use `old`. Keep an entry value in a `const`, as `start` above. The same holds for a class `@invariant`: if the loop writes a field that it uses, repeat it in the invariant of the loop. In a method with a loop, a write to such a field must go through `this`, a parameter, or a field path that the method does not replace.
 
-Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an array element. A loop without an `invariant` that runs a fixed number of times, at most 64, is checked iteration by iteration. For any other loop RattleScript guesses the bounds of the counter, as in a function, and a field that the loop writes keeps only its declared type.
+Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an element or the length of an array. A loop without an `invariant` that runs a fixed number of times, at most 64, is checked iteration by iteration. For any other loop RattleScript guesses the bounds of the counter, as in a function, and a field that the loop writes keeps only its declared type.
 
 ## Check field assumptions in library tests
 
@@ -643,7 +650,7 @@ A call such as `super.copy(source)` runs the method of the nearest base class th
 
 An object of a subclass can be passed, stored or returned where its base class is declared, as when `LineCurve.copy` passes a `LineCurve` to `Curve.copy`. It is rejected if:
 
-- The subclass overrides a getter or field that the code uses through the base class, or a method that cannot be [checked against that of the base class](#override-a-method).
+- The subclass overrides a field that the code uses through the base class, or a method or getter that cannot be [checked against that of the base class](#override-a-method).
 - The subclass, the base class or a class between them has an `@invariant`. The code would not check the invariants that the subclass adds.
 - The subclass or a class between them is in a file that the check does not search for overrides. Declare it in the checked file, or in one file with the base class and all classes above that.
 - They are the classes of the elements of two arrays. Arrays need the same class.
@@ -755,7 +762,7 @@ export class Cart {
 }
 ```
 
-With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`.
+With `@ensures Object.is(result, old(this.total))` the check fails, because the total changes with the quantity. The same rule applies to inherited getters and to reads through another object, such as `this.cart.total` or `other.total`. If a subclass overrides the getter, only [its contract](#override-a-method) says what a read gives.
 
 RattleScript rejects a file when a name may not mean what its declaration says. It reports an error for:
 
@@ -765,7 +772,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
 - A method, getter or setter that the module replaces by name, as in `this.total = () => 2` in a constructor, `Cart.prototype.total = ...` and `Object.assign(Cart.prototype, methods)`. For a method, a write to a property of that name on any other object counts too. For a getter or a setter, only a definition with `Object.defineProperty` does. `this.total = this.total.bind(this)` is allowed.
-- A getter or field that a checked method uses and a subclass overrides, and a method if the two contracts [cannot be compared](#override-a-method). A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts as a subclass. A default check looks at the classes of every file of the check, and a project check also at those of [the other project files](tsconfig.md#which-files-are-checked). `--isolated` looks only in the files that it checks, the files that declare the class and its base classes, and the files that re-export them on the way.
+- A field that a checked method uses and a subclass overrides, and a method or getter if the two contracts [cannot be compared](#override-a-method). Only the code that uses the member is rejected. A class with an unknown base class, such as a parameter of a mixin, a `let` or the result of a call, counts as a subclass, whatever its type says. A `const` is followed to its value, so with `const X: typeof Shape = Counter`, a class that extends `X` is a subclass of `Counter`. A default check looks at the classes of every file of the check, and a project check also at those of [the other project files](tsconfig.md#which-files-are-checked). `--isolated` looks only in the files that it checks, the files that declare the class and its base classes, and the files that re-export them on the way.
 - A field that a class and its base class declare with different types. A field keeps the type that its base class declares, also when a subclass assigns it without a type.
 - A field whose `@type` stands anywhere else, such as in another method or inside an `if`, unless the class field or a top-level constructor assignment declares the same type or a union that includes it. Only a nested `@type {number}` needs no such declaration. A comment on `other.data = data` counts too, unless `other` has a type or a value that shows it is an object of an unrelated class. Declare the type of `other` if RattleScript cannot tell.
 - A field that the module gives, by its name, a value of another type, as in `this.count = names` with `@param {Array<string>} names`, `this.visible++` in a `boolean` field or `this.sizes.push('a')` in an array of numbers. RattleScript compares the declared types itself, also those from other files, and uses the [type errors of TypeScript](#when-a-method-is-rejected). A check such as `if (typeof value === 'number')` does not narrow a declared type like `number | string`, but a cast does. A value stored through an object whose class is unknown, as in `data.count = names`, is accepted and assumed to fit the field. So is [whatever is stored under a calculated key](verification.md#what-you-still-have-to-trust), as in `Object.assign(this, options)`.
