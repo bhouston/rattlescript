@@ -47,7 +47,9 @@ export function canRunFirst(
   if (!values.some(informs)) return true;
   const [start, end] = [location(whole), location(part)];
   const reads = (e: Expr): boolean =>
-    ('name' in e && arrayName(e.name) === name) || (e.kind === 'pick' && e.at === name) || children(e).some(reads);
+    ('name' in e && (arrayName(e.name) === name || e.name.startsWith(name + '.'))) ||
+    (e.kind === 'pick' && e.at === name) ||
+    children(e).some(reads);
   const keeps = (e: Expr): boolean => {
     // The default of a parameter is a constant from another place.
     if (!reads(e)) return byPlace(e.loc, start) < 0 || byPlace(e.loc, end) >= 0 || unchecked(e);

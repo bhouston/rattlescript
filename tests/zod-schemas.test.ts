@@ -4,6 +4,7 @@ import { afterAll, expect, test } from 'vitest';
 import { z as zod4 } from 'zod';
 import { z as zod3 } from 'zod3';
 import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
+import { differences, forms, holds, outputs, rules, type Library, type Value } from './zod-rules.js';
 
 // Zod schemas as contracts (#501). The fixtures stand in the repository, where `zod` resolves to Zod 4. `zod3` is
 // Zod 3 under another name, which only Node runs here.
@@ -19,124 +20,12 @@ async function check(text: string, options: Options = {}) {
   const { verified, diagnostics, mayThrow } = await verify([fixture(text)], options);
   return { verified, diagnostics, mayThrow, messages: diagnostics.map((d) => d.message) };
 }
-const libraries = { 'Zod 4': zod4, 'Zod 3': zod3 } as unknown as { [name: string]: typeof zod4 };
-type Value = number | bigint | string | boolean;
-/** The schema that Node makes of the text of a rule, in each version that has its methods. */
-function schemas(rule: string) {
-  return Object.entries(libraries).flatMap(([name, z]) => {
-    try {
-      return [{ name, schema: new Function('z', `return z.object({ x: ${rule} })`)(z) as ReturnType<typeof z.object> }];
-    } catch {
-      return [];
-    }
-  });
-}
-/** The value that a library gives for an input, if it accepts the input. */
-function parsed(schema: ReturnType<typeof zod4.object>, x: unknown): { x: Value } | undefined {
-  const result = schema.safeParse({ x });
-  return result.success ? (result.data as { x: Value }) : undefined;
-}
-const holds = (claim: string, x: Value) => new Function('$', `return ${claim}`)(x) as boolean;
+const libraries = { 'Zod 4': zod4, 'Zod 3': zod3 } as unknown as { [name: string]: Library };
 
-const samples: { [type: string]: Value[] } = {
-  number: [
-    NaN,
-    0,
-    -0,
-    1,
-    -1,
-    0.5,
-    -0.5,
-    2,
-    3,
-    -2,
-    2.5,
-    -2.5,
-    1.5,
-    5e-324,
-    -5e-324,
-    1e300,
-    -1e300,
-    1.5e308,
-    2 ** 53,
-    -(2 ** 53),
-    2 ** 53 - 1,
-    1 - 2 ** 53,
-    2 ** 53 + 2,
-    Infinity,
-    -Infinity,
-  ],
-  bigint: [0n, 1n, -1n, 2n, 3n, -2n, -3n, 2n ** 64n, -(2n ** 64n)],
-  string: ['', 'a', 'ab', 'abc', 'abcd', 'abcde', '😀', '😀😀', '😀😀😀', 'a😀', 'e\u0301', '\ud83d', '  ab  '],
-  boolean: [true, false],
-};
-
-// Each rule that gives a fact. `fact` is what the proof may use of a value `$`, and `more` is a little more, which a
-// value that a library accepts breaks. `witness` is such a value, where the solver need not find one that Zod accepts.
-const rules: { rule: string; type: string; fact: string; more: string; witness?: Value }[] = [
-  { rule: 'z.number()', type: 'number', fact: '!Number.isNaN($)', more: 'Number.isFinite($)' },
-  { rule: 'z.number().int()', type: 'number', fact: 'Number.isInteger($)', more: 'Number.isSafeInteger($)' },
-  { rule: 'z.number().positive()', type: 'number', fact: '$ > 0', more: '$ >= 1' },
-  { rule: 'z.number().nonnegative()', type: 'number', fact: '$ >= 0', more: '$ > 0' },
-  { rule: 'z.number().negative()', type: 'number', fact: '$ < 0', more: '$ <= -1' },
-  { rule: 'z.number().nonpositive()', type: 'number', fact: '$ <= 0', more: '$ < 0' },
-  { rule: 'z.number().min(2)', type: 'number', fact: '$ >= 2', more: '$ > 2' },
-  { rule: 'z.number().gte(-2.5)', type: 'number', fact: '$ >= -2.5', more: '$ >= -2' },
-  { rule: 'z.number().max(2)', type: 'number', fact: '$ <= 2', more: '$ < 2' },
-  { rule: 'z.number().lte(2, "small")', type: 'number', fact: '$ <= 2', more: '$ <= 1' },
-  { rule: 'z.number().gt(2)', type: 'number', fact: '$ > 2', more: '$ >= 3' },
-  { rule: 'z.number().lt(2, { message: "small" })', type: 'number', fact: '$ < 2', more: '$ <= 1' },
-  { rule: 'z.number().finite()', type: 'number', fact: 'Number.isFinite($)', more: '$ <= 1e308' },
-  {
-    rule: 'z.number().safe()',
-    type: 'number',
-    fact: '$ >= -9007199254740991 && $ <= 9007199254740991',
-    more: 'Number.isInteger($)',
-  },
-  {
-    rule: 'z.number().int().min(1).max(3)',
-    type: 'number',
-    fact: 'Number.isInteger($) && $ >= 1 && $ <= 3',
-    more: '$ <= 2',
-  },
-  { rule: 'z.bigint().min(2n)', type: 'bigint', fact: '$ >= 2n', more: '$ > 2n' },
-  { rule: 'z.bigint().max(2n)', type: 'bigint', fact: '$ <= 2n', more: '$ < 2n' },
-  { rule: 'z.bigint().gt(-2n)', type: 'bigint', fact: '$ > -2n', more: '$ > -1n' },
-  { rule: 'z.bigint().lt(2n)', type: 'bigint', fact: '$ < 2n', more: '$ < 1n' },
-  { rule: 'z.bigint().positive()', type: 'bigint', fact: '$ > 0n', more: '$ > 1n' },
-  { rule: 'z.bigint().nonnegative()', type: 'bigint', fact: '$ >= 0n', more: '$ > 0n' },
-  { rule: 'z.bigint().negative()', type: 'bigint', fact: '$ < 0n', more: '$ < -1n' },
-  { rule: 'z.bigint().nonpositive()', type: 'bigint', fact: '$ <= 0n', more: '$ < 0n' },
-  { rule: 'z.string().min(2)', type: 'string', fact: '$.length >= 2', more: '$.length >= 3' },
-  { rule: 'z.string().nonempty()', type: 'string', fact: '$.length >= 1', more: '$.length >= 2' },
-  // Zod 4 counts code points, so two emoji pass `.max(2)` with a length of 4.
-  { rule: 'z.string().max(2)', type: 'string', fact: '$.length <= 4', more: '$.length <= 3', witness: '😀😀' },
-  {
-    rule: 'z.string().length(2)',
-    type: 'string',
-    fact: '$.length >= 2 && $.length <= 4',
-    more: '$.length === 2',
-    witness: '😀😀',
-  },
-  { rule: 'z.boolean()', type: 'boolean', fact: '$ === true || $ === false', more: '$ === true' },
-  { rule: 'z.literal("a")', type: 'string', fact: '$ === "a"', more: '$ === "b"' },
-  { rule: 'z.literal(5)', type: 'number', fact: '$ === 5', more: '$ === 6' },
-  { rule: 'z.literal(-7n)', type: 'bigint', fact: '$ === -7n', more: '$ === 7n' },
-  { rule: 'z.literal(true)', type: 'boolean', fact: '$ === true', more: '$ === false' },
-];
-
-test('every value that Zod 3 or Zod 4 accepts has the fact of its rule', () => {
-  for (const { rule, type, fact } of rules) {
-    const made = schemas(rule);
-    expect(
-      made.map((one) => one.name),
-      rule,
-    ).toEqual(['Zod 4', 'Zod 3']);
-    for (const { name, schema } of made)
-      for (const sample of samples[type]!) {
-        const output = parsed(schema, sample);
-        if (output) expect(holds(fact, output.x), `${name} ${rule} gives ${String(output.x)}`).toBe(true);
-      }
+test('every value that Zod 3 or Zod 4 gives has the facts of its rule', () => {
+  for (const [name, z] of Object.entries(libraries)) {
+    expect(differences(z), name).toEqual([]);
+    for (const { rule } of [...rules, ...forms]) expect(outputs(z, rule), `${name} ${rule}`).toBeDefined();
   }
 });
 
@@ -172,9 +61,40 @@ export function more${i}(o: z.infer<typeof S${i}>): ${type} { return o.x; }`,
     const real = witness ?? value;
     expect([holds(fact, real), holds(more, real)], rule).toEqual([true, false]);
     // A library accepts it too, so the larger claim would be wrong.
-    const accepted = schemas(rule).filter(({ schema }) => Object.is(parsed(schema, real)?.x, real));
-    expect(accepted.length, `${rule} accepts ${String(real)}`).toBeGreaterThan(0);
+    const given = Object.values(libraries).flatMap((z) => outputs(z, rule, [{ x: real }])!);
+    expect(given, `${rule} accepts ${String(real)}`).toContain(real);
   }
+}, 240_000);
+
+test('each other form gives its fact and no more', async () => {
+  const text = forms
+    .map(
+      ({ rule, fact, more }, i) => `
+const S${i} = z.object({ x: ${rule} });
+/** @ensures result === true */
+export function fact${i}(o: z.infer<typeof S${i}>): boolean { return ${fact.replaceAll('$', 'o.x')}; }
+/** @ensures result === true */
+export function given${i}(input: unknown): boolean { const o = S${i}.parse(input); return ${fact.replaceAll('$', 'o.x')}; }
+/** @ensures result === true */
+export function more${i}(o: z.infer<typeof S${i}>): boolean { return ${more.replaceAll('$', 'o.x')}; }`,
+    )
+    .join('\n');
+  const { verified, diagnostics } = await check(`import { z } from 'zod';\n${text}`);
+  const lines = text.split('\n');
+  // The function of each message, whose place is the function or the comment before it.
+  const messages = diagnostics.map(
+    (d) => `${lines.slice(d.line - 2).find((line) => line.startsWith('export'))}: ${d.message}`,
+  );
+  expect(messages.filter((one) => !one.startsWith('export function more'))).toEqual([]);
+  expect(verified.toSorted()).toEqual(forms.flatMap((_, i) => [`fact${i}`, `given${i}`]).toSorted());
+  expect(messages.filter((one) => !one.endsWith(': Postcondition failed'))).toEqual([]);
+  expect(messages).toHaveLength(forms.length);
+  // A library gives a value that breaks the larger claim, so that claim would be wrong.
+  for (const { rule, more } of forms)
+    expect(
+      Object.values(libraries).some((z) => outputs(z, rule)!.some((x) => !holds(more, x))),
+      `${rule} without ${more}`,
+    ).toBe(true);
 }, 240_000);
 
 const order = `import { z } from 'zod';
@@ -373,9 +293,6 @@ export function big(o: z.infer<typeof Soft>): bigint { return o.big; }`);
 });
 
 const unsupported: [schema: string, message: string][] = [
-  ['z.object({ x: z.number().optional() })', 'The schema method .optional() is unsupported'],
-  ['z.object({ x: z.number().nullable() })', 'The schema method .nullable() is unsupported'],
-  ['z.object({ x: z.number().min(1).default(0) })', 'The schema method .default() is unsupported'],
   ['z.object({ x: z.number().min(1).catch(0) })', 'The schema method .catch() is unsupported'],
   ['z.object({ x: z.number().min(1).transform((n) => n - 5) })', 'The schema method .transform() is unsupported'],
   ['z.object({ x: z.number().min(1).pipe(z.number()) })', 'The schema method .pipe() is unsupported'],
@@ -388,14 +305,8 @@ const unsupported: [schema: string, message: string][] = [
     'The schema method .superRefine() is unsupported',
   ],
   ['z.object({ x: z.number().brand<"Id">() })', 'Expected a schema made of z.object'],
-  ['z.object({ x: z.coerce.number() })', 'z.coerce is unsupported'],
-  ['z.object({ x: z.array(z.number()) })', 'z.array is unsupported in a schema'],
-  ['z.object({ x: z.union([z.number(), z.string()]) })', 'z.union is unsupported in a schema'],
-  ['z.object({ x: z.enum(["a", "b"]) })', 'z.enum is unsupported in a schema'],
   ['z.object({ x: z.date() })', 'z.date is unsupported in a schema'],
-  ['z.object({ x: z.number().int().or(z.string()) })', 'The schema method .or() is unsupported'],
   ['z.object({ x: z.literal(0) })', 'z.literal of 0 also accepts -0'],
-  ['z.object({ x: z.literal(null) })', 'z.literal is read only with one string, number, bigint or boolean literal'],
   ['z.object({ x: z.number() }).passthrough()', 'The schema method .passthrough() is unsupported'],
   ['z.object({ x: z.number() }).partial()', 'The schema method .partial() is unsupported'],
   ['z.object({ x: z.number() }).strict()', 'The schema method .strict() is unsupported'],
@@ -407,8 +318,32 @@ const unsupported: [schema: string, message: string][] = [
   ['z.object({ ...{ x: z.number() } })', 'Write each field of the schema as name: schema, with a plain name'],
   ['z.object({})', 'Expected a schema with at least one field'],
   ['z.strictObject({ x: z.number() })', 'z.strictObject is unsupported in a schema'],
-  ['z.number().min(1)', 'Expected a schema made with z.object'],
   ['make()', 'Expected a schema made of z.object'],
+  // The fact of a default is its value, so it has to be known.
+  ['z.object({ x: z.number().min(1).default(limit) })', '.default is read only with one string'],
+  ['z.object({ x: z.number().min(1).default(() => 0) })', '.default is read only with one string'],
+  ['z.object({ x: z.array(z.number().min(1)).default([0]) })', '.default is read only with one string'],
+  ['z.object({ x: z.number().min(1).prefault(1) })', 'The schema method .prefault() is unsupported'],
+  ['z.object({ x: z.enum(names) })', 'z.enum is read only with a list of string literals'],
+  ['z.object({ x: z.enum({ a: "a" }) })', 'z.enum is read only with a list of string literals'],
+  ['z.object({ x: z.enum(["a", "b"]).exclude(["a"]) })', 'The schema method .exclude() is unsupported'],
+  ['z.object({ x: z.union([z.object({ a: z.number() }), z.number()]) })', 'only if each member is a scalar'],
+  ['z.object({ x: z.union([z.number().transform((n) => -n), z.string()]) })', '.transform() is unsupported'],
+  ['z.object({ x: z.array(z.number().transform((n) => -n)) })', '.transform() is unsupported'],
+  ['z.object({ x: z.array(z.number().min(1)).refine((v) => v.push(0)) })', 'and can change the elements'],
+  ['z.object({ x: z.array(z.array(z.number())) })', 'An array in the elements of another array is unsupported'],
+  ['z.object({ x: z.array(z.number()).optional() })', 'An array that can be null or undefined is unsupported'],
+  ['z.object({ x: z.object({ a: z.number() }).nullable() })', 'An object that can be null or undefined is unsupported'],
+  ['z.object({ x: z.optional(z.number()) })', 'z.optional is unsupported in a schema'],
+  ['z.object({ x: z.preprocess((v) => v, z.number()) })', 'z.preprocess is unsupported in a schema'],
+  ['z.object({ x: z.tuple([z.number()]) })', 'z.tuple is unsupported in a schema'],
+  ['z.object({ x: z.record(z.string(), z.number()) })', 'z.record is unsupported in a schema'],
+  ['z.object({ x: z.lazy(() => z.number()) })', 'z.lazy is unsupported in a schema'],
+  // A schema that a call makes from another.
+  ['z.object({ y: z.number() }).extend({ x: z.number() })', 'The schema method .extend() is unsupported'],
+  ['z.object({ x: z.number(), y: z.number() }).pick({ x: true })', 'The schema method .pick() is unsupported'],
+  ['z.object({ x: z.number() }).and(z.object({ y: z.number() }))', 'The schema method .and() is unsupported'],
+  ['z.object({ x: make().shape.x })', 'Expected a schema made of z.object'],
 ];
 
 test('other parts of a schema are named and give no proof', async () => {
@@ -417,23 +352,25 @@ test('other parts of a schema are named and give no proof', async () => {
       ([schema], i) => `
 const S${i} = ${schema};
 /** @ensures result === 1 */
-export function taken${i}(o: z.infer<typeof S${i}>): number { return 1; }
+export function taken${i}(o: z.infer<typeof S${i}>): number { const type = typeof o.x; return 1; }
 const P${i} = ${schema};
 /** @ensures result === 1 */
-export function parsed${i}(input: unknown): number { const o = P${i}.parse(input); return 1; }`,
+export function parsed${i}(input: unknown): number { const o = P${i}.parse(input); const type = typeof o.x; return 1; }`,
     )
     .join('\n');
   const { verified, diagnostics } = await check(
-    `import { z } from 'zod';\nfunction make() { return z.object({ x: z.number() }); }\n${text}`,
+    `import { z } from 'zod';\nconst limit = 0;\nconst names: ["a", "b"] = ["a", "b"];\nfunction make() { return z.object({ x: z.number() }); }\n${text}`,
   );
   expect(verified).toEqual([]);
   const lines = text.split('\n');
-  for (const [i, [schema, message]] of unsupported.entries()) {
+  const places = unsupported.map(([schema], i) => {
     // Both functions get the message, at the place in its schema or at the use of it.
-    const from = lines.indexOf(`const S${i} = ${schema};`) + 3;
-    const found = diagnostics.filter((d) => from <= d.line && d.line <= from + 5).map((d) => d.message);
-    expect(found, schema).toEqual([expect.stringContaining(message), expect.stringContaining(message)]);
-  }
+    const from = lines.indexOf(`const S${i} = ${schema};`) + 5;
+    return diagnostics.filter((d) => from <= d.line && d.line <= from + 5).map((d) => d.message);
+  });
+  expect(places).toEqual(
+    unsupported.map(([, message]) => [expect.stringContaining(message), expect.stringContaining(message)]),
+  );
 }, 240_000);
 
 test('Node shows why these parts would give false facts', () => {
@@ -472,34 +409,213 @@ test('Node shows why these parts would give false facts', () => {
   expect(zod3.number().safe().safeParse(0.5).success).toBe(true);
 });
 
-test('forms beside the supported ones are rejected', async () => {
-  const { verified, messages } = await check(`${order}
-/** @ensures result >= 1 */
-export function variable(input: unknown): number { let order = Order.parse(input); return order.quantity; }
-/** @ensures result >= 1 */
-export function inline(input: unknown): number { return Order.parse(input).quantity; }
-/** @ensures result >= 1 */
-export function safely(input: unknown): number { const r = Order.safeParse(input); return r.success ? r.data.quantity : 1; }
-/** @ensures result >= 1 */
-export function pattern(input: unknown): number { const { quantity } = Order.parse(input); return quantity; }
-/** @ensures result >= 1 */
-export function optional(order?: Order): number { return 1; }
-/** @ensures result >= 1 */
-export function list(orders: Order[]): number { return 1; }
-/** @ensures result >= 1 */
-export function input(order: z.input<typeof Order>): number { return order.quantity; }
-/** @ensures result >= 1 */
-export function written(order: Order): number { const copy: Order = { total: 1, quantity: 1 }; return copy.quantity; }`);
+const shop = `import { z } from 'zod';
+const Item = z.object({ price: z.number().min(0), quantity: z.number().int().min(1) });
+const Order = z.object({ total: z.number().min(0), kind: z.string() });
+const Cart = z.object({ items: z.array(Item).min(1) });
+const Exam = z.object({ scores: z.array(z.number().min(0)) });
+const Point = z.object({ x: z.number().min(0), y: z.number().max(10) });
+const Age = z.number().min(0);
+const Scores = z.array(z.number().min(1)).nonempty();
+type Order = z.infer<typeof Order>;
+type Point = z.infer<typeof Point>;
+type Age = z.infer<typeof Age>;
+`;
+
+test('each way to use the result of a parse gives the facts', async () => {
+  // The claim of each function, a claim that is too large, and the body.
+  const uses: [claim: string, wrong: string, body: string][] = [
+    ['result >= 0', 'result > 0', 'return Order.parse(input).total;'],
+    ['result >= 0', 'result > 0', 'const { total } = Order.parse(input); return total;'],
+    ['result >= 0', 'result > 0', 'const { scores: s } = Exam.parse(input); return s.length > 0 ? s[0]! : 0;'],
+    ['result >= 0', 'result > 0', 'const cart = Cart.parse(input); return cart.items[0]!.price;'],
+    ['result >= 0', 'result > 0', 'const r = Order.safeParse(input); return r.success ? r.data.total : 1;'],
+    ['result >= 0', 'result > 0', 'const r = Order.safeParse(input); if (!r.success) return 1; return r.data.total;'],
+    [
+      'result >= 0',
+      'result > 0',
+      'const r = Cart.safeParse(input); if (r.success) { const cart = r.data; return cart.items[0]!.price; } return 1;',
+    ],
+    ['result >= 0', 'result > 0', 'const { success, data } = Order.safeParse(input); return success ? data.total : 1;'],
+    ['result >= 1', 'result > 1', 'const s = Scores.parse(input); return s[0]!;'],
+    [
+      'result >= 1',
+      'result > 1',
+      'const r = Scores.safeParse(input); if (!r.success) return 2; const s = r.data; return s[0]!;',
+    ],
+    ['result >= 0', 'result > 0', 'return Age.parse(input);'],
+    ['result === 0 || result === 1', 'result === 1', 'const r = Order.safeParse(input); return r.success ? 1 : 0;'],
+    ['result === 1', 'result === 0', 'Order.parse(input); return 1;'],
+    ['result', '!result', 'const cart = Cart.parse(input); return cart.items.every((i) => i.quantity >= 1);'],
+  ];
+  const { verified, messages } = await check(
+    shop +
+      uses
+        .map(
+          ([claim, wrong, body], i) => `
+/** @ensures ${claim} */
+export function right${i}(input: unknown): ${claim === 'result' ? 'boolean' : 'number'} { ${body} }
+/** @ensures ${wrong} */
+export function wrong${i}(input: unknown): ${claim === 'result' ? 'boolean' : 'number'} { ${body} }`,
+        )
+        .join(''),
+  );
+  expect(verified.toSorted()).toEqual(uses.map((_, i) => `right${i}`).toSorted());
+  expect(messages).toEqual(uses.map(() => 'Postcondition failed'));
+}, 240_000);
+
+test('the data of safeParse needs a check of success', async () => {
+  const { verified, messages } = await check(`${shop}
+export function unchecked(input: unknown): number { const r = Order.safeParse(input); return r.data!.total; }
+export function named(input: unknown): number { const r = Cart.safeParse(input); const cart = r.data!; return cart.items.length; }`);
   expect(verified).toEqual([]);
-  expect(messages.toSorted()).toEqual([
-    'Expected bigint, number, boolean or string',
-    expect.stringContaining('Expected bigint, number, boolean or string, found an array'),
-    'Only a bigint, number, boolean, string or plain object parameter can be optional',
-    expect.stringContaining('Order is a module constant whose value is unknown here'),
-    'Store the result of Schema.parse in a const with one name',
-    'Store the result of Schema.parse in a const with one name',
-    'Unsupported expression: ObjectLiteralExpression',
-    'Unsupported expression: PropertyAccessExpression',
+  expect(messages).toEqual([
+    'r.data.total can be read only if r.success is true',
+    'r.data can be read only if r.success is true',
+  ]);
+  // Node: the data of a failed parse is undefined.
+  expect(zod4.object({ total: zod4.number() }).safeParse({}).data).toBeUndefined();
+});
+
+test('a function proves the rules of a schema for its result, and a caller has them', async () => {
+  const { verified, diagnostics } = await check(`${shop}
+export function make(x: number): Point { return { x: x >= 0 ? x : 0, y: 1 }; }
+export function same(p: Point): Point { return p; }
+export function load(input: unknown): Point { return Point.parse(input); }
+export function loaded(input: unknown): Point | undefined { const r = Point.safeParse(input); return r.success ? r.data : undefined; }
+/** @ensures result.y === 1 */
+export function made(x: number): Point { return { x: x >= 0 ? x : 0, y: 1 }; }
+/** @ensures result >= 0 */
+export function uses(x: number): number { const p = made(x); return p.x; }
+export function age(x: number): Age { return x > 0 ? x : 0; }
+export function kept(points: readonly Point[]): readonly Point[] { return points.filter((p) => p.x > 1); }
+/** @requires points.length > 0 */
+export function first(points: readonly Point[]): Point { return points[0]!; }
+/** @ensures result >= 0 */
+export function sum(points: readonly Point[]): number { let t = 0; for (const p of points) t += p.x; return t; }
+/** @ensures result >= 0 */
+export function missing(p?: Point): number { return p === undefined ? 0 : p.x; }
+export function makeWrong(x: number): Point { return { x, y: 1 }; }
+export function ageWrong(x: number): Age { return x; }
+export function keptWrong(points: readonly { x: number; y: number }[]): readonly Point[] { return points.filter((p) => p.x > 1); }
+/** @ensures result > 0 */
+export function sumWrong(points: readonly Point[]): number { let t = 0; for (const p of points) t += p.x; return t; }
+export function call(x: number): number { return missing({ x, y: 1 }); }`);
+  expect(verified.toSorted()).toEqual(
+    ['make', 'same', 'load', 'loaded', 'made', 'uses', 'age', 'kept', 'first', 'sum', 'missing'].toSorted(),
+  );
+  const rule = 'The result does not meet a rule of its schema';
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    rule,
+    rule,
+    rule,
+    expect.stringMatching(/^Postcondition failed/),
+    'Precondition failed calling missing',
+  ]);
+  // Zod rejects the counterexamples to the rules.
+  const Point = zod4.object({ x: zod4.number().min(0), y: zod4.number().max(10) });
+  expect(Point.safeParse({ x: Number(diagnostics[0]!.counterexample!['x']), y: 1 }).success).toBe(false);
+  expect(zod4.number().min(0).safeParse(Number(diagnostics[1]!.counterexample!['x'])).success).toBe(false);
+});
+
+test('coerce can come from an import of its own or from z', async () => {
+  const { verified, messages } = await check(`import { z, coerce } from 'zod';
+import * as zod from 'zod';
+const One = z.object({ x: coerce.number().min(1) });
+const Two = z.object({ x: z.coerce.number().min(1) });
+const Three = zod.object({ x: zod.coerce.number().min(1) });
+/** @ensures result >= 1 */
+export function one(input: unknown): number { return One.parse(input).x; }
+/** @ensures result >= 1 */
+export function two(input: unknown): number { return Two.parse(input).x; }
+/** @ensures result >= 1 */
+export function three(input: unknown): number { return Three.parse(input).x; }
+/** @ensures result >= 2 */
+export function wrong(input: unknown): number { return One.parse(input).x; }`);
+  expect(verified.toSorted()).toEqual(['one', 'three', 'two']);
+  expect(messages).toEqual(['Postcondition failed']);
+});
+
+test('a schema with a list of the names of a constant is read', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const names = ['on', 'off'] as const;
+const Mode = z.object({ mode: z.enum(names) });
+/** @ensures result === 'on' || result === 'off' */
+export function mode(input: unknown): string { return Mode.parse(input).mode; }
+/** @ensures result === 'on' */
+export function wrong(input: unknown): string { return Mode.parse(input).mode; }`);
+  expect(verified).toEqual(['mode']);
+  expect(messages).toEqual(['Postcondition failed']);
+});
+
+test('one field that cannot be read leaves the others', async () => {
+  const { verified, messages } = await check(`import { z } from 'zod';
+const Event = z.object({ size: z.number().min(1), at: z.date() });
+/** @ensures result >= 1 */
+export function size(input: unknown): number { return Event.parse(input).size; }
+/** @ensures result >= 1 */
+export function sizeOf(event: z.infer<typeof Event>): number { return event.size; }
+export function at(event: z.infer<typeof Event>): number { return event.at.getTime(); }
+export function whole(input: unknown): z.infer<typeof Event> { return Event.parse(input); }`);
+  expect(verified.toSorted()).toEqual(['size', 'sizeOf']);
+  expect(messages).toEqual([
+    expect.stringContaining('A result needs a schema whose fields can all be read. The field at of this one cannot'),
+    expect.stringContaining('z.date is unsupported in a schema'),
+  ]);
+});
+
+test('forms beside the supported ones have a message', async () => {
+  const { verified, diagnostics } = await check(`${shop}
+export function variable(input: unknown): number { let order = Order.parse(input); return order.total; }
+export function later(input: unknown): number { const p = Order.parseAsync(input); return 1; }
+export function short(input: unknown, b: boolean): number { return b && Age.parse(input) > 0 ? 1 : 0; }
+export function pattern({ x }: Point): number { return x; }
+export function input(order: z.input<typeof Order>): number { return order.total; }
+export function options(input: unknown): number { return Age.parse(input, {}); }
+export function list(input: unknown): number { const r = Cart.safeParse(input); return r.success ? r.data.items.length : 0; }
+export function pushed(exam: z.infer<typeof Exam>): number { exam.scores.push(-1); return 1; }
+export function stored(exam: z.infer<typeof Exam>): number { exam.scores[0] = -1; return 1; }
+export function sorted(exam: z.infer<typeof Exam>): number { exam.scores.sort(); return 1; }
+export function replaced(exam: z.infer<typeof Exam>): number { exam.scores = []; return 1; }`);
+  expect(verified).toEqual([]);
+  expect(diagnostics.toSorted((a, b) => a.line - b.line).map((d) => d.message)).toEqual([
+    'Store the result of a parse in a const',
+    expect.stringContaining('Order.parseAsync is unsupported. Only parse and safeParse of a schema are read'),
+    expect.stringContaining('Store the result of a parse in a const before this expression'),
+    expect.stringContaining('A parameter with the type of a schema cannot be a pattern'),
+    'z.input is the type of a value before the parse, so no rule holds. Use z.infer',
+    'Expected Schema.parse(value) with one argument',
+    expect.stringContaining('Read an array of a parse result through a name for its data'),
+    expect.stringContaining('push is supported only on a local array'),
+    expect.stringContaining('a checked function can only read it'),
+    expect.stringContaining('Unsupported array method sort'),
+    expect.any(String),
+  ]);
+});
+
+test('a schema of Effect is named', async () => {
+  const root = join(dir, 'other', 'node_modules', 'effect');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'effect', version: '3.0.0', types: 'index.d.ts' }));
+  writeFileSync(
+    join(root, 'index.d.ts'),
+    `export declare namespace Schema {
+  interface Schema<A> { readonly Type: A }
+  const Number: Schema<number>;
+  function Struct<F extends Record<string, Schema<any>>>(f: F): Schema<{ readonly [K in keyof F]: F[K]['Type'] }>;
+}`,
+  );
+  const file = fixture(
+    `import { Schema } from 'effect';
+const Order = Schema.Struct({ total: Schema.Number });
+/** @ensures result >= 0 */
+export function total(order: typeof Order.Type): number { return order.total; }`,
+    'other/effect.ts',
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    'The type of an Effect schema is unsupported. Only schemas of Zod are read',
   ]);
 });
 
@@ -533,7 +649,23 @@ export class Cart {
   read(input: unknown): void { const order = Order.parse(input); this.count = order.quantity; }
 }`);
   expect(verified).toEqual([]);
-  expect(messages).toHaveLength(2);
+  expect(messages).toEqual(
+    Array.from({ length: 2 }, () => expect.stringContaining('A schema and its type are unsupported in a class')),
+  );
+});
+
+test('a member with a schema leaves the other members of a class', async () => {
+  const { verified, messages } = await check(`${order}
+export class Cart {
+  count = 1;
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+  read(input: unknown): number { return Order.parse(input).quantity; }
+  /** @ensures result === 2 */
+  two(): number { return 1; }
+}`);
+  expect(verified).toEqual(['Cart.one']);
+  expect(messages).toEqual(['Postcondition failed']);
 });
 
 test('a schema needs float64 numbers', async () => {
@@ -588,8 +720,9 @@ export function wrongOf(v: z.infer<typeof Wrong>): number { return v.n; }
 /** @ensures result >= 1 */
 export function right(input: unknown): number { const v = Right.parse(input); return v.n; }`);
   expect(verified).toEqual(['right']);
-  // One message stands for both uses of the schema.
-  expect(messages).toEqual([expect.stringContaining('The schema method .superRefine() is unsupported')]);
+  expect(messages).toEqual(
+    Array.from({ length: 2 }, () => expect.stringContaining('The schema method .superRefine() is unsupported')),
+  );
   // Node: Zod 4 accepts 3 and returns -5, which is not at least 1. Zod 3 has no ctx.value and returns 3.
   const made = (z: typeof zod4) =>
     z.object({
@@ -645,7 +778,7 @@ export function taken(order: Order): number { return order.quantity; }`;
   expect(approved.verified.toSorted()).toEqual(['parsed', 'taken']);
 });
 
-test('only a package that is named zod, in version 3 or 4, is read', async () => {
+test('only a package that is named zod, in a compared version, is read', async () => {
   const declarations = `export declare namespace z {
   interface Num { min(n: number): Num; }
   interface Obj<T> { parse(x: unknown): T }
@@ -667,18 +800,26 @@ export function taken(v: z.infer<typeof S>): number { return v.n; }`;
     const { verified, diagnostics } = await verify([fixture(use, join(folder, 'use.ts'))]);
     return { verified: verified.toSorted(), messages: diagnostics.map((d) => d.message) };
   };
-  const rejected = (found: string) => ({
-    verified: [],
-    messages: [`Only schemas of Zod 3 and Zod 4 are read. The installed package is ${found}`],
-  });
+  const rejected = (message: string) => ({ verified: [], messages: [message] });
+  const wrong = (found: string) => rejected(`Expected the package zod. The installed package is ${found}`);
+  const untested = (version: string) =>
+    rejected(`The rules of zod@${version} are untested. Only schemas of Zod 3.11 to 3.25 and 4.0 to 4.6 are read`);
   // Another package under the name zod, as with "zod": "npm:other@3.0.0", does not have the rules of Zod.
-  expect(await installed('other', { name: 'other', version: '3.0.0' })).toEqual(rejected('other@3.0.0'));
-  expect(await installed('two', { name: 'zod', version: '2.0.0' })).toEqual(rejected('zod@2.0.0'));
-  expect(await installed('thirty', { name: 'zod', version: '30.0.0' })).toEqual(rejected('zod@30.0.0'));
-  expect(await installed('unversioned', { name: 'zod' })).toEqual(rejected('zod@undefined'));
-  expect(await installed('bare', undefined)).toEqual(rejected('undefined@undefined'));
-  expect(await installed('three', { name: 'zod', version: '3.0.0' })).toEqual({
-    verified: ['parsed', 'taken'],
-    messages: [],
-  });
+  expect(await installed('other', { name: 'other', version: '3.22.0' })).toEqual(wrong('other@3.22.0'));
+  expect(await installed('two', { name: 'zod', version: '2.0.0' })).toEqual(untested('2.0.0'));
+  expect(await installed('thirty', { name: 'zod', version: '30.0.0' })).toEqual(untested('30.0.0'));
+  expect(await installed('unversioned', { name: 'zod' })).toEqual(wrong('zod@undefined'));
+  expect(await installed('bare', undefined)).toEqual(wrong('undefined@undefined'));
+  for (const version of ['3.10.3', '3.26.0', '4.7.0', '5.0.0', '4.0.0-beta.1', '3.25.76-canary.1'])
+    expect(await installed(version, { name: 'zod', version }), version).toEqual(untested(version));
+  for (const version of ['3.11.0', '3.25.76', '4.0.0', '4.6.7', '4.6.99'])
+    expect(await installed(version, { name: 'zod', version }), version).toEqual({
+      verified: ['parsed', 'taken'],
+      messages: [],
+    });
+  // A patch that is newer than the comparison is read, and the assumptions say so.
+  const { assumptions } = await verifyWithAssumptions([join(dir, '4.6.99', 'use.ts')]);
+  expect(assumptions.find((a) => a.name === 'parsed')!.trusted.map((one) => one.package)).toEqual([
+    'zod@4.6.99 (untested, newer than 4.6.7)',
+  ]);
 });

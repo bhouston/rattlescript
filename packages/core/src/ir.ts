@@ -90,6 +90,8 @@ export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'
 export const arrayName = (name: string) => name.split('[]')[0]!;
 /** The array that has a number for each object in an array of records. No field has this name. */
 export const identities = (name: string) => name + '[]#id';
+/** An `apply` of this name is the number of a new object, of which nothing is known. */
+export const newObject = '#object';
 /** How the source reads an element: `xs[i]`, or `xs[i].price` in an array of records. */
 export const elementName = (name: string, index: string) =>
   name.includes('[]') ? name.replace(/\[\](#id$)?/, () => `[${index}]`) : `${name}[${index}]`;
@@ -540,6 +542,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** An array of these. Only the type of a schema gives a field that is one. See `zod-schemas.ts`. */
+  array?: true;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
   indexed?: true;
   tag?: true;
@@ -582,7 +586,7 @@ export interface Fn {
   functions?: { [name: string]: FunctionType };
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
   // an input of the sort `nil` under its own name, which is a boolean if there is an object.
-  records?: (Shape[number] & { array?: true; nil?: Nullable })[];
+  records?: (Shape[number] & { nil?: Nullable })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
@@ -597,8 +601,8 @@ export interface Fn {
   newArray?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
-  // element.
-  recordResult?: { sort: Shape; array?: true; optional?: boolean };
+  // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.
+  recordResult?: { sort: Shape; array?: true; optional?: boolean; made?: true };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

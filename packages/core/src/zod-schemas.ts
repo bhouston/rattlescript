@@ -1,13 +1,13 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
 import type { TrustedDeclaration } from './assumptions.js';
-import type { Policy } from './declared-sorts.js';
-import type { Expr, Location, Scalar, Shape, Stmt } from './ir.js';
-import type { Scope } from './loop-inference.js';
-import { executable, type Lowering } from './lowering.js';
+import { arrayType, literalText, nilOf, type Policy } from './declared-sorts.js';
+import { isNullable, nullable } from './ir.js';
+import type { Expr, Location, Nullable, Scalar, Shape, Sort, When } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
-import { leaves } from './records.js';
-import { fail, location } from './unsupported.js';
+import { arraysOf, explain, inputsOf, mixedElement, refuseKey } from './records.js';
+import { ifPresent, onlyObject } from './tagged-unions.js';
+import { fail, location, Unsupported } from './unsupported.js';
 
 // A Zod schema as a contract. `z.infer<typeof Schema>` on a parameter makes each rule of the schema a precondition, and
 // `Schema.parse(x)` gives a value that has them. A rule becomes a fact only if Zod 3 and Zod 4 both enforce it and the
@@ -20,23 +20,54 @@ import { fail, location } from './unsupported.js';
 //   most `length` and at least half of it. So `.max(n)` only gives `length <= 2 * n`.
 // - `.multipleOf` rounds in its own way in each version and gives no fact.
 //
-// Every other method is rejected by name, because one such as `.transform`, `.default`, `.catch` or `.trim` can give a
-// value that the rules before it never saw. tests/zod-schemas.test.ts runs both versions against each fact.
+// - `.default(v)` gives `v` without its rules in Zod 4, and checks it in Zod 3. So each fact becomes `rules || x === v`.
+// - `.optional()` and `.nullable()` give undefined and null as they are, and the rules hold for any other value.
+// - A union gives the value of one member that accepts the input.
+// - `z.array` makes a dense array in both, whose length and elements have the rules.
+//
+// Every other method is rejected by name, because one such as `.transform`, `.catch` or `.trim` can give a value that
+// the rules before it never saw. Only the field with such a schema has no value then: the schema of a field gets the
+// value of that field alone. tests/zod-schemas.test.ts runs both versions against each fact.
 
 type Test = (value: Expr) => Expr;
-type Kind = Scalar | 'object';
-interface Schema {
-  kind: Kind;
-  /** A literal schema, whose type for TypeScript is that of one value. */
-  literal?: true;
+/** One kind of values that a scalar schema gives, with what is known of them. */
+interface Alternative {
+  kind: Scalar;
+  /** The type that TypeScript gives it, as in `number` or `"a"`. A default adds none. */
+  type?: string;
   tests: Test[];
-  fields?: Map<string, Schema>;
-  node: ts.Node;
 }
+interface Schema {
+  node: ts.Node;
+  /** Which of null and undefined it gives beside its other values. */
+  nil: { null: boolean; undefined: boolean };
+  /** A schema such as `z.number().int()`, to which a method such as `.min` can still add a rule. */
+  open?: true;
+  scalars?: Alternative[];
+  /** The fields of an object, or why one cannot be read. */
+  fields?: Map<string, Schema | Unsupported>;
+  /** The elements of an array, and what is known of its length. */
+  element?: Schema;
+  tests?: Test[];
+}
+const none = { null: false, undefined: false };
 
 const inZod = /^(.*[\\/]node_modules[\\/]zod[\\/])/;
 const fromZod = (symbol: ts.Symbol | undefined) =>
   !!symbol?.declarations?.length && symbol.declarations.every((d) => inZod.test(d.getSourceFile().fileName));
+
+/**
+ * For each major version, the first minor version whose values all meet the facts, and the newest version that
+ * scripts/compare-zod.ts has compared. Zod 3.9 and earlier accept an array with a hole, and Zod 3.10.0 gives values that
+ * a rule before `.refine` rejects.
+ */
+const compared: { [major: string]: { from: number; to: readonly [minor: number, patch: number] } } = {
+  3: { from: 11, to: [25, 76] },
+  4: { from: 0, to: [6, 7] },
+};
+const versions = Object.entries(compared)
+  .map(([major, { from, to }]) => `${major}.${from} to ${major}.${to[0]}`)
+  .join(' and ');
 
 /** The installed package, as in `zod@4.1.0`. Only the versions whose rules were compared are read. */
 function zodPackage(symbol: ts.Symbol, at: ts.Node): string {
@@ -49,9 +80,14 @@ function zodPackage(symbol: ts.Symbol, at: ts.Node): string {
     // The message below says what is missing.
   }
   // Another package can be installed under the name zod, as with `"zod": "npm:other@3.0.0"`.
-  if (name !== 'zod' || typeof version !== 'string' || !/^[34]\./.test(version))
-    fail(at, `Only schemas of Zod 3 and Zod 4 are read. The installed package is ${String(name)}@${String(version)}`);
-  return 'zod@' + version;
+  if (name !== 'zod' || typeof version !== 'string')
+    return fail(at, `Expected the package zod. The installed package is ${String(name)}@${String(version)}`);
+  const [, major, minor, patch] = /^(\d+)\.(\d+)\.(\d+)$/.exec(version) ?? [];
+  const range = compared[major!];
+  if (!range || Number(minor) < range.from || Number(minor) > range.to[0])
+    return fail(at, `The rules of zod@${version} are untested. Only schemas of Zod ${versions} are read`);
+  const newer = Number(minor) === range.to[0] && Number(patch) > range.to[1];
+  return `zod@${version}` + (newer ? ` (untested, newer than ${major}.${range.to.join('.')})` : '');
 }
 
 /** The top-level `const` with an initializer that a name stands for, also through an import. */
@@ -66,10 +102,12 @@ function schemaConst(name: ts.Node, checker: ts.TypeChecker): ts.VariableDeclara
   return d.getSourceFile().isDeclarationFile ? undefined : d;
 }
 
-const supported = 'z.object, z.number, z.string, z.boolean, z.bigint and z.literal';
+const supported = 'z.object, z.array, z.number, z.string, z.boolean, z.bigint, z.literal, z.enum and z.union';
 const short = (node: ts.Node) => node.getText().split('\n')[0]!.slice(0, 60);
 
 const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
+const every = (tests: Expr[]) => tests.reduce((left, right) => binary('&&', left, right));
+const some = (tests: Expr[]) => tests.reduce((left, right) => binary('||', left, right));
 const literal = (value: number | bigint | string | boolean, loc: Location): Expr => ({
   kind: 'literal',
   value,
@@ -84,6 +122,10 @@ const compare =
     binary(op, value, literal(limit, value.loc));
 const notNaN: Test = (value) => not(math('isNaN', value));
 const length = (value: Expr): Expr => ({ kind: 'string', method: 'length', args: [value], loc: value.loc });
+const compareLength =
+  (op: string, limit: number): Test =>
+  (size) =>
+    binary(op, size, { kind: 'literal', value: limit, loc: size.loc });
 const measure =
   (op: string, limit: number): Test =>
   (value) =>
@@ -141,14 +183,13 @@ const order: { [method: string]: [op: string, count: number] } = {
 };
 // These only accept or reject a value. `.refine` gets the value itself, which it cannot change if it is not an object.
 // `.superRefine` is not one of them: in Zod 4 its function can assign to `ctx.value`, which replaces the value.
-const checksOnly = new Set(['describe', 'meta']);
+const checksOnly = new Set(['describe', 'meta', 'readonly']);
 const scalarChecksOnly = new Set(['refine']);
 // A format such as `.url()` is not one of them: Zod 4 trims the value there, after `.min` has measured it.
 const stringChecksOnly = new Set(['regex', 'startsWith', 'endsWith', 'includes']);
 
-/** The facts that a method adds to a schema. None, if the method only rejects values in a way that no fact states. */
-function rule(kind: Kind, method: string, call: ts.CallExpression): Test[] {
-  if (checksOnly.has(method) || (kind !== 'object' && scalarChecksOnly.has(method))) return [];
+/** The facts that a method adds to a scalar. None, if the method only rejects values in a way that no fact states. */
+function rule(kind: Scalar, method: string, call: ts.CallExpression): Test[] | undefined {
   const [op, count] = order[method] ?? [];
   if (kind === 'float64') {
     if (op) {
@@ -171,66 +212,224 @@ function rule(kind: Kind, method: string, call: ts.CallExpression): Test[] {
     }
     if (method === 'multipleOf') return [];
   }
-  if (kind === 'string') {
-    if (stringChecksOnly.has(method)) return [];
-    if (method === 'nonempty') return values(call, 0) ? [measure('>=', 1)] : [];
-    if (method === 'min' || method === 'max' || method === 'length') {
-      const limit = numberOf(values(call, 1)?.[0]);
-      if (limit === undefined || !Number.isSafeInteger(limit) || limit < 0 || limit > 2 ** 31) return [];
-      // See the note on code points at the top of this file.
-      return [
-        ...(method === 'max' ? [] : [measure('>=', limit)]),
-        ...(method === 'min' ? [] : [measure('<=', 2 * limit)]),
-      ];
+  if (kind !== 'string') return;
+  if (stringChecksOnly.has(method)) return [];
+  const [least, most] = lengths(method, call) ?? fail(name(call), changes(method));
+  // See the note on code points at the top of this file.
+  return [
+    ...(least === undefined ? [] : [measure('>=', least)]),
+    ...(most === undefined ? [] : [measure('<=', 2 * most)]),
+  ];
+}
+
+const name = (call: ts.CallExpression) => (call.expression as ts.PropertyAccessExpression).name;
+const changes = (method: string, why = 'It can change the value or its type after the rules before it were checked') =>
+  `The schema method .${method}() is unsupported. ${why}`;
+
+/** The least and the greatest length that `.min`, `.max`, `.length` and `.nonempty` allow. Undefined for other methods. */
+function lengths(method: string, call: ts.CallExpression): [least?: number, most?: number] | undefined {
+  if (method === 'nonempty') return values(call, 0) ? [1] : [];
+  if (method !== 'min' && method !== 'max' && method !== 'length') return;
+  const limit = numberOf(values(call, 1)?.[0]);
+  if (limit === undefined || !Number.isSafeInteger(limit) || limit < 0 || limit > 2 ** 31) return [];
+  return [method === 'max' ? undefined : limit, method === 'min' ? undefined : limit];
+}
+
+/** The schema of a method such as `.min(1)` on another schema. */
+function extended(inner: Schema, method: string, call: ts.CallExpression, checker: ts.TypeChecker, depth: number) {
+  const { scalars, nil, element } = inner;
+  const own = { ...inner, node: call };
+  const wrapped = { ...own, open: undefined };
+  const plainly = (): unknown => call.arguments.length && fail(call, `Expected .${method}() without an argument`);
+  if (checksOnly.has(method) || (scalars && scalarChecksOnly.has(method))) return own;
+  switch (method) {
+    case 'optional':
+      plainly();
+      return { ...wrapped, nil: { ...nil, undefined: true } };
+    case 'nullable':
+      plainly();
+      return { ...wrapped, nil: { ...nil, null: true } };
+    case 'nullish':
+      plainly();
+      return { ...wrapped, nil: { null: true, undefined: true } };
+    case 'array':
+      plainly();
+      return { node: call, nil: none, element: inner, tests: [] };
+    case 'or':
+      return union([inner, readSchema(call.arguments[0] ?? call, checker, depth + 1)], call);
+    case 'default':
+      return withDefault(wrapped, call);
+  }
+  if (inner.open) {
+    const [{ tests, ...only }] = scalars as [Alternative];
+    const added = rule(only.kind, method, call);
+    // Each fact about a number is false for NaN, so the one of `z.number()` adds nothing to them. Fewer facts are less
+    // work for the solver.
+    if (added)
+      return {
+        ...own,
+        scalars: [{ ...only, tests: [...(added.length ? tests.filter((t) => t !== notNaN) : tests), ...added] }],
+      };
+  }
+  if (element && !nil.null && !nil.undefined) {
+    const found = lengths(method, call);
+    if (found) {
+      const [least, most] = found;
+      return {
+        ...own,
+        tests: [
+          ...inner.tests!,
+          ...(least === undefined ? [] : [compareLength('>=', least)]),
+          ...(most === undefined ? [] : [compareLength('<=', most)]),
+        ],
+      };
     }
   }
   const why =
     method === 'superRefine'
       ? 'In Zod 4 its function can replace the value through ctx.value after the rules before it were checked'
-      : kind === 'object' && scalarChecksOnly.has(method)
-        ? `Its function gets the object and can change the fields after their rules were checked`
-        : 'It can change the value or its type after the rules before it were checked';
+      : scalarChecksOnly.has(method)
+        ? `Its function gets the ${element ? 'array' : 'object'} and can change ${element ? 'the elements after the' : 'the fields after their'} rules were checked`
+        : undefined;
+  return fail(name(call), changes(method, why));
+}
+
+/** A default stands for undefined. Zod 4 does not check it, so it is one more value that the schema can give. */
+function withDefault(inner: Schema, call: ts.CallExpression): Schema {
+  const [given] = call.arguments;
+  const { scalars, nil, element, tests } = inner;
+  const rest = { ...inner, nil: { ...nil, undefined: false } };
+  if (given && call.arguments.length === 1) {
+    if (element && ts.isArrayLiteralExpression(given) && !given.elements.length)
+      return {
+        ...rest,
+        tests: tests!.length ? [(size) => some([every(tests!.map((t) => t(size))), compareLength('<=', 0)(size)])] : [],
+      };
+    if (scalars && nil.null && given.kind === ts.SyntaxKind.NullKeyword) return rest;
+    const value = scalars && literalOf(given);
+    if (value !== undefined)
+      return { ...rest, scalars: [...scalars!, { kind: kindOf(value), tests: [compare('===', value)] }] };
+  }
   return fail(
-    (call.expression as ts.PropertyAccessExpression).name,
-    `The schema method .${method}() is unsupported. ${why}`,
+    given ?? call,
+    '.default is read only with one string, number, bigint or boolean literal, null for a nullable schema, or [] for an array. Zod 4 does not check the rules of the schema for a default, so another value has none',
   );
+}
+
+function union(members: Schema[], call: ts.CallExpression): Schema {
+  const objects = members.find((one) => !one.scalars);
+  if (objects)
+    fail(
+      objects.node,
+      'A union in a schema is read only if each member is a scalar. Objects and arrays are unsupported',
+    );
+  return {
+    node: call,
+    nil: { null: members.some((one) => one.nil.null), undefined: members.some((one) => one.nil.undefined) },
+    scalars: members.flatMap((one) => one.scalars!),
+  };
+}
+
+const literalOf = (node: ts.Expression) =>
+  ts.isStringLiteralLike(node) ? node.text : (numberOf(node) ?? bigintOf(node) ?? truth(node));
+const kindOf = (value: string | number | bigint | boolean) =>
+  typeof value === 'number' ? 'float64' : (typeof value as 'string' | 'bigint' | 'boolean');
+const exactly = (value: string | number | bigint | boolean): Alternative => ({
+  kind: kindOf(value),
+  type: typeof value === 'bigint' ? value + 'n' : JSON.stringify(value),
+  tests: [compare('===', value)],
+});
+
+/** The elements of an array literal, also behind `as const` and the name of a top-level const. */
+function listOf(node: ts.Expression | undefined, checker: ts.TypeChecker): ts.NodeArray<ts.Expression> | undefined {
+  if (!node) return;
+  if (ts.isArrayLiteralExpression(node)) return node.elements;
+  const fixed = ts.isAsExpression(node) && ts.isConstTypeReference(node.type);
+  if (fixed || ts.isParenthesizedExpression(node)) return listOf(node.expression, checker);
+  // Without `as const`, code could have changed the array before.
+  const from = schemaConst(node, checker)?.initializer;
+  return from && ts.isAsExpression(from) ? listOf(from, checker) : undefined;
 }
 
 function base(call: ts.CallExpression, method: string, checker: ts.TypeChecker, depth: number): Schema {
   const [first] = call.arguments;
+  const made = { node: call, nil: none };
   switch (method) {
     case 'number':
-      return { kind: 'float64', tests: [notNaN], node: call };
+      return { ...made, open: true, scalars: [{ kind: 'float64', type: method, tests: [notNaN] }] };
     case 'string':
     case 'boolean':
     case 'bigint':
-      return { kind: method, tests: [], node: call };
+      return { ...made, open: true, scalars: [{ kind: method, type: method, tests: [] }] };
+    case 'null':
+    case 'undefined':
+      return { ...made, nil: { ...none, [method]: true }, scalars: [] };
     case 'literal': {
       const given = values(call, 1)?.[0];
-      const value =
-        given && (ts.isStringLiteralLike(given) ? given.text : (numberOf(given) ?? bigintOf(given) ?? truth(given)));
+      if (given?.kind === ts.SyntaxKind.NullKeyword) return { ...made, nil: { ...none, null: true }, scalars: [] };
+      const value = given && literalOf(given);
       if (value === undefined)
-        return fail(call, 'z.literal is read only with one string, number, bigint or boolean literal');
+        return fail(call, 'z.literal is read only with null or one string, number, bigint or boolean literal');
       // Zod accepts -0 for the literal 0, and TypeScript gives the field the type 0.
       if (typeof value === 'number' && (value === 0 || !Number.isFinite(value)))
         fail(call, 'z.literal of 0 also accepts -0, and one of NaN or an infinity is unsupported. Use z.number()');
-      const kind = typeof value === 'number' ? 'float64' : (typeof value as 'string' | 'bigint' | 'boolean');
-      return { kind, literal: true, tests: [compare('===', value)], node: call };
+      return { ...made, scalars: [exactly(value)] };
+    }
+    case 'enum': {
+      const names = values(call, 1) && listOf(first, checker)?.map((one) => ts.isStringLiteralLike(one) && one);
+      if (!names?.length || !names.every((one) => one !== false))
+        return fail(
+          call,
+          'z.enum is read only with a list of string literals, or the name of a const with one as const',
+        );
+      return { ...made, scalars: names.map(({ text }) => exactly(text)) };
+    }
+    case 'union': {
+      const members = values(call, 1) && listOf(first, checker);
+      if (!members?.length) return fail(call, 'z.union is read only with a list of schemas');
+      return union(
+        members.map((one) => readSchema(one, checker, depth + 1)),
+        call,
+      );
+    }
+    case 'array': {
+      const element = values(call, 1)?.[0];
+      if (!element) return fail(call, 'z.array is read only with one schema');
+      return { ...made, element: readSchema(element, checker, depth + 1), tests: [] };
     }
     case 'object': {
       if (call.arguments.length !== 1 || !first || !ts.isObjectLiteralExpression(first))
         return fail(call, 'z.object is read only with one object literal of fields');
-      const fields = new Map<string, Schema>();
+      const fields: Schema['fields'] = new Map();
       for (const property of first.properties) {
         if (!ts.isPropertyAssignment(property) || !ts.isIdentifier(property.name) || property.name.text === '__proto__')
           return fail(property, 'Write each field of the schema as name: schema, with a plain name');
-        fields.set(property.name.text, readSchema(property.initializer, checker, depth + 1));
+        const { text } = property.name;
+        fields.set(
+          text,
+          attempt(() => {
+            const field = readSchema(property.initializer, checker, depth + 1);
+            if (field.nil.undefined && text in Object.prototype)
+              fail(property, `Every object has a member ${text}, so this field cannot be optional`);
+            return field;
+          }),
+        );
       }
       if (!fields.size) fail(call, 'Expected a schema with at least one field');
-      return { kind: 'object', tests: [], fields, node: call };
+      return { ...made, fields };
     }
     default:
       return fail(call.expression, `z.${method} is unsupported in a schema. Only ${supported} are read`);
+  }
+}
+
+/** Only a use of a field has to know why it cannot be read. */
+function attempt<T>(read: () => T): T | Unsupported {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof Unsupported) return error;
+    throw error;
   }
 }
 
@@ -258,54 +457,184 @@ function readSchema(node: ts.Expression, checker: ts.TypeChecker, depth = 0): Sc
   const symbol = checker.getSymbolAtLocation(name);
   if (!fromZod(symbol)) fail(name, `${short(node.expression)} is not declared by the package zod`);
   zodPackage(symbol!, name);
-  // The namespace of the package, as in `z.number()`, is no constant of the project.
-  if (ts.isIdentifier(receiver) && !schemaConst(receiver, checker)) return base(node, name.text, checker, depth);
-  const inner = readSchema(receiver, checker, depth + 1);
-  const added = rule(inner.kind, name.text, node);
-  // Each fact about a number is false for NaN, so the one of `z.number()` adds nothing to them. Fewer facts are less
-  // work for the solver.
-  const kept =
-    added.length && inner.kind === 'float64' && !inner.literal ? inner.tests.filter((t) => t !== notNaN) : inner.tests;
-  return { ...inner, tests: [...kept, ...added], node };
+  // The namespace of the package, as in `z.number()`, is no constant of the project. `z.coerce` has some of its methods,
+  // which convert the input before they check it, so the value has the same rules.
+  const coerced =
+    ts.isPropertyAccessExpression(receiver) &&
+    receiver.name.text === 'coerce' &&
+    fromZod(checker.getSymbolAtLocation(receiver.name));
+  const from = coerced ? receiver.expression : receiver;
+  if (ts.isIdentifier(from) && !schemaConst(from, checker)) return base(node, name.text, checker, depth);
+  return extended(readSchema(receiver, checker, depth + 1), name.text, node, checker, depth);
 }
 
+/** The kinds and values of a scalar type, without null and undefined. Undefined for a type with anything else. */
+function membersOf(type: ts.Type): string[] | undefined {
+  const kinds: [flag: ts.TypeFlags, name: string][] = [
+    [ts.TypeFlags.Number, 'number'],
+    [ts.TypeFlags.String, 'string'],
+    [ts.TypeFlags.BigInt, 'bigint'],
+  ];
+  const found = (type.isUnion() ? type.types : [type]).flatMap((t) =>
+    t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)
+      ? []
+      : [kinds.find(([flag]) => t.flags & flag)?.[1] ?? literalText(t)],
+  );
+  return found.every((one) => one !== undefined) ? found : undefined;
+}
+
+/** One text for equal sets of kinds and values. TypeScript leaves out a value beside its whole kind. */
+function normal(members: string[]): string {
+  const set = new Set(members);
+  if (set.has('true') && set.has('false')) set.add('boolean');
+  const kind = (text: string) =>
+    text.startsWith('"')
+      ? 'string'
+      : /^-?\d+n$/.test(text)
+        ? 'bigint'
+        : /^(?:true|false)$/.test(text)
+          ? 'boolean'
+          : 'number';
+  return [...set]
+    .filter((text) => scalarNames.has(text) || !set.has(kind(text)))
+    .toSorted()
+    .join('|');
+}
+const scalarNames = new Set(['number', 'string', 'bigint', 'boolean']);
+
 /** Whether TypeScript gives a value of the schema the type that was read. A method of another meaning would not. */
-function agrees(schema: Schema, type: ts.Type, checker: ts.TypeChecker): boolean {
-  const { Number, String, BigInt, Boolean, BooleanLiteral, NumberLiteral, StringLiteral, BigIntLiteral, Object } =
-    ts.TypeFlags;
-  if (schema.kind !== 'object') {
-    const plain = { float64: Number, string: String, bigint: BigInt, boolean: Boolean }[schema.kind as string];
-    const one = { float64: NumberLiteral, string: StringLiteral, bigint: BigIntLiteral, boolean: BooleanLiteral }[
-      schema.kind as string
-    ];
-    return !!(type.flags & (schema.literal ? one! : plain!)) && (schema.kind === 'boolean' || !type.isUnion());
+function agrees(schema: Schema, type: ts.Type, checker: ts.TypeChecker, optional = false): boolean {
+  const { scalars, nil, fields, element } = schema;
+  const given = nilOf(type);
+  if (given.null !== nil.null || (given.undefined || optional) !== nil.undefined) return false;
+  if (scalars) {
+    const members = membersOf(type);
+    return !!members && normal(members) === normal(scalars.flatMap((one) => one.type ?? []));
   }
-  if (!(type.flags & Object) || checker.getIndexInfosOfType(type).length) return false;
-  if (type.getCallSignatures().length || type.getConstructSignatures().length) return false;
-  const properties = checker.getPropertiesOfType(type);
+  const value = checker.getNonNullableType(type);
+  if (element) {
+    const item = checker.isArrayType(value) || checker.isTupleType(value);
+    return item && agrees(element, checker.getIndexTypeOfType(value, ts.IndexKind.Number)!, checker);
+  }
+  if (!(value.flags & ts.TypeFlags.Object) || checker.getIndexInfosOfType(value).length) return false;
+  if (value.getCallSignatures().length || value.getConstructSignatures().length) return false;
+  const properties = checker.getPropertiesOfType(value);
   return (
-    properties.length === schema.fields!.size &&
+    properties.length === fields!.size &&
     properties.every((property) => {
-      const field = schema.fields!.get(property.name);
-      if (!field || property.flags & ts.SymbolFlags.Optional) return false;
-      return agrees(field, checker.getTypeOfSymbol(property), checker);
+      const field = fields!.get(property.name);
+      // Nothing is known of a field that was not read.
+      if (!field || field instanceof Unsupported) return !!field;
+      return agrees(field, checker.getTypeOfSymbol(property), checker, !!(property.flags & ts.SymbolFlags.Optional));
     })
   );
 }
 
-function shapeOf(schema: Schema, policy: Policy): Shape {
-  return [...schema.fields!].map(([name, field]) => {
-    if (field.kind === 'float64' && policy.defaultSort !== 'float64')
-      fail(field.node, 'A number of a schema is a float64, and a plain number is a safe integer in this function');
-    return { name, sort: field.kind === 'object' ? shapeOf(field, policy) : field.kind };
-  });
+/** What a value of a schema is for the checker, as in the entry of a field in a `Shape`. */
+type Part = Pick<Shape[number], 'sort' | 'array' | 'optional'>;
+
+/** `within` is what holds the value, where that leaves out some kinds of them. */
+type Within = 'array' | 'nullable';
+
+function partOf(schema: Schema, policy: Policy, within?: Within): Part {
+  const { node, nil, scalars, fields, element } = schema;
+  if (scalars) {
+    const kinds = new Set(scalars.map(({ kind }) => kind));
+    if (kinds.has('float64') && policy.defaultSort !== 'float64')
+      fail(node, 'A number of a schema is a float64, and a plain number is a safe integer in this function');
+    const sort = kinds.size === 1 ? nullable([...kinds][0], nil) : 'unknown';
+    if (within === 'array' && sort === 'unknown') fail(node, mixedElement);
+    return { sort, ...(nil.undefined && { optional: true }) };
+  }
+  if (nil.null || nil.undefined)
+    fail(
+      node,
+      `An ${fields ? 'object' : 'array'} that can be null or undefined is unsupported in a schema. Only a scalar can`,
+    );
+  if (fields) return { sort: shapeOf(fields, policy, within) };
+  if (within)
+    fail(
+      node,
+      within === 'nullable'
+        ? 'An array in an object that can be null or undefined is unsupported in a schema'
+        : 'An array in the elements of another array is unsupported in a schema',
+    );
+  const { sort } = partOf(element!, policy, 'array');
+  if (!inputsIn('', { sort }).length) fail(node, 'No field of the objects in this array can be read');
+  return { sort, array: true };
 }
 
-/** The tests of each scalar field, by its path from the object, as in `.inner.n`. */
-function rules(schema: Schema, prefix = ''): { path: string; tests: Test[] }[] {
-  return [...schema.fields!].flatMap(([name, field]) =>
-    field.kind === 'object' ? rules(field, prefix + '.' + name) : [{ path: prefix + '.' + name, tests: field.tests }],
-  );
+/** The fields that can be read. The others keep the reason for a use of them. */
+function shapeOf(fields: NonNullable<Schema['fields']>, policy: Policy, within: Within | undefined): Shape {
+  const shape: Shape = [];
+  const reasons = new Map<string, string>();
+  for (const [name, field] of fields) {
+    const part = field instanceof Unsupported ? field : attempt(() => partOf(field, policy, within));
+    if (part instanceof Unsupported) reasons.set(name, part.message);
+    else shape.push({ name, ...part });
+  }
+  explain(shape, reasons);
+  return shape;
+}
+
+/** A result has to meet all rules, so none of its fields may be left out. */
+function refuseUnread(shape: Shape, { fields }: Schema, type: ts.Node) {
+  for (const [name, field] of fields!) {
+    const own = shape.find((one) => one.name === name);
+    if (!own) fail(type, `A result needs a schema whose fields can all be read. The field ${name} of this one cannot`);
+    if (typeof own.sort !== 'string') refuseUnread(own.sort, field as Schema, type);
+  }
+}
+
+/** The inputs of a value with this name. */
+export const inputsIn = (name: string, { sort, array }: Part) =>
+  array ? arraysOf(name, sort) : typeof sort === 'string' ? [{ name, sort }] : inputsOf(name, sort);
+
+/** What the schema says of the value `name`, or of its element at `index`. */
+function factsOf(schema: Schema, { sort, array }: Part, name: string, loc: Location, index?: Expr): Expr[] {
+  if (array) {
+    const upper: Expr = { kind: 'length', name: arraysOf(name, sort)[0]!.name, loc };
+    const at: Expr = { kind: 'var', name: '#element', loc };
+    const lower: Expr = { kind: 'literal', value: 0, loc };
+    return [
+      ...schema.tests!.map((test) => test(upper)),
+      ...factsOf(schema.element!, { sort }, typeof sort === 'string' ? name : name + '[]', loc, at).map(
+        (body): Expr => ({ kind: 'quantifier', op: 'forall', name: at.name, lower, upper, body, loc }),
+      ),
+    ];
+  }
+  if (typeof sort !== 'string')
+    return sort.flatMap((part) =>
+      factsOf(schema.fields!.get(part.name) as Schema, part, name + '.' + part.name, loc, index),
+    );
+  return scalarFacts(schema, sort, index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc });
+}
+
+function scalarFacts({ scalars, nil }: Schema, sort: Sort, value: Expr): Expr[] {
+  const { loc } = value;
+  const as = (target: Scalar): Expr => ({ kind: 'convert', target, operand: value, loc });
+  const nothing = (of: null | undefined): Expr => ({ kind: 'literal', value: of, loc });
+  if (sort === 'unknown')
+    return [
+      some([
+        ...scalars!.map(({ kind, tests }) => {
+          const of = kind === 'float64' ? 'number' : kind;
+          return every([{ kind: 'test', test: 'typeof', of, operand: value, loc }, ...tests.map((t) => t(as(kind)))]);
+        }),
+        ...(nil.null ? [binary('===', value, nothing(null))] : []),
+        ...(nil.undefined ? [binary('===', value, nothing(undefined))] : []),
+      ]),
+    ];
+  const [first, ...others] = scalars!;
+  // A value of one alternative can be any of its kind.
+  if (scalars!.some(({ tests }) => !tests.length)) return [];
+  const given = isNullable(sort) ? as(first!.kind) : value;
+  const facts = others.length
+    ? [some(scalars!.map(({ tests }) => every(tests.map((t) => t(given)))))]
+    : first!.tests.map((t) => t(given));
+  if (!isNullable(sort)) return facts;
+  const missing = binary('==', value, nothing(null));
+  return facts.map((fact) => ({ kind: 'conditional', test: missing, yes: literal(true, loc), else: fact, loc }));
 }
 
 interface Found {
@@ -319,7 +648,6 @@ function found(name: ts.Node, type: ts.Type, at: ts.Node, checker: ts.TypeChecke
   if (!declaration)
     return fail(at, `Expected a schema that a top-level const of the project names. ${short(name)} is unsupported`);
   const schema = readSchema(declaration.initializer!, checker);
-  if (schema.kind !== 'object') fail(at, `Expected a schema made with z.object. ${short(name)} is unsupported`);
   if (!agrees(schema, type, checker))
     fail(at, `TypeScript gives ${short(name)} another type than the schema that was read, so no rule of it is used`);
   return { name: (declaration.name as ts.Identifier).text, schema, declaration };
@@ -352,9 +680,20 @@ export function schemaTypeName(symbol: ts.Symbol | undefined, checker: ts.TypeCh
     : undefined;
 }
 
-/** The schema of `z.infer<typeof Schema>` or `z.output<typeof Schema>`, also behind type aliases without parameters. */
-function schemaOfType(type: ts.TypeNode | undefined, checker: ts.TypeChecker, depth = 0): Found | undefined {
-  if (!type || !ts.isTypeReferenceNode(type) || depth > 20) return;
+/**
+ * The schema of `z.infer<typeof Schema>` or `z.output<typeof Schema>`, also behind type aliases without parameters, or
+ * of an array of such values.
+ */
+function schemaOfType(given: ts.TypeNode | undefined, checker: ts.TypeChecker, depth = 0): Schema | undefined {
+  let type = given;
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (!type || depth > 20) return;
+  const element = arrayType(type, checker)?.element;
+  if (element) {
+    const own = schemaOfType(element, checker, depth + 1);
+    return own && { node: type, nil: none, element: own, tests: [] };
+  }
+  if (!ts.isTypeReferenceNode(type)) return;
   const symbol = resolveSymbol(type.typeName, checker);
   // A schema and its type often share one name.
   const declaration = symbol?.declarations?.find(ts.isTypeAliasDeclaration);
@@ -364,106 +703,156 @@ function schemaOfType(type: ts.TypeNode | undefined, checker: ts.TypeChecker, de
   const [argument] = type.typeArguments;
   if (type.typeArguments.length !== 1 || !argument || !ts.isTypeQueryNode(argument) || argument.typeArguments)
     return fail(type, 'Expected z.infer<typeof Schema>, where Schema is a top-level const');
-  return found(argument.exprName, checker.getTypeFromTypeNode(type), type, checker);
+  return found(argument.exprName, checker.getTypeFromTypeNode(type), type, checker).schema;
 }
 
-/** The fields of a parameter whose type is that of a schema. */
-export function schemaShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
-  const read = schemaOfType(type, checker);
-  return read && shapeOf(read.schema, policy);
+/** What a parameter with the type of a schema is. Undefined for any other type. */
+export function schemaPart(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Part | undefined {
+  const schema = schemaOfType(type, checker);
+  const part = schema && partOf(schema, policy);
+  // Without a field to pass, the parameter would have the message of another kind of object.
+  if (part && !inputsIn('', part).length) {
+    for (const field of schema.fields?.keys() ?? []) refuseKey(type!, part.sort as Shape, field);
+    fail(type!, 'No field of this schema can be read');
+  }
+  return part;
+}
+
+/** Name a type of an object that a schema gives and that has no rules here: one of Effect, or `z.input`. */
+export function refuseOtherSchema(type: ts.Node, checker: ts.TypeChecker, at = type, depth = 0): void {
+  if (depth > 20) return;
+  if (ts.isIdentifier(type)) {
+    const symbol = resolveSymbol(type, checker);
+    const declarations = symbol?.declarations ?? [];
+    if (declarations.some((d) => /[\\/]node_modules[\\/]effect[\\/]/.test(d.getSourceFile().fileName)))
+      fail(at, 'The type of an Effect schema is unsupported. Only schemas of Zod are read');
+    if (fromZod(symbol) && symbol!.name === 'input')
+      fail(at, 'z.input is the type of a value before the parse, so no rule holds. Use z.infer');
+    const alias = declarations.find(ts.isTypeAliasDeclaration);
+    if (alias) refuseOtherSchema(alias.type, checker, at, depth + 1);
+  } else ts.forEachChild(type, (child) => refuseOtherSchema(child, checker, at, depth + 1));
+}
+
+/** The fields of an object with the type of a schema that can also be null or undefined. */
+export function nullableSchema(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  const schema = schemaOfType(type && onlyObject(type, checker), checker);
+  if (!schema?.fields) return;
+  const { sort } = partOf(schema, policy, 'nullable');
+  return sort as Shape;
+}
+
+/** Say that a pattern in the parameters cannot have the type of a schema. */
+export function refuseSchemaPattern(type: ts.TypeNode | undefined, pattern: ts.Node, checker: ts.TypeChecker) {
+  if (schemaOfType(type, checker))
+    fail(pattern, 'A parameter with the type of a schema cannot be a pattern. Name it, and use the pattern in a const');
+}
+
+/** The fields of a result with the type of a schema, or of the objects in one. Undefined for a schema of scalars. */
+export function schemaElement(type: ts.TypeNode, checker: ts.TypeChecker, policy: Policy) {
+  const schema = schemaOfType(type, checker);
+  const objects = schema?.element ?? schema;
+  if (!objects?.fields) return;
+  if (schema!.nil.null || schema!.nil.undefined || objects.nil.null || objects.nil.undefined) partOf(schema!, policy);
+  const { sort } = partOf(objects, policy, 'array');
+  refuseUnread(sort as Shape, objects, type);
+  return { sort: sort as Shape, ...(schema!.element && { array: true as const }) };
 }
 
 /**
- * What a schema requires of the parameter `name` that has its type. A caller has to prove each rule, because
- * TypeScript does not check them.
+ * What the type of a schema says of the value `name`. A caller has to prove it for a parameter, and the function for
+ * its result, because TypeScript does not check the rules. `single` is a result that is one object, which is kept as
+ * the only element of an array.
  */
-export function schemaRequires(type: ts.TypeNode | undefined, name: string, checker: ts.TypeChecker): Expr[] {
-  const read = schemaOfType(type, checker);
-  if (!read) return [];
+export function schemaFacts(
+  type: ts.TypeNode | undefined,
+  name: string,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  single?: 'always' | 'optional',
+  nil?: Nullable,
+): Expr[] {
+  const object = nil && type && onlyObject(type, checker);
+  const schema = schemaOfType(object ?? type, checker);
+  if (!schema) return [];
   const loc = location(type!);
-  return rules(read.schema).flatMap(({ path, tests }) =>
-    tests.map((test) => test({ kind: 'var', name: name + path, loc })),
-  );
+  if (nil) {
+    const there: When = { tag: name, sort: nil, values: '' };
+    return factsOf(schema, partOf(schema, policy, 'nullable'), name, loc).map((fact) => ifPresent(there, fact));
+  }
+  if (!single) return factsOf(schema, partOf(schema, policy), name, loc);
+  const { sort } = partOf(schema, policy, 'array');
+  if (single === 'always') return factsOf(schema, { sort }, name + '[]', loc, { kind: 'literal', value: 0, loc });
+  return factsOf({ node: schema.node, nil: none, element: schema, tests: [] }, { sort, array: true }, name, loc);
 }
 
-/** The schema whose `parse` a call is, as in `Order.parse(input)`. */
-function parseOf(node: ts.Node, checker: ts.TypeChecker) {
+/** The names in a node that stand for a schema, or for a type that one gives. */
+export function schemaNames(node: ts.Node, checker: ts.TypeChecker, seen = new Set<ts.Node>()): string[] {
+  if (seen.has(node)) return [];
+  seen.add(node);
+  if (ts.isIdentifier(node)) {
+    const symbol = resolveSymbol(node, checker);
+    const alias = symbol?.declarations?.find(ts.isTypeAliasDeclaration);
+    return schemaConst(node, checker) ||
+      schemaTypeName(symbol, checker) ||
+      (alias && !alias.getSourceFile().isDeclarationFile && schemaNames(alias.type, checker, seen).length)
+      ? [node.text]
+      : [];
+  }
+  const names: string[] = [];
+  ts.forEachChild(node, (child) => void names.push(...schemaNames(child, checker, seen)));
+  return names;
+}
+
+const parses = ['parse', 'safeParse'];
+
+/** The call of a method of a schema, as in `Order.parse(input)`. */
+function schemaCall(node: ts.Node, checker: ts.TypeChecker) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { expression: receiver, name } = node.expression;
-  if (name.text !== 'parse' || !schemaConst(receiver, checker)) return;
+  if (!schemaConst(receiver, checker)) return;
   const symbol = checker.getSymbolAtLocation(name);
-  return fromZod(symbol) ? { call: node, receiver, symbol: symbol! } : undefined;
+  return fromZod(symbol) ? { call: node, receiver, symbol: symbol!, method: name.text } : undefined;
 }
+
+/** Whether an expression is a call of `parse` or `safeParse` on a schema. */
+export const isParse = (node: ts.Node, checker: ts.TypeChecker) =>
+  parses.includes(schemaCall(node, checker)?.method ?? '');
 
 /** Whether a name is that of a type alias, which a schema of the same name does not make a use of the schema. */
 export const namesType = (id: ts.Identifier): boolean => ts.isTypeAliasDeclaration(id.parent) && id.parent.name === id;
 
-/** Whether a name is the schema in `Schema.parse(x)`. Such a use reads the rules of the constant, not its value. */
-export const parsesWith = (id: ts.Identifier, checker: ts.TypeChecker): boolean =>
-  ts.isPropertyAccessExpression(id.parent) && id.parent.expression === id && !!parseOf(id.parent.parent, checker);
-
 /**
- * `const order = Schema.parse(input)`. The call throws for some inputs, of which nothing is known. Otherwise each field
- * of the result is a new value that meets the rules of the schema. That the library enforces them is trusted, and the
- * assumption report names the schema.
+ * The method if a name is the schema in `Schema.parse(x)` or `Schema.safeParse(x)`. Such a use reads the rules of the
+ * constant, not its value.
  */
-export function parsedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
-  const { checker, policy, fn } = lowering;
-  const parse = d.initializer && parseOf(d.initializer, checker);
-  if (!parse) return;
-  if (fn.spec || fn.lemma) fail(d, 'Schema.parse is supported only in executable code');
-  const { call, receiver, symbol } = parse;
-  if (!ts.isIdentifier(d.name) || (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
-    return fail(d, 'Store the result of Schema.parse in a const with one name');
-  if (ts.isOptionalChain(call) || call.arguments.length !== 1 || call.typeArguments)
-    fail(call, 'Expected Schema.parse(value) with one argument');
-  const { name: schemaName, schema, declaration } = found(receiver, checker.getTypeAtLocation(call), call, checker);
-  const shape = shapeOf(schema, policy);
-  const loc = location(call);
-  const at = `${loc.line}:${loc.column}`;
+export function parsesWith(id: ts.Identifier, checker: ts.TypeChecker): string | undefined {
+  if (!ts.isPropertyAccessExpression(id.parent) || id.parent.expression !== id) return;
+  const found = schemaCall(id.parent.parent, checker);
+  if (!found || id.parent.parent !== found.call) return;
+  if (!parses.includes(found.method))
+    fail(id.parent, `${id.text}.${found.method} is unsupported. Only parse and safeParse of a schema are read`);
+  return found.method;
+}
+
+/** The schema of a call for which {@link isParse} holds, what the report says of it, and the facts of its value. */
+export function readParse(node: ts.CallExpression, checker: ts.TypeChecker, policy: Policy) {
+  const { call, receiver, symbol, method } = schemaCall(node, checker)!;
+  const own = checker.getPropertyOfType(checker.getTypeAtLocation(receiver), 'parse');
+  const [signature] = own ? checker.getTypeOfSymbolAtLocation(own, call).getCallSignatures() : [];
+  if (!signature) return fail(call, `${short(receiver)} has no method parse`);
+  const { name, schema, declaration } = found(receiver, checker.getReturnTypeOfSignature(signature), call, checker);
+  const part = partOf(schema, policy);
   const trusted: TrustedDeclaration = {
     ...location(declaration),
     package: zodPackage(symbol, call),
-    name: `${schemaName}.parse (${basename(declaration.getSourceFile().fileName)})`,
+    name: `${name}.${method} (${basename(declaration.getSourceFile().fileName)})`,
     declaration: sources(declaration, checker)
       .map((statement) => statement.getText())
       .join('\n'),
   };
-  const fresh = (sort: Scalar): Expr => ({
-    kind: 'external',
-    receiver: '',
-    spec: {
-      name: trusted.name,
-      params: [],
-      fields: new Set(),
-      float64: true,
-      sort,
-      requires: [],
-      ensures: [],
-      declaration: trusted,
-    },
-    args: [],
-    loc,
-  });
-  // The argument is evaluated, with its own checks, before the call.
-  const input = lowering.expression(call.arguments[0]!, scope, executable);
-  const accepted = '#accepted:' + at;
-  const made: Stmt[] = [
-    { kind: 'const', name: '#parsed:' + at, expr: input.expr, loc },
-    { kind: 'const', name: accepted, expr: fresh('boolean'), loc },
-  ];
-  const local = lowering.introduce(d.name, scope);
-  lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, { name: local, sort: shape });
-  const sorts = new Map(leaves(local, shape).map((leaf) => [leaf.name, leaf.sort as Scalar]));
-  // Each field is any value of its type. The call returns only if the library accepts the input, of which nothing is
-  // known, and then every rule holds.
-  let returns: Expr = { kind: 'var', name: accepted, loc };
-  for (const { path, tests } of rules(schema)) {
-    const name = local + path;
-    scope.set(name, sorts.get(name)!);
-    made.push({ kind: 'const', name, expr: fresh(sorts.get(name)!), loc });
-    for (const test of tests) returns = binary('&&', returns, test({ kind: 'var', name, loc }));
-  }
-  made.push({ kind: 'if', test: not(returns), yes: [{ kind: 'throw', values: [], loc }], else: [], loc });
-  return made;
+  return { part, trusted, facts: (value: string) => factsOf(schema, part, value, location(call)) };
 }

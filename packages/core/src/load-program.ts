@@ -47,6 +47,8 @@ export interface ClassInputs {
   roots: string[];
   /** Rewritten TypeScript classes, also those that only another class uses, by the path of the generated .js file. */
   generated: ReadonlyMap<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>;
+  /** The members of rewritten classes that name a schema, with these names, by the path of the original file. */
+  schemas: ReadonlyMap<string, { member: ts.Node; names: string[] }[]>;
   /** The global values of that run, whose declaration files the second pass leaves out. */
   globals: readonly ts.Identifier[];
   /** The classes of each file that no proof may rely on. */

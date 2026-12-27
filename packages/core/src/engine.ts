@@ -89,12 +89,14 @@ import {
   isGeneric,
   isMixed,
   isNullable,
+  newObject,
   nullable,
   sortParts,
   sourceNames,
   statements,
 } from './ir.js';
 import type {
+  ArraySort,
   Expr,
   ExternalCall,
   Fn,
@@ -630,6 +632,8 @@ class Execution {
   private readonly equalities: Equality[] = [];
   /** Rounded comparisons that a unit bound can decide, and lengths as binary64, each with a free constant. */
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
+  private readonly universals: Problem['universals'] = [];
+  private readonly free: Problem['free'] = [];
   private fresh = 0;
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
@@ -806,7 +810,7 @@ class Execution {
   /** What a call passed for the function parameter that an expression calls, if a call runs. */
   private passed({ name, loc }: Extract<Expr, { kind: 'apply' }>): Given | undefined {
     // A field such as `.id` of a type parameter is no function parameter.
-    if (name.startsWith('.')) return;
+    if (name.startsWith('.') || name === newObject) return;
     const given = this.given.get(name);
     if (!given && this.callDepth) throw new Unsupported(loc, `Expected the function that the call passes for ${name}`);
     return given;
@@ -1841,6 +1845,7 @@ class Execution {
       e.kind === 'slice' ||
       e.kind === 'pick' ||
       e.kind === 'parts' ||
+      (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
@@ -1853,6 +1858,12 @@ class Execution {
         const value = this.array(e.name, env);
         if (!value) throw new Unsupported(e.loc, 'Unknown array ' + e.name);
         return value;
+      }
+      case 'external': {
+        const { z: length } = this.expr(e.args[0]!, env, path) as IntegerTerm;
+        const name = 'external' + this.fresh++;
+        this.free.push([name, e.spec.sort as ArraySort]);
+        return freshArray(this.ctx, e.spec.sort as ArraySort, name, length);
       }
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
@@ -2543,7 +2554,9 @@ class Execution {
           if ('assume' in this.queries[i]!) throw new Unsupported(loc, 'Impure quantified expression');
         }
         return bool(
-          e.op === 'forall' ? this.ctx.ForAll([index], range.implies(body)) : this.ctx.Exists([index], range.and(body)),
+          e.op === 'forall'
+            ? this.forAll(index, range, upper.z.le(lower.z), body)
+            : this.ctx.Exists([index], range.and(body)),
         );
       }
       case 'unary': {
@@ -3236,7 +3249,7 @@ class Execution {
           throw new Unsupported(loc, 'Bind an array result directly to a const or return it');
         const { array, index, range, body } = this.callback(e, env, path);
         const test = predicate(body, e.body.loc);
-        if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
+        if (e.method === 'every') return bool(this.forAll(index, range, array.length.le(0), test));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
         const found = this.ctx.Int.const('found' + this.fresh++);
         this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
@@ -3670,6 +3683,12 @@ class Execution {
     }
   }
 
+  private forAll(index: Arith, range: Bool, none: Bool, body: Bool): Bool {
+    const whole = this.ctx.ForAll([index], range.implies(body));
+    this.universals.push({ whole, index, body, none });
+    return whole;
+  }
+
   /** What a getter of a Date gives. Its contract says more. Only the offset can have a fraction. */
   private getter({ name }: ExternalCall['spec'], invalid: Bool): fp.FloatTerm {
     const id = 'getter' + this.fresh;
@@ -3677,7 +3696,14 @@ class Execution {
     return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: this.ctx.Int.const(id) });
   }
 
-  private external(call: ExternalCall, caller: Env, path: Bool): Term | undefined {
+  /** A value of which a library says only the type. */
+  private anything(sort: Mixed, name: string, path: Bool): AnyTerm {
+    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh);
+    this.queries.push({ source: { kind: 'external', name }, assume: path.implies(domain) });
+    return term;
+  }
+
+  private external(call: ExternalCall, caller: Env, path: Bool): AnyTerm | undefined {
     const { spec, receiver, loc } = call;
     this.guard(call, caller, path);
     const env: Env = new Map();
@@ -3720,7 +3746,9 @@ class Execution {
           )
         : spec.name === 'DateConstructor.now'
           ? this.someTime()
-          : this.symbol(this.termSort(spec.sort), 'external' + this.fresh);
+          : isMixed(spec.sort as Sort)
+            ? this.anything(spec.sort as Mixed, spec.name, path)
+            : this.symbol(this.termSort(spec.sort as Sort), 'external' + this.fresh);
     this.fresh++;
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
@@ -4219,6 +4247,7 @@ class Execution {
         // The arrays of an array of records have one length.
         const length = lengths.get(arrayName(name)) ?? z;
         lengths.set(arrayName(name), length);
+        this.free.push([String(i), sort]);
         const { read, ...rest } = freshArray(this.ctx, sort, String(i), length);
         const array: ArrayValue = {
           ...rest,
@@ -4239,7 +4268,20 @@ class Execution {
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     if (rounding.length) this.omitRounding(rounding);
-    const { heap, queries, refuted, arrays, inputs, reads, folds, hasExpensiveMath, touched, relaxed } = this;
+    const {
+      heap,
+      queries,
+      refuted,
+      arrays,
+      inputs,
+      reads,
+      folds,
+      hasExpensiveMath,
+      touched,
+      relaxed,
+      universals,
+      free,
+    } = this;
     return {
       fn,
       args,
@@ -4254,6 +4296,8 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      universals,
+      free,
       hasGuardedIntegers: this.checkedIntegers.size > 0,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
