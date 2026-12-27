@@ -89,7 +89,19 @@ declare module '*.frag' {
 }
 ```
 
-A file such as `style.d.css.ts` next to `style.css` works too, with `allowArbitraryExtensions`. A checked function cannot read the imported value, because only its type is known. Pass it as a parameter instead. A path that leads to a script, to a file that can contain one, such as `.vue` or `.wasm`, or to a file without an extension is rejected, whatever `declare module` says.
+A file such as `style.d.css.ts` next to `style.css` works too, with `allowArbitraryExtensions`. A checked function cannot read the imported value, because only its type is known. Pass it as a parameter instead. This works for shaders, styles, images other than `.svg`, fonts, audio, video and text:
+
+| Kind   | Extensions                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Shader | `.frag`, `.vert`, `.comp`, `.geom`, `.tesc`, `.tese`, `.glsl`, `.wgsl`, `.hlsl`, `.metal`                                             |
+| Style  | `.css`, `.scss`, `.sass`, `.less`, `.styl`                                                                                            |
+| Image  | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.ico`, `.tif`, `.tiff`, `.ktx`, `.ktx2`, `.dds`, `.basis`, `.hdr`, `.exr` |
+| Font   | `.woff`, `.woff2`, `.ttf`, `.otf`, `.eot`                                                                                             |
+| Audio  | `.mp3`, `.wav`, `.ogg`, `.oga`, `.m4a`, `.aac`, `.flac`, `.opus`                                                                      |
+| Video  | `.mp4`, `.webm`, `.ogv`, `.mov`, `.m4v`                                                                                               |
+| Text   | `.txt`, `.csv`, `.tsv`                                                                                                                |
+
+Any other file, such as `.svg`, `.vue` or `.wasm`, is rejected whatever `declare module` says, because a bundler can load it as code. So is a file with a script of the same name next to it, such as `shader.frag.js`, and one that `browser`, `react-native` or `alias` in `package.json` maps to another file. RattleScript does not read the configuration of the bundler.
 
 ## Path aliases
 

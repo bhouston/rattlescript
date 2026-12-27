@@ -1,9 +1,10 @@
 import { isEntryDeclaration } from './entry-value.js';
-import { dirname, resolve } from 'node:path';
+import { dirname, extname, resolve } from 'node:path';
 import ts from 'typescript';
 import { tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
   assetDeclaration,
+  assetExtension,
   assetFile,
   builtIn,
   compilesTo,
@@ -532,6 +533,12 @@ export function checkModule(
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
     } else if (!describesAsset(source, path, declared)) {
+      const extension = extname(path.replace(/\?.*$/s, ''));
+      if (declared && !target && extension && !implementationFile(extension) && !assetExtension.test(extension))
+        fail(
+          node,
+          `A bundler can load a ${extension} file as code. Of the files that are not code, only shaders, styles, images, fonts, audio, video and text can be imported`,
+        );
       if (target && (isNative(target) || assetDeclaration(target.fileName)))
         fail(node, 'Ambiguous relative import. Use the exact implementation path');
       const candidates = implementationFile(path) ? undefined : pathCandidates(requested);

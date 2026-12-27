@@ -257,6 +257,13 @@ test.each<[string, Files]>([
   ['./b', { 'src/b': replaces }],
   ['./b.frag', { 'src/b.frag': '', 'src/b.frag.js': replaces }],
   ['./b.frag', { 'src/b.frag': '', 'src/b.frag.ts': replaces }],
+  ['./b.frag/', { 'src/b.frag': '' }],
+  ['./b.frag', { 'src/b.frag': '', 'src/b.frag.es6': replaces }],
+  [
+    './b.frag',
+    { 'src/b.frag': '', 'src/package.json': '{}', 'package.json': '{ "browser": { "./src/b.frag": "./b.mjs" } }' },
+  ],
+  ['./b.frag', { 'src/b.frag': '', 'package.json': '{ "alias": { "./src/b.frag": "./b.mjs" } }' }],
   ['./b.vue', { 'src/b.vue': `<script>${replaces}</script>` }],
   ['./b.frag', {}],
   ['./b.d.frag', { 'src/b.d.frag.ts': replaces }],
@@ -281,4 +288,20 @@ test('a link to code is not a file of another kind', async () => {
   });
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toContain('Ambiguous relative import');
+});
+
+test.each(['es6', 'es', 'vue', 'wasm', 'html', 'svg', 'unknown'])(
+  'names the extension of ./b.%s',
+  async (extension) => {
+    const files = { 'src/m.d.ts': anyModule, [`src/b.${extension}`]: replaces };
+    const report = await check({ 'src/a.ts': useAsset('./b.' + extension), ...files });
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join()).toContain(`A bundler can load a .${extension} file as code`);
+  },
+);
+
+test('a script with its own declaration under another extension', async () => {
+  const files = { 'src/b.es6': replaces, 'src/b.d.es6.ts': 'declare const value: string;\nexport default value;\n' };
+  const options = { allowArbitraryExtensions: true, noEmit: true };
+  expect((await check({ 'src/a.ts': useAsset('./b.es6'), ...files }, options)).verified).toEqual([]);
 });
