@@ -200,8 +200,8 @@ export default function Home() {
               </h3>
               <p>
                 Take a line from 1 to 5 and store its midpoint in its own start point. In Three.js r188,{' '}
-                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. Running the code exposed it, and the
-                solver then confirmed it from a contract.
+                <code>line.at(0.5, line.start)</code> gives 4. The midpoint is 3. RattleScript found it when we wrote a
+                contract for the method.
               </p>
             </div>
             <div>
