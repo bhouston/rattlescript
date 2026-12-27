@@ -48,8 +48,9 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
- * Finds the stores of a value of another type in a field, in any code of the files. With `contractsOnly` it also finds
- * each store outside the classes with contracts that can break an invariant or the range of a numeric type.
+ * Finds the stores of a value of another type in a field, in any code of the files. It also finds each store that
+ * can break an invariant or the range of a numeric type, in the files that are not checked and, with `contractsOnly`,
+ * outside the classes with contracts.
  */
 export function wrongStores(
   program: ts.Program,
@@ -58,7 +59,8 @@ export function wrongStores(
   written: (path: string) => string,
   /** The place in the file that the user wrote. */
   original: (loc: Location) => Location,
-  contractsOnly = false,
+  unchecked: ReadonlySet<ts.SourceFile>,
+  contractsOnly: boolean,
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => {
@@ -85,7 +87,7 @@ export function wrongStores(
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
   };
   let wrong: ReturnType<typeof find> | undefined;
-  const outside = contractsOnly ? outsideStores(files, checker) : undefined;
+  const outside = contractsOnly || unchecked.size ? outsideStores(files, checker, unchecked, contractsOnly) : undefined;
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;

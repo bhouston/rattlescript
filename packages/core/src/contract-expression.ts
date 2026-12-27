@@ -278,6 +278,8 @@ export function trustedBody(node: ts.Node): ts.ConciseBody | undefined {
   return ts.getJSDocTags(node).some(({ tagName }) => tagName.text === 'trusted') ? fn.body : undefined;
 }
 
+export const trustedBodies = (file: ts.SourceFile) => file.statements.flatMap((node) => trustedBody(node) ?? []);
+
 const isClause = (node: ts.Node) => ts.isExpressionStatement(node) && node.getText().startsWith('__rattlescript_js_');
 
 /** The code in the body of a trusted function. The clauses of its contract are read. */

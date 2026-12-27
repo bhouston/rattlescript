@@ -24,7 +24,9 @@ In these files, RattleScript checks the functions, methods, lemmas and specifica
 Not checked: 14 other project files
 ```
 
-Only files with contracts of their own are read. A file that only calls functions with contracts is left out too, unless you name it. If no file in the project has a contract, the command fails with exit code 2. With `--json`, `withoutContract` is the number of functions and `skippedFiles` lists the files. What is not checked is never reported as verified.
+Only files with contracts of their own are checked. A file that only calls functions with contracts is left out too, unless you name it. If no file in the project has a contract, the command fails with exit code 2. With `--json`, `withoutContract` is the number of functions and `skippedFiles` lists the files. What is not checked is never reported as verified.
+
+The other project files still count where their code can make a proof wrong, in the same way as the code of a function that no proof uses, described below. A subclass that overrides a method, a write to a field that an `@invariant` reads and a change of a built-in are examples. Nothing else in these files is reported, but a syntax error is, because the file could then hold any such code. This covers each source file of the project and the source files that it imports, but no declaration files, JSON files, packages in `node_modules` or files that `tsconfig.json` leaves out. Tests that replace methods or built-ins count too. Leave them out with `exclude`, or use a `tsconfig.json` of their own for them.
 
 A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files then gets an error that names the problem and its place.
 

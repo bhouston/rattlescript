@@ -78,7 +78,7 @@ export async function watch(
     try {
       if (error) throw error;
       const { files, compilerOptions, skipped } = project!;
-      const report = await session.verify(files, { ...options, compilerOptions });
+      const report = await session.verify(files, { ...options, compilerOptions, otherFiles: skipped });
       printReport({ ...report, summaries, skippedFiles: skipped, ...nullChecks(compilerOptions) });
       // ponytail: an edit to a new declaration file during its first run is missed until the next edit.
       declarations = report.declarations;

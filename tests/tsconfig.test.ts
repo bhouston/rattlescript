@@ -25,8 +25,8 @@ const pkg = '{"type":"module"}';
 
 async function check(files: Record<string, string>, settings: ProjectSettings = {}, options: Options = {}) {
   const dir = write({ 'package.json': pkg, ...files });
-  const { files: inputs, compilerOptions } = loadProject([], { project: dir, ...settings });
-  const report = await verify(inputs, { compilerOptions, ...options });
+  const { files: inputs, compilerOptions, skipped } = loadProject([], { project: dir, ...settings });
+  const report = await verify(inputs, { compilerOptions, otherFiles: skipped, ...options });
   return { verified: report.verified.toSorted(), messages: report.diagnostics.map((d) => d.message) };
 }
 
@@ -584,4 +584,115 @@ test('options that TypeScript 6 deprecates or changes work as before', async () 
     'tsconfig.json': config({ ...old, types: undefined, typeRoots: [node] }),
   });
   expect(report).toEqual({ verified: ['f'], messages: [] });
+});
+
+const base = `/** @invariant this.x >= 0 */
+export class B {
+  x: number = 0;
+  constructor() {}
+  /** @ensures result >= 0 */
+  get(): number { return this.x; }
+  /** @ensures result >= 0 */
+  other(b: B): number { return b.get(); }
+}
+`;
+const importB = "import { B } from './b.js';\n";
+const derived = (member: string) => importB + `export class D extends B { constructor() { super(); } ${member} }\n`;
+const largest = `import type { uint8 } from '@rattlescript/core';
+/** @ensures result >= a */
+export function largest(a: uint8, b: uint8): uint8 { return Math.max(a, b); }
+`;
+const unit = '/** @ensures result === 1 */\nexport function one(): number { return 1; }\n';
+const methods = ['B.constructor', 'B.get', 'B.other'];
+
+// In Node.js, the code in the second file makes the contract false. The file has no contract, so the project check skips
+// it, and nothing imports it.
+test.each<[string, Record<string, string>, string[], RegExp]>([
+  [
+    'a subclass that overrides a method',
+    { 'b.ts': base, 'd.ts': derived('get(): number { return -1; }') },
+    [],
+    /^B\.get is overridden in D, at d\.ts:2$/,
+  ],
+  [
+    'a subclass that breaks the invariant',
+    { 'b.ts': base, 'd.ts': derived('bad(): void { this.x = -1; }') },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a function that writes the field',
+    { 'b.ts': base, 'd.ts': importB + 'export function poke(b: B): void { b.x = -1; }' },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a subclass of a file that only the skipped file imports',
+    {
+      'b.ts': base,
+      'lib/c.ts': "import { B } from '../b.js';\nexport class C extends B {}",
+      'd.ts': "import { C } from './lib/c.js';\nexport class D extends C { get(): number { return -1; } }",
+      'tsconfig.json': config({}, { include: ['*'] }),
+    },
+    [],
+    /^B\.get is overridden in D, at d\.ts:2$/,
+  ],
+  [
+    'a method that is replaced',
+    { 'b.ts': base, 'd.ts': importB + 'B.prototype.get = () => -1;' },
+    [],
+    /^The method get may be replaced by code in d\.ts$/,
+  ],
+  [
+    'a method that is replaced on an object that can be one of the class',
+    { 'b.ts': base, 'd.ts': 'export const mock = (o: { get: () => number }) => { o.get = () => -1; };' },
+    [],
+    /^The method get may be replaced by code in d\.ts$/,
+  ],
+  [
+    'a built-in that is replaced',
+    { 'a.ts': largest, 'd.ts': 'export const one = 1;\nMath.max = Math.min;' },
+    [],
+    /^Math may be replaced by code that is not checked, at d\.ts:2/,
+  ],
+  [
+    // Another group reports nothing about a function without a contract.
+    'a built-in that a file with a contract replaces',
+    { 'a.ts': largest, 'd.ts': unit + 'export function patch(): void { Math.max = Math.min; }' },
+    ['one'],
+    /^Math may be replaced by code that is not checked, at d\.ts:3/,
+  ],
+  [
+    'a file with a syntax error',
+    { 'a.ts': largest, 'b.ts': base, 'd.ts': 'export class {' },
+    [],
+    /may be replaced by code that is not checked, at d\.ts:1\. TS\d+/,
+  ],
+])('a project check finds %s in a file without a contract', async (_, files, verified, message) => {
+  const { 'tsconfig.json': settings = config(), ...sources } = files;
+  for (const contractsOnly of [true, false]) {
+    const report = await check({ ...sources, 'tsconfig.json': settings }, {}, { contractsOnly });
+    expect(report.verified).toEqual(verified);
+    expect(report.messages).toContainEqual(expect.stringMatching(message));
+  }
+});
+
+// The same with code that changes nothing. A type error or an unsupported form in a skipped file is not reported.
+test.each<[string, string]>([
+  ['a subclass with a member of its own', derived('y = 0; put(): void { this.y = -1; }')],
+  ['a write to another object', importB + 'export const b = new B();\nexport const p = { x: 0 };\np.x = -1;'],
+  ['a method of another class', 'export class Q { get = () => -1; }\nexport const q = new Q();\nq.get = () => -2;'],
+  ['a type error', "import { gone } from 'nowhere';\nexport const n: number = 'a';\ngone(n);"],
+  ['unsupported code', 'export enum E { A }\nconsole.log(E.A);'],
+])('a project check accepts %s in a file without a contract', async (_, code) => {
+  const files = { 'a.ts': largest, 'b.ts': base, 'd.ts': code, 'tsconfig.json': config() };
+  for (const contractsOnly of [true, false])
+    expect(await check(files, {}, { contractsOnly })).toEqual({ verified: [...methods, 'largest'], messages: [] });
+});
+
+test('a trusted body in another file of the project is no reason to refuse a function', async () => {
+  const trusted =
+    "/** @trusted @ensures result === 1 */\nexport function one(): number { return eval('1') as number; }\n";
+  const files = { 'a.ts': largest, 'z.ts': trusted, 'tsconfig.json': config() };
+  expect(await check(files, {}, { contractsOnly: true })).toEqual({ verified: ['largest'], messages: [] });
 });

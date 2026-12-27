@@ -20,7 +20,7 @@ export const command = defineCommand({
     if (!outDir || outDir.startsWith('--')) throw new Error('Expected an output directory');
     const { options, summaries } = verificationOptions(args);
     const { files, compilerOptions, skipped } = projectOf(args, '.rts');
-    const report = await compile(files, { ...options, compilerOptions, checkedExports });
+    const report = await compile(files, { ...options, compilerOptions, otherFiles: skipped, checkedExports });
     if (report.outputs.length) {
       // Compare the files and not their paths, which can differ in case or go through a link.
       const id = (path: string) => {

@@ -55,9 +55,9 @@ A new name on a prototype changes no method, so `Vector.prototype.isVector = tru
 - **A value passed to code that changes it,** as in `mixin(Array, methods)`, and code in a text, as in `x.constructor(text)`.
 - **An object of a class with other methods,** as in `Object.create(Counter.prototype, { next: { value: f } })`, or with another prototype, as in `Object.setPrototypeOf(this, other)` and `counter.__proto__ = other`.
 - **A prototype or a constructor that a value leads to,** as in `({}).__proto__.b = 7`, `Object.getPrototypeOf(value)[key] = f` and `xs.constructor = { [Symbol.species]: Other }`.
-- **A change in code that is not read,** such as a package or a file that is not loaded. `--isolated` reads only the file and the classes that it names. By default, files that no import connects are checked apart, so a change in one is not seen in the other.
+- **A change in code that is not read,** such as a package or a file that is not loaded. A check of named files reads only these and the files that they import, and a project check reads [all source files of the project](tsconfig.md#which-files-are-checked). `--isolated` reads only the file and the classes that it names.
 
-The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. Name the file of a subclass together with that of the class. `--isolated` does not compare the files that you name.
+The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. If you name files, name the file of a subclass together with that of the class. `--isolated` does not compare the files that you name.
 
 ### Hidden writes to a field
 
@@ -70,7 +70,7 @@ An `@invariant` and a field with a type such as `uint8` hold only if no other co
 - **A source with members that its type does not list,** as in `Object.assign(counter, size)` with `const size: { width: number } = { width: 1, ...more }`.
 - **A function such as `Object.assign` whose type does not tell what it is,** as in `const f: any = Object.assign`, `Object.assign.bind(null, counter)`, `Reflect.apply(Object.assign, null, args)` and `run(Object.assign)`. A constant with a name of its own is found, as in `const { assign } = Object`, `const put = Object.assign` and `const R = Reflect`, but not a name in two steps, a `let`, a condition or a property of another object.
 - **An object that gets another type through `any`, `unknown`, `object` or `{}`,** as in `const other: Other = JSON.parse(text, () => counter)`, and a method of another class that runs on it, as in `Other.prototype.reset.call(counter)`.
-- **A write in code that is not read,** such as a project file without contracts that no file with a contract imports.
+- **A write in code that is not read,** such as a file that imports a file that you name.
 
 ## How RattleScript checks its own arithmetic
 

@@ -22,8 +22,8 @@ export type ModuleWrites = {
   bindings: Set<string>;
   /** Property names assigned, deleted or redefined. */
   properties: Set<string>;
-  /** The part of `properties` that may reach an instance of a class from another file. */
-  foreign: Set<string>;
+  /** The part of `properties` that may reach an instance of a class from another file, with the objects that get it. */
+  foreign: Map<string, ts.Expression[]>;
   /** What the module stores under a name, on any object. */
   stores: Map<string, Stored[]>;
   /** Property names that may be defined as accessors. */
@@ -609,7 +609,7 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
   const writes: ModuleWrites = {
     bindings: new Set(),
     properties: new Set(),
-    foreign: new Set(),
+    foreign: new Map(),
     stores: new Map(),
     accessors: new Set(),
     redefined: new Set(),
@@ -634,7 +634,7 @@ export function foreignWrites(file: ts.SourceFile): ModuleWrites {
   function property(key: string, object: ts.Expression, value?: Stored) {
     writes.properties.add(key);
     if (value) store(key, value);
-    if (!ownInstance(object)) writes.foreign.add(key);
+    if (!ownInstance(object)) writes.foreign.set(key, [...(writes.foreign.get(key) ?? []), object]);
     // `window.one = one` keeps the function.
     if (!globalObject(object) || (value && value !== 'unseen' && value.getText() === key)) return;
     writes.globals.set(key, object);

@@ -231,8 +231,8 @@ function locate(files: string[], project: string | undefined): string | undefine
  * ```ts
  * import { loadProject, verify } from '@rattlescript/core';
  *
- * const { files, compilerOptions } = loadProject();
- * const report = await verify(files, { compilerOptions });
+ * const { files, compilerOptions, skipped } = loadProject();
+ * const report = await verify(files, { compilerOptions, otherFiles: skipped });
  * ```
  */
 export function loadProject(files: string[] = [], settings: ProjectSettings = {}): Project {

@@ -1,6 +1,6 @@
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
-import { hasContractTag } from './contract-expression.js';
+import { hasContractTag, trustedBodies } from './contract-expression.js';
 import { declarationIndex, collectAssumptions, numericAssumptions, type Assumptions } from './assumptions.js';
 import type { ProofTape } from './certificates.js';
 import type { ProofPass } from './incremental.js';
@@ -72,9 +72,11 @@ function topLevelFunctions(source: ts.SourceFile): number {
 function connectedFiles(
   program: ts.Program,
   files: string[],
+  /** Files that are not checked and run with every group. */
+  others: string[],
   aliased: (target: ts.SourceFile) => boolean,
   { verbatimModuleSyntax: verbatim = false, allowImportingTsExtensions: direct = false }: ts.CompilerOptions,
-): { groups: string[][]; types: string[]; loaded: (group: string[]) => string[] } {
+): { groups: string[][]; types: string[]; loaded: (group: string[]) => string[]; running: ReadonlySet<string> } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
@@ -118,6 +120,14 @@ function connectedFiles(
   for (const file of files) visit(file);
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
+  /** These files, and all that run with them. */
+  function load(roots: Iterable<string>) {
+    const all = new Set(roots);
+    for (const file of all) for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
+    return all;
+  }
+  // One group can change what another one uses.
+  const running = load([...edges.keys(), ...others]);
   const components: string[][] = [];
   for (const root of edges.keys()) {
     const component = new Set([root]);
@@ -128,12 +138,8 @@ function connectedFiles(
     components.push([...component]);
   }
   // The files that run with a group and are not part of it.
-  function loaded(group: string[]) {
-    const all = new Set(group);
-    for (const file of all) for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
-    return [...all].filter((file) => !group.includes(file));
-  }
-  return { groups: components, types: [...types], loaded };
+  const loaded = (group: string[]) => [...load(group)].filter((file) => !group.includes(file));
+  return { groups: components, types: [...types], loaded, running };
 }
 
 function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined, name: string): ContractSummary {
@@ -402,6 +408,10 @@ function stoppedFunctions(
 async function checkGroup(
   files: string[],
   others: ts.SourceFile[],
+  /** The files of other groups and those that are not checked. */
+  elsewhere: ReadonlySet<ts.SourceFile>,
+  /** The bodies with `@trusted` in them that another group lists. */
+  trustedElsewhere: ts.Node[],
   loaded: LoadedProgram,
   names: ReturnType<typeof functionNames>,
   library: LibraryImports,
@@ -446,6 +456,8 @@ async function checkGroup(
       untrusted,
       statementsOnly,
       others,
+      elsewhere,
+      trustedElsewhere,
       config.contractsOnly && !config.projected,
     );
   if (sources.length !== files.length) {
@@ -644,8 +656,8 @@ interface Checked {
     names: ReturnType<typeof functionNames>;
     /** Files that only type imports reach. */
     types: string[];
-    /** Files that load with a group and are not part of it. */
-    running: string[];
+    /** Every file that runs. */
+    running: ReadonlySet<string>;
   };
 }
 
@@ -663,8 +675,8 @@ async function checkProgram(
 ): Promise<Checked> {
   const { pass, tests } = collectors;
   const describe = !!(collectors.assumptions ?? collectors.evidence);
-  const connect = (program: ts.Program, files: string[]) =>
-    connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {});
+  const connect = (program: ts.Program, files: string[], others: string[]) =>
+    connectedFiles(program, files, others, isImplementation(program), config.compilerOptions ?? {});
   let connection: ReturnType<typeof connect> | undefined;
   const loaded = loadProgram(paths, config, {
     classes,
@@ -673,8 +685,8 @@ async function checkProgram(
     keepOriginals: !!tests,
     ...(config.contractsOnly &&
       !config.projected && {
-        acceptErrors: (program, files) => {
-          connection = connect(program, files);
+        acceptErrors: (program, files, others) => {
+          connection = connect(program, files, others);
           acceptErrors(program, connection.groups.flat());
         },
       }),
@@ -698,7 +710,12 @@ async function checkProgram(
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = describe && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
-  const { groups: connected, types, loaded: runs } = connection ?? connect(program, loaded.files);
+  const {
+    groups: connected,
+    types,
+    loaded: runs,
+    running,
+  } = connection ?? connect(program, loaded.files, loaded.others);
   const names = functionNames(
     connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
     // The path of the file that the user wrote.
@@ -716,12 +733,23 @@ async function checkProgram(
     verbatim,
   );
   const groups: GroupResult[] = [];
-  const running: string[] = [];
+  const all = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
+  const checked = new Set(connected.flat());
   for (const files of connected) {
-    const extra = runs(files);
-    running.push(...extra);
-    const others = extra.flatMap((file) => program.getSourceFile(file) ?? []);
-    const group = await checkGroup(files, others, loaded, names, library, config, collectors);
+    const others = runs(files).flatMap((file) => program.getSourceFile(file) ?? []);
+    const elsewhere = new Set(all.filter((s) => !files.includes(resolve(s.fileName)) && !others.includes(s)));
+    const trustedElsewhere = [...elsewhere].filter((s) => checked.has(resolve(s.fileName))).flatMap(trustedBodies);
+    const group = await checkGroup(
+      files,
+      others,
+      elsewhere,
+      trustedElsewhere,
+      loaded,
+      names,
+      library,
+      config,
+      collectors,
+    );
     groups.push(group);
     const shown = (names: string[]) => names.map((name) => displayName(name, config));
     result.verified.push(...shown(group.verified));
@@ -761,8 +789,10 @@ async function checkProgram(
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
   { program, checker, classFiles, untrusted, globals, parsedSource, unsetField }: LoadedProgram,
-  /** The files of the run. One that only type imports reach is not checked. */
+  /** The files of the run whose classes can be checked. */
   files: ReadonlySet<string>,
+  /** Every file of the run. One that only type imports reach is not checked. */
+  read: ReadonlySet<string>,
   /** Every file that runs. */
   running: ReadonlySet<string>,
   contractsOnly: boolean,
@@ -839,6 +869,7 @@ function classInputs(
     sources,
     written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
+    new Set(sources.filter((source) => !read.has(resolve(source.fileName)))),
     contractsOnly,
   );
   return {
@@ -1085,7 +1116,8 @@ export async function analyze(
   const selected = classInputs(
     loaded,
     new Set(files.filter((file) => !patched.has(file))),
-    new Set([...files, ...checked.running]),
+    new Set(files),
+    checked.running,
     !!config.contractsOnly,
   );
   diagnostics.push(...selected.diagnostics);

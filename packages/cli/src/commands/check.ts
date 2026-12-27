@@ -79,7 +79,7 @@ export const command = defineCommand({
       await watch(load, options, summaries);
     }
     const { files, compilerOptions, skipped } = load();
-    options.compilerOptions = compilerOptions;
+    Object.assign(options, { compilerOptions, otherFiles: skipped });
     const skippedFiles = skipped.length ? skipped : undefined;
     if (genTests !== undefined) {
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');

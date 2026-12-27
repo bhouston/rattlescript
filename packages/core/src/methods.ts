@@ -1216,7 +1216,7 @@ export class Methods {
     const own = new Set([...chain].map((c) => c.getSourceFile()));
     for (const file of own) yield { file, ...moduleWrites(file) };
     for (const file of this.others())
-      if (!own.has(file)) yield { file, ...moduleWrites(file), properties: moduleWrites(file).foreign };
+      if (!own.has(file)) yield { file, ...moduleWrites(file), properties: new Set(moduleWrites(file).foreign.keys()) };
   }
 
   // What replaces the member `key` of a class, which is given with its base classes.
