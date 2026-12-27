@@ -6,7 +6,7 @@ import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
-  `Unsupported array method ${method}. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce`;
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice or reduce`;
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -14,18 +14,22 @@ function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
   return array && !array.readonly ? array.element : undefined;
 }
 
-// Lowering models all but the last two and explains how to replace those.
+// Lowering models all but the last two and explains how to replace those. It models at and toSorted only for objects.
 const reads = new Set([
   'every',
   'some',
   'find',
   'findIndex',
+  'findLast',
+  'findLastIndex',
   'map',
   'filter',
   'reduce',
   'includes',
   'indexOf',
   'slice',
+  'at',
+  'toSorted',
   'entries',
   'reduceRight',
 ]);

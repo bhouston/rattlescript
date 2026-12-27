@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
+import { unwrap } from './constant-tables.js';
 import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
 import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
 import { resultAnnotation } from './lower-await.js';
@@ -34,6 +35,73 @@ function written(node: ts.Node): ts.Expression | undefined {
     return node.initializer;
   return;
 }
+
+/** What a function writes to in the argument for a parameter, unless the parameter itself gets another value. */
+export function changedArgument(
+  body: ts.Node,
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+): ts.Expression | undefined {
+  const found: [ts.Symbol | undefined, ts.Expression][] = [];
+  const replaced = new Set<ts.Symbol | undefined>();
+  const symbol = (node: ts.Node) =>
+    ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+  const inParameter = (of: ts.Symbol | undefined) => {
+    const declaration = of?.valueDeclaration;
+    return !!declaration && ts.findAncestor(declaration, (at) => at === param || ts.isBlock(at)) === param;
+  };
+  const root = (node: ts.Expression): ts.Expression => {
+    const at = unwrap(node);
+    return ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) ? root(at.expression) : at;
+  };
+  /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */
+  const targets = (node: ts.Expression): ts.Expression[] => {
+    const at = unwrap(node);
+    if (ts.isArrayLiteralExpression(at)) return at.elements.flatMap(targets);
+    if (ts.isObjectLiteralExpression(at))
+      return at.properties.flatMap((p) => {
+        if (ts.isPropertyAssignment(p)) return targets(p.initializer);
+        if (ts.isSpreadAssignment(p)) return targets(p.expression);
+        return ts.isShorthandPropertyAssignment(p) ? [p.name] : [];
+      });
+    if (ts.isSpreadElement(at)) return targets(at.expression);
+    // A default, as in `[m.id = 1] = ids`.
+    return ts.isBinaryExpression(at) && assigns(at.operatorToken) ? targets(at.left) : [at];
+  };
+  /** Whether a value is that of a parameter if it has one, as in `m || {}`. */
+  const orParameter = (value: ts.Expression | undefined): boolean => {
+    const at = value && unwrap(value);
+    return (
+      !!at &&
+      ts.isBinaryExpression(at) &&
+      [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(at.operatorToken.kind) &&
+      inParameter(symbol(unwrap(at.left)))
+    );
+  };
+  const visit = (node: ts.Node): void => {
+    // `var m = { ...m }` gives the parameter `m` another value.
+    if (ts.isVariableDeclaration(node) || ts.isBindingElement(node)) {
+      const list = node.parent;
+      const loop = ts.isForOfStatement(list.parent) || ts.isForInStatement(list.parent);
+      const given = ts.isBindingElement(node) || node.initializer || loop;
+      if (given && ts.isIdentifier(node.name) && !orParameter(node.initializer)) replaced.add(symbol(node.name));
+    }
+    const target = written(node);
+    for (const to of target ? targets(target) : []) {
+      if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to]);
+      // `m ??= {}` and `m = m ?? {}` keep an object that is there.
+      else if (!ts.isBinaryExpression(node) || !(keeps.has(node.operatorToken.kind) || orParameter(node.right)))
+        replaced.add(symbol(to));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(body);
+  return found.find(([of]) => inParameter(of) && !replaced.has(of))?.[1];
+}
+
+const keeps = new Set([ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken]);
 
 /** Reject what no function inside a function can have, whatever its body is. */
 function checkHead(fn: Inner) {

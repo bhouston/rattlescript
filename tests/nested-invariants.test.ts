@@ -214,7 +214,9 @@ export class User {
       });
       for (const isolated of [true, false]) {
         expect((await checkFiles(files(100), ['user.js'], isolated)).verified).not.toContain('User.m');
-        expect((await checkFiles(files(5), ['user.js'], isolated)).verified).toContain('User.m');
+        // Its constructor sets the field, so an ordinary check has to check it too.
+        const checked = isolated ? ['user.js'] : ['user.js', 'outer.js'];
+        expect((await checkFiles(files(5), checked, isolated)).verified).toContain('User.m');
       }
     },
   );
