@@ -305,7 +305,7 @@ export function cube(n: int): number { let r = n; r *= n; r *= n; return r; }`,
     );
     return (await verify([file])).diagnostics;
   };
-  expect(await run('Number.isInteger(result)')).toEqual([
+  expect(await run('Math.abs(result) >= Math.abs(n)')).toEqual([
     expect.objectContaining({
       message: expect.stringMatching(/^Unsafe integer arithmetic/),
       counterexample: expect.objectContaining({ n: expect.any(String) }),
