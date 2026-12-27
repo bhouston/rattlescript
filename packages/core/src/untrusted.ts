@@ -464,6 +464,9 @@ function projectGlobals(files: readonly ts.SourceFile[]) {
   return found;
 }
 
+const isName = (node: ts.Node): node is ts.Identifier | ts.StringLiteralLike =>
+  ts.isIdentifier(node) || ts.isStringLiteralLike(node);
+
 /** The members of the platform with the type of the whole global scope. */
 const scopeMembers = ['defaultView', 'global', 'self', 'window'];
 
@@ -681,26 +684,44 @@ export function untrustedStatements(
     source.endOfFileToken,
   ]);
   const globals = projectGlobals(files);
+  const allGlobals = [...globals.values()].flatMap((statements) => [...statements]);
   const scopes = new Map<ts.Symbol, boolean>();
-  // Whether the platform gives a name the type of the whole global scope. Other code has to name one of these.
+  // Whether a name has the type of the whole global scope.
   const isScope = (symbol: ts.Symbol) => {
     const known =
       scopes.get(symbol) ??
-      ((symbol.declarations ?? []).every((d) => platformFile(d.getSourceFile())) &&
-        !!(symbol.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.Property | ts.SymbolFlags.Module)) &&
+      (!!(symbol.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.Property | ts.SymbolFlags.Module)) &&
         isGlobalScope(checker.getTypeOfSymbol(symbol)));
     scopes.set(symbol, known);
     return known;
+  };
+  // Whether code can reach a member of the global scope here through a key that it does not spell out, as in
+  // `Document[keyof Document]`. The result of `T[K]` is not known before `T` is.
+  const computesKey = (node: ts.Node): boolean => {
+    if (ts.isMappedTypeNode(node) || ts.isTemplateLiteralTypeNode(node) || ts.isComputedPropertyName(node)) return true;
+    if (ts.isTypeReferenceNode(node)) return isGlobalScope(checker.getTypeFromTypeNode(node));
+    const object = ts.isIndexedAccessTypeNode(node)
+      ? node.objectType
+      : ts.isElementAccessExpression(node)
+        ? node.expression
+        : undefined;
+    if (!object) return false;
+    const type = checker.getTypeAtLocation(node);
+    const key = ts.isIndexedAccessTypeNode(node) ? node.indexType : node;
+    return (
+      isGlobalScope(type) ||
+      isGlobalScope(checker.getTypeAtLocation(object)) ||
+      (!ts.isLiteralTypeNode(key) && !!(type.flags & ts.TypeFlags.Instantiable))
+    );
   };
   // The statements of the global scope whose types code can get here without their names, as in
   // `typeof globalThis extends { HOOK: infer T } ? T : never` and `(typeof window)[K]`.
   const unnamedGlobals = (node: ts.Identifier | ts.StringLiteralLike, symbol: ts.Symbol | undefined) => {
     const { parent } = node;
-    const all = () => [...globals.values()].flatMap((statements) => [...statements]);
     // A type can be inferred through a member that it names, as `T` above.
     const member =
       ts.isStringLiteralLike(node) || ((ts.isTypeElement(parent) || ts.isClassElement(parent)) && parent.name === node);
-    if (member && scopeMembers.includes(node.text)) return all();
+    if (member && scopeMembers.includes(node.text)) return allGlobals;
     if (member) return [...(globals.get(node.text) ?? [])];
     if (!symbol || !isScope(symbol)) return [];
     // `HOOK` in `globalThis.HOOK`, `window.HOOK` and `const { HOOK } = globalThis` leads to its declaration.
@@ -715,7 +736,7 @@ export function untrustedStatements(
         at.name.elements.every(
           (e) => !e.dotDotDotToken && !(e.propertyName && ts.isComputedPropertyName(e.propertyName)),
         ));
-    return direct ? [] : all();
+    return direct ? [] : allGlobals;
   };
   // A package, and an export of other names, is followed only where a name leads to it.
   const queued = new Set<ts.Node>(queue);
@@ -732,7 +753,7 @@ export function untrustedStatements(
     visitAll(
       user,
       (node) => {
-        if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return;
+        if (!isName(node) && !(globals.size && computesKey(node))) return;
         // TypeScript reports no error for an unused name of an `@import` tag, unless something asks for it.
         if (node.flags & ts.NodeFlags.JSDoc && ts.findAncestor(node, ts.isJSDocImportTag)) return;
         if (exports && user.exportClause && node === user.moduleSpecifier && !ts.isNamespaceExport(user.exportClause))
@@ -754,6 +775,10 @@ export function untrustedStatements(
           edge(types, own.types);
           if (!onlyType) edge(statement, own.types);
         };
+        if (!isName(node)) {
+          for (const s of allGlobals) use(s);
+          return;
+        }
         // The type comes from a statement of this file that can have an error, or call code that has one.
         if (narrowed(node, user, checker))
           for (const statement of user.getSourceFile().statements) if (runs(statement)) use(statement, false);

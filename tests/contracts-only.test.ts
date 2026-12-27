@@ -746,6 +746,41 @@ test.each([
     'G',
     "type W<T> = T extends { defaultView: infer X } ? NonNullable<X> : never;\ntype G = W<Document> extends infer X extends object ? X[`HOO${'K'}` & keyof X] : never;",
   ],
+  [
+    'every member of a document',
+    'View[Extract<keyof View, `HOO${string}`>]',
+    'type View = Extract<Document[keyof Document], Window>;',
+  ],
+  [
+    'every member of an element and of its document',
+    "At<Extract<At<HTMLElement>, Document>>[`HOO${'K'}`]",
+    'type At<T> = Extract<T[keyof T], Window | Document>;',
+  ],
+  [
+    'an interface that extends the one of a document',
+    "Extract<Own[keyof Own], Window>[`HOO${'K'}`]",
+    'interface Own extends Document { own: number }',
+  ],
+  [
+    'a mapped type of a document',
+    'G',
+    "type M = { [K in keyof Document as `x${K}`]: Document[K] };\ntype G = NonNullable<M[`xdefault${'View'}`]>[`HOO${'K'}`];",
+  ],
+  [
+    'an inferred member with a computed name',
+    'G',
+    "type G = Document extends Record<`default${'View'}`, infer X> ? NonNullable<X>[`HOO${'K'}` & keyof NonNullable<X>] : never;",
+  ],
+  [
+    'the keys of a constant',
+    'View[keyof typeof keys]',
+    'const keys = { HOOK: 1 };\ntype View = Extract<Document[keyof Document], Window>;',
+  ],
+  [
+    'the values of a copied document',
+    'typeof v',
+    "const w = Object.values({ ...document }).find((x) => x instanceof Window)!;\nconst v = w[`HOO${'K'}` as const];",
+  ],
   ['an alias in another file', 'Other', "import type { Other } from './other';"],
   [
     'an interface',
@@ -790,6 +825,9 @@ test.each([
   ['a pattern', 'typeof v', 'const { OTHER: v } = globalThis;'],
   ['a type', 'typeof globalThis.OTHER', ''],
   ['a built-in', 'typeof v', 'const v = window.innerWidth;'],
+  ['the keys of its own type', 'Own[keyof Own]', 'interface Own { a: number; b: number }'],
+  ['an array', 'typeof v', 'const xs = [1, 2];\nconst v = xs[0]!;'],
+  ['a record', 'typeof v', 'const r: Record<string, number> = {};\nconst k = String(1);\nconst v = r[k]!;'],
 ])(
   'code that reads another global variable through %s stays verified',
   async (_, parameter, pre) => {
