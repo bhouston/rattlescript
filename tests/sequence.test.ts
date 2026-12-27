@@ -299,7 +299,7 @@ test.each([
   [
     'class Queue',
     'class Queue extends Base',
-    'Cannot check the constructor. Expected a class with one constructor and no base class: Queue',
+    'Cannot check the constructor. Expected super(...) as the first statement of the constructor of Queue',
   ],
   ['this.capacity = capacity;', 'this.capacity = 0.5;', 'Conversion to int requires a safe integer'],
   ['this.capacity = capacity;', 'this.capacity = 4294967296;', broken],

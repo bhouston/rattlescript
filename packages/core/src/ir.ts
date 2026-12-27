@@ -193,6 +193,8 @@ export type Expr = { loc: Location } & (
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
+  // `x.length` of an unknown value. Oblige it not to be null or undefined.
+  | { kind: 'lengthOf'; operand: Expr }
   // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
   // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
   // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
@@ -340,6 +342,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'date':
       return { ...e, operand: f(e.operand), ...('args' in e && { args: e.args.map((x) => f(x)) }) };
     case 'convert':
+    case 'lengthOf':
     case 'unary':
     case 'increase':
     case 'parts':
