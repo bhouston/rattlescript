@@ -41,10 +41,10 @@ import {
   leaves,
   maybeElement,
   maybeOf,
+  objectShape,
   presentType,
-  recordShape,
 } from './records.js';
-import { elementsShape, taggedShape, wherePresent } from './tagged-unions.js';
+import { elementsShape, taggedShape, wherePresent, withUnions } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
 // An array of objects is one array for each field, and one with a number for each object. See `fieldArrays`. A new array
@@ -72,7 +72,7 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
   if (hasDate(type) || !isObject(checker.getNonNullableType(type), checker)) return;
   const nil = nilOf(type);
   const own = presentType(annotation, checker);
-  const shape = taggedShape(own, checker, policy) ?? recordShape(own, checker, policy);
+  const shape = taggedShape(own, checker, policy) ?? objectShape(own, checker, policy, withUnions(checker, policy));
   if (!shape) return;
   const sort = elementFields(shape, annotation);
   return { sort: nil.null ? maybeElement(sort, nullable('boolean', nil) as Nullable) : sort, type };
