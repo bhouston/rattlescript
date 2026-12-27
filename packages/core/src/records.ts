@@ -688,11 +688,17 @@ function recordField(
     return { name, sort: nested, nil, ...mark };
   }
   if (nested) return { name, sort: nested };
-  if (reading?.arrays && arrayType(propType, checker)) {
-    if (names) unsupported(propType, `An array in a field that can be ${names} is unsupported`);
-    return { name, ...arrayField(written, propType, checker, policy), array: true };
-  }
   const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  if (
+    reading?.arrays &&
+    (written ? arrayType(propType, checker) : checker.isArrayType(checker.getNonNullableType(whole)))
+  ) {
+    if (names) unsupported(propType, `An array in a field that can be ${names} is unsupported`);
+    const array = written
+      ? arrayField(written, propType, checker, policy)
+      : filledArray(member, propType, checker, policy);
+    return { name, ...array, array: true };
+  }
   const refuseHidden = () => {
     const from = [...(member.from ?? []), propType];
     if (!written && from.some((type) => hidesNumeric(type, checker)))
@@ -733,24 +739,46 @@ function recordField(
   return { name, sort: admit(own), ...refined(literalValues(type), own), ...mark };
 }
 
+const plainElements = 'An array in a field needs elements that are scalars or objects of one plain type';
+
 /** The elements of an array in a field, which has the same inputs as an array parameter. See `arrayInputs`. */
 function arrayField(
-  written: ts.TypeNode | undefined,
+  written: ts.TypeNode,
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
 ): Pick<Shape[number], 'sort' | 'refinement'> {
-  if (!written) return unsupported(type, 'An array in a field whose type has type arguments is unsupported');
   if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
   const sort = array && elementSort(array);
-  if (!sort || isGeneric(sortParts(sort).base))
-    return unsupported(type, 'An array in a field needs elements that are scalars or objects of one plain type');
+  if (!sort || isGeneric(sortParts(sort).base)) return unsupported(type, plainElements);
   const { element } = arrayType(written, checker)!;
   const values = literalValues(checker.getNonNullableType(checker.getTypeFromTypeNode(element)));
   return { sort, ...refined(numericAnnotationName(scalarAnnotation(element), checker) ?? values, sort) };
+}
+
+/** The same where a type argument says what the elements are, as in `rows: T[]`. */
+function filledArray(
+  member: Member,
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Pick<Shape[number], 'sort' | 'refinement'> {
+  if (policy.floating && !policy.mixed) unsupported(type, 'Array parameters are unsupported in float64 mode');
+  const [element] = checker.getTypeArguments(checker.getNonNullableType(member.type!) as ts.TypeReference);
+  const from = [...(member.from ?? []), type];
+  const shape = shapeOf(typeMembers(element!, type, from, checker), type, checker, policy);
+  if (shape) return { sort: elementFields(shape, type) };
+  const nil = nilOf(element!);
+  if (nil.null || nil.undefined || generic(element!) || element!.flags & ts.TypeFlags.Object)
+    return unsupported(type, plainElements);
+  const base = primitive(element!, type);
+  if (base === 'number' && from.some((one) => hidesNumeric(one, checker)))
+    unsupported(type, member.changed ? changedNumeric : hiddenNumeric);
+  const sort = base === 'number' ? policy.defaultSort : base;
+  return { sort, ...refined(literalValues(element!), sort) };
 }
 
 /** Say at a use why a declared field is not in the shape of its record. */

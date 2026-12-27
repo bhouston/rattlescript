@@ -221,10 +221,11 @@ export function above(order: Order, limit: number): boolean {
 
 - `order.items` works like an array parameter, with the same rules for [scalars](#check-array-callbacks) and for [records](#read-an-array-of-records). `const items = order.items`, a local pattern and a pattern in the parameter give it a name.
 - Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array. If the function reads the field, `items: []` and other array literals are rejected there. Give the array a name first, as in `const none: readonly Item[] = []`.
+- The type of the elements can be a type argument, as in `page: Page<Item>` for `interface Page<T> { rows: T[]; total: number }`. The argument is a scalar or one plain object type. A numeric type such as `uint8`, a type parameter of the function, and a type with `null` or `undefined` are rejected there.
 - Two fields can hold the same array, and an object can be in several arrays, as for [elements of arrays](#read-an-array-of-records). Two arrays cannot be compared with `===`.
 - The function cannot change the array or its elements, and a function that [changes a record](#change-a-record) cannot read an array in a field.
 - A local array that `push` can still change cannot be passed in a literal if its elements are scalars or if the called function returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
-- These are rejected: an array field that can be `null` or `undefined`, one in a record that can be missing, in an element of an array or in a tagged union, one whose type is a type argument, a tuple, an array of arrays, and a result with an array in a field. A [class method](classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+- These are rejected: an array field that can be `null` or `undefined`, one in a record that can be missing, in an element of an array or in a tagged union, a tuple, an array of arrays, and a result with an array in a field. A [class method](classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
 ### Change a record
 

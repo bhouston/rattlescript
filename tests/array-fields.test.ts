@@ -341,3 +341,137 @@ export function first(order) { return order.items[0].price; }`;
   expect(wrong.verified).toEqual([]);
   expect(wrong.diagnostics[0]).toHaveProperty('counterexample');
 });
+
+// The type argument says what the elements are.
+const pages = `interface Item { price: number } interface Small { n: uint8 } interface Page<T> { rows: T[]; total: number } interface Sub extends Page<Item> { extra: number } interface Data<T> { data: T } interface Def<T = Item> { rows: readonly T[] }
+function len(page: Page<Item>): number { ensures((r: number) => r === page.rows.length); return page.rows.length; }
+function bit(page: Page<0 | 1>): number { requires(page.rows.length > 0); ensures((r: number) => r <= 1); return page.rows[0]!; }
+`;
+test('an array whose elements have the type of a type argument', async () => {
+  const some = 'page.rows.length > 0';
+  const first = (name: string, type: string) => ({
+    name,
+    params: `page: ${type}`,
+    result: 'number',
+    requires: some,
+    ensures: 'Object.is(r, page.rows[0]!.price)',
+    body: 'return page.rows[0]!.price;',
+  });
+  await runCases(`import { ensures, requires, type uint8 } from '@rattlescript/core';\n${pages}`, [
+    first('rightFirst', 'Page<Item>'),
+    first('rightSub', 'Sub'),
+    first('rightDefault', 'Def'),
+    first('rightReadonly', 'Readonly<Page<Item>>'),
+    first('rightPick', "Pick<Page<Item>, 'rows'>"),
+    {
+      name: 'rightMap',
+      params: 'page: Page<Item>',
+      result: 'number[]',
+      ensures: 'r.length === page.rows.length && r.every((x, i) => Object.is(x, page.rows[i]!.price))',
+      body: 'return page.rows.map((x) => x.price);',
+    },
+    {
+      name: 'rightSmall',
+      params: 'page: Page<Small>, other: Page<{ n: number }>',
+      result: 'number',
+      requires: some,
+      ensures: 'r <= 255',
+      body: 'return page.rows[0]!.n;',
+    },
+    {
+      // The fields of one type argument are not those of another.
+      name: 'wrongOther',
+      params: 'other: Page<Small>, page: Page<{ n: number }>',
+      result: 'number',
+      requires: some,
+      ensures: 'r <= 255',
+      body: 'return page.rows[0]!.n;',
+      breaks: '[{ rows: [], total: 0 }, { rows: [{ n: 300 }], total: 1 }]',
+    },
+    {
+      name: 'rightCall',
+      params: 'xs: Item[]',
+      result: 'number',
+      ensures: 'r === xs.length',
+      body: 'return len({ rows: xs, total: 1 });',
+    },
+    {
+      name: 'wrongData',
+      params: 'o: Data<Item[]>',
+      result: 'boolean',
+      requires: 'o.data.length > 0',
+      ensures: 'r',
+      body: 'return o.data[0]!.price === o.data[0]!.price;',
+      breaks: '[{ data: [{ price: NaN }] }]',
+    },
+    {
+      name: 'wrongBit',
+      params: 'page: Page<0 | 1 | 2>',
+      result: 'number',
+      requires: some,
+      ensures: 'r <= 1',
+      body: 'return page.rows[0]!;',
+      breaks: '[{ rows: [2], total: 1 }]',
+    },
+    {
+      name: 'wrongFalse',
+      params: 'page: Page<Item>',
+      result: 'number',
+      requires: some,
+      ensures: 'false',
+      body: 'return len(page);',
+      breaks: '[{ rows: [{ price: 1 }], total: 1 }]',
+    },
+    {
+      // Two pages can hold one array.
+      name: 'wrongApart',
+      params: 'a: Page<Item>, b: Page<Item>',
+      result: 'boolean',
+      requires: 'a.rows.length > 0 && b.rows.length > 0',
+      ensures: 'r',
+      body: 'return a.rows[0] !== b.rows[0];',
+      breaks: '(() => { const page = { rows: [{ price: 1 }], total: 1 }; return [page, page]; })()',
+    },
+  ]);
+}, 60_000);
+
+const plainElements = 'An array in a field needs elements that are scalars or objects of one plain type';
+test.each([
+  [
+    '(page: Page<uint8>)',
+    'return page.rows.length;',
+    'A numeric type such as uint8 or int is unsupported as a type arg',
+  ],
+  ['(page: Page<Item | null>)', 'return page.rows.length;', plainElements],
+  ['(page: Page<number[]>)', 'return page.rows.length;', plainElements],
+  ['(page: Page<any>)', 'return page.rows.length;', plainElements],
+  ['<T>(page: Page<T>)', 'return page.rows.length;', plainElements],
+  ['(page: Page<any>)', 'return bit(page);', 'The type of the argument needs an array rows of a supported type'],
+  ['(page: Page<number>)', 'return bit({ rows: [], total: 1 });', 'Expected the name of a float64[] array'],
+])('with a type argument in %s, %s is rejected', async (params, body, message) => {
+  const found = await messages(`import { ensures, requires, type uint8 } from '@rattlescript/core';
+${pages}
+export function f${params}: number { ensures((r: number) => r >= 0); ${body} }`);
+  expect(found).toContain(message);
+});
+
+test('a @template typedef gives the elements with --isolated', async () => {
+  const source = (post: string) => `/** @typedef {{ price: number }} Item */
+/**
+ * @template T
+ * @typedef {{ rows: T[], total: number }} Page
+ */
+/**
+ * @param {Page<Item>} page
+ * @returns {number}
+ * @requires page.rows.length > 0
+ * @ensures ${post}
+ */
+export function first(page) { return page.rows[0].price; }`;
+  const right = await verify([save(source('Object.is(result, page.rows[0].price)'), 'js')], { isolated: true });
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toEqual(['first']);
+  const wrong = await verify([save(source('result === page.rows[0].price'), 'js')], { isolated: true });
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics[0]).toHaveProperty('counterexample');
+});
