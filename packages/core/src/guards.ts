@@ -215,7 +215,7 @@ function sortChecks(
         const none = field.optional ? `${JSON.stringify(field.name)} in ${path}` : 'true';
         const checks = [
           `if (${cell} ? !globalThis.Object.hasOwn(${cell}, "value") : ${none}) ${fail(value)}`,
-          ...sortChecks(value, field.sort, fail),
+          ...sortChecks(value, field.sort, fail, field.array),
         ];
         // The tag is the first field, so it is checked already.
         return field.when ? [`if (${selected(path, field.when)}) {`, ...checks, '}'] : checks;
@@ -247,7 +247,9 @@ const entry = (path: string, sort: Param['sort'] | Shape): string =>
     ? path
     : `{ ${sort
         .map((field) => {
-          const copy = `${field.name}: ${entry(path + '.' + field.name, field.sort)}`;
+          const value = path + '.' + field.name;
+          // An array is not copied, and neither are the objects in it.
+          const copy = `${field.name}: ${field.array ? value : entry(value, field.sort)}`;
           return field.when ? `...(${selected(path, field.when)} && { ${copy} })` : copy;
         })
         .join(', ')} }`;
@@ -271,6 +273,17 @@ const copyChecks = (
     ];
   });
 };
+
+/** The arrays that a check of a value reads. */
+const arraysIn = (path: string, sort: Param['sort'] | Shape): string[] =>
+  typeof sort === 'string'
+    ? isArray(sort)
+      ? [path]
+      : []
+    : sort.flatMap((field) => {
+        const value = path + '.' + field.name;
+        return field.array ? [value] : arraysIn(value, field.sort);
+      });
 
 const returned = '__rattlescript_result';
 const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
@@ -406,7 +419,7 @@ export function guardExports(
       ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),
     ];
     for (const p of values)
-      if ('array' in p || (typeof p.sort === 'string' && isArray(p.sort))) scans.push(name + '.' + p.name);
+      scans.push(...('array' in p ? [p.name] : arraysIn(p.name, p.sort)).map((path) => name + '.' + path));
 
     const concise = !ts.isBlock(body);
     const start = body.getStart() + (concise ? 0 : 1);

@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sharesDefaults } from '../packages/core/src/zod-schemas.js';
 import { differences, forms, outputs, rules, type Library } from '../tests/zod-rules.js';
 
 const wanted = process.argv.slice(2);
@@ -41,7 +42,8 @@ try {
         console.log(`${name} ${version}: cannot be loaded. ${(error as Error).message.split('\n')[0]}`);
         continue;
       }
-      const found = differences(z);
+      const file = entry === './v3' || (entry === '.' && version.startsWith('3.')) ? 'v3/' : 'v4/';
+      const found = differences(z, sharesDefaults({ file, version }) ? /\.default\(\[\]\)/ : undefined);
       const missing = [...rules, ...forms].filter(({ rule }) => !outputs(z, rule));
       failed += found.length;
       console.log(

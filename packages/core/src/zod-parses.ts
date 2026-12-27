@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { arrayName, isArray } from './ir.js';
-import type { ArraySort, Expr, Shape, Sort, Stmt } from './ir.js';
+import type { ArraySort, Expr, ExternalCall, Shape, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { bindPath } from './lower-records.js';
 import { executable, type Lowering, type RecordPath } from './lowering.js';
@@ -35,7 +35,7 @@ export function parsed(
     fail(call, `Expected Schema.${method}(value) with one argument`);
   const { part, trusted, facts } = readParse(call, checker, policy);
   const loc = location(call);
-  const fresh = (sort: Sort | ArraySort, ensures: Expr[] = [], length?: Expr): Expr => ({
+  const fresh = (sort: Sort | ArraySort, ensures: Expr[] = [], length?: Expr): ExternalCall => ({
     kind: 'external',
     receiver: '',
     spec: {
@@ -54,9 +54,11 @@ export function parsed(
   // The argument is evaluated, with its own checks, before the call.
   const input = lowering.expression(call.arguments[0]!, scope, executable);
   const accepted = '#accepted:' + name;
+  // The schema runs its own functions and reads the fields of the input, which can be accessors.
+  const run = fresh('boolean');
   const made: Stmt[] = [
     { kind: 'const', name: '#input:' + name, expr: input.expr, loc },
-    { kind: 'const', name: accepted, expr: fresh('boolean'), loc },
+    { kind: 'const', name: accepted, expr: { ...run, spec: { ...run.spec, throws: true } }, loc },
   ];
   const safe = method === 'safeParse';
   const value = safe ? name + '.data' : name;

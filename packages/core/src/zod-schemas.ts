@@ -23,7 +23,9 @@ import { fail, location, Unsupported } from './unsupported.js';
 // - `.default(v)` gives `v` without its rules in Zod 4, and checks it in Zod 3. So each fact becomes `rules || x === v`.
 // - `.optional()` and `.nullable()` give undefined and null as they are, and the rules hold for any other value.
 // - A union gives the value of one member that accepts the input.
-// - `z.array` makes a dense array in both, whose length and elements have the rules.
+// - `z.array` makes a dense array in both, whose length and elements have the rules. In Zod 3 a later `.min` or
+//   `.nonempty` replaces an earlier one, and so does a later `.max` or `.length`. In some versions `.length` also takes
+//   the place of `.min` and `.max`, and they that of `.length`. So only the last rule for each end gives a fact.
 //
 // Every other method is rejected by name, because one such as `.transform`, `.catch` or `.trim` can give a value that
 // the rules before it never saw. Only the field with such a schema has no value then: the schema of a field gets the
@@ -46,9 +48,15 @@ interface Schema {
   scalars?: Alternative[];
   /** The fields of an object, or why one cannot be read. */
   fields?: Map<string, Schema | Unsupported>;
-  /** The elements of an array, and what is known of its length. */
+  /** The elements of an array. */
   element?: Schema;
-  tests?: Test[];
+  size?: Size;
+}
+/** The limits for the length of an array. `empty` allows an empty array beside them. */
+interface Size {
+  least?: number;
+  most?: number;
+  empty?: true;
 }
 const none = { null: false, undefined: false };
 
@@ -69,16 +77,29 @@ const versions = Object.entries(compared)
   .map(([major, { from, to }]) => `${major}.${from} to ${major}.${to[0]}`)
   .join(' and ');
 
+/** The file of the package that declares a symbol, and what its package.json says. */
+function installed(symbol: ts.Symbol): { file: string; name?: unknown; version?: unknown } {
+  const { fileName } = symbol.declarations![0]!.getSourceFile();
+  const [, root] = inZod.exec(fileName)!;
+  const file = fileName.slice(root!.length);
+  try {
+    const { name, version } = JSON.parse(ts.sys.readFile(root + 'package.json') ?? '{}') as { [key: string]: unknown };
+    return { file, name, version };
+  } catch {
+    // The message of `zodPackage` says what is missing.
+    return { file };
+  }
+}
+
+/** Whether Zod 4 gives the same array for `.default([])` at each parse. Versions of Zod 3.25 have it as `zod/v4`. */
+export function sharesDefaults({ file, version }: { file: string; version?: unknown }): boolean {
+  const [major, minor, patch] = String(version).split('.').map(Number) as [number, number, number];
+  return /(?:^|[\\/])v4[\\/]/.test(file) && (major < 4 || (major === 4 && (minor < 1 || (minor === 1 && patch < 7))));
+}
+
 /** The installed package, as in `zod@4.1.0`. Only the versions whose rules were compared are read. */
 function zodPackage(symbol: ts.Symbol, at: ts.Node): string {
-  const [, root] = inZod.exec(symbol.declarations![0]!.getSourceFile().fileName)!;
-  let name: unknown;
-  let version: unknown;
-  try {
-    ({ name, version } = JSON.parse(ts.sys.readFile(root + 'package.json') ?? '{}') as { [key: string]: unknown });
-  } catch {
-    // The message below says what is missing.
-  }
+  const { name, version } = installed(symbol);
   // Another package can be installed under the name zod, as with `"zod": "npm:other@3.0.0"`.
   if (name !== 'zod' || typeof version !== 'string')
     return fail(at, `Expected the package zod. The installed package is ${String(name)}@${String(version)}`);
@@ -122,10 +143,6 @@ const compare =
     binary(op, value, literal(limit, value.loc));
 const notNaN: Test = (value) => not(math('isNaN', value));
 const length = (value: Expr): Expr => ({ kind: 'string', method: 'length', args: [value], loc: value.loc });
-const compareLength =
-  (op: string, limit: number): Test =>
-  (size) =>
-    binary(op, size, { kind: 'literal', value: limit, loc: size.loc });
 const measure =
   (op: string, limit: number): Test =>
   (value) =>
@@ -254,11 +271,11 @@ function extended(inner: Schema, method: string, call: ts.CallExpression, checke
       return { ...wrapped, nil: { null: true, undefined: true } };
     case 'array':
       plainly();
-      return { node: call, nil: none, element: inner, tests: [] };
+      return { node: call, nil: none, element: inner };
     case 'or':
       return union([inner, readSchema(call.arguments[0] ?? call, checker, depth + 1)], call);
     case 'default':
-      return withDefault(wrapped, call);
+      return withDefault(wrapped, call, checker);
   }
   if (inner.open) {
     const [{ tests, ...only }] = scalars as [Alternative];
@@ -275,13 +292,14 @@ function extended(inner: Schema, method: string, call: ts.CallExpression, checke
     const found = lengths(method, call);
     if (found) {
       const [least, most] = found;
+      const { size } = inner;
+      // The last rule counts, also if its limit cannot be read. See the note at the top of this file.
       return {
         ...own,
-        tests: [
-          ...inner.tests!,
-          ...(least === undefined ? [] : [compareLength('>=', least)]),
-          ...(most === undefined ? [] : [compareLength('<=', most)]),
-        ],
+        size: {
+          least: method === 'max' ? size?.least : least,
+          most: /^(?:max|length)$/.test(method) ? most : size?.most,
+        },
       };
     }
   }
@@ -295,16 +313,19 @@ function extended(inner: Schema, method: string, call: ts.CallExpression, checke
 }
 
 /** A default stands for undefined. Zod 4 does not check it, so it is one more value that the schema can give. */
-function withDefault(inner: Schema, call: ts.CallExpression): Schema {
+function withDefault(inner: Schema, call: ts.CallExpression, checker: ts.TypeChecker): Schema {
   const [given] = call.arguments;
-  const { scalars, nil, element, tests } = inner;
+  const { scalars, nil, element, size } = inner;
   const rest = { ...inner, nil: { ...nil, undefined: false } };
   if (given && call.arguments.length === 1) {
-    if (element && ts.isArrayLiteralExpression(given) && !given.elements.length)
-      return {
-        ...rest,
-        tests: tests!.length ? [(size) => some([every(tests!.map((t) => t(size))), compareLength('<=', 0)(size)])] : [],
-      };
+    if (element && ts.isArrayLiteralExpression(given) && !given.elements.length) {
+      if (sharesDefaults(installed(checker.getSymbolAtLocation(name(call))!)))
+        fail(
+          given,
+          'This version of Zod gives the same array for .default([]) at each parse, so code that changes one result changes the next. Zod 4.1.7 makes a new one each time',
+        );
+      return { ...rest, size: { ...size, empty: true } };
+    }
     if (scalars && nil.null && given.kind === ts.SyntaxKind.NullKeyword) return rest;
     const value = scalars && literalOf(given);
     if (value !== undefined)
@@ -395,7 +416,7 @@ function base(call: ts.CallExpression, method: string, checker: ts.TypeChecker, 
     case 'array': {
       const element = values(call, 1)?.[0];
       if (!element) return fail(call, 'z.array is read only with one schema');
-      return { ...made, element: readSchema(element, checker, depth + 1), tests: [] };
+      return { ...made, element: readSchema(element, checker, depth + 1) };
     }
     case 'object': {
       if (call.arguments.length !== 1 || !first || !ts.isObjectLiteralExpression(first))
@@ -590,6 +611,15 @@ function refuseUnread(shape: Shape, { fields }: Schema, type: ts.Node) {
 export const inputsIn = (name: string, { sort, array }: Part) =>
   array ? arraysOf(name, sort) : typeof sort === 'string' ? [{ name, sort }] : inputsOf(name, sort);
 
+function sizeFacts({ least, most, empty }: Size = {}, size: Expr): Expr[] {
+  const than = (op: string, limit: number) => binary(op, size, { kind: 'literal', value: limit, loc: size.loc });
+  const facts = [
+    ...(least === undefined ? [] : [than('>=', least)]),
+    ...(most === undefined ? [] : [than('<=', most)]),
+  ];
+  return empty && facts.length ? [some([every(facts), than('<=', 0)])] : facts;
+}
+
 /** What the schema says of the value `name`, or of its element at `index`. */
 function factsOf(schema: Schema, { sort, array }: Part, name: string, loc: Location, index?: Expr): Expr[] {
   if (array) {
@@ -597,7 +627,7 @@ function factsOf(schema: Schema, { sort, array }: Part, name: string, loc: Locat
     const at: Expr = { kind: 'var', name: '#element', loc };
     const lower: Expr = { kind: 'literal', value: 0, loc };
     return [
-      ...schema.tests!.map((test) => test(upper)),
+      ...sizeFacts(schema.size, upper),
       ...factsOf(schema.element!, { sort }, typeof sort === 'string' ? name : name + '[]', loc, at).map(
         (body): Expr => ({ kind: 'quantifier', op: 'forall', name: at.name, lower, upper, body, loc }),
       ),
@@ -691,7 +721,7 @@ function schemaOfType(given: ts.TypeNode | undefined, checker: ts.TypeChecker, d
   const element = arrayType(type, checker)?.element;
   if (element) {
     const own = schemaOfType(element, checker, depth + 1);
-    return own && { node: type, nil: none, element: own, tests: [] };
+    return own && { node: type, nil: none, element: own };
   }
   if (!ts.isTypeReferenceNode(type)) return;
   const symbol = resolveSymbol(type.typeName, checker);
@@ -786,7 +816,7 @@ export function schemaFacts(
   if (!single) return factsOf(schema, partOf(schema, policy), name, loc);
   const { sort } = partOf(schema, policy, 'array');
   if (single === 'always') return factsOf(schema, { sort }, name + '[]', loc, { kind: 'literal', value: 0, loc });
-  return factsOf({ node: schema.node, nil: none, element: schema, tests: [] }, { sort, array: true }, name, loc);
+  return factsOf({ node: schema.node, nil: none, element: schema }, { sort, array: true }, name, loc);
 }
 
 /** The names in a node that stand for a schema, or for a type that one gives. */

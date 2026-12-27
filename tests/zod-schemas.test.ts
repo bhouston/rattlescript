@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { z as zod4 } from 'zod';
 import { z as zod3 } from 'zod3';
-import { verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
+import { compile, verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
 import { differences, forms, holds, outputs, rules, type Library, type Value } from './zod-rules.js';
 
 // Zod schemas as contracts (#501). The fixtures stand in the repository, where `zod` resolves to Zod 4. `zod3` is
@@ -75,8 +75,7 @@ const S${i} = z.object({ x: ${rule} });
 export function fact${i}(o: z.infer<typeof S${i}>): boolean { return ${fact.replaceAll('$', 'o.x')}; }
 /** @ensures result === true */
 export function given${i}(input: unknown): boolean { const o = S${i}.parse(input); return ${fact.replaceAll('$', 'o.x')}; }
-/** @ensures result === true */
-export function more${i}(o: z.infer<typeof S${i}>): boolean { return ${more.replaceAll('$', 'o.x')}; }`,
+${more ? `/** @ensures result === true */\nexport function more${i}(o: z.infer<typeof S${i}>): boolean { return ${more.replaceAll('$', 'o.x')}; }` : ''}`,
     )
     .join('\n');
   const { verified, diagnostics } = await check(`import { z } from 'zod';\n${text}`);
@@ -88,9 +87,10 @@ export function more${i}(o: z.infer<typeof S${i}>): boolean { return ${more.repl
   expect(messages.filter((one) => !one.startsWith('export function more'))).toEqual([]);
   expect(verified.toSorted()).toEqual(forms.flatMap((_, i) => [`fact${i}`, `given${i}`]).toSorted());
   expect(messages.filter((one) => !one.endsWith(': Postcondition failed'))).toEqual([]);
-  expect(messages).toHaveLength(forms.length);
+  const larger = forms.flatMap(({ rule, more }) => (more ? [{ rule, more }] : []));
+  expect(messages).toHaveLength(larger.length);
   // A library gives a value that breaks the larger claim, so that claim would be wrong.
-  for (const { rule, more } of forms)
+  for (const { rule, more } of larger)
     expect(
       Object.values(libraries).some((z) => outputs(z, rule)!.some((x) => !holds(more, x))),
       `${rule} without ${more}`,
@@ -464,6 +464,67 @@ export function wrong${i}(input: unknown): ${claim === 'result' ? 'boolean' : 'n
   expect(messages).toEqual(uses.map(() => 'Postcondition failed'));
 }, 240_000);
 
+test('a function that parses may throw, also with safeParse', async () => {
+  const { verified, mayThrow, messages } = await check(`import { z } from 'zod';
+const S = z.object({ a: z.number().refine((v) => { if (v === 2) throw new Error('no'); return true; }) });
+export function safe(input: unknown): boolean { const r = S.safeParse(input); return r.success; }
+export function caller(input: unknown): boolean { return safe(input); }
+export function guarded(input: unknown): boolean { try { return safe(input); } catch { return false; } }
+export function taken(o: z.infer<typeof S>): number { return o.a; }
+/** @ensures result === 1 */
+export function caught(input: unknown): number { try { const r = S.safeParse(input); return 1; } catch { return 2; } }`);
+  expect(messages).toEqual(['Postcondition failed']);
+  expect(verified.toSorted()).toEqual(['caller', 'guarded', 'safe', 'taken']);
+  expect(mayThrow?.toSorted()).toEqual(['caller', 'safe']);
+  // Node: the function of the schema throws through safeParse, and so does an accessor of the input.
+  const S = zod4.object({
+    a: zod4.number().refine((v) => {
+      if (v === 2) throw new Error('no');
+      return true;
+    }),
+  });
+  expect(() => S.safeParse({ a: 2 })).toThrow('no');
+  const input = Object.defineProperty({}, 'a', {
+    get: () => {
+      throw new Error('read');
+    },
+  });
+  for (const z of [zod4, zod3 as unknown as typeof zod4])
+    expect(() => z.object({ a: z.number() }).safeParse(input)).toThrow('read');
+});
+
+test('a checked export tests the arrays in the fields of a schema', async () => {
+  const file = fixture(`import { z } from 'zod';
+const S = z.object({
+  t: z.array(z.number().min(1)),
+  n: z.object({ u: z.array(z.string().min(1)).max(2) }),
+  items: z.array(z.object({ q: z.number().min(1) })).nonempty(),
+});
+/** @ensures result === o.t.length + o.items.length */
+export function f(o: z.infer<typeof S>): number { return o.t.length + o.items.length; }`);
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const output = outputs!.find((one) => one.javascript)!;
+  expect(output.arrayScans).toEqual(['f.o.t', 'f.o.n.u', 'f.o.items']);
+  const name = join(dir, 'checked.mjs');
+  writeFileSync(name, output.javascript);
+  const { f } = (await import(name)) as { f: (o: unknown) => number };
+  const good = { t: [1, 2], n: { u: ['a'] }, items: [{ q: 1 }] };
+  expect(f(good)).toBe(3);
+  for (const [bad, message] of [
+    [{ t: 5 }, 'invalid argument o.t'],
+    [{ t: ['a'] }, 'invalid argument o.t'],
+    [{ t: Object.assign([1], { length: 2 }) }, 'invalid argument o.t'],
+    [{ t: [0] }, 'precondition failed'],
+    [{ n: { u: 'a' } }, 'invalid argument o.n.u'],
+    [{ n: { u: ['a', 'b', 'c'] } }, 'precondition failed'],
+    [{ items: [null] }, 'invalid argument o.items[i]'],
+    [{ items: [{ q: 0 }] }, 'precondition failed'],
+    [{ items: [] }, 'precondition failed'],
+  ] as const)
+    expect(() => f({ ...good, ...bad }), JSON.stringify(bad)).toThrow(message);
+});
+
 test('the data of safeParse needs a check of success', async () => {
   const { verified, messages } = await check(`${shop}
 export function unchecked(input: unknown): number { const r = Order.safeParse(input); return r.data!.total; }
@@ -823,6 +884,35 @@ export function taken(v: z.infer<typeof S>): number { return v.n; }`;
       verified: ['parsed', 'taken'],
       messages: [],
     });
+  // Zod 4 before 4.1.7 gives one array for all uses of a default. In Zod 3.25 it is the entry zod/v4.
+  const list = `export declare namespace z {
+  interface Num { min(n: number): Num; }
+  interface List { default(value: number[]): List; }
+  interface Obj<T> { parse(x: unknown): T }
+  function number(): Num;
+  function array(of: Num): List;
+  function object<T extends Record<string, List>>(s: T): Obj<{ [K in keyof T]: number[] }>;
+}`;
+  const defaults = async (version: string, file: string) => {
+    const root = join(dir, 'defaults' + version + file.slice(0, 2), 'node_modules', 'zod');
+    mkdirSync(join(root, file.slice(0, 2)), { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'zod', version, types: file }));
+    writeFileSync(join(root, file), list);
+    const text = `import { z } from 'zod';
+const S = z.object({ t: z.array(z.number().min(1)).default([]) });
+export function f(input: unknown): number { const v = S.parse(input); return v.t.length; }`;
+    const { verified, diagnostics } = await verify([
+      fixture(text, join('defaults' + version + file.slice(0, 2), 'use.ts')),
+    ]);
+    return verified.length ? 'read' : diagnostics[0]!.message.replace(/, so.*/, '');
+  };
+  const one = 'This version of Zod gives the same array for .default([]) at each parse';
+  expect(await defaults('4.0.0', 'v4/index.d.ts')).toBe(one);
+  expect(await defaults('4.1.6', 'v4/index.d.ts')).toBe(one);
+  expect(await defaults('3.25.76', 'v4/index.d.ts')).toBe(one);
+  expect(await defaults('4.1.7', 'v4/index.d.ts')).toBe('read');
+  expect(await defaults('4.1.6', 'v3/index.d.ts')).toBe('read');
+  expect(await defaults('3.25.76', 'v3/index.d.ts')).toBe('read');
   // A patch that is newer than the comparison is read, and the assumptions say so.
   const { assumptions } = await verifyWithAssumptions([join(dir, '4.6.99', 'use.ts')]);
   expect(assumptions.find((a) => a.name === 'parsed')!.trusted.map((one) => one.package)).toEqual([

@@ -89,6 +89,53 @@ export const rules: Rule[] = [
     more: '$.length === 2',
     witness: '😀😀',
   },
+  // Repeated and mixed rules, which all hold.
+  { rule: 'z.number().min(3).min(1)', type: 'number', fact: '$ >= 3', more: '$ > 3' },
+  { rule: 'z.number().min(1).min(3)', type: 'number', fact: '$ >= 3', more: '$ > 3' },
+  { rule: 'z.number().max(1).max(2)', type: 'number', fact: '$ <= 1', more: '$ < 1' },
+  { rule: 'z.number().gt(1).min(1)', type: 'number', fact: '$ > 1', more: '$ >= 2' },
+  { rule: 'z.number().min(2).gt(1)', type: 'number', fact: '$ >= 2', more: '$ > 2' },
+  { rule: 'z.number().lt(2).lte(2).negative()', type: 'number', fact: '$ < 0', more: '$ <= -1' },
+  { rule: 'z.number().positive().nonnegative().min(-1)', type: 'number', fact: '$ > 0', more: '$ >= 1' },
+  {
+    rule: 'z.number().int().min(2).int().min(1).finite()',
+    type: 'number',
+    fact: 'Number.isInteger($) && $ >= 2',
+    more: '$ >= 3',
+  },
+  {
+    rule: 'z.number().safe().max(1e300).safe()',
+    type: 'number',
+    fact: '$ <= 9007199254740991',
+    more: 'Number.isInteger($)',
+  },
+  { rule: 'z.bigint().min(3n).min(1n)', type: 'bigint', fact: '$ >= 3n', more: '$ > 3n' },
+  { rule: 'z.bigint().max(1n).max(2n)', type: 'bigint', fact: '$ <= 1n', more: '$ < 1n' },
+  { rule: 'z.bigint().gt(1n).min(1n)', type: 'bigint', fact: '$ > 1n', more: '$ > 2n' },
+  {
+    rule: 'z.bigint().positive().max(3n).nonnegative().lt(3n)',
+    type: 'bigint',
+    fact: '$ > 0n && $ < 3n',
+    more: '$ > 1n',
+  },
+  { rule: 'z.string().min(3).min(1)', type: 'string', fact: '$.length >= 3', more: '$.length >= 4' },
+  { rule: 'z.string().min(3).nonempty()', type: 'string', fact: '$.length >= 3', more: '$.length >= 4' },
+  { rule: 'z.string().nonempty().min(2)', type: 'string', fact: '$.length >= 2', more: '$.length >= 3' },
+  { rule: 'z.string().max(1).max(2)', type: 'string', fact: '$.length <= 2', more: '$.length <= 1', witness: '😀' },
+  {
+    rule: 'z.string().length(2).min(1)',
+    type: 'string',
+    fact: '$.length >= 2 && $.length <= 4',
+    more: '$.length === 2',
+    witness: '😀😀',
+  },
+  {
+    rule: 'z.string().min(1).max(3).length(2)',
+    type: 'string',
+    fact: '$.length >= 2 && $.length <= 4',
+    more: '$.length === 2',
+    witness: '😀😀',
+  },
   { rule: 'z.boolean()', type: 'boolean', fact: '$ === true || $ === false', more: '$ === true' },
   { rule: 'z.literal("a")', type: 'string', fact: '$ === "a"', more: '$ === "b"' },
   { rule: 'z.literal(5)', type: 'number', fact: '$ === 5', more: '$ === 6' },
@@ -98,9 +145,9 @@ export const rules: Rule[] = [
 
 /**
  * Fields of other kinds. `fact` and `more` are conditions on the value `$`. Zod gives a value that breaks `more` for some
- * input of `inputs`.
+ * input of `inputs`. Without `more`, only an older version of Zod accepts an input.
  */
-export const forms: { rule: string; type: string; fact: string; more: string }[] = [
+export const forms: { rule: string; type: string; fact: string; more?: string }[] = [
   {
     rule: 'z.number().min(1).optional()',
     type: 'number | undefined',
@@ -261,6 +308,93 @@ export const forms: { rule: string; type: string; fact: string; more: string }[]
     fact: '$.every((v) => v === "a" || v === "ab")',
     more: '$.every((v) => v === "a")',
   },
+  // In Zod 3 a later rule for the length of an array can take the place of an earlier one.
+  { rule: 'z.array(z.number()).min(3).nonempty()', type: 'number[]', fact: '$.length >= 1', more: '$.length >= 2' },
+  { rule: 'z.array(z.number()).min(3).min(1)', type: 'number[]', fact: '$.length >= 1', more: '$.length >= 2' },
+  { rule: 'z.array(z.number()).nonempty().min(2)', type: 'number[]', fact: '$.length >= 2', more: '$.length >= 3' },
+  { rule: 'z.array(z.number()).nonempty().min(0)', type: 'number[]', fact: '$.length >= 0', more: '$.length >= 1' },
+  { rule: 'z.array(z.number()).max(1).max(3)', type: 'number[]', fact: '$.length <= 3', more: '$.length <= 2' },
+  { rule: 'z.array(z.number()).max(3).max(1)', type: 'number[]', fact: '$.length <= 1', more: '$.length <= 0' },
+  {
+    rule: 'z.array(z.number()).min(1).max(2)',
+    type: 'number[]',
+    fact: '$.length >= 1 && $.length <= 2',
+    more: '$.length === 1',
+  },
+  {
+    rule: 'z.array(z.number()).min(2).max(1).min(1).max(3)',
+    type: 'number[]',
+    fact: '$.length >= 1 && $.length <= 3',
+    more: '$.length <= 2',
+  },
+  { rule: 'z.array(z.number()).length(2).length(3)', type: 'number[]', fact: '$.length === 3', more: '$.length === 2' },
+  {
+    rule: 'z.array(z.number()).length(2).min(1)',
+    type: 'number[]',
+    fact: '$.length >= 1 && $.length <= 2',
+    more: '$.length === 1',
+  },
+  {
+    rule: 'z.array(z.number()).length(2).nonempty()',
+    type: 'number[]',
+    fact: '$.length >= 1 && $.length <= 2',
+    more: '$.length === 1',
+  },
+  {
+    rule: 'z.array(z.number()).length(2).max(3)',
+    type: 'number[]',
+    fact: '$.length >= 2 && $.length <= 3',
+    more: '$.length === 3',
+  },
+  { rule: 'z.array(z.number()).min(1).length(2)', type: 'number[]', fact: '$.length === 2', more: '$.length === 1' },
+  { rule: 'z.array(z.number()).max(3).length(2)', type: 'number[]', fact: '$.length === 2', more: '$.length === 1' },
+  { rule: 'z.array(z.number()).min(3).length(2)', type: 'number[]', fact: '$.length === 2' },
+  { rule: 'z.array(z.number()).max(2).length(3)', type: 'number[]', fact: '$.length === 3' },
+  { rule: 'z.array(z.number()).min(3).min(1 + 0)', type: 'number[]', fact: '$.length >= 0', more: '$.length >= 2' },
+  { rule: 'z.array(z.number()).max(1).max(1 + 2)', type: 'number[]', fact: '$.length >= 0', more: '$.length <= 2' },
+  {
+    rule: 'z.array(z.number()).min(3).nonempty().default([])',
+    type: 'number[]',
+    fact: '$.length >= 0',
+    more: '$.length >= 1',
+  },
+  {
+    rule: 'z.array(z.number()).length(3).min(2).default([])',
+    type: 'number[]',
+    fact: '$.length === 0 || $.length >= 2 && $.length <= 3',
+    more: '$.length >= 1',
+  },
+  {
+    rule: 'z.array(z.object({ a: z.number().min(1) })).min(3).min(1)',
+    type: '{ a: number }[]',
+    fact: '$.length >= 1 && $.every((v) => v.a >= 1)',
+    more: '$.length >= 2',
+  },
+  // Methods that repeat.
+  {
+    rule: 'z.number().min(1).optional().optional()',
+    type: 'number | undefined',
+    fact: '$ === undefined || $ >= 1',
+    more: '$ !== undefined',
+  },
+  {
+    rule: 'z.number().min(2).min(1).optional().nullable()',
+    type: 'number | null | undefined',
+    fact: '$ === null || $ === undefined || $ >= 2',
+    more: '$ !== null',
+  },
+  {
+    rule: 'z.number().min(1).or(z.boolean()).or(z.null())',
+    type: 'number | boolean | null',
+    fact: 'typeof $ !== "number" || $ >= 1',
+    more: '$ !== null',
+  },
+  {
+    rule: 'z.string().min(2).min(1).default("").default("a")',
+    type: 'string',
+    fact: '$ === "" || $ === "a" || $.length >= 2',
+    more: '$ === "a" || $.length >= 3',
+  },
   { rule: 'z.object({ a: z.number().min(1) })', type: '{ a: number }', fact: '$.a >= 1', more: '$.a >= 2' },
   {
     rule: 'z.object({ a: z.number().min(1).optional() })',
@@ -359,6 +493,13 @@ export interface Library {
   object(fields: object): { safeParse(input: unknown): { success: boolean; data?: unknown } };
 }
 
+/** Add to each array of a value something that no schema here accepts. */
+function spoil(value: unknown): void {
+  if (typeof value !== 'object' || value === null) return;
+  Object.values(value).forEach(spoil);
+  if (Array.isArray(value) && !Object.isFrozen(value)) value.push(Symbol('spoiled'));
+}
+
 /** The values that a version of Zod gives for a field with a rule. Undefined if it has no such method. */
 export function outputs(z: Library, rule: string, given: readonly unknown[] = inputs): unknown[] | undefined {
   let schema: ReturnType<Library['object']>;
@@ -370,6 +511,8 @@ export function outputs(z: Library, rule: string, given: readonly unknown[] = in
   return given.flatMap((input) => {
     let result: ReturnType<typeof schema.safeParse>;
     try {
+      // Code can change one result, which must not change the next.
+      spoil(schema.safeParse(input).data);
       result = schema.safeParse(input);
     } catch {
       // Some conversions throw, as `BigInt('a')` does. The function that parses then gives no value.
@@ -379,10 +522,10 @@ export function outputs(z: Library, rule: string, given: readonly unknown[] = in
   });
 }
 
-/** What a version of Zod gives against the facts, or nothing. */
-export function differences(z: Library): string[] {
+/** What a version of Zod gives against the facts, or nothing. The checker refuses the rules in `refused`. */
+export function differences(z: Library, refused?: RegExp): string[] {
   return [...rules, ...forms].flatMap(({ rule, type, fact }) =>
-    (outputs(z, rule) ?? [])
+    ((!refused?.test(rule) && outputs(z, rule)) || [])
       .filter((value) => !fits(value, type) || !holds(fact, value))
       .map(
         (value) =>

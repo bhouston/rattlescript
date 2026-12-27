@@ -16,6 +16,8 @@ export interface ExternalMethod {
   sort: Sort | ArraySort | 'void';
   requires: Expr[];
   ensures: Expr[];
+  /** Whether the call can throw for a permitted input, as `safeParse` does if the function of a `.refine` throws. */
+  throws?: true;
   /** What the report of assumptions says of a method that no pack declares, such as the `parse` of a schema. */
   declaration?: TrustedDeclaration;
 }

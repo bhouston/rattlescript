@@ -4614,10 +4614,13 @@ function escaping(body: Stmt[]): Stmt[] {
   });
 }
 
+/** Whether an expression calls a method of a package that can throw. */
+const throwing = (e: Expr): boolean => (e.kind === 'external' && !!e.spec.throws) || children(e).some(throwing);
+
 /**
  * The functions with a throw statement, or with a call of such a function, where no `catch` guards it. A package
  * function is one of them, because its contract does not say that it returns. With `conversions`, one that can run the
- * code of an object is too.
+ * code of an object or of a schema is too.
  */
 export function mayThrow(functions: Fn[], conversions = true): Set<string> {
   const throws = new Set<string>();
@@ -4627,7 +4630,9 @@ export function mayThrow(functions: Fn[], conversions = true): Set<string> {
     if (
       trusted ||
       waits ||
-      [...statements(escaping(body))].some((s) => s.kind === 'throw' || (conversions && converts(s)))
+      [...statements(escaping(body))].some(
+        (s) => s.kind === 'throw' || (conversions && (converts(s) || expressions(s).some(throwing))),
+      )
     )
       throws.add(name);
   }
