@@ -251,11 +251,13 @@ export interface RecordPath {
   array?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
-  /** The parameter can be null or undefined. See `Fn.records`. */
+  /** The object can be null or undefined. See `Param.object`. */
   nil?: Nullable;
+  /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
+  state?: string;
   /** A key of an index signature. See `Shape`. */
   indexed?: true;
-  /** For a field behind `?.`, the element or parameter that can be missing. */
+  /** For a field behind `?.`, the object that can be missing. */
   optional?: RecordPath;
 }
 
@@ -411,8 +413,8 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
-      const { array, nil } = entry;
-      for (const [id, { sort }] of bound)
+      const { array } = entry;
+      for (const [id, { sort, nil }] of bound)
         if (typeof sort !== 'string')
           this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
             name: id.getText(),
@@ -460,6 +462,12 @@ export class Lowering {
 
   // Assume the numeric type of each input.
   refine(inputs: Param[]) {
+    this.fn.requires.push(...this.requirements(inputs));
+  }
+
+  /** What the types of these inputs say about their values. */
+  requirements(inputs: Param[]): Expr[] {
+    const found: Expr[] = [];
     for (const input of inputs) {
       if (input.range) continue;
       const { refinement, name, sort, when: own } = input;
@@ -469,10 +477,11 @@ export class Lowering {
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
         // In an array of records, each element has its own tag.
         if (requirement && when && requirement.kind === 'quantifier' && isArray(sort))
-          this.fn.requires.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
-        else if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+          found.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
+        else if (requirement) found.push(when ? ifPresent(when, requirement) : requirement);
       }
     }
+    return found;
   }
 
   proofContext(mode: Mode) {

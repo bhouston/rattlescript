@@ -8,6 +8,7 @@ import {
   packageElements,
   fieldArrays,
   leaves,
+  objectLeaves,
   classFieldTypes,
   packageRecord,
   patternInputs,
@@ -90,7 +91,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { matchTest, optionalRead, text } from './lower-strings.js';
+import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
@@ -99,6 +100,7 @@ import {
   changedRecord,
   checkDefaults,
   hasElement,
+  objectAnd,
   missingBinding,
   ofRecord,
   mapUses,
@@ -225,7 +227,17 @@ import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './unt
 import type { BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule } from './var-scope.js';
 import { namesType, parsesWith, schemaRequires, schemaShape, schemaTypeName } from './zod-schemas.js';
-import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './lower-await.js';
+import {
+  afterBlocks,
+  afterStatement,
+  awaited,
+  checkAsync,
+  checkNarrow,
+  checkPostcondition,
+  isAsync,
+  promiseType,
+  resultAnnotation,
+} from './lower-await.js';
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
@@ -457,7 +469,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const own =
     methods?.expression(lowering, node, scope, mode) ??
     awaited(lowering, node, scope, mode, use) ??
-    localFunction(lowering, node, scope, mode, use);
+    localFunction(lowering, node, scope, mode, use) ??
+    (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -580,7 +593,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
   }
   const tested = lowering.nullable
-    ? (typeTest(lowering, node, scope, mode) ?? dateValue(lowering, node, scope, mode))
+    ? (objectAnd(lowering, node, scope, mode) ??
+      typeTest(lowering, node, scope, mode) ??
+      dateValue(lowering, node, scope, mode))
     : undefined;
   if (tested) return tested;
   const only =
@@ -628,6 +643,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ofMap) return ofMap;
   const field = recordValue(lowering, node, scope, mode);
   if (field) {
+    if (field.whole) return field;
     if (!field.indexed) return narrowed(lowering, node, field, mode);
     return takesUndefined(lowering, node)
       ? field
@@ -918,13 +934,19 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
     loc: location(node),
     kind: 'try',
     body: branch(lowering, tryBlock, scope),
-    ...(catchClause && { catch: branch(lowering, catchClause.block, scope) }),
-    ...(last && { finally: last }),
+    ...(catchClause && {
+      catch: [...afterBlocks(lowering, catchClause, [tryBlock]), ...branch(lowering, catchClause.block, scope)],
+    }),
+    ...(last && {
+      finally: [...afterBlocks(lowering, finallyBlock, [tryBlock, ...(catchClause ? [catchClause] : [])]), ...last],
+    }),
   };
 }
 
-const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] =>
-  withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope));
+const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
+  ...withUpdates(lowering, node, scope, () => plainStatement(lowering, node, scope)),
+  ...afterStatement(lowering, node),
+];
 
 function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
   const { checker, returnsVoid, methods, unreachable } = lowering;
@@ -1357,6 +1379,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           ) {
             fail(arg, 'Expected a synchronous one-parameter arrow with an expression body');
           }
+          checkPostcondition(lowering, arg.body);
           const param = arg.parameters.at(0);
           if (!param) {
             const result = lowering.freshCallbackBinding();
@@ -1418,6 +1441,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (fn.trusted) break;
     fn.body.push(...lowering.statement(node, locals));
   }
+  checkNarrow(lowering);
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (returnsVoid) fn.body.push(complete(fn.loc));
@@ -2014,6 +2038,8 @@ export function lower(
               : undefined;
           if (float64 && !numericPolicy.mixed && library)
             fail(param, 'Library object parameters are unsupported in float64 mode');
+          if (library && isAsync(node))
+            fail(param, `Other code can change ${id} while an async function waits. Pass the values that it needs`);
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           const keys = () => readKeys(param.name, checker);
           const shape =
@@ -2049,7 +2075,7 @@ export function lower(
             firstOrder(param, 'Objects that can be null or undefined');
             const sort = nullable('boolean', nil) as Nullable;
             records.push({ name: id, sort: maybe, nil: sort });
-            params.push({ name: id, sort }, ...leaves(id, maybe, { tag: id, sort, values: '' }));
+            params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));

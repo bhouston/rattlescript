@@ -156,6 +156,8 @@ export interface Param {
   when?: When;
   /** The refinements of a field that has another type in some members of a tagged union. */
   cases?: { refinement: string; when: When }[];
+  /** The value only says whether there is an object: any boolean if there is one, or null or undefined. */
+  object?: true;
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
@@ -469,6 +471,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
   // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
   | { kind: 'switch'; body: Stmt[] }
+  // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
+  | { kind: 'wait'; names: string[]; facts: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -497,6 +501,8 @@ export function expressions(s: Stmt): Expr[] {
       return [s.object, s.index, s.value].filter((e) => e !== undefined);
     case 'throw':
       return s.values;
+    case 'wait':
+      return s.facts;
     case 'external':
       return [s];
     case 'return':
@@ -552,6 +558,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
+  nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
   indexed?: true;
   tag?: true;
@@ -593,12 +601,11 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
-  // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
-  // an input of the sort `nil` under its own name, which is a boolean if there is an object. A Map is the array of its
-  // entries, which have the fields `key` and `value`.
-  records?: (Shape[number] & { array?: true; map?: true; nil?: Nullable })[];
+  // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
+  // which have the fields `key` and `value`.
+  records?: (Shape[number] & { array?: true; map?: true })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
-  copied?: { name: string; optional?: boolean }[][];
+  copied?: { name: string; optional?: boolean; nil?: Nullable }[][];
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];

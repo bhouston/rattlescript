@@ -194,7 +194,6 @@ test.each([
   ['x: number | null', 'readonly number[] | null', 'return null;', 'string beside null'],
   ['x: number | null', 'string', 'return `${x}`;', first],
   ['x: number | null', 'number', 'requires((x ?? f(x)) > 0); return 0;', 'Calls inside contracts are unsupported'],
-  ['x: string | null', 'number', 'return x?.length ?? 0;', 'Optional chaining is unsupported'],
   ['x: number | null', 'number', 'return x as number;', 'as is supported only on a value of type unknown or any'],
   ['x: number | null', 'number', 'let y = null; return 0;', 'Declare the type of a local that starts without a value'],
   ['xs: readonly int[]', 'int', 'return xs.reduce((a: int | null, x) => x, null) ?? 0;', 'accumulator of reduce'],
