@@ -32,6 +32,7 @@ import {
 import { convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
 import { elementFields, fieldArrays, leaves, recordShape } from './records.js';
 import { numeric, type Typed } from './scalar.js';
+import { parameterType, resultType } from './signature-types.js';
 import { elementsShape, taggedShape } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { parsed } from './zod-parses.js';
@@ -49,7 +50,7 @@ export function recordResult(
   checker: ts.TypeChecker,
   policy: Policy,
 ): RecordResult | undefined {
-  const type = node.type ?? ts.getJSDocReturnType(node);
+  const type = resultType(node, checker);
   if (!type) return inferredResult(node, result, checker, policy);
   const ofSchema = schemaElement(type, checker, policy);
   if (ofSchema?.array) return ofSchema;
@@ -82,7 +83,7 @@ function inferredResult(
   const element = array ? checker.getTypeArguments(value as ts.TypeReference)[0] : value;
   if (no || (array && optional)) return;
   for (const param of node.parameters) {
-    const type = param.type ?? ts.getJSDocType(param);
+    const type = parameterType(param, checker);
     const own = arrayType(type, checker)?.element;
     const sort = own && checker.getTypeFromTypeNode(own) === element && elementsShape(type, checker, policy);
     if (sort) return { sort, ...(array ? { array } : optional && { optional }) };

@@ -27,6 +27,7 @@ import { ifPresent } from './tagged-unions.js';
 import { bindings } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
+import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
 import { resultAnnotation } from './lower-await.js';
@@ -610,8 +611,8 @@ export class Lowering {
     const known = value && (hasDate(value) ? value : (this.checker.getBaseConstraintOfType(value) ?? value));
     if (!known) return;
     // The annotation of an optional parameter leaves undefined out.
-    const parameter = this.declaration.parameters.find((p) => (p.type ?? ts.getJSDocType(p)) === type);
-    const omitted = !!parameter && !parameter.initializer && this.checker.isOptionalParameter(parameter);
+    const parameter = this.declaration.parameters.find((p) => parameterType(p, this.checker) === type);
+    const omitted = !!parameter && !parameter.initializer && nilOf(this.checker.getTypeAtLocation(parameter)).undefined;
     const nil = nilOf(known);
     const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
     return kinds ?? literalValues(this.checker.getNonNullableType(known));
@@ -624,13 +625,13 @@ export class Lowering {
     if (call) {
       const parameter =
         call.declaration.parameters[(parent as ts.CallExpression).arguments.indexOf(at as ts.Expression)];
-      const type = parameter && (parameter.type ?? ts.getJSDocType(parameter));
+      const type = parameter && parameterType(parameter, this.checker);
       const input = call.fn.params.find(({ name }) => name === parameter?.name.getText());
       return !call.fn.spec && !!input && this.restricts(type, input.sort);
     }
     const { declaration } = this;
     const returned = ts.isReturnStatement(parent) ? ts.findAncestor(at, ts.isFunctionLike) : parent;
-    return returned === declaration && this.restricts(resultAnnotation(declaration), this.fn.sort);
+    return returned === declaration && this.restricts(resultAnnotation(declaration, this.checker), this.fn.sort);
   }
 
   restricts(type: ts.TypeNode | undefined, sort: Param['sort']) {
