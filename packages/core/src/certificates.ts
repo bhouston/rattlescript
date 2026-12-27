@@ -45,6 +45,141 @@ function combine(a: Row, b: Row, scaleA = 1n, scaleB = 1n): Row {
   return result;
 }
 
+// Divide a row by the common divisor of its variables and round the constant
+// down. Every key stands for an integer, so the row stays true.
+function tighten(row: Row): Row {
+  let divisor = 0n;
+  for (const [key, value] of row) {
+    if (key === constant) continue;
+    let rest = value;
+    while (rest) [divisor, rest] = [rest, divisor % rest];
+  }
+  if (divisor < 0n) divisor = -divisor;
+  if (divisor < 2n) return row;
+  const result: Row = new Map();
+  for (const [key, value] of row) {
+    if (key !== constant && value % divisor !== 0n) throw new Uncertified();
+    // JavaScript rounds a quotient toward zero. Round the constant down.
+    setCoefficient(result, key, value / divisor - (key === constant && value % divisor < 0n ? 1n : 0n));
+  }
+  return result;
+}
+
+/** One derived inequality. `rows` index the inequalities of the branch followed by the earlier steps. */
+export type DerivationStep =
+  | {
+      /** Add two inequalities with nonnegative decimal scales, then divide by the common divisor and round down. */
+      rule: 'combine';
+      /** The two inequalities. */
+      rows: [number, number];
+      /** The scale of each, as a decimal string. */
+      scales: [string, string];
+    }
+  | {
+      /** Multiply two inequalities. A product of two nonnegative integers is nonnegative. */
+      rule: 'multiply';
+      /** The two inequalities. */
+      rows: [number, number];
+    };
+
+const natural = (value: unknown) =>
+  typeof value === 'string' && value.length <= 1234 && /^(0|[1-9]\d*)$/.test(value) ? BigInt(value) : undefined;
+
+// Replay a derivation and accept it only if its last inequality is a negative
+// constant. Each step reads true inequalities and adds one that follows from them.
+export function checkDerivation(rows: Row[], steps: unknown, multiply: (a: Row, b: Row) => Row): boolean {
+  if (!Array.isArray(steps) || !steps.length || steps.length > 10000) return false;
+  const all = [...rows];
+  try {
+    for (const step of steps as unknown[]) {
+      if (!step || typeof step !== 'object' || !('rule' in step) || !('rows' in step)) return false;
+      if (!Array.isArray(step.rows) || step.rows.length !== 2) return false;
+      const [a, b] = step.rows.map((i: unknown) =>
+        typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < all.length ? all[i] : undefined,
+      );
+      if (!a || !b) return false;
+      if (step.rule === 'multiply') all.push(multiply(a, b));
+      else if (step.rule === 'combine' && 'scales' in step && Array.isArray(step.scales) && step.scales.length === 2) {
+        const [scaleA, scaleB] = step.scales.map(natural);
+        if (scaleA === undefined || scaleB === undefined) return false;
+        all.push(tighten(combine(a, b, scaleA, scaleB)));
+      } else return false;
+    }
+  } catch (error) {
+    if (error instanceof Uncertified) return false;
+    throw error;
+  }
+  const last = all[all.length - 1];
+  return last.size === 1 && (last.get(constant) ?? 0n) < 0n;
+}
+
+// Elimination as in `refute`, with each sum tightened, over the rows and those
+// of their products that add no new key. Finds a derivation or gives up.
+function derive(rows: Row[], spend: () => void, multiply: (a: Row, b: Row) => Row): DerivationStep[] | undefined {
+  const all = [...rows];
+  const steps: DerivationStep[] = [];
+  const add = (step: DerivationStep, row: Row) => {
+    steps.push(step);
+    return { row, index: all.push(row) - 1 };
+  };
+  let pool = rows.map((row, index) => {
+    const tight = tighten(row);
+    return tight === row ? { row, index } : add({ rule: 'combine', rows: [index, index], scales: ['1', '0'] }, tight);
+  });
+  const known = new Set(rows.flatMap((row) => [...row.keys()]));
+  for (let i = 0; i < rows.length && rows.length <= 32; i++)
+    for (let j = i; j < rows.length; j++) {
+      let row: Row;
+      try {
+        row = multiply(rows[i], rows[j]);
+      } catch (error) {
+        if (error instanceof Uncertified) continue;
+        throw error;
+      }
+      if ([...row.keys()].every((key) => key === constant || known.has(key)))
+        pool.push(add({ rule: 'multiply', rows: [i, j] }, row));
+    }
+  while (pool.length) {
+    const pivot = pool[0].row;
+    const variable = [...pivot.keys()].find((key) => key !== constant);
+    if (variable === undefined) {
+      const { index } = pool.shift()!;
+      if ((pivot.get(constant) ?? 0n) >= 0n) continue;
+      // Keep the steps that the contradiction uses, and put it last.
+      const used = new Set([index]);
+      for (let i = steps.length; i-- > 0;)
+        if (used.has(rows.length + i)) for (const row of steps[i].rows) used.add(row);
+      const order = [...used].filter((i) => i >= rows.length).toSorted((a, b) => a - b);
+      const place = new Map(order.map((from, to) => [from, rows.length + to]));
+      const result = order.map((i): DerivationStep => {
+        const step = steps[i - rows.length];
+        const [a, b] = step.rows.map((row) => place.get(row) ?? row);
+        return { ...step, rows: [a, b] };
+      });
+      if (!result.length) result.push({ rule: 'combine', rows: [index, index], scales: ['1', '0'] });
+      if (checkDerivation(rows, result, multiply)) return result;
+      throw new Uncertified();
+    }
+    const coefficient = (item: (typeof pool)[number]) => item.row.get(variable) ?? 0n;
+    const next = pool.filter((item) => coefficient(item) === 0n);
+    const negative = pool.filter((item) => coefficient(item) < 0n);
+    for (const a of pool.filter((item) => coefficient(item) > 0n)) {
+      for (const b of negative) {
+        spend();
+        const scaleA = pivotMagnitude(coefficient(b));
+        const scaleB = pivotMagnitude(coefficient(a));
+        next.push(
+          add(
+            { rule: 'combine', rows: [a.index, b.index], scales: [String(scaleA), String(scaleB)] },
+            tighten(combine(a.row, b.row, scaleA, scaleB)),
+          ),
+        );
+      }
+    }
+    pool = next;
+  }
+}
+
 // Bounded Fourier-Motzkin elimination finds candidate weights. Incomplete
 // over integers (e.g. 2*x = 1), so absence of a witness must fail closed.
 function refute(rows: Row[], spend: () => void): string[] | undefined {
@@ -108,7 +243,21 @@ function compare(a: Row, b: Row, op: Op, neg: boolean): Cases {
   }
 }
 
-function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => void) => T): T | undefined {
+type Multiply = (a: Row, b: Row) => Row;
+const comparisons = [Op.Z3_OP_GE, Op.Z3_OP_GT, Op.Z3_OP_LE, Op.Z3_OP_LT, Op.Z3_OP_EQ, Op.Z3_OP_DISTINCT];
+// An integer term that the checker does not read. It stands for one unknown integer wherever it occurs.
+const opaque = [Op.Z3_OP_UNINTERPRETED, Op.Z3_OP_SELECT, Op.Z3_OP_REM];
+// A branch with a false constant row cannot hold, and a true constant row says nothing.
+const fixed = (row: Row) => [...row.keys()].every((key) => key === constant);
+const prune = (branches: Cases): Cases =>
+  branches
+    .filter((rows) => !rows.some((row) => fixed(row) && (row.get(constant) ?? 0n) < 0n))
+    .map((rows) => rows.filter((row) => !fixed(row)));
+
+function translate<T>(
+  formulas: Bool[],
+  finish: (branches: Cases, spend: () => void, multiply: Multiply) => T,
+): T | undefined {
   let budget = 10000;
   function spend() {
     if (--budget < 0) throw new Uncertified();
@@ -124,6 +273,52 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
     return result;
   }
   const choices = new Map<number, Expr>();
+  // A key below -1 is a product of keys, the length of a string, or the quotient
+  // or remainder of a division. Each name has one key. `facts` and `definitions`
+  // hold what the checker knows of these keys by their definition alone.
+  const names = new Map<string, number>();
+  const factors = new Map<number, number[]>();
+  const facts: Row[] = [];
+  const definitions: Cases[] = [];
+  function named(name: string, define: (key: number) => Row[]): number {
+    let key = names.get(name);
+    if (key === undefined) {
+      key = -2 - names.size;
+      names.set(name, key);
+      facts.push(...define(key));
+    }
+    return key;
+  }
+  function product(a: number, b: number): number {
+    if (a === constant) return b;
+    if (b === constant) return a;
+    const parts = [...(factors.get(a) ?? [a]), ...(factors.get(b) ?? [b])].toSorted((x, y) => x - y);
+    if (parts.length > 4) throw new Uncertified();
+    // A product whose sorted factors pair up is a square, so it is not negative.
+    const square = parts.every((part, i) => part === parts[i ^ 1]);
+    const key = named('*' + parts.join(), (made) => (square ? [new Map([[made, 1n]])] : []));
+    factors.set(key, parts);
+    return key;
+  }
+  // The exact product of two polynomials.
+  function multiply(a: Row, b: Row): Row {
+    const result: Row = new Map();
+    for (const [keyA, valueA] of a)
+      for (const [keyB, valueB] of b) {
+        spend();
+        const key = product(keyA, keyB);
+        setCoefficient(result, key, (result.get(key) ?? 0n) + valueA * valueB);
+      }
+    return result;
+  }
+  // The length of a string is not negative, and that of a concatenation is the sum of the lengths of its parts.
+  function length(e: Expr, depth: number): Row {
+    spend();
+    if (depth > 128 || !e.ctx.isApp(e)) throw new Uncertified();
+    if (e.decl().kind() !== Op.Z3_OP_SEQ_CONCAT)
+      return new Map([[named('#' + e.id(), (key) => [new Map([[key, 1n]])]), 1n]]);
+    return e.children().reduce((sum: Row, part) => combine(sum, length(part as Expr, depth + 1)), new Map());
+  }
   function linear(e: Expr, depth: number): Row {
     spend();
     if (depth > 128 || !e.ctx.isInt(e) || !e.ctx.isApp(e)) throw new Uncertified();
@@ -131,19 +326,42 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
     const op = e.decl().kind();
     if (op === Op.Z3_OP_UNINTERPRETED && !e.numArgs()) return new Map([[e.id(), 1n]]);
     if (op === Op.Z3_OP_ITE) {
+      // A test that no case satisfies selects the other arm.
+      if (!cases(e.arg(0), false, depth + 1).length) return linear(e.arg(2), depth + 1);
+      if (!cases(e.arg(0), true, depth + 1).length) return linear(e.arg(1), depth + 1);
       choices.set(e.id(), e);
       return new Map([[e.id(), 1n]]);
     }
     if (op === Op.Z3_OP_UMINUS) return combine(new Map(), linear(e.arg(0), depth + 1), 1n, -1n);
-    if (e.numArgs() !== 2) throw new Uncertified();
-    const a = linear(e.arg(0), depth + 1),
-      b = linear(e.arg(1), depth + 1);
-    if (op === Op.Z3_OP_ADD) return combine(a, b);
-    if (op === Op.Z3_OP_SUB) return combine(a, b, 1n, -1n);
-    if (op === Op.Z3_OP_MUL) {
-      if (a.size === 1 && a.has(constant)) return combine(b, new Map(), a.get(constant));
-      if (b.size === 1 && b.has(constant)) return combine(a, new Map(), b.get(constant));
+    const args = () => e.children().map((child) => linear(child as Expr, depth + 1));
+    if ((op === Op.Z3_OP_ADD || op === Op.Z3_OP_SUB || op === Op.Z3_OP_MUL) && e.numArgs() >= 2) {
+      const [first, ...rest] = args();
+      return rest.reduce(
+        (a, b) => (op === Op.Z3_OP_MUL ? multiply(a, b) : combine(a, b, 1n, op === Op.Z3_OP_ADD ? 1n : -1n)),
+        first,
+      );
     }
+    if (op === Op.Z3_OP_SEQ_LENGTH) return length(e.arg(0), depth + 1);
+    if ((op === Op.Z3_OP_IDIV || op === Op.Z3_OP_MOD) && e.numArgs() === 2) {
+      const [dividend, divisor] = args();
+      const name = e.arg(0).id() + '/' + e.arg(1).id();
+      const quotient = named('q' + name, () => []);
+      const remainder = named('r' + name, (key) => {
+        // For a divisor other than zero, Z3 defines dividend = divisor * quotient + remainder and
+        // 0 <= remainder < |divisor|. For zero it defines nothing. A constant divisor leaves one case.
+        const rest: Row = new Map([[key, 1n]]);
+        const split = combine(combine(dividend, multiply(divisor, new Map([[quotient, 1n]])), 1n, -1n), rest, 1n, -1n);
+        const exact = [split, combine(new Map(), split, 1n, -1n), rest];
+        const below = (sign: bigint) => {
+          const size = combine(new Map([[constant, -1n]]), divisor, 1n, sign);
+          return [size, combine(size, rest, 1n, -1n), ...exact];
+        };
+        definitions.push(prune([below(1n), below(-1n), [divisor, combine(new Map(), divisor, 1n, -1n)]]));
+        return [];
+      });
+      return new Map([[op === Op.Z3_OP_IDIV ? quotient : remainder, 1n]]);
+    }
+    if (opaque.includes(op)) return new Map([[e.id(), 1n]]);
     throw new Uncertified();
   }
   function cases(e: Expr, neg = false, depth = 0): Cases {
@@ -161,9 +379,28 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
       }
       return result;
     }
-    // Whether two references are equal adds no row. A formula that is false without this fact is false with it.
-    if (e.numArgs() !== 2 || !e.ctx.isInt(e.arg(0))) return [[]];
-    return compare(linear(e.arg(0), 0), linear(e.arg(1), 0), op, neg);
+    if (e.numArgs() === 2 && e.ctx.isInt(e.arg(0)) && comparisons.includes(op))
+      return prune(compare(linear(e.arg(0), 0), linear(e.arg(1), 0), op, neg));
+    if (e.numArgs() === 2 && e.ctx.isBool(e.arg(0)) && (op === Op.Z3_OP_EQ || op === Op.Z3_OP_XOR)) {
+      const same = (op === Op.Z3_OP_XOR) === neg;
+      const side = (i: number, not: boolean) => cases(e.arg(i), not, depth + 1);
+      return [...and(side(0, false), side(1, !same)), ...and(side(0, true), side(1, same))];
+    }
+    if (op === Op.Z3_OP_ITE) {
+      const arm = (not: boolean) => and(cases(e.arg(0), not, depth + 1), cases(e.arg(not ? 2 : 1), neg, depth + 1));
+      return [...arm(false), ...arm(true)];
+    }
+    // Any other formula is one unknown truth value wherever it occurs: 1 where it holds and 0 where it does not.
+    return [
+      [
+        neg
+          ? new Map([[e.id(), -1n]])
+          : new Map([
+              [e.id(), 1n],
+              [constant, -1n],
+            ]),
+      ],
+    ];
   }
   try {
     let branches: Cases = [[]];
@@ -178,21 +415,38 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
         );
       branches = and(branches, [...arm(false), ...arm(true)]);
     }
-    return finish(branches, spend);
+    branches = and(branches, [facts]);
+    for (const definition of definitions) branches = and(branches, definition);
+    return finish(branches, spend, multiply);
   } catch (error) {
     if (error instanceof Uncertified) return;
     throw error;
   }
 }
 
-function generate(formulas: Bool[]) {
-  return translate(formulas, (branches, spend) =>
+// Weights where plain elimination finds them, and a derivation for every branch where it does not.
+function generate(
+  formulas: Bool[],
+):
+  | { rule: 'linear-combination'; weights: string[][] }
+  | { rule: 'derivation'; derivations: DerivationStep[][] }
+  | undefined {
+  const weights = translate(formulas, (branches, spend) =>
     branches.map((rows) => {
-      const weights = refute(rows, spend);
-      if (!weights) throw new Uncertified();
-      return weights;
+      const found = refute(rows, spend);
+      if (!found) throw new Uncertified();
+      return found;
     }),
   );
+  if (weights) return { rule: 'linear-combination', weights };
+  const derivations = translate(formulas, (branches, spend, multiply) =>
+    branches.map((rows) => {
+      const steps = derive(rows, spend, multiply);
+      if (!steps) throw new Uncertified();
+      return steps;
+    }),
+  );
+  if (derivations) return { rule: 'derivation', derivations };
 }
 
 export function certifyUnsat(formulas: Bool[]): boolean {
@@ -210,7 +464,7 @@ export interface LinearProofGoal {
   /** Unsimplified assumptions followed by the query, as SMT expressions. */
   formulas: string[];
 }
-/** Feasibility is checked by Z3. Each linear branch supplies exact decimal weights. */
+/** Feasibility is checked by Z3. Each branch supplies exact decimal weights or the steps of a derivation. */
 export type LinearProofStep = LinearProofGoal &
   (
     | {
@@ -222,6 +476,12 @@ export type LinearProofStep = LinearProofGoal &
         rule: 'linear-combination';
         /** One vector of nonnegative integers per reconstructed branch. */
         weights: string[][];
+      }
+    | {
+        /** Derive a contradiction in steps that add, round and multiply inequalities. */
+        rule: 'derivation';
+        /** The steps of each reconstructed branch. The last one gives a negative constant. */
+        derivations: DerivationStep[][];
       }
   );
 /** A JSON-serializable recording for replay against current sources. */
@@ -247,15 +507,16 @@ export class ProofTape {
     if (!this.replay) {
       if (feasible) this.recording.steps.push({ ...expected, rule: 'feasibility' });
       else {
-        const weights = generate(formulas);
-        if (!weights) return 'Unsupported linear proof step or certificate search limit';
-        this.recording.steps.push({ ...expected, rule: 'linear-combination', weights });
+        const certificate = generate(formulas);
+        if (!certificate) return 'Unsupported linear proof step or certificate search limit';
+        this.recording.steps.push({ ...expected, ...certificate });
       }
       return;
     }
     const step = this.replay.steps[this.cursor++];
     if (!step) return 'Missing proof step';
-    if (step.rule !== (feasible ? 'feasibility' : 'linear-combination')) return 'Unsupported or unexpected proof step';
+    if (feasible ? step.rule !== 'feasibility' : step.rule !== 'linear-combination' && step.rule !== 'derivation')
+      return 'Unsupported or unexpected proof step';
     if (
       step.file !== file ||
       step.name !== name ||
@@ -266,7 +527,13 @@ export class ProofTape {
     )
       return 'Stale proof step (goal or premises changed)';
     if (step.rule === 'feasibility') return; // The engine still checks satisfiability.
-    const valid = translate(formulas, (branches) => {
+    const valid = translate(formulas, (branches, _, multiply) => {
+      if (step.rule === 'derivation')
+        return (
+          Array.isArray(step.derivations) &&
+          branches.length === step.derivations.length &&
+          branches.every((rows, i) => checkDerivation(rows, step.derivations[i], multiply))
+        );
       if (!Array.isArray(step.weights) || branches.length !== step.weights.length) return false;
       return branches.every((rows, i) => {
         const weights = step.weights[i];
@@ -280,6 +547,6 @@ export class ProofTape {
       });
     });
     if (valid === undefined) return 'Unsupported linear proof step or translation limit';
-    if (!valid) return 'Invalid linear proof weights';
+    if (!valid) return step.rule === 'derivation' ? 'Invalid proof derivation' : 'Invalid linear proof weights';
   }
 }

@@ -43,7 +43,7 @@ test.each([
   ],
   [
     fn('number', 'number', 'result === old(x)', 'return x;'),
-    'old() is available only in @ensures of class methods and of functions that change an object parameter',
+    'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter',
   ],
   [
     fn('number', 'Promise<number>', 'true', 'return (await Promise.resolve(x)) + 0;').replace(
