@@ -505,6 +505,8 @@ function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
 
 /** The first field of an array of records. It stands for the array where only the length matters. */
 export function firstField({ name, sort }: RecordPath) {
+  // An array of scalars that a parse gives.
+  if (typeof sort === 'string') return { name, sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>) };
   const [field] = leaves(name + '[]', sort as Shape);
   return { name: field!.name, sort: arrayOf(field!.sort as Exclude<Sort, 'object' | 'unknown'>) };
 }

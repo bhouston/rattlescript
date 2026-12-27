@@ -451,6 +451,36 @@ export const forms: { rule: string; type: string; fact: string; more?: string }[
     fact: '$.every((v) => v >= 1)',
     more: '$.length > 0',
   },
+  {
+    rule: 'z.array(z.number().min(1)).min(1).optional()',
+    type: 'number[] | undefined',
+    fact: '$ === undefined || ($.length >= 1 && $.every((v) => v >= 1))',
+    more: '$ !== undefined',
+  },
+  {
+    rule: 'z.array(z.number().min(1)).nullable()',
+    type: 'number[] | null',
+    fact: '$ === null || $.every((v) => v >= 1)',
+    more: '$ === null || $.length > 0',
+  },
+  {
+    rule: 'z.array(z.object({ a: z.number().min(1) })).max(2).nullish()',
+    type: '{ a: number }[] | null | undefined',
+    fact: '$ === null || $ === undefined || ($.length <= 2 && $.every((v) => v.a >= 1))',
+    more: '$ !== null',
+  },
+  {
+    rule: 'z.array(z.string().min(2)).default([]).nullable()',
+    type: 'string[] | null',
+    fact: '$ === null || $.every((v) => v.length >= 2)',
+    more: '$ !== null',
+  },
+  {
+    rule: 'z.array(z.number().min(1)).nonempty().optional().nullable().readonly()',
+    type: 'number[] | null | undefined',
+    fact: '$ === null || $ === undefined || $.length >= 1',
+    more: '$ === null || $ === undefined || $.length >= 2',
+  },
   { rule: 'z.date()', type: 'Date', fact: '!Number.isNaN($.getTime())', more: '$.getTime() > 0' },
   {
     rule: 'z.date().min(new Date(0)).max(new Date(5))',
@@ -520,13 +550,13 @@ export const inputs: object[] = [
 
 /** Whether a value has the type, which is a union, an array or an object with the field `a` alone, which can be null or undefined. */
 export function fits(value: unknown, type: string): boolean {
+  const [, whole, nil] = /^(.*[}\]]) \| (null|undefined|null \| undefined)$/.exec(type) ?? [];
+  if (whole)
+    return value === null || value === undefined ? nil!.split(' | ').includes(String(value)) : fits(value, whole);
   if (type.endsWith('[]')) {
     const element = type.slice(0, -2).replace(/^\((.*)\)$/, '$1');
     return Array.isArray(value) && Array.from(value as unknown[]).every((one) => fits(one, element));
   }
-  const [, object, nil] = /^(\{.*\}) \| (.*)$/.exec(type) ?? [];
-  if (object)
-    return value === null || value === undefined ? nil!.split(' | ').includes(String(value)) : fits(value, object);
   if (type.startsWith('{')) {
     const given = value as { a?: unknown };
     return Object.keys(given).every((key) => key === 'a') && fits(given.a, type.slice('{ a: '.length, -' }'.length));
