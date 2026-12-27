@@ -187,7 +187,7 @@ export function sum(p: Point): int {
 });
 
 test.each([
-  ['optional record', '{ readonly x?: { readonly y: number } }', 'p.x!.y', 'A nested record cannot be optional'],
+  ['optional record', '{ readonly x?: { readonly y: number } }', 'p.x!.y', 'p.x can be undefined'],
   ['array of index signatures', '{ readonly [k: string]: number }[]', '1', 'Index signatures are unsupported here'],
   ['__proto__ key', '{ readonly __proto__: number }', 'p.__proto__', 'other than __proto__'],
   ['empty record', '{}', '1', 'at least one field'],
@@ -239,7 +239,7 @@ export function forwarded(q) { return f(q); }
 });
 
 test.each([
-  ['whole record as a value', 'const q = p; return q.x;', 'Pass a record directly'],
+  ['whole record as a value', 'let q = p; return q.x;', 'A name for an object must be const'],
   ['computed field access', "return p[p.x > 0 ? 'x' : 'y'];", 'Read record fields by name'],
   ['missing literal field', 'return g({ x: 1 });', 'TS2345'],
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],

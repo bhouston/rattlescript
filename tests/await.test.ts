@@ -264,25 +264,487 @@ export async function f(p: Promise<number>): Promise<boolean> {
   expect(await result).toBe(false);
 });
 
-test.each([
-  ['an object', 'o: { n: number }', 'o.n', (o: { n: number }) => o.n++, { n: 1 }, 'o'],
-  ['an array', 'xs: number[]', 'xs.length', (xs: number[]) => xs.push(1), [1], 'xs'],
-])('%s read before and after an await is not known to be the same', async (_, param, read, change, value, name) => {
-  const source = `
-/** @ensures result */
-export async function f(${param}): Promise<boolean> {
-  const before = ${read};
+const load = `
+/** @ensures result === x */
+export async function load(x: bigint): Promise<bigint> { await null; return x; }
+/** @ensures result >= 0n */
+export async function check(x: bigint): Promise<bigint> { await null; if (x < 0n) throw new RangeError('x'); return x; }
+type P = { x: bigint };
+`;
+type Case = [
+  name: string,
+  /** The parameters, the result type and the body, with the contract before them if it is not `result`. */
+  wrong: string,
+  right: string,
+  message: string,
+  args: () => unknown[],
+  /** What other code does while the function waits. */
+  change: (...args: never[]) => void,
+  result?: unknown,
+];
+const source = (text: string) =>
+  load +
+  (text.startsWith('/**') ? text : `/** @ensures result */ ${text}`).replace('*/ ', '*/\nexport async function f');
+const failed = 'Postcondition failed';
+const next = (o: { x: bigint }) => {
+  o.x++;
+};
+
+// Node runs each wrong program, and what other code does while it waits breaks the contract. Its twin is verified.
+test.each<Case>([
+  [
+    'a field',
+    '(o: P): Promise<boolean> { const a = o.x; await load(1n); return a === o.x; }',
+    '(o: P): Promise<boolean> { const a = o.x; await load(1n); return a === a; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'a readonly field',
+    '(o: { readonly x: bigint }): Promise<boolean> { const a = o.x; await load(1n); return a === o.x; }',
+    '(o: { readonly x: bigint }): Promise<boolean> { await load(1n); const a = o.x; return a === o.x; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'the length of an array',
+    '(xs: bigint[]): Promise<boolean> { const n = xs.length; await null; return n === xs.length; }',
+    '(xs: bigint[]): Promise<boolean> { const n = xs.length; await null; return n <= 4294967295 && xs.length >= 0; }',
+    failed,
+    () => [[1n]],
+    (xs: bigint[]) => void xs.push(1n),
+  ],
+  [
+    'an element of a readonly array',
+    '/** @requires xs.length > 0\n * @ensures result */ (xs: readonly bigint[]): Promise<boolean> { const a = xs[0]; await null; return xs.length === 0 || a === xs[0]; }',
+    '/** @requires xs.length > 0\n * @ensures result */ (xs: readonly bigint[]): Promise<boolean> { const a = xs[0]; const ys = [...xs]; await null; return a === ys[0]; }',
+    failed,
+    () => [[1n]],
+    (xs: bigint[]) => void (xs[0] = 2n),
+  ],
+  [
+    'an index that was in an array',
+    '/** @requires xs.length > 0\n * @ensures result === result */ (xs: readonly bigint[]): Promise<bigint> { await null; return xs[0]! + 1n; }',
+    '/** @requires xs.length > 0\n * @ensures result === result */ (xs: readonly bigint[]): Promise<bigint> { await null; return xs.length > 0 ? xs[0]! + 1n : 0n; }',
+    'Array index out of bounds',
+    () => [[1n]],
+    (xs: bigint[]) => void xs.pop(),
+    TypeError,
+  ],
+  [
+    'a field that a function inside reads',
+    '(o: P): Promise<boolean> { function x(): bigint { return o.x; } const a = x(); await null; return a === x(); }',
+    '(o: P): Promise<boolean> { function x(): bigint { return o.x; } await null; const a = x(); return a === x(); }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'an entry of a Map',
+    "(m: ReadonlyMap<string, bigint>): Promise<boolean> { const had = m.has('a'); await null; return had === m.has('a'); }",
+    "(m: ReadonlyMap<string, bigint>): Promise<boolean> { await null; const had = m.has('a'); return had === m.has('a'); }",
+    failed,
+    () => [new Map()],
+    (m: Map<string, bigint>) => void m.set('a', 1n),
+  ],
+  [
+    'a value of a Set',
+    '(s: ReadonlySet<bigint>): Promise<boolean> { const had = s.has(1n); await null; return had === s.has(1n); }',
+    '(s: ReadonlySet<bigint>): Promise<boolean> { await null; const had = s.has(1n); return had === s.has(1n); }',
+    failed,
+    () => [new Set()],
+    (s: Set<bigint>) => void s.add(1n),
+  ],
+  [
+    'a field of a nested object',
+    '(o: { p: P }): Promise<boolean> { const a = o.p.x; await null; return a === o.p.x; }',
+    '(o: { p: P }): Promise<boolean> { const a = o.p.x; await null; const b = o.p.x; return a === a && b === o.p.x; }',
+    failed,
+    () => [{ p: { x: 1n } }],
+    (o: { p: { x: bigint } }) => next(o.p),
+  ],
+  [
+    'a field of an object in an array',
+    '(xs: readonly P[]): Promise<boolean> { if (xs.length === 0) return true; const a = xs[0].x; await null; return xs.length === 0 || a === xs[0].x; }',
+    '(xs: readonly P[]): Promise<boolean> { if (xs.length === 0) return true; await null; if (xs.length === 0) return true; const a = xs[0].x; return a === xs[0].x; }',
+    failed,
+    () => [[{ x: 1n }]],
+    (xs: { x: bigint }[]) => next(xs[0]!),
+  ],
+  [
+    'an object with two names',
+    '(o: P, p: P): Promise<boolean> { const a = p.x; await load(o.x); return a === p.x; }',
+    '(o: P, p: P): Promise<boolean> { const a = p.x; const b = await load(o.x); return a === a && b === b; }',
+    failed,
+    () => {
+      const o = { x: 1n };
+      return [o, o];
+    },
+    next,
+  ],
+  [
+    'an object that can be null',
+    '(o: P | null): Promise<boolean> { if (o === null) return true; const a = o.x; await null; return a === o.x; }',
+    '(o: P | null): Promise<boolean> { if (o === null) return true; await null; const a = o.x; return a === o.x; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'a field in a branch that waits',
+    '(o: P, c: boolean): Promise<boolean> { const a = o.x; if (c) { await 1; } return a === o.x; }',
+    '(o: P, c: boolean): Promise<boolean> { const a = o.x; if (c) { await 1; return true; } return a === o.x; }',
+    failed,
+    () => [{ x: 1n }, true],
+    next,
+  ],
+  [
+    'an array in a branch that waits',
+    '(xs: readonly bigint[], c: boolean): Promise<boolean> { const n = xs.length; if (c) { await 1; } else { return n === xs.length; } return n === xs.length; }',
+    '(xs: readonly bigint[], c: boolean): Promise<boolean> { const n = xs.length; if (c) { await 1; } else { return n === xs.length; } return n >= 0; }',
+    failed,
+    () => [[], true],
+    (xs: bigint[]) => void xs.push(1n),
+  ],
+  [
+    'a field in a loop that waits',
+    '(o: P): Promise<boolean> { const a = o.x; for (let i = 0; i < 2; i++) { if (a !== o.x) return false; await load(1n); } return true; }',
+    '(o: P): Promise<boolean> { const a = o.x; for (let i = 0; i < 2; i++) { if (a !== o.x) return true; await load(1n); } return true; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'an invariant about an object',
+    '(o: P): Promise<boolean> { const a = o.x; let i = 0;\n/** @invariant i >= 0 && a === o.x */\nwhile (i < 2) { await null; i++; } return a === o.x; }',
+    '(o: P): Promise<boolean> { const a = o.x; let i = 0;\n/** @invariant i >= 0 */\nwhile (i < 2) { await null; i++; } return a === a; }',
+    'Loop invariant not preserved',
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'an array that a loop fills while it waits',
+    '(xs: readonly bigint[]): Promise<boolean> { let i = 0;\n/** @invariant i >= 0 && i <= xs.length */\nwhile (i < xs.length) { await null; i++; } return i === xs.length; }',
+    '(xs: readonly bigint[]): Promise<boolean> { const ys = [...xs]; let i = 0;\n/** @invariant i >= 0 && i <= ys.length */\nwhile (i < ys.length) { await null; i++; } return i === ys.length; }',
+    'Loop invariant not preserved',
+    () => [[1n]],
+    (xs: bigint[]) => void xs.pop(),
+  ],
+  [
+    'a field after a try block that waits',
+    '(o: P): Promise<boolean> { const a = o.x; try { await load(1n); } catch { return true; } return a === o.x; }',
+    '(o: P): Promise<boolean> { const a = o.x; try { await load(1n); } catch { return true; } return a === a; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'a field in a catch after a rejection',
+    '(o: P): Promise<boolean> { const a = o.x; try { await check(-1n); } catch { return a === o.x; } return true; }',
+    '(o: P): Promise<boolean> { const a = o.x; try { if (a < 0n) throw new RangeError("x"); } catch { return a === o.x; } await check(-1n); return true; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'an array in a catch after a rejection',
+    '(xs: readonly bigint[]): Promise<boolean> { const n = xs.length; try { await check(-1n); } catch { return n === xs.length; } return true; }',
+    '(xs: readonly bigint[]): Promise<boolean> { const n = xs.length; try { await check(-1n); } catch { return n >= 0; } return true; }',
+    failed,
+    () => [[]],
+    (xs: bigint[]) => void xs.push(1n),
+  ],
+  [
+    'a field in a finally after a rejection',
+    '(o: P): Promise<boolean> { const a = o.x; let same = true; try { try { await check(-1n); } finally { same = a === o.x; } } catch { return same; } return true; }',
+    '(o: P): Promise<boolean> { const a = o.x; let same = true; try { try { await check(-1n); } finally { same = a === a; } } catch { return same; } return true; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'a field after a finally block that waits',
+    '(o: P): Promise<boolean> { const a = o.x; let n = 0n; try { n = a; } finally { await load(n); } return a === o.x; }',
+    '(o: P): Promise<boolean> { const a = o.x; let n = 0n; try { n = a; } finally { await load(n); } return a === n; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
+  [
+    'a null check',
+    '/** @ensures result === result */ (o: { x: bigint | null }): Promise<bigint> { if (o.x === null) return 0n; await load(1n); return o.x + 1n; }',
+    '/** @ensures result === result */ (o: { x: bigint | null }): Promise<bigint> { await load(1n); if (o.x === null) return 0n; return o.x + 1n; }',
+    'can be null',
+    () => [{ x: 1n }],
+    (o: { x: bigint | null }) => void (o.x = null),
+    TypeError,
+  ],
+  [
+    'a field that gave a local its value',
+    '(o: { x: bigint | null }): Promise<boolean> { let v = o.x; if (v === null) v = await load(1n); return o.x === null || v === o.x; }',
+    '(o: { x: bigint | null }): Promise<boolean> { let v = o.x; if (v === null) v = await load(1n); return v !== null; }',
+    failed,
+    () => [{ x: null }],
+    (o: { x: bigint | null }) => void (o.x = 5n),
+  ],
+  [
+    'the tag of a union',
+    "/** @ensures result === result */ (s: { kind: 'a'; r: bigint } | { kind: 'b'; w: bigint }): Promise<bigint> { if (s.kind === 'a') { await null; return s.r + 1n; } return 0n; }",
+    "/** @ensures result === result */ (s: { kind: 'a'; r: bigint } | { kind: 'b'; w: bigint }): Promise<bigint> { await null; switch (s.kind) { case 'a': return s.r + 1n; case 'b': return s.w; } }",
+    'kind',
+    () => [{ kind: 'a', r: 1n }],
+    (s: { kind: string; r?: bigint }) => {
+      s.kind = 'b';
+      delete s.r;
+    },
+    TypeError,
+  ],
+])('%s can change during an await', async (_, wrong, right, message, args, change, result = false) => {
+  const report = await check(source(wrong));
+  expect(report.verified).not.toContain('f');
+  expect(report.messages.join('\n')).toContain(message);
+  const given = args();
+  const pending = run(source(wrong), 'f').f(...given);
+  (change as (...args: unknown[]) => void)(...given);
+  if (result === TypeError) await expect(pending).rejects.toThrow(TypeError);
+  else expect(await pending).toBe(result);
+  expect(await check(source(right))).toMatchObject({
+    messages: [],
+    verified: expect.arrayContaining(['f']) as string[],
+  });
+});
+
+test('an array, a Map or a Set that the function makes stays as it is during an await', async () => {
+  const own = `${load}
+/** @ensures result.length === 2 */
+export async function fill(): Promise<bigint[]> {
+  const r: bigint[] = [];
+  /** @invariant i === r.length && i <= 2 */
+  for (let i = 0; i < 2; i++) r.push(await load(1n));
+  return r;
+}
+/** @ensures result === 2 */
+export async function calls(): Promise<number> {
+  const ys = await fill();
   await null;
-  return ${read} === before;
+  return ys.length;
+}
+/** @ensures result.length === 2 */
+export async function returns(): Promise<bigint[]> { return await fill(); }
+/** @ensures result */
+export async function collections(): Promise<boolean> {
+  const m = new Map<string, bigint>();
+  const s = new Set<bigint>();
+  m.set('a', await load(3n));
+  s.add(1n);
+  await null;
+  return m.get('a') === 3n && s.has(1n);
+}
+/** @ensures result === old(xs.length) */
+export async function size(xs: readonly bigint[]): Promise<number> { const n = xs.length; await null; return n; }
+/** @ensures result */
+export async function given(): Promise<boolean> {
+  const r = [1n];
+  const n = await size(r);
+  r.push(2n);
+  await null;
+  return n === 1 && r.length === 2 && r[0] === 1n;
+}
+/** @requires xs.length > 0
+ * @ensures result */
+export async function derived(xs: readonly bigint[], o: P): Promise<boolean> {
+  const first = xs[0]!;
+  const d = o.x;
+  const ys = xs.map((x) => x + o.x);
+  const zs = xs.slice();
+  await load(1n);
+  return ys[0] === first + d && zs[0] === first && ys.length === zs.length;
+}
+/** @ensures result === 0n */
+export async function visits(xs: readonly bigint[]): Promise<bigint> {
+  const ys = [...xs];
+  let last = 0n;
+  /** @invariant last === 0n */
+  for (const y of ys) { const v = await load(y); last = v - y; }
+  return last;
 }`;
-  const report = await check(source);
-  expect(report.verified).toEqual([]);
-  expect(report.messages).toEqual([
-    `Other code can change an object or an array while an async function waits, so ${name} is unsupported here. Its parameters and locals can be numbers, bigints, booleans and strings, which can be null or undefined, and a parameter can be a promise of one`,
-  ]);
-  const result = run(source, 'f').f(value);
-  (change as (v: unknown) => void)(value);
-  expect(await result).toBe(false);
+  expect(await check(own)).toMatchObject({
+    messages: [],
+    verified: ['load', 'check', 'fill', 'calls', 'returns', 'collections', 'size', 'given', 'derived', 'visits'],
+  });
+  const xs = [1n, 2n];
+  const o = { x: 1n };
+  const { derived } = run(own, 'derived');
+  const pending = derived(xs, o);
+  xs[0] = 9n;
+  o.x = 9n;
+  expect(await pending).toBe(true);
+  // The map read the field before the await, so the field has another value after it.
+  const wrong = own.replace('ys[0] === first + d &&', 'ys[0] === first + o.x &&');
+  expect(await check(wrong)).toMatchObject({ messages: ['Postcondition failed'] });
+});
+
+test('a postcondition says what an object was at the call', async () => {
+  const text = `${load}
+/** @ensures result === old(o.x) */
+export async function first(o: P): Promise<bigint> { const x = o.x; await null; return x; }
+/** @ensures result === old(xs.length) */
+export async function size(xs: readonly bigint[]): Promise<number> { const n = xs.length; await null; return n; }
+/** @ensures result */
+export async function f(o: P): Promise<boolean> { const a = o.x; const b = await first(o); return a === b; }`;
+  expect(await check(text)).toMatchObject({
+    messages: [],
+    verified: ['load', 'check', 'first', 'size', 'f'],
+  });
+  // The callee gives the value at the call, and the field can have another one when the caller goes on.
+  const late = text.replace('return a === b', 'return o.x === b');
+  expect(await check(late)).toMatchObject({ messages: ['Postcondition failed'] });
+  const after = text.replace('const x = o.x; await null; return x;', 'await null; return o.x;');
+  expect((await check(after)).messages).toContain('Postcondition failed');
+  const { f } = run(late, 'f');
+  const o = { x: 1n };
+  const pending = f(o);
+  o.x = 2n;
+  expect(await pending).toBe(false);
+  for (const part of ['o.x', 'xs.length'])
+    expect((await check(text.replace(`old(${part})`, part))).messages).toContainEqual(
+      expect.stringContaining('before the caller of an async function goes on. Write old(...) around'),
+    );
+  // Without an await in it, an async function still gives its caller the result later.
+  expect(
+    (
+      await check(
+        'type P = { x: bigint };\n/** @ensures result === o.x */\nexport async function f(o: P): Promise<bigint> { return o.x; }',
+      )
+    ).messages,
+  ).toEqual([expect.stringContaining('Write old(...) around')]);
+});
+
+test.each([
+  [
+    'an int field after an await',
+    `import type { int } from '@rattlescript/core';
+     /** @ensures result */ (o: { n: int }): Promise<boolean> { await null; return Number.isInteger(o.n); }`,
+    'o.n has the type int, but TypeScript does not stop other code from storing another value there while the function waits. Read it into a constant before the first await',
+  ],
+  [
+    'a uint8 array after an await',
+    `import type { uint8 } from '@rattlescript/core';
+     /** @ensures result */ (xs: readonly uint8[]): Promise<boolean> { await null; return xs.length === 0 || xs[0]! <= 255; }`,
+    'xs has the type uint8[], but TypeScript does not stop',
+  ],
+  [
+    'an int field in a loop that waits',
+    `import type { int } from '@rattlescript/core';
+     /** @ensures result */ (o: { n: int }): Promise<boolean> { for (let i = 0; i < 2; i++) { const n = o.n; await null; } return true; }`,
+    'o.n has the type int',
+  ],
+  [
+    'an instance of a class',
+    'class C { x = 1n; }\n/** @ensures result */ (o: C): Promise<boolean> { await null; return true; }',
+    'so o is unsupported here',
+  ],
+  [
+    'a Date',
+    '/** @ensures result */ (o: Date): Promise<boolean> { const t = o.getTime(); await null; return t === o.getTime(); }',
+    'so o is unsupported here',
+  ],
+  [
+    'a typed array',
+    '/** @ensures result */ (o: Float64Array): Promise<boolean> { await null; return true; }',
+    'so o is unsupported here',
+  ],
+  [
+    'a function',
+    '/** @ensures result */ (o: (x: bigint) => bigint): Promise<boolean> { await null; return true; }',
+    'so o is unsupported here',
+  ],
+  [
+    'a second name for an array',
+    '/** @ensures result */ (xs: readonly bigint[]): Promise<boolean> { const ys = xs; const n = ys.length; await null; return n === ys.length; }',
+    'so ys is unsupported here',
+  ],
+  [
+    'a second name for an object in an array',
+    '/** @requires xs.length > 0\n * @ensures result */ (xs: readonly P[]): Promise<boolean> { const p = xs[0]!; const a = p.x; await null; return a === p.x; }',
+    'so p is unsupported here',
+  ],
+  [
+    'a pattern for the fields of an object',
+    '/** @ensures result */ (o: P): Promise<boolean> { const { x } = o; await null; return x === o.x; }',
+    'Declare each field on its own, as in const x = value.x',
+  ],
+  [
+    'an array of the objects of the caller',
+    '/** @ensures result */ (xs: readonly P[]): Promise<boolean> { const ys = xs.slice(); await null; return ys.length >= 0; }',
+    'so ys is unsupported here',
+  ],
+  [
+    'a parameter with a pattern that names an object',
+    '/** @ensures result */ ({ p }: { p: P }): Promise<boolean> { await null; return true; }',
+    'so p is unsupported here',
+  ],
+  [
+    'a loop over an array of the caller that waits',
+    '/** @ensures result */ (xs: readonly bigint[]): Promise<boolean> { for (const x of xs) { await load(x); } return true; }',
+    'Other code can change xs while this loop waits. Make an array of its values before the loop, and use that one',
+  ],
+  [
+    'an await inside an expression',
+    '/** @ensures result */ (o: P): Promise<boolean> { return o.x === (await load(o.x)); }',
+    'Other code can change o during this await',
+  ],
+  [
+    'an await inside the operand of another one',
+    '/** @ensures result */ (o: P): Promise<boolean> { await load(await load(o.x)); return true; }',
+    'Other code can change o during this await',
+  ],
+  [
+    'a write to a field',
+    '/** @ensures result */ (o: P): Promise<boolean> { o.x = await load(1n); return true; }',
+    'An async function can only read the objects that it gets',
+  ],
+  [
+    'a write to a field with ??=',
+    '/** @ensures result */ (o: { x: bigint | null }): Promise<boolean> { o.x ??= await load(1n); return true; }',
+    'An async function can only read the objects that it gets',
+  ],
+  [
+    'a call that writes to a field',
+    'function set(o: P): void { o.x = 1n; }\n/** @ensures result */ (o: P): Promise<boolean> { set(o); await null; return true; }',
+    'An async function can only read the objects that it gets',
+  ],
+  [
+    'a push to an array of the caller',
+    '/** @ensures result */ (xs: bigint[]): Promise<boolean> { xs.push(await load(1n)); return true; }',
+    'Other code can change xs during this await',
+  ],
+  [
+    'an array of the function in an object of the caller',
+    '/** @ensures result */ (o: { r: bigint[] }): Promise<boolean> { const r = [1n]; o.r = r; await null; return r.length === 1; }',
+    'An async function can only read the objects that it gets',
+  ],
+  [
+    'an array that a function inside reads',
+    '/** @ensures result */ (): Promise<boolean> { const r = [1n]; const size = () => r.length; await null; r.push(2n); return size() === 1; }',
+    'so size is unsupported here',
+  ],
+  [
+    'an array of the caller as the result',
+    '/** @ensures result.length >= 0 */ (xs: bigint[]): Promise<bigint[]> { return xs; }',
+    'Array parameter xs can only be read here',
+  ],
+  [
+    'a readonly array as the result',
+    '/** @ensures result.length >= 0 */ (xs: readonly bigint[]): Promise<readonly bigint[]> { return xs; }',
+    'An async function can only return',
+  ],
+] as const)('%s is unsupported, because other code can change it', async (_, text, message) => {
+  const report = await check(load + text.replace('*/ (', '*/\nexport async function f('));
+  expect(report.verified).not.toContain('f');
+  expect(report.messages.join('\n')).toContain(message);
 });
 
 test('a call that is not awaited has none of the guarantees of the callee', async () => {
@@ -355,7 +817,7 @@ test.each([
   [
     'Promise.all',
     wrap('const [x] = await Promise.all([p]); return 1;'),
-    'Other code can change an object or an array while an async function waits, so [x] is unsupported here',
+    'Unsupported await of Promise.all([p]). Await a parameter of the type Promise<T>',
   ],
   [
     'Promise.all as a value',
@@ -389,7 +851,7 @@ test.each([
   [
     'an object with then',
     wrap('await { then(r: (v: number) => void) { r(1); } }; return 1;', 'x: number'),
-    'so r is unsupported here',
+    'Unsupported await of { then(r: (v: number) => void) { r(1); } }',
   ],
   ['a value of any type', wrap('await p; return 1;', 'p: unknown'), 'so p is unsupported here'],
   [
@@ -427,7 +889,7 @@ test.each([
   [
     'an async function that returns an object',
     '/** @ensures true */\nexport async function f(x: number): Promise<{ x: number }> { return { x }; }',
-    'An async function can only return a number, a bigint, a boolean, a string, null, undefined or nothing',
+    'An async function can only return a number, a bigint, a boolean, a string, null, undefined, nothing, or a new array of such values, as in Promise<number[]>',
   ],
   [
     '@trusted on an async function',
@@ -468,4 +930,25 @@ test('a counterexample of an async function gives no regression test, and no exp
   expect(diagnostics.map((d) => d.message)).toEqual([
     'Checked exports do not support async functions. Check it without --checked-exports',
   ]);
+});
+
+test('an object that can be missing is forgotten at an await', async () => {
+  const { verified, messages } = await check(
+    `interface P { x: bigint; q?: { y: bigint } | null }
+    interface R { p: P | null; m?: P }
+    async function load(x: bigint): Promise<bigint> { return x; }
+    /** @ensures result */
+    export async function same(r: R): Promise<boolean> { const was = r.p === null; await load(1n); return was === (r.p === null); }
+    /** @requires r.p !== null\n * @ensures result */
+    export async function still(r: R): Promise<boolean> { await load(1n); return r.p !== null; }
+    /** @ensures result */
+    export async function deep(r: R): Promise<boolean> { const v = r.p?.q?.y; await load(1n); return v === r.p?.q?.y; }
+    /** @ensures result */
+    export async function after(r: R): Promise<boolean> { await load(1n); const v = r.p?.q?.y; return v === r.p?.q?.y; }
+    /** @ensures result === old(r.p === null) */
+    export async function before(r: R): Promise<boolean> { const was = r.p === null; await load(1n); return was; }`,
+  );
+  expect(verified).toEqual(expect.arrayContaining(['after', 'before']));
+  for (const name of ['same', 'still', 'deep']) expect(verified).not.toContain(name);
+  expect(messages).toHaveLength(3);
 });

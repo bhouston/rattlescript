@@ -499,9 +499,9 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 - Keys compare as in JavaScript: `NaN` is one key, `0` and `-0` are one key, and objects compare by identity. The value `NaN` equals nothing, also not itself.
 - `old(this.names.get(k) === v)` and `old(this.names.has(k))` read the map at entry. `old(this.names).has(k)` reads the map that the field held at entry as it is now.
 
-Keys are `number`, a numeric type, `bigint`, `string` or a class that is found. Values are `number`, `float64`, `bigint`, `string` or such a class. A `boolean`, a numeric type with a range such as `uint8`, a literal union, a value that can be `null`, an array and another map are rejected as values, because code that is not checked can store something else. The keys of a `WeakMap` or `WeakSet` are objects, and these have no `size` or `clear`.
+Keys are `number`, a numeric type, `bigint`, `string` or a class that is found. Values are `number`, `float64`, `bigint`, `string` or such a class. A `boolean`, a numeric type with a range such as `uint8`, a literal union, a value that can be `null`, an array and another map are rejected as values, because code that is not checked can store something else. The size does not depend on the types. So a method can read `size`, call `clear` and replace the map also with other keys or values, and call `has` and `delete` if only the values are of another type. The keys of a `WeakMap` or `WeakSet` are objects, and these have no `size` or `clear`.
 
-Two fields can hold the same map, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`. That holds for a `Map` and a `Set` too. Code that is not checked can also change the map between two calls of a method. So a method knows about its content only what its `@requires` says, and an `@invariant` cannot use a map. The other fields of the class can have an invariant.
+Two fields can hold the same map, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`. That holds for a `Map` and a `Set` too. Code that is not checked can also change the map between two calls of a method. So a method knows about its content only what its `@requires` says, and an `@invariant` can only compare a map, as in `this.names === null`. The other fields of the class can have an invariant.
 
 After a loop that changes a map, only its `@invariant` says what any map contains. So repeat there what the method needs afterwards, such as `this.names.has(id)`.
 
@@ -511,8 +511,8 @@ Unsupported here are:
 - Iteration, `forEach`, `keys`, `values` and `entries`
 - A map as an argument, a local, a result or a condition, so also a getter that returns it. A comparison of two maps, or of a map with `null`, is supported
 - A map from anywhere else, as in `this.names = names` or `new Map(entries)`
-- A method with a `ReadonlyMap` or `ReadonlySet` parameter that also uses a map in a field
-- The `size` of an object without a known class in a method that uses a map in a field, because the object can be that map. Declare the type of the object as a class or a map
+- A method with a `ReadonlyMap` or `ReadonlySet` parameter that also changes a map in a field
+- The `size` of an object without a known class in a method that changes a map in a field, because the object can be that map. Declare the type of the object as a class or a map
 - A field for a `Map` where a file of the check, also one that no import connects with the class, has a class or a value that TypeScript accepts as a `Map` but that has another type, such as `class Quiet extends Map` or a package value of such a class. Its methods could do something else. A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts too, and so does code that replaces a method, such as `m.set = f` or `Object.defineProperty(m, 'set', { value: f })`. The same holds for the other collections. With `--isolated`, only a class whose `extends` names `Map` is found, directly or through a variable of its file such as `const { Map: Base } = globalThis`, and a method that the checked file replaces
 
 ## Name an entry value

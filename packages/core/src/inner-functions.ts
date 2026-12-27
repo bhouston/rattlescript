@@ -34,7 +34,10 @@ export function declares(d: ts.Node): Inner | undefined {
  * The function inside the checked one that a name means. A name without one declaration that can be followed has none,
  * and then no caller treats it as a function that is known.
  */
-export function named({ checker, declaration }: Lowering, id: ts.Identifier): Inner | undefined {
+export function named(lowering: Lowering, id: ts.Identifier): Inner | undefined {
+  const { checker } = lowering;
+  // A function inside a function is lowered with the names of the outermost one.
+  const { declaration } = lowering.outer ?? lowering;
   const symbol = ts.isShorthandPropertyAssignment(id.parent) ? undefined : checker.getSymbolAtLocation(id);
   const [d, ...others] = symbol?.declarations ?? [];
   if (!d || others.length) return;

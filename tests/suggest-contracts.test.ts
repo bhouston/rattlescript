@@ -126,6 +126,36 @@ export function clamp(x: number, low: number): number {
   expect(await suggestContracts([file])).toEqual({ suggestions: [], unsupported: [] });
 });
 
+test('a comment in the body is no contract of the function', async () => {
+  const file = save(`export function asserted(total: bigint, count: bigint): bigint {
+  /** @assert total === total */
+  return total / count;
+}
+export function looped(n: bigint, count: bigint): bigint {
+  let i = 0n;
+  /** @invariant 0n <= i
+   * @decreases n - i */
+  while (i < n) i++;
+  return i / count;
+}
+export function folded(xs: readonly bigint[], count: bigint): bigint {
+  return xs.reduce(/** @invariant sum >= 0n */ (sum, x) => (x > 0n ? sum + x : sum), 0n) / count;
+}
+export function broken(xs: readonly bigint[]): bigint {
+  return xs.reduce(/** @invariant sum >= 1n */ (sum, x) => (x > 0n ? sum + x : sum), 0n);
+}
+`);
+  const { suggestions, unsupported } = await suggestContracts([file]);
+  expect(unsupported).toEqual([]);
+  expect(suggestions.map(({ name, line, message, requires }) => [name, line, message, requires])).toEqual([
+    ['asserted', 3, 'Division by zero', 'count !== 0n'],
+    ['looped', 10, 'Division by zero', 'count !== 0n'],
+    ['folded', 13, 'Division by zero', 'count !== 0n'],
+    // A clause that fails is reported like any failure of the function.
+    ['broken', 16, 'Reduce invariant failed on entry', undefined],
+  ]);
+});
+
 test('unsupported code gets a message and other functions still get suggestions', async () => {
   const file = save(
     `export function keys(a: { x: number }): number {

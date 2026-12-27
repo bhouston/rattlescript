@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { javascriptFile } from './extensions.js';
 
 export const entryOnly =
-  'old() is available only in @ensures of class methods and of functions that change an object parameter';
+  'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter';
 
 /** The declaration of `old`, as the last statement of a file. */
 export const entryDeclaration = (file: string) =>
