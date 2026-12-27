@@ -1,6 +1,7 @@
 import type { Arith, Bool, Context, FP, Seq, SMTArray } from 'z3-solver';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
+import { isValue, special } from './generics.js';
 import { freshNils, readNils, writeNils, type ArrayValue, type Nils } from './arrays.js';
 import { collectionParts, isNullable, sortParts, type CollectionSort, type Sort } from './ir.js';
 import { bool, lifted, minusZero, safe, type AnyTerm, type Term } from './terms.js';
@@ -60,6 +61,7 @@ export function freshCollection(
 // SameValueZero: -0 and +0 are one key. SMT floating point has a single NaN,
 // so every NaN is one key too. Safe-integer zero carries its sign separately.
 export function keyOf(ctx: Context, value: Term) {
+  if (value.sort === 'generic') return ctx.If(isValue(value, '-0'), ctx.Int.val(special[0]), value.z);
   if (value.sort !== 'float64') return value.z;
   return ctx.If(value.z.isZero(), ctx.Float.val(0, ctx.Float.sort64()), value.z);
 }
@@ -95,6 +97,17 @@ export function emptied(ctx: Context, coll: Coll): Coll {
 
 export function has(coll: Coll, key: unknown): Bool {
   return coll.present.select(key as Arith) as Bool;
+}
+
+/** The values of a Set differ from each other, so each one has one position. None is -0. */
+export function distinct(ctx: Context, array: ArrayValue, name: string): Bool {
+  const i = ctx.Int.const('at' + name);
+  const value = array.read(i) as Term;
+  const key = keyOf(ctx, value) as Arith;
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const position = ctx.Function.declare('position' + name, key.sort, ctx.Int.sort()).call(key) as Arith;
+  const plain = value.sort === 'number' ? minusZero(value).not() : key.eq(value.z as Arith);
+  return ctx.ForAll([i], i.ge(0).and(i.lt(array.length)).implies(position.eq(i).and(plain)));
 }
 
 /** What makes an array the values of a Set: each one is present, and each present key has a position. */

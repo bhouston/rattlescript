@@ -611,8 +611,6 @@ export interface Fn {
   params: Param[];
   sort: Sort;
   requires: Expr[];
-  /** What is true of each Set parameter. Only a goal that fails without these facts uses them. */
-  sets?: Expr[];
   decreases?: Expr;
   /** A guarantee that another clause implies has its own `message`. */
   ensures: { result: string; expr: Expr; refinement?: string; message?: string }[];

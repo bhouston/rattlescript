@@ -96,7 +96,6 @@ import {
   reduce,
   refuseSharedArray,
   search,
-  setFacts,
   setUses,
   withoutName,
 } from './lower-arrays.js';
@@ -197,7 +196,7 @@ import {
   sortParts,
   statements,
 } from './ir.js';
-import type { ArraySort, Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -670,6 +669,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (node.name.text !== size) fail(node, size === 'size' ? setUses : 'Unsupported array property');
       return { sort: 'number', expr: { loc, kind: 'length', name } };
     }
+    // Other code can declare an index for a Set, which has no such property.
+    if (lowering.isSet(node.expression)) fail(node, setUses);
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } }, mode);
   }
@@ -1176,7 +1177,6 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       fn.requires.push(required.expr);
       if (input) input.refinement = required.refinement;
     }
-    if (input?.set) (fn.sets ??= []).push(setFacts(lowering, parameter, name, input.sort as ArraySort));
   }
   const resultName = '#return';
   const guarantee = lowering.obligation(

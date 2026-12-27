@@ -65,7 +65,18 @@ import {
   type Cells,
   type Nils,
 } from './arrays.js';
-import { emptied, freshCollection, has, inserted, keyOf, ordered, removed, valueAt, type Coll } from './collections.js';
+import {
+  distinct,
+  emptied,
+  freshCollection,
+  has,
+  inserted,
+  keyOf,
+  ordered,
+  removed,
+  valueAt,
+  type Coll,
+} from './collections.js';
 import { resultArrays } from './records.js';
 import type { Settings } from './settings.js';
 import { decode } from './bytes.js';
@@ -4063,15 +4074,9 @@ class Execution {
       if (term.sort === 'string') narrow(lengthBound(term));
       return term;
     });
-    const { quantifiers, fresh } = this;
-    const sets = fn.sets?.map((e) => predicate(this.clause(e, new Map(), path), e.loc));
-    const own = this.fresh - fresh;
-    // These facts oblige nothing, and the function has read nothing yet.
-    if (sets) {
-      this.quantifiers = quantifiers;
-      this.queries.length = this.reads.length = 0;
-      this.touched.clear();
-    }
+    const sets = fn.params.filter((p) => p.set).map((p) => distinct(this.ctx, this.arrays.get(p.name)!, p.name));
+    // The function has read nothing yet.
+    this.touched.clear();
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     if (rounding.length) this.omitRounding(rounding);
@@ -4090,9 +4095,9 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
-      ...(sets && { sets: this.ctx.And(...sets) }),
+      ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0,
-      hasFreshSymbols: this.fresh > own || this.cells.size > 0,
+      hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };
   }
 }
