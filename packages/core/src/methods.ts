@@ -323,7 +323,16 @@ function relativeNames(file: ts.SourceFile) {
   const names = new Set<string>();
   // JSDoc can import a class too.
   visitAll(file, (node) => {
-    if (ts.isStringLiteralLike(node) && relativePath(node.text)) names.add(node.text);
+    if (!ts.isStringLiteralLike(node) || !relativePath(node.text)) return;
+    names.add(node.text);
+    // Node and bundlers read a URL here, so `./c.js?x`, `./c.js#x` and `./c%2Ejs` load `./c.js`.
+    const path = node.text.replace(/[?#].*$/s, '');
+    names.add(path);
+    try {
+      names.add(decodeURIComponent(path));
+    } catch {
+      // This is no URL, so only a tool that reads the text as it is can load it.
+    }
   });
   return names;
 }
