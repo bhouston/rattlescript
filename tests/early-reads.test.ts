@@ -344,6 +344,16 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
     'this.y = 0; this.fill({ x: 1 }, 1); this.x = a;',
     'fill(/** @type {{ x: number }} */ o, /** @type {number} */ n) { if (n > 0) this.fill(this, n - 1); else this.y = o.x; }',
   ],
+  [
+    'a parameter that is the object or a function',
+    'this.go(this); this.y = this.go(() => this.x); this.x = a;',
+    "/** @returns {number} */ go(/** @type {any} */ o) { const t = o; return typeof t === 'function' ? t() : 0; }",
+  ],
+  [
+    'a field that is the object or a function',
+    "this.s = () => this.x; if (a > 5) this.s = this; this.y = typeof this.s === 'function' ? this.s() : 0; this.x = a;",
+    '/** @type {any} */ s;',
+  ],
   ['a default in a pattern', 'let t = { x: 1 }; [t = { x: 2 }] = [this]; this.y = t.x; this.x = a;'],
   ['a pattern in a pattern', 'let t = { x: 1 }; [{ t }] = [{ t: this }]; this.y = t.x; this.x = a;'],
   ['the rest of a pattern', 'let t = [{ x: 1 }]; [...t] = [this]; this.y = t[0].x; this.x = a;'],

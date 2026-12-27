@@ -872,6 +872,7 @@ function walk(
       if (what !== 'object') visit(value, self);
     } else {
       held.set(symbol, field);
+      hold(symbol, what);
       set?.delete(symbol);
       return;
     }
@@ -884,10 +885,24 @@ function walk(
     return node.kind === ts.SyntaxKind.NullKeyword || node.getText() === 'undefined';
   };
 
+  /** What a place with two values holds. If one can be the object, a call of the other one is not found later. */
+  function mix(before: Known | undefined, value: Known | undefined) {
+    const what = orElse(before, value);
+    for (const one of what === 'near' ? [before, value] : [])
+      if (wide && typeof one === 'object')
+        maybe(() =>
+          run(
+            one,
+            one.code.parameters.map(() => 'near'),
+          ),
+        );
+    return what;
+  }
+
   /** Note what a field holds. After a second value it can be either. */
   function fill(key: string, value: Known | undefined) {
     const before = contents.get(key);
-    note(contents, key, filled.has(key) && before !== value ? orElse(before, value) : value);
+    note(contents, key, filled.has(key) && before !== value ? mix(before, value) : value);
     filled.add(key);
   }
 
@@ -895,7 +910,7 @@ function walk(
   function hold(symbol: ts.Symbol, value: Known | undefined) {
     const d = symbol.valueDeclaration;
     const before = names.get(symbol);
-    const what = empty.delete(symbol) || before === value ? value : orElse(before, value);
+    const what = empty.delete(symbol) || before === value ? value : mix(before, value);
     note(names, symbol, what);
     if (d && isShared(d) && (value === 'object' || value === 'near')) escaped = wide;
   }
