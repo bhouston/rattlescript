@@ -991,7 +991,12 @@ test('a trusted function cannot write to an argument', async () => {
     ['(m: any): number { delete (m as M).next;', '(m as M).next'],
     ['(m: unknown): number { (m as number[])[0] = 1;', '(m as number[])[0]'],
     ['(m: M): number { const f = () => { m.id = 9; }; f();', 'm.id'],
+    ['(m: M): number { (m satisfies M).id = 9;', '(m satisfies M).id'],
+    ['(m: M): number { ({ a: m.id } = { a: 9 });', 'm.id'],
+    ['(m: M): number { [, ...[m.id = 3]] = [1, 9];', 'm.id'],
+    ['(m: M): number { for ({ ...m.next } of [{ n: 3 }]) {}', 'm.next'],
     ['(m: M): number { m = { id: 1 }; m.id = 9;'],
+    ['(m: M): number { [m] = [{ id: 1 }]; m.id = 9;'],
     ['(m: M): number { const c = { ...m }; c.id = 9;'],
     ['(m: M): number { const f = (m: M) => { m.id = 1; }; f({ id: 2 });'],
   ];

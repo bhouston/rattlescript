@@ -50,13 +50,27 @@ export function changedArgument(
     ts.isElementAccessExpression(node) ||
     ts.isParenthesizedExpression(node) ||
     ts.isAssertionExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
     ts.isNonNullExpression(node)
       ? root(node.expression)
       : node;
+  /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */
+  const targets = (node: ts.Expression): ts.Expression[] => {
+    const at = strip(node);
+    if (ts.isArrayLiteralExpression(at)) return at.elements.flatMap(targets);
+    if (ts.isObjectLiteralExpression(at))
+      return at.properties.flatMap((p) =>
+        ts.isPropertyAssignment(p) ? targets(p.initializer) : ts.isSpreadAssignment(p) ? targets(p.expression) : [],
+      );
+    if (ts.isSpreadElement(at)) return targets(at.expression);
+    return ts.isBinaryExpression(at) ? targets(at.left) : [at];
+  };
   const visit = (node: ts.Node): void => {
     const target = written(node);
-    if (target && isParam(strip(target))) replaced = true;
-    else if (target && isParam(root(target))) found ??= target;
+    for (const to of target ? targets(target) : []) {
+      if (isParam(to)) replaced = true;
+      else if (isParam(root(to))) found ??= to;
+    }
     ts.forEachChild(node, visit);
   };
   visit(body);
