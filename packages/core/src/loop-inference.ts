@@ -297,15 +297,22 @@ export function guess(
   const parts: { result: string; expr: Expr }[] = [];
   const quantified = (e: Expr): Expr[] =>
     e.kind === 'quantifier' || e.kind === 'iterate' ? [e] : children(e).flatMap(quantified);
+  let fresh = 0;
+  // An index with the name of a local would hide the local that replaces the result.
+  const unhidden = (e: Expr) => {
+    if (e.kind !== 'quantifier' || !scope.has(e.name)) return;
+    const name = '#candidate' + fresh++;
+    const body = rewrite(e.body, (x) => (x.kind === 'var' && x.name === e.name ? ref(name) : undefined));
+    return { ...e, name, body };
+  };
   for (const post of fn.ensures) {
     const conjuncts = (e: Expr): Expr[] =>
       e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
-    for (const c of conjuncts(post.expr))
+    for (const c of conjuncts(rewrite(post.expr, unhidden)))
       for (const e of [c, ...quantified(c)]) parts.push({ result: post.result, expr: e });
   }
   // The index itself is a common result, as in a search that returns it.
   const results = [...modified, index].filter((v) => scope.get(v) === (fn.arrayResult ?? fn.sort));
-  let fresh = 0;
   for (const { result, expr } of parts) {
     // A limit that the contract does not name can be a local with the length of an array.
     const local = limit.kind === 'var' && !mentions(expr, limit.name);
