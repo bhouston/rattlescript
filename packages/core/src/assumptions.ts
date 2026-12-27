@@ -108,7 +108,7 @@ export function collectAssumptions(
   // The methods that no pack declares, such as the `parse` of a schema.
   const others = new Map<string, TrustedDeclaration>();
   // A verified method runs the bodies of its expanded callees, so their inputs are its inputs too.
-  const expanded = [...signatures].filter(([, { fn }]) => fn.expanded).map(([name]) => name);
+  const expanded = [...signatures].filter(([, { fn }]) => fn.expanded || fn.overrides).map(([name]) => name);
   for (const name of [...verified, ...expanded]) {
     const { fn, objects } = signatures.get(name)!;
     const trusted = new Set<string>();
@@ -182,7 +182,14 @@ export function collectAssumptions(
         })),
         ...(fn.callbackContext ? [{ name: fn.callbackContext, sort: 'T' }] : []),
       ],
-      callees: [...reachable].filter((callee) => !signatures.get(callee)!.fn.expanded).toSorted(),
+      callees: [
+        ...new Set(
+          [...reachable].flatMap((callee) => {
+            const { expanded: runs, overrides } = signatures.get(callee)!.fn;
+            return runs ? [] : (overrides ?? callee);
+          }),
+        ),
+      ].toSorted(),
       trusted: [...trusted].toSorted().map((key) => {
         const entry = index.get(key) ?? signatures.get(key)?.trusted ?? others.get(key);
         if (!entry) throw new Error('Missing trusted declaration ' + key);

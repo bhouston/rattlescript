@@ -29,7 +29,7 @@ Only files with contracts of their own are checked. A file that only calls funct
 The other project files still count where their code can make a proof wrong, also if no import connects them with a checked file. A proof is an error if one of them:
 
 - changes a built-in, or replaces a method or getter that the proof uses,
-- has a subclass that overrides a member that the proof uses,
+- has a subclass that overrides a member that the proof uses, unless both are methods with a contract, which are [compared](classes.md#override-a-method),
 - writes a field that an `@invariant` reads or that has a type such as `uint8`, or gives a field a value of another type. In a file that no import connects, an object counts by its type at that place, and one of type `any` or `object` only if the file names the class. An object that [has another type there](verification.md#hidden-writes-to-a-field) is not found,
 - has a syntax error, because the file could then hold any such code.
 

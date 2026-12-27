@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
+import { lowerMethod, permittedPaths, refusedOverride, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import {
   bindingName,
@@ -372,12 +372,17 @@ function project(
     left.set(place(node), { node, problem: { ...at, message: prefix + message }, callee: calleeName(callee) });
   }
   /** Without a method, lower the constructor. */
-  function lower(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration) {
+  function lower(
+    cls: ts.Identifier,
+    method?: ts.MethodDeclaration | ts.AccessorDeclaration,
+    /** The method of a base class whose contract this one has to keep. */
+    base?: ts.MethodDeclaration,
+  ) {
     const kind = !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
     const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
     const jsx = method && findJsx(method);
     if (jsx) fail(jsx, jsxUnsupported);
-    const result = lowerMethod(source, name, methodSources, direct, method && usage, !float64);
+    const result = lowerMethod(source, name, methodSources, direct, base ? undefined : method && usage, !float64, base);
     const read = new Set([source, ...direct.sources()]);
     checkNumericBindings(source.fileName, result.texts.join('\n'), read, packTypes);
     lowered.push(result);
@@ -556,7 +561,7 @@ function project(
       const tags = contracts(method, kept);
       if (!tags.length && !kept) continue;
       try {
-        methods.checkMember(statement, method);
+        methods.checkMember(statement, method, statement, true);
         const permissions: Permissions = {};
         const clauses = tags.filter((tag) => {
           const kind = tag.tagName.text;
@@ -584,6 +589,17 @@ function project(
           permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
         if (usage && Object.keys(permissions).length)
           (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
+        // A call that knows only the base class can run this method.
+        for (const base of tags.length ? direct.overridden(statement, method) : [])
+          try {
+            lower(statement.name, method, base);
+          } catch (e) {
+            const { message: _, ...at } = inSource({
+              ...location(e instanceof Unsupported ? e.node : method),
+              message: '',
+            });
+            lowered.push(refusedOverride(method, base, at, (e as Error).message));
+          }
       } catch (e) {
         leaveOut(method, e, tags.length ? '' : unkept);
       }
@@ -610,9 +626,9 @@ function project(
   }
   // A method runs the bodies of its callees, also of those that they call.
   let broken = [...left.values()].find(({ node }) => sequenceMembers.has(place(node)))?.problem;
-  const checked = lowered.filter(({ declaration, callees }) => {
+  const checked = lowered.filter(({ declaration, callees, functions }) => {
     const callee = callees.find(isLeft);
-    if (callee) {
+    if (callee && !functions[0]!.overrides) {
       const problem = inSource(error(declaration.getStart(), 'Unverified callee ' + calleeName(callee)));
       problems.push(problem);
       if (sequenceMembers.has(place(declaration))) broken ??= problem;
