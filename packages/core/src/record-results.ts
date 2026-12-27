@@ -30,7 +30,15 @@ import {
   recordPath,
   withIndex,
 } from './lower-records.js';
-import { convert, executable, isUndefined, type Lowering, type Mode, type RecordPath } from './lowering.js';
+import {
+  convert,
+  executable,
+  isUndefined,
+  type Lowering,
+  type Mode,
+  type RecordPath,
+  visitedPart,
+} from './lowering.js';
 import {
   arraysOf,
   checkRanges,
@@ -298,9 +306,14 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
 export const recordPush = (lowering: Lowering, call: ts.CallExpression, scope: Scope) =>
   pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
 
-/** Whether an expression makes an array: a call of filter, slice or map on one, or of a checked function. */
+/** Whether an expression makes an array: a call of filter, slice or map on one, or of a checked function, or `[...s]`. */
 export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const node = strip(given);
+  if (ts.isArrayLiteralExpression(node) && node.elements.length === 1 && ts.isSpreadElement(node.elements[0]!)) {
+    // The copy of a parameter needs no name of its own.
+    const { of } = visitedPart(node.elements[0].expression);
+    return ts.isIdentifier(of) && lowering.collections.has(lowering.irName(of));
+  }
   if (!ts.isCallExpression(node) || node.questionDotToken) return false;
   const made = lowering.signatureOf(node.expression)?.fn;
   if (made) return !!made.arrayResult || !!made.recordResult?.array;

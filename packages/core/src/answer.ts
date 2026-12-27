@@ -478,9 +478,9 @@ export class Answering {
             let found: Answer = 'unknown';
             for (const large of [undefined, ...inputs.slice(0, maxLarge)]) {
               if (found === 'sat') break;
-              const chosen = await valuesOf(limits, inputs, model, large);
-              const same = chosen.flatMap(([term, value]) => (this.ctx.isConst(term) ? [term.eq(value)] : []));
-              const facts = this.ctx.substitute(this.ctx.substitute(all, ...tests), ...chosen) as Bool;
+              const { chosen, tests: known } = await valuesOf(limits, inputs, model, large);
+              const same = chosen.map(([term, value]) => term.eq(value) as Bool);
+              const facts = this.ctx.substitute(this.ctx.substitute(all, ...known), ...chosen) as Bool;
               found = await search(
                 [facts, ...same, ...(problem.sets ? [problem.sets] : [])],
                 resourceLimits.restricted,

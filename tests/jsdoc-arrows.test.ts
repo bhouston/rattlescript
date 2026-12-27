@@ -116,12 +116,6 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
     ['a generator', tags + 'export const f = function* (a) { return a; };', 'Expected a contract'],
     ['a nested arrow', 'export const o = {\n' + tags + 'f: (a) => a };', 'Expected a contract'],
     ['a comment inside the declaration', 'export const f = ' + tags + '(a) => a;', 'Expected a contract'],
-    [
-      'an async arrow',
-      tags.replace('{bigint}\n', '{Promise<bigint>}\n').replace('result === a', 'true') +
-        'export const f = async (a) => a;',
-      'an async arrow function',
-    ],
     ['this', tags + 'export const f = (a) => this;', 'TS2322'],
     [
       'a binding with a rest parameter',

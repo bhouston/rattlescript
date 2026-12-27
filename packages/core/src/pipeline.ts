@@ -117,14 +117,17 @@ function connectedFiles(
         return [];
       return urlScripts(name, file, program.getCompilerOptions()).filter((path) => program.getSourceFile(path));
     });
+  const loads = (file: string, values = false) => [
+    ...[...imports(file)].flatMap(({ dependency, typesOnly, erased }) =>
+      (values ? typesOnly : erased) ? [] : dependency,
+    ),
+    ...urlImports(file),
+  ];
   /** These files with all that they load. */
   function running(files: string[], later = false) {
     const all = new Set(files);
-    for (const file of all) {
-      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
-      for (const dependency of urlImports(file)) all.add(dependency);
-      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
-    }
+    for (const file of all)
+      for (const dependency of [...loads(file), ...(later ? dynamicImports(file) : [])]) all.add(dependency);
     return all;
   }
   function visit(givenFile: string) {
@@ -146,23 +149,27 @@ function connectedFiles(
   for (const file of files) visit(file);
   for (const [file, links] of edges)
     for (const other of proofs(file)) if (edges.get(other)?.add(file)) links.add(other);
-  // Such a script also connects the files that load it with each other and with those that it loads.
+  // A file that runs and needs no check also connects others. An import that names only types passes no value, so it does
+  // not connect two files, but what it runs does.
   const checked = new Set(edges.keys());
-  for (const file of checked)
-    for (const other of running(urlImports(file))) {
+  for (const file of running([...checked]))
+    for (const other of loads(file, true)) {
+      edges.set(file, (edges.get(file) ?? new Set()).add(other));
       edges.set(other, (edges.get(other) ?? new Set()).add(file));
-      edges.get(file)!.add(other);
     }
   // The types of these files can name types of others.
   for (const file of types) for (const { dependency } of imports(file)) types.add(dependency);
   const components: string[][] = [];
+  const componentOf = new Map<string, Set<string>>();
   for (const root of edges.keys()) {
     const component = new Set([root]);
     for (const file of component) {
       for (const link of edges.get(file)!) component.add(link);
       edges.delete(file);
     }
-    components.push([...component].filter((file) => checked.has(file)));
+    const group = [...component].filter((file) => checked.has(file));
+    for (const file of group) componentOf.set(file, component);
+    if (group.length) components.push(group);
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
@@ -174,7 +181,13 @@ function connectedFiles(
       },
     );
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
-  const loaded = (group: string[], later = false) => [...running(group, later)].filter((file) => !group.includes(file));
+  const loaded = (group: string[], later = false) => {
+    const own = new Set(group);
+    const connected = new Set(group.map((file) => componentOf.get(file) ?? []));
+    return [...running([...own, ...[...connected].flatMap((files) => [...files])], later)].filter(
+      (file) => !own.has(file),
+    );
+  };
   return { groups: components, types: [...types], loaded };
 }
 

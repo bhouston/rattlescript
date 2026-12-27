@@ -11,6 +11,10 @@ export interface Limit {
   /** Whether the value is above its floor. */
   fraction: Bool;
   nan: Bool;
+  /** Whether nothing is known of how the value is calculated. */
+  input: boolean;
+  /** The integers that the value is calculated from. */
+  integers: Arith[];
   facts: Bool;
   tests: [Bool, Bool][];
 }
@@ -24,8 +28,6 @@ interface Source {
   op: string;
   args: fp.FloatTerm[];
 }
-
-const isInput = (x: FP) => x.ctx.isConst(x) && fp.constant(x) === undefined;
 
 const exact = (ctx: Context, value: number) => ({
   floor: ctx.Int.val(BigInt(Number.isNaN(value) ? 0 : Math.min(Math.max(Math.floor(value), -(2 ** 53)), 2 ** 53))),
@@ -62,7 +64,12 @@ export class LoopLimits {
   whole(x: fp.FloatTerm, test: Bool) {
     this.later.push(() => {
       const limit = this.limit(x.z);
-      limit.tests.push([test, fp.classify('isFinite', x).and(limit.fraction.not())]);
+      const { floor, fraction, nan } = limit;
+      const finite = floor
+        .gt(-(2n ** 53n))
+        .and(floor.lt(2n ** 53n))
+        .or(fp.classify('isFinite', x));
+      limit.tests.push([test, this.ctx.And(nan.not(), fraction.not(), finite)]);
     });
   }
 
@@ -73,7 +80,8 @@ export class LoopLimits {
     const { Int, Bool } = this.ctx;
     const value = fp.constant(x);
     if (value !== undefined) {
-      const limit: LoopLimit = { x, ...exact(this.ctx, value), facts: Bool.val(true), tests: [], near: [] };
+      const known = { ...exact(this.ctx, value), input: false, integers: [] };
+      const limit: LoopLimit = { x, ...known, facts: Bool.val(true), tests: [], near: [] };
       this.limits.set(x.id(), limit);
       return limit;
     }
@@ -85,12 +93,13 @@ export class LoopLimits {
     // From 2^53, every value is whole and compares with each safe integer as 2^53 does.
     const range = floor.ge(-(2n ** 53n)).and(floor.le(2n ** 53n));
     let facts = range.and(fraction.implies(floor.ge(-(2n ** 52n)).and(floor.lt(2n ** 52n))));
-    // Only for an input is its own test of NaN cheap.
-    const input = this.ctx.isConst(x);
-    if (input) facts = facts.and(nan.eq(x.isNaN()));
-    const limit: LoopLimit = { x, floor, fraction, nan, facts, tests: input ? [] : [[x.isNaN(), nan]], near: [] };
-    this.limits.set(x.id(), limit);
+    // Only for a constant is its own test of NaN cheap.
+    const cheap = this.ctx.isConst(x);
+    if (cheap) facts = facts.and(nan.eq(x.isNaN()));
     const from = this.sources.get(x.id());
+    const tests: Limit['tests'] = cheap ? [] : [[x.isNaN(), nan]];
+    const limit: LoopLimit = { x, floor, fraction, nan, input: !from, integers: [], facts, tests, near: [] };
+    this.limits.set(x.id(), limit);
     if (from)
       limit.facts = facts.and(
         nan.or(this.ctx.And(...this.related(limit, from), ...limit.near.map((n) => n.nan.not()))),
@@ -104,7 +113,10 @@ export class LoopLimits {
     const { floor, fraction } = limit;
     const operands = args.map((arg) => {
       const value = fp.constant(arg.z);
-      if (value === undefined && arg.integer) return { value, floor: arg.integer.z, fraction: ctx.Bool.val(false) };
+      if (value === undefined && arg.integer) {
+        limit.integers.push(arg.integer.z);
+        return { value, floor: arg.integer.z, fraction: ctx.Bool.val(false) };
+      }
       const own = this.limit(arg.z);
       // A constant connects nothing.
       if (value === undefined) own.near.push(limit);
@@ -187,28 +199,34 @@ export class LoopLimits {
   }
 }
 
-/** Values for the limits of the loops like those in a model, with their exact floors. */
-export async function valuesOf(limits: Limit[], inputs: FP[], model: Model, large?: FP) {
+/**
+ * Values for the limits of the loops like those in a model, with their exact floors. `tests` has the integer form of each
+ * test of a limit that gets its value from them.
+ */
+export async function valuesOf(limits: Limit[], numbers: FP[], model: Model, large?: FP) {
   const { ctx } = limits[0]!.x;
   const float = (value: number) => ctx.Float.val(value, ctx.Float.sort64());
   const chosen: [Z3Expr, Z3Expr][] = [];
-  const known = limits.filter(({ x }) => isInput(x) && !(large && inputs.some((z) => z.eqIdentity(x))));
+  const inputs = limits.filter(({ x, input }) => input && !(large && numbers.some((z) => z.eqIdentity(x))));
   // A value with the same floor compares like the limit of the model.
-  for (const { x, floor, fraction, nan: unordered } of known) {
+  for (const { x, floor, fraction, nan: unordered } of inputs) {
     const nan = ctx.isTrue(model.eval(unordered, true));
     const half = ctx.isTrue(model.eval(fraction, true)) ? 0.5 : 0;
     const whole = model.eval(floor, true);
     chosen.push([x, float(nan || !ctx.isIntVal(whole) ? NaN : Number(whole.value()) + half)]);
   }
-  for (const x of inputs)
-    if (!known.some((limit) => limit.x.eqIdentity(x)))
+  for (const z of limits.flatMap(({ integers }) => integers)) chosen.push([z, model.eval(z, true)]);
+  for (const x of numbers)
+    if (!inputs.some((limit) => limit.x.eqIdentity(x)))
       chosen.push([x, !large ? model.eval(x, true) : float(x.eqIdentity(large) ? Infinity : 1)]);
   const floors: [Z3Expr, Z3Expr][] = [];
-  for (const { x, floor, fraction, nan } of limits) {
+  const known: Limit['tests'] = [];
+  for (const { x, floor, fraction, nan, tests } of limits) {
     const value = fp.constant((await ctx.simplify(ctx.substitute(x, ...chosen))) as FP);
     if (value === undefined) continue;
     const real = exact(ctx, value);
     floors.push([floor, real.floor], [fraction, real.fraction], [nan, real.nan]);
+    known.push(...tests);
   }
-  return [...chosen, ...floors];
+  return { chosen: [...chosen, ...floors], tests: known };
 }

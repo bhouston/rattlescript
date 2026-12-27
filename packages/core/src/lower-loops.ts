@@ -1,13 +1,22 @@
 import ts from 'typescript';
-import { elementSort, isArray, sourceNames, statements as allStatements } from './ir.js';
-import type { Expr, Sort, Stmt } from './ir.js';
+import { arrayOf, elementSort, isArray, sourceNames, statements as allStatements } from './ir.js';
+import type { Expr, Scalar, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import { bindPath, firstField, isObjectKeys, mapUses, recordPath } from './lower-records.js';
 import { unnamed } from './record-results.js';
 import { splitArray } from './lower-strings.js';
-import { contract, executable, generated, loopTest, marker, type Lowering } from './lowering.js';
+import {
+  contract,
+  executable,
+  generated,
+  localLists,
+  loopTest,
+  marker,
+  type Lowering,
+  type RecordPath,
+} from './lowering.js';
 import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
@@ -219,7 +228,11 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   let source = node.expression;
   let index: ts.Identifier | undefined;
   let element: ts.BindingName;
-  if (ts.isArrayBindingPattern(binding) && !lowering.entriesOf(source)) {
+  const local = localLists(lowering, source, scope);
+  const entries: RecordPath | undefined = local?.lists[1]
+    ? { name: '#visit' + node.pos, sort: local.lists.map(({ name, sort }) => ({ name, sort })), array: true, map: true }
+    : lowering.entriesOf(source);
+  if (ts.isArrayBindingPattern(binding) && !entries && !local) {
     const [i, x] = binding.elements;
     if (
       binding.elements.length !== 2 ||
@@ -250,24 +263,27 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
       fail(binding, 'Expected for (const [i, x] of xs.entries()) over a readonly array');
   } else element = binding;
   const before = unnamed(lowering, source, scope);
-  const path =
-    lowering.entriesOf(source) ??
-    (lowering.isName(source) ? recordPath(lowering, source, scope, executable) : undefined);
+  const path = entries ?? (lowering.isName(source) ? recordPath(lowering, source, scope, executable) : undefined);
   const records = path?.array && path;
   if (!records && !ts.isIdentifier(element))
     fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
   const split = splitArray(lowering, source, scope, executable);
   const name = records
     ? firstField(records).name
-    : lowering.isName(source)
-      ? lowering.irName(source)
-      : '#parts' + node.pos;
+    : (lowering.listName(source) ??
+      (lowering.isName(source) && !local ? lowering.irName(source) : '#parts' + node.pos));
   if (split) scope.set(name, split.sort);
+  // The entries that the collection has now. The loop cannot change it.
+  const visited = (local?.lists ?? []).map(({ name: field, sort, expr }): Stmt => {
+    const own = records ? `${records.name}[].${field}` : name;
+    scope.set(own, arrayOf(sort as Scalar));
+    return { loc, kind: 'const', name: own, expr };
+  });
   const array = scope.get(name);
   if (!isArray(array))
     fail(
       node.expression,
-      'for...of is only supported over a readonly array parameter, a Map or Set parameter of a function or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
+      'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
     );
   const inner = new Map(scope);
   const first = index && lowering.introduce(index, inner);
@@ -305,11 +321,18 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     body.set(item, elementSort(array));
     return [read];
   };
+  const made = loop(lowering, node, inner, test, head, [next], true);
+  if (local && [...allStatements(made)].some((s) => s.kind === 'assign' && s.name === local.name))
+    fail(
+      node.expression,
+      `The loop changes ${local.name} while it visits it. Visit a copy, as in const copy = [...${local.name}${local.map ? '.keys()' : ''}]`,
+    );
   return [
     ...before,
     ...(split ? [{ loc, kind: 'const', name, expr: split.expr } as const] : []),
+    ...visited,
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
-    ...loop(lowering, node, inner, test, head, [next], true),
+    ...made,
   ];
 }
 

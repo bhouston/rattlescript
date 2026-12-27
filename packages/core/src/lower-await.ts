@@ -25,7 +25,7 @@ import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Use } from './lowering.js';
 import { overloaded } from './module-scope.js';
 import type { Typed } from './scalar.js';
-import { resultType } from './signature-types.js';
+import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -87,7 +87,7 @@ export function promiseType(
   policy: Policy,
 ): FunctionType | undefined {
   if (!isAsync(param.parent) || !fulfilled(checker.getTypeAtLocation(param), checker)) return;
-  const written = param.type ?? ts.getJSDocType(param);
+  const written = parameterType(param, checker);
   const inner = written && promised(written);
   if (!inner || !ts.isIdentifier(param.name) || param.initializer || param.questionToken)
     return fail(
@@ -144,8 +144,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
-  const signature = checker.getSignatureFromDeclaration(node);
-  const result = signature && checker.getAwaitedType(checker.getReturnTypeOfSignature(signature));
+  const result = checker.getAwaitedType(returnType(node, checker));
   // Only the function that makes an array and the one that gets it know a new array.
   const made = result && checker.isArrayType(result) && result.symbol.name === 'Array';
   const [value] = made ? checker.getTypeArguments(result as ts.TypeReference) : [result];
@@ -213,7 +212,7 @@ function standsAlone(node: ts.AwaitExpression): boolean {
       parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
       ts.isExpressionStatement(parent.parent)
     );
-  return ts.isExpressionStatement(parent) || ts.isReturnStatement(parent);
+  return ts.isExpressionStatement(parent) || ts.isReturnStatement(parent) || ts.isArrowFunction(parent);
 }
 
 /**
@@ -414,12 +413,13 @@ export function awaited(
 }
 
 /**
- * Whether `return e` in an async function gives its caller the promise `e`. In a `try` statement, JavaScript leaves the
- * block before the promise settles, so no `catch` sees a rejection, and only `return await e` is like the model.
+ * Whether `return e`, or `=> e`, in an async function gives its caller the promise `e`. In a `try` statement, JavaScript
+ * leaves the block before the promise settles, so no `catch` sees a rejection, and only `return await e` is like the
+ * model.
  */
 function returnsPromise(declaration: ts.Node, node: ts.Expression): boolean {
   const parent = skipParentheses(node);
-  if (!ts.isReturnStatement(parent) || !isAsync(declaration)) return false;
+  if (!(ts.isReturnStatement(parent) || parent === declaration) || !isAsync(declaration)) return false;
   if (ts.findAncestor(parent, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n))))
     fail(
       node,

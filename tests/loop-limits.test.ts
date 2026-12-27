@@ -81,6 +81,16 @@ test.each([
     'result === 0 || result === xs.length - 1',
     'result === xs.length - 1',
   ],
+  ['half of an integer', '0 < k && k < 100', '(k: int): int', last('i < k / 2'), 'result >= 1', 'result === 1'],
+  [
+    'an element',
+    'xs.length > 1 && xs[0]! < 10',
+    '(xs: readonly number[]): number',
+    `const m = xs[0]!; ${last('i < m')}`,
+    'result <= 10',
+    'xs.every((x) => x < 10)',
+  ],
+  ['a fraction or not', '0 < n && n < 10', n, last('i < n'), 'Number.isInteger(n) || result > n', 'result > n'],
   [
     'a product',
     'n < 100n',
@@ -131,6 +141,20 @@ test('a loop that may not end', async () => {
   expect((await check('n <= Number.MAX_SAFE_INTEGER', 'true', n, counted('i < n'))).verified).toEqual(['f']);
   // The last step leaves the safe range.
   expect((await check('n <= Number.MAX_SAFE_INTEGER', 'true', n, counted('i <= n'))).verified).toEqual([]);
+});
+
+test('a limit that the solver cannot bound gets no counterexample', async () => {
+  const body = `const m = xs[0]!; ${last('i < m')}`;
+  const { diagnostics } = await check(
+    'xs.length > 0 && xs.every((x) => x < 10)',
+    'true',
+    '(xs: readonly number[]): number',
+    body,
+  );
+  expect(diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringMatching(/^Inconclusive .* Unsafe integer arithmetic/) }),
+  ]);
+  expect(diagnostics[0]).not.toHaveProperty('counterexample');
 });
 
 test('a limit or a counter that the body changes otherwise is not one', async () => {
