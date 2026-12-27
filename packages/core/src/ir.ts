@@ -602,6 +602,10 @@ export type Shape = {
 /** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
 export const declaredName = (name: string) => name.split(' ')[0]!;
 
+/** The message for a call in a function literal that a caller with a proof would have to prove something for. */
+export const needsProof = (name: string) =>
+  `Nothing proves what a call of ${name} needs in a function that this call passes. There, call only functions that did verify, without @requires and with parameters of type unknown, any, number, bigint, boolean or string, and give a value of type any only to unknown or any`;
+
 /** The name of a function in reports, where a method is `Line3.at` instead of `Line3$at`. */
 export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {
   if (!methodNames) return name;
@@ -640,8 +644,11 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
-  /** The functions that calls pass by name for a parameter that no check reads, and those that they reach. */
-  passes?: { name: string; loc: Location }[];
+  /**
+   * The functions that calls pass for a parameter that no check reads, and those that they reach. `called` is set for
+   * one that a function literal calls. Nothing proves what that call needs, so it must need nothing.
+   */
+  passes?: { name: string; loc: Location; called?: true }[];
   // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
   // which have the fields `key` and `value`.
   records?: (Shape[number] & { map?: true })[];

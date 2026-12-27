@@ -134,7 +134,6 @@ test('a function that only passes a parameter on to a trusted function does not 
     ['+pass(d, context)', []],
     ['+same(d)', []],
     ['+same(d, options)', []],
-    ['+toDate(d, (x) => x as Date)', []],
     ['+toDate(d, (x) => new Date(x))', [expect.stringMatching(/^16 toDate can call this .* more in new Date\(x\)$/)]],
     ['options?.in ? +toDate(d) : 1', [field]],
     ['context ? +toDate(d) : 1', ['15 Expected bigint, number, boolean or string beside undefined, found Context']],
@@ -900,6 +899,7 @@ interface B { n: number }
 const LIMIT = 5;
 let m = 0;
 function same(a: unknown, b: unknown): boolean { return Object.is(a, b); }
+function keep(v: number): number { return v; }
 function count(): number { m += 1; return m; }
 `;
   const passes = [
@@ -911,6 +911,8 @@ function count(): number { m += 1; return m; }
     'return run(() => s ?? x, () => flag);',
     'let r = 1; for (const e of xs) { r = run(() => e); } return r;',
     'const f = (y: number): number => { const r = run(() => y); return r; }; return f(x);',
+    'return run(() => -1, () => -x);',
+    'return run(() => keep(x), (v: any) => (v as unknown) ?? same(v, x));',
     // Another variable with the name of the parameter can change.
     'const r = run(() => x); if (flag) { let x = 1; x = 2; return x - r; } return r;',
   ];
@@ -967,7 +969,7 @@ function count(): number { m += 1; return m; }
   );
   const [wrong] = project({ 'wrong.ts': run + bad.join('') });
   const found = await verify([wrong!]);
-  expect(found.verified).toEqual(['same']);
+  expect(found.verified).toEqual(['same', 'keep']);
   const problems = found.diagnostics.map((d) => d.message).join('\n');
   for (const [body, problem] of refused) expect(problems, body).toContain(problem);
   const writes = await import(wrong!);
@@ -977,7 +979,7 @@ function count(): number { m += 1; return m; }
   expect(
     (await check(run + '/** @ensures result === 2 */\nexport const f = (): number => run(() => 2);')).problems,
   ).toContainEqual(expect.stringMatching(/Postcondition failed$/));
-  // The trusted function cannot change what the literal returns, and its contract cannot name the literal.
+  // The contract cannot name the literal.
   const other = (contract: string, body: string) => `/** @trusted
  * @ensures ${contract} */
 export function run(cb: () => unknown): number { ${body} return 1; }
@@ -985,9 +987,81 @@ export function run(cb: () => unknown): number { ${body} return 1; }
 export function f(v: unknown): number { return run(() => v); }
 `;
   expect((await check(other('result === 1', 'cb();'))).verified).toEqual(['f']);
-  expect((await check(other('result === 1', '(cb() as number[]).push(1);'))).verified).toEqual([]);
-  expect((await check(other('result === 1', '(cb() as { n: number }).n = 1;'))).verified).toEqual([]);
   expect((await check(other('cb === cb && result === 1', ''))).verified).toEqual([]);
+});
+
+test('a function literal has no code that needs a proof', async () => {
+  const code = `import type { int, uint8 } from '@rattlescript/core';
+/** @trusted
+ * @ensures typeof result === 'number' */
+export function run(cb: any, x?: any): number { cb('a'); return 1; }
+/** @requires k > 0
+ * @ensures result > 0 */
+export function pos(k: number): number { return k; }
+export function byte(k: uint8): number { return k; }
+export function whole(k: int): number { return k; }
+export function one(k: 1 | 2): number { return k; }
+export function id(k: number): number { return k; }
+/** @ensures result === 5 */
+export function wrong(k: number): number { return k; }
+export function forever(k: number): number { return forever(k); }
+`;
+  const needs = (name: string) => `Nothing proves what a call of ${name} needs in a function that this call passes`;
+  const refused: [string, string][] = [
+    ['run(() => pos(n))', needs('pos')],
+    ['run((x = pos(0)) => x)', needs('pos')],
+    ['run(() => byte(n))', needs('byte')],
+    ['run(() => whole(n))', needs('whole')],
+    ['run(() => one(1))', needs('one')],
+    ['run((x: any) => id(x))', needs('id')],
+    ['run(() => wrong(n))', 'Unverified callee wrong'],
+    ['run(() => forever(n))', 'Unverified callee forever'],
+    ['run((x: unknown) => x as number)', 'Nothing proves the cast x as number in'],
+    ['run((x: unknown) => <number>x)', 'Nothing proves the cast <number>x in'],
+    ['run(() => u!)', 'Nothing proves the cast u! in'],
+    ['run((): uint8 => n)', 'Nothing proves the type uint8 in'],
+    ['run(() => { const y: uint8 = n; return y; })', 'Nothing proves the type uint8 in'],
+    ['run((x: number) => -x)', 'It does more in -x'],
+    ['run(() => m)', 'because it comes from a destructured parameter. Store it in a const before the call'],
+    ['run(n > 1 ? () => 1 : () => n)', 'n > 1 is unsupported in an argument that has a function in it. Store it in'],
+  ];
+  const functions = refused.map(
+    ([call], i) =>
+      `/** @ensures typeof result === 'number' */\nexport function f${i}(n: number, { m }: { m: number }, u?: number): number { return ${call}; }\n`,
+  );
+  const { verified, problems } = await check(code + functions.join(''));
+  expect(verified.filter((name) => /^f\d/.test(name))).toEqual([]);
+  for (const [call, problem] of refused) expect(problems.join('\n'), call).toContain(problem);
+  const use = `/** @ensures typeof result === 'number' */
+export function f({ m }: { m: number }, n: number): number { const k = m; const c = n > 1; return run(c ? () => id(k) : () => -k); }
+`;
+  expect((await check(code + use)).verified).toContain('f');
+  const js = `/** @trusted
+ * @param {any} cb
+ * @returns {number}
+ * @ensures typeof result === 'number' */
+function run(cb) { return cb('a') === 1 ? 1 : 2; }
+/** @returns {number}
+ * @ensures typeof result === 'number' */
+export function f() { return run((/** @type {any} */ x) => CAST); }
+`;
+  for (const [cast, holds] of [
+    ['/** @type {number} */ (x)', false],
+    ['/** @type {unknown} */ (x)', true],
+  ] as const) {
+    const { verified: found } = await check({ 'a.js': js.replace('CAST', cast) });
+    expect(found.includes('f'), cast).toBe(holds);
+  }
+});
+
+test('a trusted function can change a new object that a function parameter returns', async () => {
+  const code = `/** @trusted
+ * @ensures typeof result === 'boolean' */
+function startsWithOne(xs: readonly number[], copy: (xs: readonly number[]) => number[]): boolean { return copy(xs).sort()[0] === 1; }
+/** @ensures typeof result === 'boolean' */
+export function use(xs: readonly number[], copy: (xs: readonly number[]) => number[]): boolean { return startsWithOne(xs, copy); }
+`;
+  expect(await check(code)).toMatchObject({ verified: ['use'], problems: [] });
 });
 
 test('the names of inserted calls are reserved in a file without a contract', async () => {

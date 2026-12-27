@@ -341,7 +341,7 @@ The function has to be a top-level function declaration with a body, or a `const
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
 - For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function) and [a function literal](#pass-a-function-literal) that changes nothing. A `Date`, array or collection that the caller makes itself is an error. So is an object that the caller [changes](rts.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
-- A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, or to the result of one, as in `read().id = 9`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
+- A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)` is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
 
@@ -397,15 +397,20 @@ The trusted function can call it with any arguments, at any time, also after the
 - A constant of the module, a `const`, or a parameter that no code assigns to, with a number, bigint, boolean or string.
 - A parameter of type `unknown` or `any` that no code assigns to.
 
+It can use `-` on a number that is written out, as in `() => -1`, or on such a constant, `const` or parameter with a number.
+
 Everything else is an error:
 
 - A write, as in `result[++index] = item`, `count++` or `items.push(item)`, and a call of a function that could write. The message shows that code.
 - A `let` or a loop counter, because the function could see another value later.
 - An array, a collection, a `Date` or an object with a known type, because the trusted function could change it or keep it.
+- A call that needs a proof, because nothing proves it there: of a function with `@requires`, or with a parameter whose type is not `unknown`, `any`, `number`, `bigint`, `boolean` or `string`, such as `uint8`. A value of type `any` can go only to a parameter of type `unknown` or `any`. The called function has to verify itself.
+- A cast such as `x as number` or `x!`, except to `unknown`, `any` or `const`, and a result or local with a type such as `uint8`.
+- A name from a destructured parameter of the caller. Store the value in a `const` before the call and read that.
 - `this`, `async`, a generator, destructuring, a rest parameter and a function inside the literal.
 - An `@assert` in its body, because nothing would check it.
 
-Nothing is known of what the literal returns. The contract of the trusted function has to hold for every function that TypeScript accepts there.
+Nothing is known of what the literal returns. The contract of the trusted function has to hold for every function that TypeScript accepts there. TypeScript also accepts a function that returns a value of type `any` where it wants a `number`, as in `(x: any) => x`, so the contract cannot rely on the result type of the function.
 
 With `--approved-contracts`, a trusted function counts only if its file is named:
 

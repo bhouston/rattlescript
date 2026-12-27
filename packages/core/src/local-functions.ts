@@ -55,9 +55,6 @@ export function changedArgument(
   };
   const root = (node: ts.Expression): ts.Expression => {
     const at = unwrap(node);
-    // A function that is passed can return an object of the caller.
-    const callee = ts.isCallExpression(at) ? unwrap(at.expression) : at;
-    if (ts.isIdentifier(callee)) return callee;
     return ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) ? root(at.expression) : at;
   };
   /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */

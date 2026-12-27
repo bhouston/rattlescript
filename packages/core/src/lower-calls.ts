@@ -45,7 +45,7 @@ import {
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
-import { isCallable, pickedLocals, unreadParameter } from './read-keys.js';
+import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
 import type { CheckedFunction } from './module-scope.js';
 import {
   convert,
@@ -710,6 +710,13 @@ export function functionCall(
     if (functionTypes[input]) return [];
     if (unreadInputs[i]) {
       if (!passed || isUndefined(lowering, passed, scope)) return [];
+      const held = handedOver(passed);
+      const other = held?.some(isFunctionValue) && held.find((part) => !pickedLocals(part, checker));
+      if (other)
+        fail(
+          other,
+          `${other.getText()} is unsupported in an argument that has a function in it. ${ts.isShorthandPropertyAssignment(other.parent) ? `Write ${other.getText()}: ${other.getText()}` : 'Store it in a const before the call'}`,
+        );
       const locals =
         pickedLocals(passed, checker) ?? (isCallable(checker.getTypeAtLocation(passed)) ? undefined : [passed]);
       // Nothing reads the values, but evaluating them can need a proof.
@@ -723,9 +730,8 @@ export function functionCall(
           read(local);
           continue;
         }
-        const names = harmless(lowering, local, target.fn.name, read);
         // A function inside the checked one has no check of its own.
-        ((lowering.outer ?? lowering).fn.passes ??= []).push(...names.map((name) => ({ name, loc: location(local) })));
+        ((lowering.outer ?? lowering).fn.passes ??= []).push(...harmless(lowering, local, target.fn.name, read));
       }
       return [];
     }
