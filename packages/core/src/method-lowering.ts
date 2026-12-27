@@ -268,7 +268,8 @@ const canBeOmitted = (param: ts.ParameterDeclaration) =>
 
 /** What a parameter can be instead of a value, if it can be only one of null and undefined. */
 function missingKind(param: ts.ParameterDeclaration): 'null' | 'undefined' | undefined {
-  const none = !!nullableDomain(ts.getJSDocType(param))?.null;
+  const type = ts.getJSDocType(param);
+  const none = !!type && unionMembers(type).includes('null');
   const omitted = canBeOmitted(param);
   return none === omitted ? undefined : none ? 'null' : 'undefined';
 }
@@ -1874,7 +1875,7 @@ function lowerWith(
         if (arg && omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
           fail(node, 'Unsupported default after another call');
         paths.set(name, value.object?.path);
-        const passed = !arg ? value.expr : assigned(value, { ...type, sort }, arg);
+        const passed = !arg && type?.nil ? value.expr : assigned(value, { ...type, sort }, arg ?? node);
         // Null would be another value there than the one that the parameter can have.
         const whole = arg && type?.nil === 'undefined' && value !== known;
         const expr = whole ? there(lowering, { ...value, expr: passed }, `${arg.getText()} can be null`).expr : passed;

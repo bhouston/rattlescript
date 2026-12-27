@@ -73,7 +73,7 @@ describe('a method without a contract', () => {
     expect(await errors(-7)).not.toEqual([]);
     // Without a type that the checker supports, even the right store is an error.
     // A function that stores in a field of the class also stops the use of the invariant.
-    const unchecked = await errors(7, 'P');
+    const unchecked = await errors(7, 'symbol');
     expect(unchecked).toContainEqual(
       expect.stringContaining('Cannot check that this member keeps the class invariant'),
     );
@@ -304,7 +304,11 @@ own(b?: number): number { return this.m(b); }`;
       );
       expect(await check(source, 'js')).toEqual({
         verified: [],
-        messages: [expect.stringContaining('Only a number, bigint, boolean, string or an object of a class can be undefined here')],
+        messages: [
+          expect.stringContaining(
+            'Only a number, bigint, boolean, string or an object of a class can be undefined here',
+          ),
+        ],
       });
     },
   );

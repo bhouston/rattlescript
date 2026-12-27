@@ -475,6 +475,7 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
 
 /** A test of an array parameter that can be null or undefined, or a read of it behind `?.`. */
 function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined {
+  if (ts.isParenthesizedExpression(node)) return optionalArray(lowering, node.expression, scope, mode, use);
   const loc = location(node);
   const own = use.condition ? lowering.missing(node) : undefined;
   if (own) return { sort: 'boolean', expr: isThere(lowering, own, loc) };

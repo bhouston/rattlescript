@@ -587,7 +587,7 @@ test.each([
 });
 
 test.each([
-  ['s: S', 'return (s as { c: P }).c.x;', 's.c.x is there only where s.kind is "circle"'],
+  ['s: S', 'return (s as { c: P }).c.x;', 'Unsupported expression'],
   ['s: S', "return s.kind === 'line' ? s.b!.x : 0n;", 's.b can be null'],
   ['s: S | null', "return s!.kind === 'circle' ? 1n : 0n;", 's can be null'],
   ['s?: S', "return s!.kind === 'circle' ? 1n : 0n;", 's can be undefined'],

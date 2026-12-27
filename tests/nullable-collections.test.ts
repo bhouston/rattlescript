@@ -42,7 +42,8 @@ test.each([
   [S, 'boolean', 'if (s) for (const x of s) if (x === 0n) return true; return false;', 's != null || !result'],
   [S, 'number', 'const xs = s ? [...s] : []; return xs.length;', 'result === (s?.size ?? 0)'],
   [`xs: readonly bigint[], ${S}`, 'boolean', 'return xs.every((x) => !s || s.has(x));', 's != null || result'],
-  [S, 'number', 'return sizeS(s) + sizeS() + sizeS(null);', 'result === (s == null ? -3 : s.size - 2)'],
+  [S, 'number', 'return sizeS(s);', 'result === (s == null ? -1 : s.size)'],
+  ['', 'boolean', 'return sizeS() === -1 && sizeS(null) === -1;', 'result'],
   ['s: ReadonlySet<bigint> | null', 'boolean', 'return hasT(s, 1n);', 'result === (s !== null && s.has(1n))'],
   ['', 'number', 'const t = new Set<bigint>(); t.add(4n); return sizeS(t);', 'result === 1'],
   ['m: Map<string, bigint> | null', 'number', 'if (m === null) return 0; return m.size;', 'm !== null || result === 0'],
@@ -50,8 +51,8 @@ test.each([
   [M, 'bigint', "return m?.get('a') ?? 0n;", "result === (m?.get('a') ?? 0n)"],
   [M, 'bigint | undefined', "return m?.get('a');", 'm != null || result === undefined'],
   [M, 'bigint', "if (!m || !m.has('a')) return 0n; return m.get('a')!;", "result === (m?.get('a') ?? 0n)"],
-  [M, 'number', 'let n = 0; if (m) for (const [k, v] of m) n = 1; return n;', 'm != null || result === 0'],
-  [M, 'number', 'return sizeM(m) + sizeM(undefined);', 'result === (m == null ? -2 : m.size - 1)'],
+  [M, 'boolean', 'if (m) for (const [k, v] of m) return true; return false;', 'm != null || !result'],
+  [M, 'boolean', 'return sizeM(m) === -1 && sizeM(undefined) === -1;', 'result === (m == null)'],
   [M, 'number', 'return m ? full(m) : 0;', 'result === (m ? m.size : 0)'],
 ])('f(%s): %s { %s }', async (param, result, body, post) => {
   expect(await one(param, result, body, post)).toEqual({ ok: true, messages: [] });
@@ -88,7 +89,12 @@ test('a contract cannot read a missing Set', async () => {
 test.each([
   [S, 'number', 'for (const x of s ?? []) return 1; return 0;', 'for...of is only supported over'],
   [S, 'number', 'const t = s; return t ? t.size : 0;', 'It cannot be changed or aliased'],
-  [`${S}, t: ReadonlySet<bigint>`, 'boolean', 'return s === t;', 'It cannot be changed or aliased'],
+  [
+    `${S.replace('?: ', ': undefined | ')}, t: ReadonlySet<bigint>`,
+    'boolean',
+    'return s === t;',
+    'It cannot be changed or aliased',
+  ],
   ['s: Set<bigint> | null', 'number', 'if (s) s.add(1n); return 0;', 'It cannot be changed or aliased'],
   ['m: ReadonlyMap<string | null, bigint> | null', 'number', 'return 0;', 'Map and Set keys cannot be null'],
   ['x: ReadonlySet<bigint> | ReadonlyMap<string, bigint> | null', 'number', 'return 0;', 'A union of object types'],
@@ -204,7 +210,9 @@ test.each([
   ['p?: V', 'void', 'this.need(p!);', 'p can be undefined'],
   ['p: V | null', 'void', 'this.given(p);', 'Precondition failed calling V.given'],
   ['a: string', 'void', 'this.m!.set(a, 1n);', 'can be null'],
-  ['p?: V | null', 'bigint', 'return 0n;', 'an object cannot be null too'],
+  ['p?: V | null', 'bigint', 'return 0n;', 'and an object cannot be null too'],
+  ['p: V | undefined | null', 'bigint', 'return 0n;', 'and an object cannot be null too'],
+  ['p?: V | null', 'boolean', 'return p === null;', 'and an object cannot be null too'],
   ['p?: readonly bigint[]', 'bigint', 'return 0n;', 'Only a number, bigint, boolean, string or an object of a class'],
 ])('refuses the method f(%s): %s { %s }', async (params, result, body, message) => {
   const { ok, messages } = await method(params, result, body);
