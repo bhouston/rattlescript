@@ -177,7 +177,7 @@ export function dirname(path: string): string {
 }
 ```
 
-Write `path.lastIndexOf('/') + 1` in the contract and the checker reports that it fails.
+Leave out the test for `'/'`, as in `result === path.slice(0, path.lastIndexOf('/'))`, and the checker reports a path without one.
 
 This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap. With another separator, after `map` or `filter`, or for a split with a regular expression, only the facts about [`join` of any array](rts.md#search-copy-and-join-arrays) are known.
 
