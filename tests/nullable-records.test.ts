@@ -93,7 +93,7 @@ describe('tests and reads', () => {
     ["v: { k: 'a' } | { k: 'b' } | null", 'return 0n;', 'without null and undefined'],
     ["v?: { k: 'a' } | { k: 'b' }", 'return 0n;', 'plain object parameter can be optional'],
     ['v: (View | null)[]', 'return 0n;', 'Elements that are objects cannot be null or undefined'],
-    ['v: { at: View | null }', 'return v.at!.x;', 'A nested record cannot be optional, null or undefined'],
+    ['v: { at: View | null }', 'return v.at!.x;', 'v.at can be null'],
     ['v: HTMLElement | null', 'return 0n;', 'HTMLElement'],
   ])('rejects %s in %s', async (param, body, message) => {
     const { verified, messages } = await one(param, body);
@@ -123,7 +123,7 @@ describe('optional chaining', () => {
   });
   test('ends at parentheses', async () => {
     expect((await one('v: View | null', 'return (v?.at)!.y ?? 0n;')).messages).toEqual([
-      expect.stringContaining('Test the object first'),
+      expect.stringContaining('The object behind ?. has no name here'),
     ]);
   });
   test('reads what a missing key gives', async () => {
@@ -177,7 +177,7 @@ describe('calls', () => {
     ['v?: View | null', 'return positive(v!);', 'v can be null or undefined'],
     // The object is read, although the called function does not use the field.
     ['v: View | null', 'return other2({ a: 1n, c: v!.at });', 'v can be null'],
-    ['v: { at: View } | null', 'return g(v?.at);', 'Test the object first'],
+    ['v: { at: View } | null', 'return g(v?.at);', 'The object behind ?. has no name here'],
   ])('%s fails with %s', async (param, body, message, post = 'true') => {
     const { verified, messages } = await check(
       `${callee}function other2(o: { a: bigint; c?: { y: bigint | null } }): bigint { return o.a; }

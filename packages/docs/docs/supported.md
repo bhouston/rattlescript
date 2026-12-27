@@ -158,7 +158,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - Give a local that starts as `null` a type, as in `let best: int | null = null`.
 - A local [without an initial value](#locals-without-an-initial-value) is `undefined` at first.
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](#values-as-conditions) takes a missing value as false.
-- `?.` is unsupported, and so is `as` for these values.
+- `s?.length`, `s?.trim().length` and other reads of a string that can be missing give `undefined` without one. `?.` also reads a [record that can be missing](rts.md#pass-a-record-that-can-be-missing). `f?.()` and `s.trim?.()` are unsupported, and so is `as` for these values.
 
 This function reads an array and a record with missing values:
 
