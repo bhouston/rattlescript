@@ -17,6 +17,7 @@ import {
   isGeneric,
   isNullable,
   nullable,
+  presenceOf,
   sortParts,
 } from './ir.js';
 import type { ArraySort, Expr, Fn, Param, Shape, Sort } from './ir.js';
@@ -43,6 +44,7 @@ import {
   hasCall,
   isUndefined,
   marker,
+  narrowTo,
   once,
   parameterName,
   type Lowering,
@@ -462,7 +464,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const unreadInputs = parameters.map((p) => unreadParameter(p, checker));
   const optional = inputs.map((input, i) => {
     if (unreadInputs[i]) return true;
-    const sort = target.fn.params.find((p) => p.name === input)?.sort;
+    const sort = target.fn.params.find((p) => p.name === presenceOf(input) || p.name === input)?.sort;
     return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
   });
   const given = node.arguments.length - offset - Number(generic);
@@ -570,6 +572,25 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
     return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
   });
+  const records = (arg: ts.Expression, shape: Shape, i: number) => {
+    const values = elementsArgument(lowering, arg, shape, scope, mode);
+    checkFields(checker, arg, checker.getTypeAtLocation(parameters[i]!), true);
+    return values;
+  };
+  const arrayArgument = (arg: ts.Expression, sort: ArraySort): Expr => {
+    // An array of records for a type parameter. See `givenRecords`.
+    const given = lowered.get(arg);
+    if (given && `${given.sort}[]` === sort) return given.expr;
+    if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
+      return fail(arg, `Expected the name of a ${sort} array`);
+    // The callee reads the current state. Only an array result could keep a reference to it.
+    if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
+      fail(
+        arg,
+        'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
+      );
+    return { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
+  };
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
     if (functionTypes[input]) return [];
@@ -585,11 +606,27 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
-    if (shape?.array) {
-      const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
-      checkFields(checker, arg!, checker.getTypeAtLocation(parameters[i]!), true);
-      return values;
+    const missing = target.fn.params.find((p) => p.name === presenceOf(input));
+    if (missing) {
+      const own = target.fn.params.filter((p) => p !== missing && p.when?.tag === missing.name);
+      // An array that is missing has no elements that the called function reads.
+      const none = () => own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
+      const nil: Typed | undefined =
+        !arg || isUndefined(lowering, arg, scope)
+          ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }
+          : arg.kind === ts.SyntaxKind.NullKeyword
+            ? { sort: 'null', expr: { kind: 'literal', value: null, loc } }
+            : undefined;
+      if (nil) return [convert(nil, missing.sort as Sort, arg ?? node), ...none()];
+      const from = lowering.missing(arg!);
+      const there: Typed = from
+        ? lowering.presence(from, loc)
+        : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+      const given = () => (shape ? records(arg!, shape.sort as Shape, i) : [arrayArgument(arg!, sortOf(own[0]!.sort) as ArraySort)]);
+      const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`)
+      return [expr, ...(from ? lowering.where(from, given) : given())];
     }
+    if (shape?.array) return records(arg!, shape.sort as Shape, i);
     if (shape?.nil) {
       const given = arg ?? defaults[i];
       if (given) checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
@@ -621,20 +658,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
-    if (isArray(sort)) {
-      // An array of records for a type parameter. See `givenRecords`.
-      const records = lowered.get(arg);
-      if (records && `${records.sort}[]` === sort) return [records.expr];
-      if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
-        fail(arg, `Expected the name of a ${sort} array`);
-      // The callee reads the current state. Only an array result could keep a reference to it.
-      if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
-        fail(
-          arg,
-          'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
-        );
-      return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
-    }
+    if (isArray(sort)) return [arrayArgument(arg, sort)];
     const value = lowered.get(arg);
     return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
   });

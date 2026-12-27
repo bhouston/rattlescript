@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { aliased, arrayType, type Policy } from './declared-sorts.js';
-import { isGeneric, isNullable, sortParts, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
+import { isGeneric, isNullable, sortParts, sourceNames, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
 import { elementFields, elementShape, members, recordShape, type Reading } from './records.js';
 import { numeric } from './scalar.js';
@@ -103,13 +103,8 @@ export function elementsShape(
   return union ? elementFields(union, element!) : elementShape(type, checker, policy);
 }
 
-/** The fields of `T | null`, `?T` or an optional parameter of type T, for one object type T. */
-export function nullableShape(
-  type: ts.TypeNode | undefined,
-  checker: ts.TypeChecker,
-  policy: Policy,
-  reading?: Reading,
-) {
+/** T for `T | null`, `?T` or an optional parameter of type T. Undefined for a union with several other members. */
+export function presentType(type: ts.TypeNode | undefined, checker: ts.TypeChecker): ts.TypeNode | undefined {
   let given = type;
   while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
     given = given.type;
@@ -117,8 +112,16 @@ export function nullableShape(
   const [object, ...others] = (given ? membersOf(given, checker) : []).filter(
     (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
   );
-  return others.length ? undefined : recordShape(object, checker, policy, reading);
+  return others.length ? undefined : object;
 }
+
+/** The fields of an object that can be null or undefined. */
+export const nullableShape = (
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  reading?: Reading,
+) => recordShape(presentType(type, checker), checker, policy, reading);
 
 // A top-level interface or type alias of an object type runs no code and is
 // accepted silently. Other type declarations are reported.
@@ -226,6 +229,12 @@ export const shows = ({ sort, values }: When, tag: string) =>
       (tag === '-0' && listed(values)!.includes(0));
 
 /** A value that can be used only where `test` holds. */
+/** The message for a read of a value that can be missing. */
+export const canBe = (name: string, sort: Sort) => {
+  const nil = sortParts(sort);
+  return `${sourceNames(name)} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
+};
+
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {
   const trivial: Expr = { kind: 'literal', value: true, loc };
   return { kind: 'binding', name, value: trivial, check: { expr: test, message }, body: value, loc };

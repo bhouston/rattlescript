@@ -9,6 +9,7 @@ import {
   fieldArrays,
   leaves,
   objectLeaves,
+  whenThere,
   classFieldTypes,
   packageRecord,
   patternInputs,
@@ -147,7 +148,8 @@ import {
   claimsNever,
   elementsShape,
   ifPresent,
-  nullableShape,
+  present,
+  presentType,
   onlyBranch,
   recordDeclaration,
   taggedShape,
@@ -210,6 +212,7 @@ import {
   isGeneric,
   isMixed,
   isNullable,
+  presenceOf,
   nullable,
   sortParts,
   statements,
@@ -437,11 +440,59 @@ function coalesce(node: ts.BinaryExpression, left: Typed, right: Typed): Typed {
   return { sort, expr };
 }
 
+/** A test of an array parameter that can be null or undefined, or a read of it behind `?.`. */
+function optionalArray(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+): Typed | undefined {
+  const loc = location(node);
+  const own = use.condition ? lowering.missing(node) : undefined;
+  if (own) return { sort: 'boolean', expr: isThere(lowering, own, loc) };
+  if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+    const nil = (side: ts.Expression) =>
+      side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
+    const array = nil(node.right) ? node.left : nil(node.left) ? node.right : undefined;
+    const name = array && lowering.missing(array);
+    if (!name || lowering.updates.has(array)) return;
+    lowering.updates.set(array, lowering.presence(name, loc));
+    // The comparison reads nothing from the array.
+    const test = lowering.where(name, () => lowering.expression(node, scope, mode, use));
+    lowering.updates.delete(array);
+    return test;
+  }
+  if (!ts.isOptionalChain(node)) return;
+  let link: ts.Expression = node;
+  while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
+  const name = isAccess(link) && lowering.skips(link) && lowering.missing(link.expression);
+  if (!name) return;
+  const rest = lowering.chain(name, link, () => lowering.expression(node, scope, mode));
+  const { base, ...nil } = sortParts(rest.sort);
+  const sort = nullable(base, { ...nil, undefined: true });
+  const none: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+  const test = isThere(lowering, name, loc);
+  return {
+    sort,
+    expr: { kind: 'conditional', test, yes: convert(rest, sort, node), else: convert(none, sort, node), loc },
+  };
+}
+
+const isThere = (lowering: Lowering, name: string, loc: Location): Expr => {
+  const { sort, expr } = lowering.presence(name, loc);
+  return present(whenThere(name, sort as Nullable), expr);
+};
+
+const isAccess = (node: ts.Node) => ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
   if (updated) return updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
+  const asked = optionalArray(lowering, node, scope, mode, use);
+  if (asked) return asked;
   const own =
     methods?.expression(lowering, node, scope, mode) ??
     awaited(lowering, node, scope, mode, use) ??
@@ -648,13 +699,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const length = unknownLength(lowering, node, scope, mode);
   if (length) return length;
   const accessed =
-    (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !node.questionDotToken
+    (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !lowering.skips(node)
       ? objectPath(lowering, node.expression)
       : undefined;
   if (accessed) return objectRead(lowering, node as ts.AccessExpression, accessed, scope, mode);
   if (
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) &&
-    !node.questionDotToken &&
+    !lowering.skips(node) &&
     lowering.isName(node.expression)
   ) {
     const name = lowering.irName(node.expression);
@@ -715,7 +766,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     ts.isCallExpression(node) &&
     !node.questionDotToken &&
     ts.isPropertyAccessExpression(node.expression) &&
-    !node.expression.questionDotToken &&
+    !lowering.skips(node.expression) &&
     (lowering.isName(node.expression.expression) || objectPath(lowering, node.expression.expression))
   ) {
     const receiver = node.expression.expression;
@@ -1383,6 +1434,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (fn.trusted) break;
     fn.body.push(...lowering.statement(node, locals));
   }
+  lowering.checkReads();
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
   if (returnsVoid) fn.body.push(complete(fn.loc));
@@ -1422,7 +1474,7 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
   return { ...location(statement), name: declaredName(name), declaration: text };
 }
 
-const onlyScalars = 'Only a bigint, number, boolean, string or plain object parameter can be optional';
+const onlyScalars = 'Only a bigint, number, boolean, string, array or plain object parameter can be optional';
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
 // Collect signatures first so that calls can refer to later declarations.
@@ -1984,28 +2036,33 @@ export function lower(
                 : (schemaShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
-          const elements =
-            library || shape
-              ? undefined
-              : trusted
-                ? packageElements(param, type, checker, numericPolicy)
-                : elementsShape(type, checker, numericPolicy);
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
             (checker.isOptionalParameter(param) || (!(given.flags & ts.TypeFlags.Any) && nilOf(given).undefined));
           const nil = given.flags & ts.TypeFlags.Any ? { null: false, undefined: false } : nilOf(given);
           nil.undefined = omitted;
-          const maybe =
-            (nil.null || nil.undefined) && !library && !dated && !trusted
-              ? nullableShape(type, checker, numericPolicy, reading(keys))
-              : undefined;
+          const missing = (nil.null || nil.undefined) && !library && !dated && !trusted;
+          const array = missing ? presentType(type, checker) : type;
+          const elements =
+            library || shape
+              ? undefined
+              : trusted
+                ? packageElements(param, type, checker, numericPolicy)
+                : elementsShape(array, checker, numericPolicy);
+          const maybe = missing ? recordShape(array, checker, numericPolicy, reading(keys)) : undefined;
           if (omitted && trusted && shape)
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
-          if (omitted && !maybe && (shape || elements || library)) fail(param, onlyScalars);
+          if (omitted && !maybe && (shape || (elements && trusted) || library)) fail(param, onlyScalars);
+          const optionalSort = missing && !shape && !maybe ? arraySort(array, checker, general, 'parameter') : undefined;
+          const sort = nullable('boolean', nil) as Nullable;
+          const behind = missing && (elements || optionalSort) ? { when: whenThere(presenceOf(id), sort) } : {};
+          if (missing && (elements || optionalSort)) {
+            firstOrder(param, 'Arrays that can be null or undefined');
+            params.push({ name: presenceOf(id), sort, object: true });
+          }
           if (maybe) {
             firstOrder(param, 'Objects that can be null or undefined');
-            const sort = nullable('boolean', nil) as Nullable;
             records.push({ name: id, sort: maybe, nil: sort });
             params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
@@ -2013,24 +2070,24 @@ export function lower(
             params.push(...leaves(id, shape));
           } else if (elements) {
             if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
-            records.push({ name: id, sort: elements, array: true });
+            records.push({ name: id, sort: elements, array: true, ...(missing && { nil: sort }) });
             for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
-              params.push({ ...field, ...(numericType && { refinement: numericType + '[]' }) });
+              params.push({ ...behind, ...field, ...(numericType && { refinement: numericType + '[]' }) });
           } else if (library) {
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
-            const annotated = parameterSort(param, checker, general, true);
-            if (omitted && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);
+            const annotated = optionalSort ?? parameterSort(param, checker, general, true);
+            if (omitted && !optionalSort && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);
             // The domain of NormalizedFloat is stated in binary64.
             const integer =
               ranged.includes(param) &&
               (annotated === 'float64' || annotated === 'float32') &&
               numericAnnotationName(type, checker) !== 'NormalizedFloat';
-            const sort = integer ? 'number' : annotated;
+            const own = integer ? 'number' : annotated;
             // The requirement of a union without undefined makes each call pass a value.
             const passed = !!union && !!type && !omitted && !nilOf(checker.getTypeFromTypeNode(type)).undefined;
-            if (sort === 'unknown' && (param.initializer || external) && !passed) {
+            if (own === 'unknown' && (param.initializer || external) && !passed) {
               const what = union ? 'A union of scalar types with undefined' : 'A parameter of type unknown or any';
               fail(
                 param,
@@ -2040,11 +2097,11 @@ export function lower(
               );
             }
             // A call would have to replace each undefined that the type parameter stands for.
-            if (param.initializer && !isArray(sort) && !isCollection(sort) && isGeneric(sortParts(sort).base))
+            if (param.initializer && !isArray(own) && !isCollection(own) && isGeneric(sortParts(own).base))
               fail(param, 'A parameter whose type is a type parameter cannot have a default');
-            if (float64 && !numericPolicy.mixed && isArray(sort))
+            if (float64 && !numericPolicy.mixed && isArray(own))
               fail(param, 'Array parameters are unsupported in float64 mode');
-            params.push({ name: id, sort });
+            params.push({ ...behind, name: id, sort: own });
           }
         }
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');

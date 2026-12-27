@@ -16,7 +16,7 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
-import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
+import { arrayName, elementName, identities, isArray, isCollection, presenceOf, sourceNames } from './ir.js';
 import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt, When } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
@@ -608,11 +608,24 @@ export class Answering {
             for (const { name, when } of fn.params)
               if (when && (!(when.tag in counterexample) || !shows(when, counterexample[when.tag]!)))
                 delete counterexample[name];
+            // An array that is missing has no elements. One that is there shows them, so it needs no other line.
+            const without = new Set<string>();
+            for (const { name, sort } of fn.params) {
+              const array = arrayName(name);
+              const nil = isArray(sort) ? counterexample[presenceOf(array)] : undefined;
+              if (nil === 'null' || nil === 'undefined') without.add(array);
+            }
+            for (const array of without) {
+              counterexample[array] = counterexample[presenceOf(array)]!;
+              delete counterexample[array + '.length'];
+            }
+            for (const { name } of fn.params) if (name === presenceOf(sourceNames(name))) delete counterexample[name];
             for (const { name, object } of fn.params)
               if (object && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
             const records = new Map<string, Fields[]>();
             const objects: { at: string; id: string; fields: Fields }[] = [];
             for (const [array, name] of problem.inputs) {
+              if (without.has(arrayName(name))) continue;
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
               const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
               // Long arrays list only the cells read on the failing path. A quantifier in the path, such as the range

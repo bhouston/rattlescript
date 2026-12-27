@@ -16,15 +16,15 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
-import { elementSort, isArray, isCollection, isGeneric, isNullable, sortParts } from './ir.js';
+import { elementSort, isArray, isCollection, isGeneric, isNullable, presenceOf, sortParts } from './ir.js';
 import type { Expr, Location, Fn, Nullable, Param, Scalar, Shape, Sort, Stmt, When } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, type Libraries } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { numericRefinement } from './numeric-refinement.js';
-import { ifPresent } from './tagged-unions.js';
-import { bindings } from './records.js';
+import { canBe, checked, ifPresent, present } from './tagged-unions.js';
+import { bindings, whenThere } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
@@ -88,8 +88,8 @@ export function neverMissing(lowering: Lowering, node: ts.Expression, scope: Sco
   if (!ts.isIdentifier(node)) return false;
   const { checker, recordParams } = lowering;
   const nil = nilOf(checker.getTypeAtLocation(node));
-  if (nil.null || nil.undefined) return false;
-  const sort = scope.get(lowering.irName(node));
+  if (nil.null || nil.undefined || lowering.missing(node)) return false;
+  const sort = scope.get(lowering.nameOf(node));
   return isArray(sort) || isCollection(sort) || !!recordParams.get(checker.getSymbolAtLocation(node)!)?.array;
 }
 
@@ -340,6 +340,14 @@ export class Lowering {
   readonly collections = new Set<string>();
   /** The IR names of the local Dates in scope, whose sort is that of their time value. */
   readonly dates = new Set<string>();
+  /** The array parameters that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
+  private readonly optionalArrays = new Map<string, Nullable>();
+  /** Those that are there wherever the code being lowered runs. */
+  private there: ReadonlySet<string> = new Set();
+  /** Those that the code being lowered reads without a proof so far. */
+  private unproved = new Set<string>();
+  /** The `?.` whose array is there wherever the code being lowered runs. */
+  private readonly decided = new Set<ts.Node>();
   /** The library fields that the function or a method contract mentions. */
   readonly fieldsRead = new Set<string>();
   /**
@@ -415,8 +423,12 @@ export class Lowering {
             name: id.getText(),
             sort,
             ...(array && { array }),
-            ...(nil && { nil }),
+            ...(nil && !array && { nil }),
           });
+    }
+    for (const { name, when } of this.fn.params) {
+      const array = when && /^[^.[]*/.exec(name)![0];
+      if (array && when.tag === presenceOf(array)) this.optionalArrays.set(array, when.sort as Nullable);
     }
   }
 
@@ -465,7 +477,7 @@ export class Lowering {
           ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
         // In an array of records, each element has its own tag.
-        if (requirement && when && requirement.kind === 'quantifier' && isArray(sort))
+        if (requirement && when?.tag.includes('[]') && requirement.kind === 'quantifier')
           this.fn.requires.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
         else if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
       }
@@ -496,13 +508,115 @@ export class Lowering {
     return ts.isIdentifier(node) || this.parts.has(node);
   }
 
+  /** The IR name of a name that the code reads. */
   irName(id: ts.Expression) {
+    return this.reads(this.nameOf(id));
+  }
+
+  /** The same for a look at what the name stands for, which reads nothing. */
+  nameOf(id: ts.Expression) {
     const part = this.parts.get(id);
     if (part) return part.name;
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
       : this.checker.getSymbolAtLocation(id);
     return (binding && this.names.get(binding)) ?? '#unbound:' + id.getText();
+  }
+
+  /** The name of an array parameter that can be null or undefined, if an expression names one. This does not read it. */
+  missing(node: ts.Expression): string | undefined {
+    if (!this.optionalArrays.size) return;
+    const id = ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? node.expression : node;
+    if (id !== node) return this.missing(id);
+    const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
+    const name = symbol && this.names.get(symbol);
+    return name && this.optionalArrays.has(name) ? name : undefined;
+  }
+
+  /** The value that says whether there is such an array. */
+  presence(name: string, loc: Location): Typed {
+    return { sort: this.optionalArrays.get(name)!, expr: { kind: 'var', name: presenceOf(name), loc } };
+  }
+
+  /** Lower code that runs only where such an array is there. */
+  where<T>(name: string, lower: () => T): T {
+    const before = this.there;
+    this.there = new Set([...before, name]);
+    try {
+      return lower();
+    } finally {
+      this.there = before;
+    }
+  }
+
+  /** Whether `?.` can skip the rest of a chain here. */
+  skips(node: ts.PropertyAccessExpression | ts.ElementAccessExpression | ts.CallExpression): boolean {
+    return !!node.questionDotToken && !this.decided.has(node);
+  }
+
+  /** Lower the rest of a chain behind `xs?.`, which runs only where the array is there. */
+  chain<T>(name: string, link: ts.Node, lower: () => T): T {
+    this.decided.add(link);
+    try {
+      return this.where(name, lower);
+    } finally {
+      this.decided.delete(link);
+    }
+  }
+
+  /** Note that the code being lowered reads an array. The expression or statement around it proves that it is there. */
+  reads(name: string): string {
+    if (this.optionalArrays.has(name) && !this.there.has(name)) this.unproved.add(name);
+    return name;
+  }
+
+  /** The arrays that `lower` reads without a proof that they are there. */
+  private collect<T>(lower: () => T): [T, string[]] {
+    const before = this.unproved;
+    this.unproved = new Set();
+    try {
+      return [lower(), [...this.unproved]];
+    } finally {
+      this.unproved = before;
+    }
+  }
+
+  /** An expression with a value that exists only where the arrays are there. */
+  private proving(names: string[], value: Expr): Expr {
+    const { loc } = value;
+    return names.reduce((body, name) => {
+      const { sort, expr } = this.presence(name, loc);
+      const test = present(whenThere(name, sort as Nullable), expr);
+      return checked(this.freshCallbackBinding(), body, test, canBe(name, sort as Nullable), loc);
+    }, value);
+  }
+
+  private proofs(names: string[], node: ts.Node): Stmt[] {
+    const loc = location(node);
+    return names.map((name) => {
+      const expr = this.proving([name], { kind: 'literal', value: true, loc });
+      return { kind: 'const', name: '#checked', expr, loc };
+    });
+  }
+
+  /** Lower code to statements, which start with a proof that the arrays that it reads are there. */
+  proved(node: ts.Node, lower: () => Stmt[]): Stmt[] {
+    const [made, names] = this.collect(lower);
+    return [...this.proofs(names, node), ...made];
+  }
+
+  /** Whether TypeScript has ruled out null and undefined wherever a statement names an array. */
+  private narrowed(node: ts.Node, name: string): boolean {
+    let found = false;
+    const visit = (at: ts.Node): boolean => {
+      if (ts.isIdentifier(at) && ts.isExpression(at) && this.missing(at) === name) {
+        found = true;
+        const nil = nilOf(this.checker.getTypeAtLocation(at));
+        if (nil.null || nil.undefined || ts.isNonNullExpression(at.parent)) return false;
+      }
+      return !ts.forEachChild(at, (child) => !visit(child));
+    };
+    return visit(node) && found;
   }
 
   // The function that a name means. A name that is not a checked function has none.
@@ -617,7 +731,10 @@ export class Lowering {
   }
 
   expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {
-    const value = this.lowerExpression(this, node, scope, mode, use);
+    const [value, names] = this.collect(() => this.lowerExpression(this, node, scope, mode, use));
+    // A call that gives an array or a record has to stay a call. The statement around it has the proof.
+    if (use.array || use.bind || use.statement) for (const name of names) this.unproved.add(name);
+    else value.expr = this.proving(names, value.expr);
     if (value.sort === 'unknown') value.kinds = allKinds(this.checker.getTypeAtLocation(node));
     if (!this.nullable || use.statement || use.array || this.proofContext(mode)) return value;
     // The checker does not know the default of a parameter in another file, or a getter there.
@@ -640,7 +757,31 @@ export class Lowering {
   }
 
   statement(node: ts.Statement, scope: Scope): Stmt[] {
-    return this.withCalls(node, () => this.lowerStatement(this, node, scope));
+    const lower = () => this.withCalls(node, () => this.lowerStatement(this, node, scope));
+    if (!this.optionalArrays.size) return lower();
+    const before = this.there;
+    const arrays = [...this.optionalArrays.keys()];
+    // A name in the scope says that an earlier statement of the block or of one around it has the proof.
+    const known = (name: string) => '#there:' + name;
+    const there = new Set(arrays.filter((name) => scope.has(known(name))));
+    this.there = there;
+    // One proof before the statement keeps its reads plain, so that the invariant of a loop can be found.
+    const first = arrays.filter((name) => !there.has(name) && this.narrowed(node, name));
+    for (const name of first) {
+      there.add(name);
+      // The clauses of a switch share a scope, but one can run without the others.
+      if (!ts.isCaseOrDefaultClause(node.parent)) scope.set(known(name), 'boolean');
+    }
+    try {
+      return [...this.proofs(first, node), ...this.proved(node, lower)];
+    } finally {
+      this.there = before;
+    }
+  }
+
+  /** Reject a read of an array that no expression or statement around it has proved to be there. */
+  checkReads() {
+    for (const name of this.unproved) fail(this.declaration, `${canBe(name, this.optionalArrays.get(name)!)} here`);
   }
 
   /** Lower statements, and mark them if the source has a call outside the statements in it. */

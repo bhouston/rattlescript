@@ -186,7 +186,7 @@ function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string,
   const before: ts.Node[] = ts.isBlock(parent) ? parent.statements.slice(0, parent.statements.indexOf(node)) : [];
   if (ts.isForStatement(node) && node.initializer) before.push(node.initializer);
   const names = (n: ts.Node): boolean =>
-    (ts.isIdentifier(n) && lowering.irName(n) === name) || !!ts.forEachChild(n, names);
+    (ts.isIdentifier(n) && lowering.nameOf(n) === name) || !!ts.forEachChild(n, names);
   const last = before.findLast(names);
   const list = last && ts.isVariableStatement(last) ? last.declarationList : last;
   return (

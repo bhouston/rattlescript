@@ -6,10 +6,12 @@ import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import {
   arrayValue,
+  isChoice,
   iterate,
   noteArrays,
   refuseSharedArray,
   sliced,
+  type Choice,
   type Naming,
   type Source,
 } from './lower-arrays.js';
@@ -133,7 +135,7 @@ function created(
   scope: Scope,
 ): { path: RecordPath; made: Stmt[] } | undefined {
   const call = strip(node);
-  if (ts.isConditionalExpression(call)) {
+  if (isChoice(lowering, call)) {
     const value = chosen(lowering, call, name, scope);
     return value?.source.records && { path: value.source.records, made: value.made };
   }
@@ -172,18 +174,25 @@ const hidden = (lowering: Lowering, kind: string) => `#${kind}${lowering.freshCa
 /** `test ? xs.filter(...) : xs`, with a name for each array. Each arm runs only where the test leads to it. */
 function chosen(
   lowering: Lowering,
-  node: ts.ConditionalExpression,
+  node: Choice,
   name: string,
   scope: Scope,
   target?: ArraySort,
 ): { source: Source; made: Stmt[] } | undefined {
   const { checker } = lowering;
-  const values = [node.whenTrue, node.whenFalse].map(strip);
-  if (!values.every((value) => checker.isArrayType(checker.getTypeAtLocation(value)))) return;
+  const values = (ts.isBinaryExpression(node) ? [node.left, node.right] : [node.whenTrue, node.whenFalse]).map(strip);
+  const isList = (value: ts.Expression) =>
+    checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(value)));
+  if (!values.every(isList)) return;
   const loc = location(node);
   const test: Expr = { kind: 'var', name: hidden(lowering, 'test'), loc };
   const made: Stmt[] = [
-    { kind: 'const', name: test.name, expr: lowering.condition(node.condition, scope, executable), loc },
+    {
+      kind: 'const',
+      name: test.name,
+      expr: lowering.condition(ts.isBinaryExpression(node) ? node.left : node.condition, scope, executable),
+      loc,
+    },
   ];
   scope.set(test.name, 'boolean');
   const isEmpty = (value: ts.Expression) => ts.isArrayLiteralExpression(value) && !value.elements.length;
@@ -203,8 +212,16 @@ function chosen(
   const before: [Stmt[], Stmt[]] = [[], []];
   // An empty literal has the type of the other array.
   const first = isEmpty(values[0]!) ? 1 : 0;
-  const known = arm(values[first]!, before[first]);
-  const other = known && arm(values[1 - first]!, before[(1 - first) as 0 | 1], known);
+  const proved = (at: 0 | 1, like?: Source) => {
+    let source: Source | undefined;
+    before[at] = lowering.proved(values[at]!, () => {
+      source = arm(values[at]!, before[at], like);
+      return before[at];
+    });
+    return source;
+  };
+  const known = proved(first);
+  const other = known && proved(first ? 0 : 1, known);
   if (!other) return;
   const [yes, no] = first ? [other, known] : [known, other];
   made.push({ kind: 'if', test, yes: before[0], else: before[1], loc });
@@ -237,7 +254,7 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
       return { name: firstField(records.path).name, records: records.path };
     }
     const value = strip(node);
-    if (ts.isConditionalExpression(value)) {
+    if (isChoice(lowering, value)) {
       const part = chosen(lowering, value, name, scope, target);
       before.push(...(part?.made ?? []));
       return part?.source;
@@ -344,7 +361,7 @@ export function returnedArms(
   const node = strip(given);
   const arm = (value: ts.Expression) => {
     const inner = new Map(scope);
-    return unnamed(lowering, value, inner, () => lower(value, inner));
+    return lowering.proved(value, () => unnamed(lowering, value, inner, () => lower(value, inner)));
   };
   const loc = location(node);
   if (ts.isConditionalExpression(node)) {
@@ -352,8 +369,10 @@ export function returnedArms(
     return [{ kind: 'if', loc, test, yes: arm(node.whenTrue), else: arm(node.whenFalse) }];
   }
   if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return;
-  const there = hasElement(lowering, node.left, scope, executable);
-  return there && [{ kind: 'if', loc, test: there.expr, yes: arm(node.left), else: arm(node.right) }];
+  const test = lowering.missing(node.left)
+    ? lowering.condition(node.left, scope, executable)
+    : hasElement(lowering, node.left, scope, executable)?.expr;
+  return test && [{ kind: 'if', loc, test, yes: arm(node.left), else: arm(node.right) }];
 }
 
 /** Return an element of an array of records, or an array of them. */

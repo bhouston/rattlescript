@@ -6,7 +6,6 @@ import {
   isNullable,
   nullable,
   sortParts,
-  sourceNames,
   type Expr,
   type Fn,
   type Location,
@@ -39,7 +38,7 @@ import {
   refuseKey,
   whenThere,
 } from './records.js';
-import { checked, present, tagValues } from './tagged-unions.js';
+import { canBe, checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
@@ -106,7 +105,9 @@ export function optionalPath(
     return (ts.isOptionalChain(node) ? optionalPath : recordPath)(lowering, node.expression, scope, mode);
   if (ts.isIdentifier(node)) {
     const binding = valueSymbol(node, checker);
-    return binding && recordParams.get(binding);
+    const path = binding && recordParams.get(binding);
+    if (path?.array) lowering.reads(path.name);
+    return path;
   }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
@@ -133,8 +134,8 @@ export function optionalPath(
   const { name, array } = parent;
   if (array) {
     // The length is a number, which recordValue reads.
-    if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') return;
-    if (node.questionDotToken || !ts.isElementAccessExpression(node))
+    if (ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') return;
+    if (lowering.skips(node) || !ts.isElementAccessExpression(node))
       return fail(node, `Read an array of objects by index, as in ${name}[i]. This form is unsupported`);
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return { name: name + '[]', sort: parent.sort, index: at };
@@ -177,11 +178,6 @@ export const read = (name: string, index: Expr | undefined, loc: Location): Expr
 
 const onlyIf = (name: string, when: When) =>
   isNullable(when.sort) ? canBe(when.tag, when.sort) : `${name} can be read only if ${when.tag} is ${tagValues(when)}`;
-
-const canBe = (name: string, sort: Sort) => {
-  const nil = sortParts(sort);
-  return `${sourceNames(name)} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
-};
 
 /**
  * An expression that proves that the object which a path leads to is there. Without one, a read of a field would throw.
@@ -364,7 +360,7 @@ export function recordValue(
   mode: Mode,
 ): (Typed & Pick<RecordPath, 'indexed'> & { whole?: true }) | undefined {
   const loc = location(node);
-  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') {
+  if (ts.isPropertyAccessExpression(node) && !lowering.skips(node) && node.name.text === 'length') {
     const object = recordPath(lowering, node.expression, scope, mode);
     if (object?.array) return { sort: 'number', expr: { kind: 'length', name: firstField(object).name, loc } };
   }
@@ -738,7 +734,7 @@ export function checkFields(checker: ts.TypeChecker, arg: ts.Expression, wanted:
   if (!elements) return visit(arg, wanted, '');
   // An array of records can only be passed by name.
   const [from, to] = [checker.getTypeAtLocation(arg), wanted].map((t) =>
-    checker.getIndexTypeOfType(t, ts.IndexKind.Number)!,
+    checker.getIndexTypeOfType(checker.getNonNullableType(t), ts.IndexKind.Number)!,
   );
   compare(from!, to!, '');
 }

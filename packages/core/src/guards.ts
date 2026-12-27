@@ -357,7 +357,7 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
       continue;
     }
-    const root = (p: Param) => p.name.split(/[.[]/)[0]!;
+    const root = (p: Param) => p.name.split(/[.[#]/)[0]!;
     const inputs = parameters.map((p) => p.name.getText());
     // An object from which the function reads no key has no input.
     const known = new Set([...fn.params.map(root), ...(fn.records ?? []).map((r) => r.name)]);
@@ -383,11 +383,12 @@ export function guardExports(
     };
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
     const record = (input: string) => fn.records?.find((r) => r.name === input);
-    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name) && !record(p.name))];
+    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
     const checks = [
       ...values.flatMap((p) => {
         const found = sortChecks(p.name, p.sort, argument, 'array' in p);
-        return 'nil' in p && p.nil ? unlessMissing(p.name, p.nil, found) : found;
+        const nil = 'nil' in p ? p.nil : 'when' in p ? (p.when?.sort as Nullable | undefined) : undefined;
+        return nil ? unlessMissing(p.name, nil, found) : found;
       }),
       ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
       ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),

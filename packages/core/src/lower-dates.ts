@@ -30,7 +30,7 @@ function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
       fail(node, 'new Date(x) is supported here only for a number or a Date. Two parses of a string are unrelated');
     return { kind: 'date', of: 'new', operand: convert(given, 'unknown', value), loc };
   }
-  if (ts.isIdentifier(node) && lowering.dates.has(lowering.irName(node)))
+  if (ts.isIdentifier(node) && lowering.dates.has(lowering.nameOf(node)))
     return { kind: 'date', of: 'own', operand: { kind: 'var', name: lowering.irName(node), loc }, loc };
   if (!isDate(checker.getTypeAtLocation(node))) return;
   const { sort, expr } = lowering.expression(node, scope, mode);
@@ -69,7 +69,7 @@ export function refuseShared(lowering: Lowering, node: ts.Expression, scope: Sco
     return refuseShared(lowering, node.whenFalse, scope);
   }
   if (node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope)) return;
-  if (isDateCall(node, lowering.checker) || (ts.isIdentifier(node) && lowering.dates.has(lowering.irName(node))))
+  if (isDateCall(node, lowering.checker) || (ts.isIdentifier(node) && lowering.dates.has(lowering.nameOf(node))))
     return;
   if (ts.isCallExpression(node) && lowering.signatureOf(node.expression)?.fn.fresh) return;
   fail(
@@ -98,7 +98,7 @@ function owns(lowering: Lowering, d: ts.VariableDeclaration, name: string): bool
   if (!ts.isCallExpression(init) || !lowering.signatureOf(init.expression)?.fn.fresh) return false;
   if (!isDate(lowering.checker.getTypeAtLocation(d.name))) return false;
   const needs = (node: ts.Node): boolean =>
-    ts.isIdentifier(node) && node !== d.name && lowering.irName(node) === name
+    ts.isIdentifier(node) && node !== d.name && lowering.nameOf(node) === name
       ? (ts.isPropertyAccessExpression(node.parent) && node.parent.name.text.startsWith('set')) ||
         (!!lowering.fn.fresh && isResult(lowering, node))
       : !!ts.forEachChild(node, needs);
@@ -116,7 +116,7 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   if (!isDate(checker.getTypeAtLocation(d.name))) fail(d, 'A local for new Date(x) must have the type Date');
   const own = ts.findAncestor(d, ts.isFunctionLike);
   const check = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && node !== d.name && lowering.irName(node) === name)
+    if (ts.isIdentifier(node) && node !== d.name && lowering.nameOf(node) === name)
       if (ts.findAncestor(node, ts.isFunctionLike) !== own || !direct(node, lowering)) fail(node, dateUse(node.text));
     ts.forEachChild(node, check);
   };

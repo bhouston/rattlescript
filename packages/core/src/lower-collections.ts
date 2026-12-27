@@ -77,7 +77,7 @@ export function collectionRead(
 ): Typed | undefined {
   const callee = ts.isCallExpression(node) ? node.expression : node;
   const receiver = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
-  const sort = ts.isIdentifier(receiver) ? scope.get(lowering.irName(receiver)) : undefined;
+  const sort = ts.isIdentifier(receiver) ? scope.get(lowering.nameOf(receiver)) : undefined;
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(callee) || !isCollection(sort)) return;
   const name = lowering.irName(receiver as ts.Identifier);
   const method = callee.name.text;

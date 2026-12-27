@@ -155,7 +155,10 @@ export interface Param {
   when?: When;
   /** The refinements of a field that has another type in some members of a tagged union. */
   cases?: { refinement: string; when: When }[];
-  /** The value only says whether there is an object: any boolean if there is one, or null or undefined. */
+  /**
+   * The value only says whether there is an object or an array: any boolean if there is one, or null or undefined. That
+   * of an array has the name from `presenceOf`.
+   */
   object?: true;
   range?: Range;
   name: string;
@@ -559,6 +562,9 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
   const method = declaredName(name);
   return method.replaceAll('$', '.') + name.slice(method.length);
 }
+
+/** The input that says whether the array parameter with this name is there. */
+export const presenceOf = (array: string) => array + '#0';
 
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');

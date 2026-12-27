@@ -303,7 +303,7 @@ export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: S
   if (!ts.isPropertyAccessExpression(callee) || !lowering.isName(callee.expression)) return;
   const records = recordPath(lowering, callee.expression, scope, mode);
   if (!records?.array) return;
-  if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
+  if (node.questionDotToken || lowering.skips(callee)) fail(node, 'Optional chaining is unsupported');
   const method = callee.name.text;
   const { name, sort } = firstField(records);
   if (method === 'map') fail(node, 'Bind a map result directly to a const or return it');
@@ -611,6 +611,14 @@ function receiver(
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
 
+export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: ts.Identifier });
+/** Whether an expression chooses between arrays by a test or, as `xs ?? ys`, by whether a parameter is there. */
+export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choice =>
+  ts.isConditionalExpression(node) ||
+  (ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    !!lowering.missing(node.left));
+
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
@@ -683,7 +691,10 @@ export function arrayValue(
       );
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
-  } else if (naming && ts.isConditionalExpression(node)) {
+  } else if (
+    naming &&
+    isChoice(lowering, node)
+  ) {
     const source = naming(node, target);
     if (!source) return;
     result = { sort: scope.get(source.name) as ArraySort, expr: { kind: 'array', name: source.name, loc } };
