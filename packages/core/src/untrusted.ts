@@ -1,6 +1,7 @@
 import { relative } from 'node:path';
 import ts from 'typescript';
 import { typescriptFile } from './extensions.js';
+import { boundNames } from './jsdoc-numeric.js';
 import type { Diagnostic } from './ir.js';
 import { platformFile } from './library.js';
 import { hasContractTag, trustedBody, unreadCode } from './contract-expression.js';
@@ -438,6 +439,38 @@ function usesOverload(
   });
 }
 
+/** The names that a project adds to the global scope as properties of `globalThis`, each with its statements. */
+function projectGlobals(files: readonly ts.SourceFile[]) {
+  const found = new Map<string, Set<ts.Node>>();
+  const add = (statement: ts.Node, name: ts.Node | undefined) => {
+    if (name && ts.isIdentifier(name))
+      found.set(name.text, (found.get(name.text) ?? new Set()).add(topLevel(statement)));
+  };
+  const addAll = (statements: readonly ts.Statement[]) => {
+    for (const s of statements) {
+      if (ts.isVariableStatement(s) && !(s.declarationList.flags & ts.NodeFlags.BlockScoped))
+        for (const { name } of s.declarationList.declarations) boundNames(name).forEach((n) => add(s, n));
+      else if (ts.isFunctionDeclaration(s)) add(s, s.name);
+      else if (ts.isModuleDeclaration(s) && !(s.flags & ts.NodeFlags.GlobalAugmentation)) add(s, s.name);
+      else if (ts.isModuleDeclaration(s) && s.body && ts.isModuleBlock(s.body)) addAll(s.body.statements);
+    }
+  };
+  for (const file of files)
+    addAll(
+      ts.isExternalModule(file)
+        ? file.statements.filter((s) => s.flags & ts.NodeFlags.GlobalAugmentation)
+        : file.statements,
+    );
+  return found;
+}
+
+/** The members of the platform with the type of the whole global scope. */
+const scopeMembers = ['defaultView', 'global', 'self', 'window'];
+
+/** Whether a type is or contains `typeof globalThis`, as that of `window` does. */
+const isGlobalScope = (type: ts.Type): boolean =>
+  type.isUnionOrIntersection() ? type.types.some(isGlobalScope) : type.symbol?.name === 'globalThis';
+
 const zodFile = /[\\/]node_modules[\\/]zod[\\/]/;
 
 /** Errors that the contract of a function in a declaration file causes. It stands in a body, which is not allowed there. */
@@ -647,6 +680,43 @@ export function untrustedStatements(
     ...source.statements.filter((s) => !ts.isExportDeclaration(s)).flatMap((s) => [s, ...innerTypes(s)]),
     source.endOfFileToken,
   ]);
+  const globals = projectGlobals(files);
+  const scopes = new Map<ts.Symbol, boolean>();
+  // Whether the platform gives a name the type of the whole global scope. Other code has to name one of these.
+  const isScope = (symbol: ts.Symbol) => {
+    const known =
+      scopes.get(symbol) ??
+      ((symbol.declarations ?? []).every((d) => platformFile(d.getSourceFile())) &&
+        !!(symbol.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.Property | ts.SymbolFlags.Module)) &&
+        isGlobalScope(checker.getTypeOfSymbol(symbol)));
+    scopes.set(symbol, known);
+    return known;
+  };
+  // The statements of the global scope whose types code can get here without their names, as in
+  // `typeof globalThis extends { HOOK: infer T } ? T : never` and `(typeof window)[K]`.
+  const unnamedGlobals = (node: ts.Identifier | ts.StringLiteralLike, symbol: ts.Symbol | undefined) => {
+    const { parent } = node;
+    const all = () => [...globals.values()].flatMap((statements) => [...statements]);
+    // A type can be inferred through a member that it names, as `T` above.
+    const member =
+      ts.isStringLiteralLike(node) || ((ts.isTypeElement(parent) || ts.isClassElement(parent)) && parent.name === node);
+    if (member && scopeMembers.includes(node.text)) return all();
+    if (member) return [...(globals.get(node.text) ?? [])];
+    if (!symbol || !isScope(symbol)) return [];
+    // `HOOK` in `globalThis.HOOK`, `window.HOOK` and `const { HOOK } = globalThis` leads to its declaration.
+    const place = ts.isPropertyAccessExpression(parent) && parent.name === node ? parent : node;
+    const at = place.parent;
+    const direct =
+      (ts.isPropertyAccessExpression(at) && at.expression === place) ||
+      (ts.isQualifiedName(at) && at.left === place) ||
+      (ts.isVariableDeclaration(at) &&
+        at.initializer === place &&
+        ts.isObjectBindingPattern(at.name) &&
+        at.name.elements.every(
+          (e) => !e.dotDotDotToken && !(e.propertyName && ts.isComputedPropertyName(e.propertyName)),
+        ));
+    return direct ? [] : all();
+  };
   // A package, and an export of other names, is followed only where a name leads to it.
   const queued = new Set<ts.Node>(queue);
   for (const user of queue) {
@@ -689,6 +759,7 @@ export function untrustedStatements(
           for (const statement of user.getSourceFile().statements) if (runs(statement)) use(statement, false);
         const symbol = symbolOf(node);
         const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : undefined;
+        if (globals.size) for (const s of unnamedGlobals(node, symbol)) use(s);
         // A module that is not found gives no error where its names are used through another file.
         if (target && (checker as ts.TypeChecker & { isUnknownSymbol(s: ts.Symbol): boolean }).isUnknownSymbol(target))
           unknown.set(

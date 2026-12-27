@@ -708,6 +708,97 @@ test.each([
   60000,
 );
 
+const globalFiles = (size: string, block: string, pre: string, parameter: string, ambient = 'export {};') => ({
+  'shape.ts': `export class Shape {\n  ${size}\n}\n`,
+  'hook.ts': `import { Shape } from './shape';\nexport const one = 1;\ndeclare global {\n  ${block}\n}\n`,
+  'ambient.d.ts': `${ambient}\n`,
+  'other.ts': "import './hook';\nexport type Other = (typeof globalThis)[`HOO${'K'}`];\n",
+  'use.ts': `import { one } from './hook';\n${pre}\nexport const sum = () => one;\n/** @ensures typeof result === 'number' */\nexport function use(x: ${parameter}): number { return x; }\n`,
+});
+const hookSize = "var HOOK: ReturnType<Shape['size']>;";
+
+test.each([
+  ['a key behind an alias', '(typeof globalThis)[K]', "type K = 'HOOK';"],
+  ['a template as the key', "(typeof globalThis)[`HOO${'K'}`]", ''],
+  ['a filtered key', '(typeof globalThis)[Extract<keyof typeof globalThis, `HOO${string}`>]', ''],
+  ['a generic key', "At<'HOOK'>", 'type At<K extends keyof typeof globalThis> = (typeof globalThis)[K];'],
+  ['a mapped type', "{ [K in 'HOOK']: (typeof globalThis)[K] }['HOOK']", ''],
+  ['an inferred type', 'G', 'type G = typeof globalThis extends { HOOK: infer X } ? X : never;'],
+  ['a generic type', 'At<typeof globalThis>', "type At<X extends { HOOK: unknown }> = X['HOOK'];"],
+  [
+    'a generic function',
+    'typeof v',
+    'function pick<X>(g: { HOOK: X }): X { return g.HOOK; }\nexport const v = pick(globalThis);',
+  ],
+  ['a spread', "(typeof v)['HOOK']", 'const v = { ...globalThis };'],
+  ['the rest of a pattern', "(typeof v)['HOOK']", 'const { one: _, ...v } = { one, ...globalThis };'],
+  ['window', 'G', 'type G = typeof window extends { HOOK: infer X } ? X : never;'],
+  ['window.window', "(typeof w)[`HOO${'K'}`]", 'const w = window.window;'],
+  ['self', "(typeof self)[`HOO${'K'}`]", ''],
+  [
+    'the window of a document',
+    'G',
+    "type G = NonNullable<Document['defaultView']> extends { HOOK: infer X } ? X : never;",
+  ],
+  ['a template key of the window of a document', "NonNullable<Document['defaultView']>[`HOO${'K'}`]", ''],
+  [
+    'an inferred window',
+    'G',
+    "type W<T> = T extends { defaultView: infer X } ? NonNullable<X> : never;\ntype G = W<Document> extends infer X extends object ? X[`HOO${'K'}` & keyof X] : never;",
+  ],
+  ['an alias in another file', 'Other', "import type { Other } from './other';"],
+  [
+    'an interface',
+    "number[]['hook']",
+    '',
+    `${hookSize} interface Array<T> { hook: (typeof globalThis)[\`HOO\${'K'}\`]; }`,
+  ],
+  [
+    'an inferred type in an interface',
+    "number[]['hook']",
+    '',
+    `${hookSize} type G = typeof globalThis extends { HOOK: infer X } ? X : never; interface Array<T> { hook: G; }`,
+  ],
+  [
+    'a declaration file',
+    'typeof OTHER',
+    '',
+    hookSize,
+    'declare var OTHER: typeof globalThis extends { HOOK: infer X } ? X : never;',
+  ],
+  [
+    'a variable of a declaration file',
+    "(typeof globalThis)[`HOO${'K'}`]",
+    '',
+    'var OTHER: number;',
+    "declare var HOOK: ReturnType<import('./shape').Shape['size']>;",
+  ],
+])(
+  'code that gets the type of a global variable without its name through %s is refused',
+  async (_, parameter, pre, block = hookSize, ambient?: string) => {
+    const files = (size: string) => globalFiles(size, block, pre, parameter, ambient);
+    expect(await check(files('size(): number { return 1; }'))).toMatchObject({ verified: ['use'], problems: [] });
+    for (const size of ["size(): number { return 'a'; }", 'size() { return missing; }'])
+      expect((await check(files(size))).verified).toEqual([]);
+  },
+  60000,
+);
+
+test.each([
+  ['globalThis', 'typeof v', 'const v = globalThis.OTHER;'],
+  ['window', 'typeof v', 'const v = window.OTHER;'],
+  ['a pattern', 'typeof v', 'const { OTHER: v } = globalThis;'],
+  ['a type', 'typeof globalThis.OTHER', ''],
+  ['a built-in', 'typeof v', 'const v = window.innerWidth;'],
+])(
+  'code that reads another global variable through %s stays verified',
+  async (_, parameter, pre) => {
+    const files = globalFiles("size(): number { return 'a'; }", hookSize, pre, parameter, 'declare var OTHER: number;');
+    expect((await check(files)).verified).toEqual(['use']);
+  },
+  60000,
+);
+
 test('rts check leaves functions without a contract out of a project, unless --all or a file asks for them', () => {
   const cwd = project({ 'a.ts': one + broken });
   const run = (...args: string[]) => {
