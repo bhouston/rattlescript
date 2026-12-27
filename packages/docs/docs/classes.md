@@ -278,6 +278,8 @@ function total(cart: Cart, priced: Priced) {
 }
 ```
 
+The code has to show the class that a subclass extends, because the type of `Base` in `const Base: typeof Rate = Other` can be wrong. An object of `class Fast extends Base` is then no `Rate`, and neither is one of a class that extends `registry.Rate` or `make()`. An object of a class with a class decorator does not count as one of its base class, because the decorator can replace the class.
+
 If you know that the value is an object of the class, test it with `priced instanceof Rate` or write `priced as Rate`. RattleScript trusts such a cast.
 
 A literal or another value is accepted if no checked method relies on the class, or if the checked methods only read fields that it gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and a `Pick` that leaves out a member do not fit where a `Rate` is expected, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file of the check, and a project check also at [the other project files](tsconfig.md#which-files-are-checked), and `--isolated` only at the checked file.
@@ -664,6 +666,42 @@ This mode assumes the declared implementations run with stable object references
 Isolated functions with a single return can reference module constants initialized with numeric literals, `Math.PI` and arithmetic. They and class methods can also read [lookup tables](supported.md#lookup-tables). A class method can call a top-level function of the same module or of a named relative import, and use its result. Each call checks the body of the function with these arguments, so its own `@ensures` is not needed. The function can have branches, local variables and loops, throw, and call other functions. Recursion and a call as a statement of its own, such as `log(x);`, are unsupported. Read-only calls on the right of short-circuit operators use the branch condition when checking preconditions. With `--isolated`, a JSDoc type can also refer to a class in a same-named sibling module, if the file neither imports nor declares the name. Fixed matrix cells require an explicit top-level length such as `@requires this.elements.length === 16` on a field that is either undeclared or declared `@type {Array<number>}`, and ordinary dense writable numeric storage. The field name carries no meaning; a field declared with another type, such as `Array<Point>`, is an object array instead. Aliases can share the same array. Array parameters use `Array<number>` with an explicit length and fixed numeric indices. Only supplied arrays meeting the shape contract are covered. A layout contract is rejected if the class creates or declares the field as another container, such as `new Float32Array(16)`, because a store could round the value. Fixed forward loops support cell copies and read-only searches with a bound of at most 64. A read-only search may also stop at a receiver field with a top-level upper bound such as `@requires this.count <= 2`. Both early success and early failure are supported. Declare the storage size separately, including nested array shapes such as `@requires this.views[0].planes.length === 6`. A guard such as `if (a !== b) b.update()` can prevent a second write to a shared object.
 
 A method can also take an array of numbers, strings, booleans or bigints that it only reads, as `readonly number[]` or another of the [array types](rts.md#check-array-callbacks) for functions. A result needs a readonly type. An alias, such as `type Row = readonly number[]`, works for parameters and results. In JavaScript, declare it with `@typedef` in the file of the class.
+
+## Read an array of objects in a method
+
+A method can read an array of plain objects in a parameter and in a field of `this`, with these [forms of a function](rts.md#read-an-array-of-records): lengths, fields of elements, loops, searches with a callback, `map` to numbers, `filter`, and results such as `Item | undefined`. For another form, such as `[...this.items]`, use a function.
+
+```ts
+export interface Item {
+  readonly id: number;
+  readonly price: number;
+}
+
+export class Cart {
+  items: Item[] = [];
+
+  /** @ensures result === undefined || result.id === id */
+  find(items: readonly Item[], id: number): Item | undefined {
+    return items.find((item) => item.id === id);
+  }
+
+  /**
+   * @requires this.items.length > 0
+   * @ensures Object.is(result, this.items[0].price)
+   */
+  first(): number {
+    return this.items[0]!.price;
+  }
+}
+```
+
+- Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface or an object type without `extends`, type parameters and tagged unions. In JavaScript, use `@typedef`. A field needs its type at its declaration in the class of the method. Objects of a class need `Array<Item>`, and a method reads those only at a constant index below a stated length.
+- The method, and every method that it calls, only reads the array and its elements. It also cannot change a field with the name of a field of the elements, such as `this.price` or `other.price`, because the array can hold that object. Move the change to a method without the array.
+- Elements are assumed to have plain data fields, as a [record parameter](rts.md#pass-a-record). A class declaration at the top level of the same file with a getter of such a name, as in `get price()`, stops the check of the method, because its objects can be elements. RattleScript does not look for such a class in imported files, inside a function or in a class expression, nor for a getter in an object literal.
+- Another method cannot call or override a method that reads the elements or has such an array as a parameter. A method or getter that uses only the length of the field has no such limit.
+- A callback cannot read a field of `this`, as in `items.every((item) => item.price <= this.limit)`. Copy the field to a `const` before it.
+- Elements of an array in a field cannot have a field with a numeric type such as `uint8` or a literal type such as `'a' | 'b'`, because nothing checks what other code stores there. A parameter can have them.
+- A method that uses only the length of an array in a field can set that length, as in `this.items.length = 0`, and change other fields. A method that reads the elements, or that has such an array as a parameter, cannot change the length of any array.
 
 ## State-preserving notifications
 
