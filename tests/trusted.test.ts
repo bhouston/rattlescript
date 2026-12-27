@@ -832,6 +832,16 @@ let n = 0;
       'run(x, g)',
       /./,
     ],
+    [
+      "import { requires as __rattlescript_js_requires } from '@rattlescript/core'; function g(x: number): number { __rattlescript_js_requires(x > 1); return 1; }",
+      'run(x, g)',
+      /./,
+    ],
+    [
+      "import { requires as __rattlescript_requires } from '@rattlescript/core'; function g(x: number): number { __rattlescript_requires(x > 1); return 1; }",
+      'run(x, g)',
+      refused,
+    ],
     // The contract of a trusted function says nothing about arguments that it does not allow.
     ['/** @trusted\n * @ensures true */ function g(x: number): string { return String(x); }', 'run(x, g)', refused],
     [
@@ -839,6 +849,12 @@ let n = 0;
       'run(x, g)',
       refused,
     ],
+    [
+      'function g(v: string): string;\n/** @trusted\n * @ensures true */\nfunction g(v: any): string { return v.trim(); }',
+      'run(x, g)',
+      refused,
+    ],
+    ['/** @trusted\n * @ensures true */\nfunction g(): string { return String(arguments[0]); }', 'run(x, g)', refused],
     ['/** @trusted\n * @ensures true */ function g(v: unknown): number { return 1; }', 'run(x, g)'],
     // These change something, also through a function that they call or pass.
     ['function g(x: number): number { n = x; return n; }', 'run(x, g)', refused],
@@ -871,4 +887,46 @@ export function f(x: number, b: B): number { return ${call}; }
         code,
       ).toContainEqual(expect.stringMatching(problem));
   }
+});
+
+test('the names of inserted calls are reserved in a file without a contract', async () => {
+  const g = `export function g(v: number): number {
+  if (typeof v === 'number') return v;
+  v satisfies never;
+  const __rattlescript_js_v: any = v;
+  __rattlescript_js_v();
+  return 0;
+}
+`;
+  const { verified, problems } = await check(g);
+  expect(verified).toEqual([]);
+  expect(problems.join()).toContain('Reserved JSDoc helper identifier');
+});
+
+test('an isolated check passes no function that reaches a trusted one', async () => {
+  const code = (g: string) => `/** @trusted
+ * @param {any} cb
+ * @returns {number}
+ * @ensures result === 1 */
+function run(cb) { cb({}); return 1; }
+${g}
+/** @returns {number}
+ * @ensures result === 1 */
+export function f() { return run(g); }
+`;
+  const trusted = `/** @trusted
+ * @returns {string}
+ * @ensures typeof result === 'string' */
+function g() { return String(arguments[0]); }`;
+  const pure = `/** @param {unknown} x
+ * @returns {unknown}
+ * @ensures true */
+function g(x) { return x; }`;
+  const file = join(root, 'isolated-pass.js');
+  const run = async (g: string) => {
+    writeFileSync(file, code(g));
+    return (await verify([file], { isolated: true })).verified;
+  };
+  expect(await run(pure)).toContain('f');
+  expect(await run(trusted)).not.toContain('f');
 });

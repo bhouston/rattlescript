@@ -308,7 +308,7 @@ The function has to be a top-level function declaration, or a `const` with an ar
 - `return`, `if`, and a `const`, `let` or `var` for a value.
 - Parameters, constants such as `1` or `'a'`, and choices with `? :`, `&&`, `||` and `??`.
 - Tests with `===`, `!==`, `== null`, `typeof`, `!`, `Object.is` and `Array.isArray`.
-- Calls of functions that follow these rules, and of trusted functions of the project without `@requires` whose parameters have the type `unknown` or `any`. A parameter for a function can also have a function type if the call passes a function by its name.
+- Calls of functions that follow these rules, and of trusted functions of the project whose contract allows any arguments: without `@requires`, overloads and `arguments`, and with parameters of type `unknown` or `any`. With `--isolated`, calls of trusted functions are errors here. A parameter for a function can also have a function type if the call passes a function by its name.
 
 Other operators are errors, because `a < b` and `a + b` run the `valueOf` or `toString` of an object. So is a read such as `a.length`, because it can run a getter.
 

@@ -1,6 +1,8 @@
 import ts from 'typescript';
+import { isClause } from './contract-expression.js';
 import { platformFile } from './library.js';
-import { generated, marker, type Lowering, type Signature } from './lowering.js';
+import { marker, type Lowering, type Signature } from './lowering.js';
+import { overloaded } from './module-scope.js';
 import { isCallable } from './read-keys.js';
 
 const same = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken];
@@ -28,9 +30,12 @@ export function harmless(lowering: Lowering, given: ts.Expression): string[] | u
     return !!target && ((!target.trusted && reached.has(target.fn.name)) || runs(target, call));
   };
   // The contract of a trusted function states that it changes nothing, but only for the arguments that it allows.
-  const states = ({ parameters, body }: Signature['declaration'], given?: ts.CallExpression) =>
-    !(body && ts.isBlock(body) && body.statements.some(isRequires)) &&
-    parameters.every((p, i) => {
+  const states = (declaration: Signature['declaration'], given?: ts.CallExpression) =>
+    // Its callers see the parameters of an overload, and `arguments` has more than the parameters.
+    !overloaded(declaration) &&
+    !/\barguments\b/.test(declaration.getText()) &&
+    !(declaration.body && ts.isBlock(declaration.body) && declaration.body.statements.some(isRequires)) &&
+    declaration.parameters.every((p, i) => {
       const type = checker.getTypeAtLocation(p);
       const argument = given?.arguments[i];
       return (
@@ -41,7 +46,8 @@ export function harmless(lowering: Lowering, given: ts.Expression): string[] | u
   function runs({ fn, declaration, methods, uncallable, trusted }: Signature, given?: ts.CallExpression): boolean {
     if (methods || uncallable || fn.spec || fn.lemma) return false;
     reached.add(fn.name);
-    if (trusted) return !trusted.package && states(declaration, given);
+    // An isolated check leaves its body out, so nothing shows whether it reads `arguments`.
+    if (trusted) return !trusted.package && !lowering.projected && states(declaration, given);
     if (!ts.isFunctionDeclaration(declaration) && !ts.isArrowFunction(declaration)) return false;
     const { asteriskToken, body, modifiers, parameters } = declaration;
     if (asteriskToken || !body || modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) return false;
@@ -90,10 +96,7 @@ export function harmless(lowering: Lowering, given: ts.Expression): string[] | u
       if (ts.isBlock(node)) return node.statements.every(statement);
       if (ts.isEmptyStatement(node)) return true;
       if (ts.isReturnStatement(node)) return !node.expression || value(node.expression);
-      if (ts.isExpressionStatement(node)) {
-        // A clause of the contract does not run, unless it calls a helper that the code imports.
-        return (ts.isCallExpression(node.expression) && generated(node.expression)) || value(node.expression);
-      }
+      if (ts.isExpressionStatement(node)) return isClause(node) || value(node.expression);
       if (ts.isIfStatement(node))
         return (
           value(node.expression) &&
