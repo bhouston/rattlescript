@@ -6,8 +6,9 @@ import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   packageElements,
+  arraysOf,
   fieldArrays,
-  leaves,
+  inputsOf,
   objectLeaves,
   classFieldTypes,
   packageRecord,
@@ -121,19 +122,20 @@ import {
   setUses,
   withoutName,
 } from './lower-arrays.js';
-import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
-import { assign, variables } from './lower-locals.js';
+import { strip } from './inner-functions.js';
+import { changedArgument, callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
+import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
   literalResult,
   makesArray,
   noElement,
+  recordPush,
   recordResult,
   resultPath,
   returnedArms,
   returnedRecords,
   sameElement,
-  strip,
   unnamed,
 } from './record-results.js';
 import { forLoop, forOf, measure, whileLoop } from './lower-loops.js';
@@ -144,12 +146,12 @@ import { switchStatement } from './lower-switch.js';
 import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { known, typeTest, unknownLength } from './lower-unknown.js';
 import { elementSearch } from './record-search.js';
+import { ranges } from './record-storage.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   checked,
   claimsNever,
   elementsShape,
-  ifPresent,
   nullableShape,
   onlyBranch,
   recordDeclaration,
@@ -204,6 +206,7 @@ import {
   setElement,
   type Policy,
 } from './declared-sorts.js';
+import { constantType, parameterType, resultType, returnType } from './signature-types.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
@@ -227,7 +230,18 @@ import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule } from './var-scope.js';
-import { namesType, parsesWith, schemaRequires, schemaShape, schemaTypeName } from './zod-schemas.js';
+import {
+  isParse,
+  namesType,
+  parsesWith,
+  schemaFacts,
+  nullableSchema,
+  refuseOtherSchema,
+  refuseSchemaPattern,
+  schemaPart,
+  schemaTypeName,
+} from './zod-schemas.js';
+import { parsed, unnamedParse } from './zod-parses.js';
 import {
   afterBlocks,
   afterStatement,
@@ -236,6 +250,7 @@ import {
   checkNarrow,
   checkPostcondition,
   isAsync,
+  promiseAll,
   promiseType,
   resultAnnotation,
 } from './lower-await.js';
@@ -266,9 +281,11 @@ export const statesContract = (node: ts.Node, checker: ts.TypeChecker) =>
   contracted(node, checker) ||
   hasContractTag(topLevel(node)) ||
   ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
-    [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
-      (type) => type && namesRange(type, checker),
-    ));
+    [
+      constantType(node, checker)?.type,
+      resultType(node, checker),
+      ...node.parameters.map((p) => parameterType(p, checker)),
+    ].some((type) => type && namesRange(type, checker)));
 
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
@@ -743,7 +760,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     !member &&
     (elementSearch(lowering, node, scope, mode) ?? recordCall(lowering, node, scope, mode));
   if (visited) return visited;
-  if (ts.isCallExpression(node) && ofRecord(lowering, node.expression))
+  if (isParse(node, checker)) fail(node, unnamedParse);
+  const ofArray =
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !!lowering.fieldArray(node.expression.expression);
+  if (ts.isCallExpression(node) && !ofArray && ofRecord(lowering, node.expression))
     fail(
       node,
       `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
@@ -774,9 +796,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
       const found = sortParts(elementSort(receiverSort));
-      if (method === 'find')
+      if (method === 'find' || method === 'findLast')
         return narrowed(lowering, node, { sort: nullable(found.base, { ...found, undefined: true }), expr }, mode);
-      return { sort: method === 'findIndex' ? 'number' : 'boolean', expr };
+      return { sort: method.endsWith('Index') ? 'number' : 'boolean', expr };
     }
     return (
       mathCall(lowering, node, receiver, method, scope, mode) ??
@@ -790,6 +812,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   let read = ts.isCallExpression(node) ? node.expression : node;
   while (ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read)) {
     read = read.expression;
+    if (isParse(strip(read), checker)) fail(read, unnamedParse);
     const chosen =
       ts.isConditionalExpression(strip(read)) && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(read));
     if (chosen || makesArray(lowering, read)) withoutName(read, mode);
@@ -927,7 +950,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
       if (s.kind === 'assign' && lowering.dates.has(s.name))
         fail(finallyBlock, 'A finally block cannot change a Date in a function that can return it');
   // The result is the array itself, so it would change with it.
-  if (last && fn.arrayResult)
+  if (last && (fn.arrayResult ?? fn.recordResult?.array))
     for (const s of statements(last))
       if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
@@ -1010,6 +1033,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
   // The value of `await e;` is dropped, like that of a call.
+  const all = update && promiseAll(lowering, update);
+  if (all) return startedTogether(lowering, all, scope);
   if (update && ts.isAwaitExpression(update)) {
     const { expr } = lowering.expression(update, scope, executable, { statement: true });
     return [{ loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr }];
@@ -1020,6 +1045,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
+    // The code after it knows nothing of the input, only that it was accepted.
+    const checkedInput = parsed(lowering, call, '#parsed' + call.pos, scope);
+    if (checkedInput) return checkedInput.made;
     // A `@lemma` comment is a call of the marker with the call of the lemma.
     const comment = !call.questionDotToken && generated(call) && marker(checker, call) === 'lemma';
     const use = comment ? call.arguments.at(0) : call;
@@ -1042,7 +1070,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       if (lowering.isSet(call.expression.expression)) fail(call, setUses);
       if (lowering.mapOf(call.expression.expression)) fail(call, mapUses);
     }
-    const pushed = push(lowering, call, scope);
+    const pushed = recordPush(lowering, call, scope) ?? push(lowering, call, scope);
     if (pushed) return pushed;
     const method = external(lowering, call, scope, executable);
     if (method) return [method];
@@ -1070,7 +1098,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     }
   }
   if (update && ts.isDeleteExpression(update) && ofRecord(lowering, update.expression))
-    changedRecord(update.expression);
+    changedRecord(update.expression, checker);
   // This names the problem with a call of `state.set(1)`.
   if (update && ts.isCallExpression(update) && ofRecord(lowering, update.expression))
     lowering.expression(update, scope, executable);
@@ -1091,7 +1119,7 @@ const plainNumbers = ({ fn, declaration }: Signature, checker: ts.TypeChecker) =
       if (!ts.isIdentifier(parameter.name)) return [];
       const name = parameter.name.text;
       const input = fn.params.find((p) => p.name === name);
-      const annotation = parameter.type ?? ts.getJSDocType(parameter);
+      const annotation = parameterType(parameter, checker);
       return input?.sort === 'float64' && !numericAnnotationName(annotation, checker) ? name : [];
     }),
   );
@@ -1242,16 +1270,19 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
-    for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)])
+    for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)]) {
+      if (methods && parameter.dotDotDotToken) fail(parameter, 'Rest parameters are unsupported in a method');
       lowering.introduce(id, params);
+    }
   signature.captured?.(lowering, params);
   lowering.refine(fn.params);
   // The rules of a schema are requirements like those of a numeric type.
   if (!fn.trusted)
     for (const parameter of declaration.parameters)
       if (!isDestructured(parameter)) {
-        const type = parameter.type ?? ts.getJSDocType(parameter);
-        const rules = schemaRequires(type, parameterName(parameter, true).text, checker);
+        const type = parameterType(parameter, checker);
+        const nil = fn.records?.find(({ name }) => name === parameter.name.getText())?.nil;
+        const rules = schemaFacts(type, parameterName(parameter, true).text, checker, lowering.policy, undefined, nil);
         signature.preconditions += rules.length;
         fn.requires.push(...rules);
       }
@@ -1260,32 +1291,37 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const input = fn.params.find((p) => p.name === name);
-    const required = lowering.obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter, input?.sort);
+    const required = lowering.obligation(parameterType(parameter, checker), name, parameter, input?.sort);
     if (required) {
       fn.requires.push(required.expr);
       if (input) input.refinement = required.refinement;
     }
   }
   const resultName = '#return';
-  const guarantee = lowering.obligation(
-    resultAnnotation(declaration),
-    resultName,
-    resultAnnotation(declaration) ?? declaration,
-    fn.arrayResult ?? fn.sort,
-  );
+  const annotation = resultAnnotation(declaration, checker);
+  // The type of a constant can stand in another file.
+  const at = annotation === constantType(declaration, checker)?.result ? declaration : annotation!;
+  const guarantee = lowering.obligation(annotation, resultName, at, fn.arrayResult ?? fn.sort);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
   for (const { name, sort, refinement: type } of fn.fields ?? []) {
-    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false, sort);
+    const expr = type && numericRefinement(type, resultName + '.' + name, location(at), false, sort);
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
   if (fn.recordResult)
-    for (const { name, sort, refinement: type, when } of leaves(resultName + '[]', fn.recordResult.sort)) {
-      const all = type && numericRefinement(type, name, location(declaration), true, sort);
-      // Only an element whose tag gives it the field has a value there.
-      const expr =
-        all && when && all.kind === 'quantifier' ? { ...all, body: ifPresent(when, all.body, all.name) } : all;
-      if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
-    }
+    for (const range of ranges(resultName, fn.recordResult.sort, location(declaration)))
+      fn.ensures.push({ result: resultName, ...range });
+  const { array, optional: missable } = fn.recordResult ?? {};
+  const single = fn.recordResult && !array ? (missable ? 'optional' : 'always') : undefined;
+  // Nothing proves the rules for a trusted function, and a specification has no guarantee.
+  if (!fn.trusted && !fn.spec)
+    for (const expr of schemaFacts(
+      resultAnnotation(declaration, checker),
+      resultName,
+      checker,
+      lowering.policy,
+      single,
+    ))
+      fn.ensures.push({ result: resultName, expr, message: 'The result does not meet a rule of its schema' });
   const implementation = declaration.body!;
   if (fn.spec) {
     if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');
@@ -1306,10 +1342,37 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // In a method, it can name the parameters before it.
   const before = (i: number): Scope =>
     new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
+  // The parameters whose default has such a clause at the end of the requirements.
+  const floating: number[] = [];
+  /** The last parameter that a clause names, or all of them if a name is not plain. */
+  const lastNamed = (node: ts.Node): number => {
+    if (ts.isShorthandPropertyAssignment(node)) return Infinity;
+    const declared = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+    const own = declared ? declaration.parameters.indexOf(ts.findAncestor(declared, ts.isParameter)!) : -1;
+    return Math.max(own, ...node.getChildren().map(lastNamed));
+  };
   for (const [i, parameter] of declaration.parameters.entries())
     if (isDestructured(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameter.name.getText())!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
+    }
+    // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
+    // that a requirement could restrict. So the checks of the default are a clause of their own, which comes before
+    // each requirement that names its parameter or a later one. Here the requirements are only the types.
+    else if (parameter.initializer && !methods && !closed(parameter.initializer, checker, lowering.constants, true)) {
+      const name = '#default:' + i;
+      const loc = location(parameter.initializer);
+      const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
+      const check = lowering.obligation(parameterType(parameter, checker), name, parameter.initializer, sort);
+      fn.requires.push({
+        kind: 'binding',
+        loc,
+        name,
+        value: lowering.expected(parameter.initializer, params, executable, sort),
+        body: { kind: 'literal', value: true, loc },
+        ...(check && { check }),
+      });
+      floating.push(i);
     }
     // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one.
     else if (
@@ -1325,7 +1388,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             name: '#default:' + i,
             expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
           },
-          parameter.type ?? ts.getJSDocType(parameter),
+          parameterType(parameter, checker),
           '#default:' + i,
           parameter.initializer,
           sort,
@@ -1336,7 +1399,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
     if (returnsVoid) fail(implementation, 'Return value does not match the function return type');
-    fn.body.push(...returned(lowering, implementation, locals, location(implementation)));
+    const value = implementation;
+    fn.body.push(...unnamed(lowering, value, locals, () => returned(lowering, value, locals, location(value))));
     return;
   }
   let inPrologue = true;
@@ -1368,7 +1432,13 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
           signature.preconditions++;
-          fn.requires.push(lowering.expected(arg, params, contract, 'boolean'));
+          const named = floating.length ? lastNamed(arg) : -1;
+          while (floating.length && floating[0]! <= named) floating.shift();
+          fn.requires.splice(
+            fn.requires.length - floating.length,
+            0,
+            lowering.expected(arg, params, contract, 'boolean'),
+          );
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(lowering, arg, params);
@@ -1448,6 +1518,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (methods?.instead) fn.body.push(...methods.instead(lowering));
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
+  if (!lowering.outer && !fn.trusted) unreadComments(lowering);
   if (returnsVoid) fn.body.push(complete(fn.loc));
   // The end of a function returns undefined.
   if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
@@ -1471,10 +1542,16 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
   if (signature && checker.getTypePredicateOfSignature(signature))
     fail(node, 'type predicates are unsupported. Return a boolean instead');
   for (const p of node.parameters) {
-    if (arrayType(p.type ?? ts.getJSDocType(p), checker)?.readonly === false)
+    if (arrayType(parameterType(p, checker), checker)?.readonly === false)
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
+    const change = changedArgument(node.body!, p, checker);
+    if (change)
+      fail(
+        change,
+        `it changes ${change.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change an argument`,
+      );
   }
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
@@ -1652,8 +1729,9 @@ export function lower(
     ts.forEachChild(node, (child) => checkNames(child, seen));
     if (!ts.isIdentifier(node)) return;
     // A proof that uses the result of `Schema.parse` trusts the library.
-    if (library && !library.approves('zod') && parsesWith(node, checker))
-      fail(node.parent, `Cannot use ${node.text}.parse: the contracts of zod are not approved`);
+    const parse = parsesWith(node, checker);
+    if (library && !library.approves('zod') && parse)
+      fail(node.parent, `Cannot use ${node.text}.${parse}: the contracts of zod are not approved`);
     const typeOf = (d: ts.Declaration | undefined) => {
       if (!d || seen.has(d)) return;
       const cls = ts.isClassDeclaration(d);
@@ -1680,7 +1758,7 @@ export function lower(
         : symbol?.valueDeclaration;
       // `typeof limit` as a type only reads the type.
       if (d && sources.includes(d.getSourceFile()) && isModuleValue(d) && !constants.has(d))
-        if (!ts.findAncestor(node, ts.isTypeNode) && !parsesWith(node, checker) && !namesType(node))
+        if (!ts.findAncestor(node, ts.isTypeNode) && !parse && !namesType(node))
           fail(node, moduleValue(node.text, d, false, checker, constants));
       return;
     }
@@ -1726,7 +1804,7 @@ export function lower(
     const name = declaration && names.get(declaration);
     if (!name)
       // `typeof limit` as a type only reads the type.
-      return declaration && (constants.has(declaration) || inTypeQuery(node) || parsesWith(node, checker))
+      return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
         ? undefined
         : fail(use.node, moduleValue(use.node.getText(), declaration, true, checker, constants));
     if (use.node !== node) names.set(use.node as ts.PropertyAccessExpression, name);
@@ -1819,7 +1897,16 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
-        if (inertArrowBinding(item) && !arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
+        if (inertArrowBinding(item) && !arrowBinding(item)) {
+          const given = constantType(item.initializer, checker);
+          if (!given) fail(item, 'Unsupported top-level arrow declaration');
+          const { problem, type } = given;
+          if (problem)
+            fail(
+              type,
+              `The checker cannot read the types of ${item.name.text} from the type of the constant, because ${problem}. Write the types on the function instead, ${item.type ? 'as in const f = (x: number): number => x' : 'with @param and @returns'}`,
+            );
+        }
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
@@ -1941,8 +2028,8 @@ export function lower(
             ? true
             : forceMixed === 'arrays'
               ? !declaredName(name).includes('$') &&
-                (node.parameters.some((p) => array(p.type ?? ts.getJSDocType(p), 'parameter')) ||
-                  array(node.type ?? ts.getJSDocReturnType(node)))
+                (node.parameters.some((p) => array(parameterType(p, checker), 'parameter')) ||
+                  array(resultType(node, checker)))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -1961,7 +2048,8 @@ export function lower(
           if (isDestructured(param)) {
             firstOrder(param, 'Object patterns');
             const { name, initializer } = param;
-            const type = param.type ?? ts.getJSDocType(param);
+            const type = parameterType(param, checker);
+            refuseSchemaPattern(type, name, checker);
             const bound = patternShape(name, type, checker, numericPolicy);
             const shape = (trusted ? packageRecord(param, type, checker, numericPolicy) : undefined) ?? bound;
             const constantDefault = (value: ts.Expression): boolean =>
@@ -1984,17 +2072,24 @@ export function lower(
             continue;
           }
           const id = parameterName(param, true).text;
+          if (param.dotDotDotToken) {
+            firstOrder(param, 'Rest parameters');
+            const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
+            if (!isArray(sort) || isGeneric(sortParts(elementSort(sort)).base))
+              fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
+          }
           if (param.initializer) {
             firstOrder(param, 'Defaults');
-            if (!closed(param.initializer, checker, constants, true))
+            const earlier = node.parameters.slice(0, node.parameters.indexOf(param));
+            if (!closed(param.initializer, checker, constants, true, earlier))
               fail(
                 param.initializer,
-                'Parameter defaults must be closed constant expressions without parameters or calls',
+                'Parameter defaults must be closed constant expressions without calls. They can read the parameters before them',
               );
           }
           if (taken.has(id)) fail(param, 'Duplicate parameter');
           taken.add(id);
-          const type = param.type ?? ts.getJSDocType(param);
+          const type = parameterType(param, checker);
           if (param.questionToken && (callbackContext || increasingCallback(param.type, checker, !!callbackContext)))
             fail(param, onlyScalars);
           if (callbackContext && param === node.parameters[2]) continue;
@@ -2048,12 +2143,14 @@ export function lower(
             fail(param, `Other code can change ${id} while an async function waits. Pass the values that it needs`);
           if (library?.intrinsics) fail(param, 'Static intrinsic objects cannot be parameters');
           const keys = () => readKeys(param.name, checker);
+          const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
+          const ofSchema = typeof part?.sort === 'string' ? undefined : part?.sort;
           const shape =
-            library || dated
+            library || dated || part?.array
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
-                : (schemaShape(type, checker, numericPolicy) ??
+                : (ofSchema ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
           const map = library || shape ? undefined : mapShape(param, checker, numericPolicy);
@@ -2063,7 +2160,9 @@ export function lower(
               : (map ??
                 (trusted
                   ? packageElements(param, type, checker, numericPolicy)
-                  : elementsShape(type, checker, numericPolicy)));
+                  : part?.array
+                    ? ofSchema
+                    : elementsShape(type, checker, numericPolicy)));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -2072,7 +2171,8 @@ export function lower(
           nil.undefined = omitted;
           const maybe =
             (nil.null || nil.undefined) && !library && !dated && !trusted
-              ? nullableShape(type, checker, numericPolicy, reading(keys))
+              ? (nullableSchema(type, checker, numericPolicy) ??
+                nullableShape(type, checker, numericPolicy, reading(keys)))
               : undefined;
           if (omitted && trusted && shape)
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
@@ -2084,16 +2184,20 @@ export function lower(
             params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
             records.push({ name: id, sort: shape });
-            params.push(...leaves(id, shape));
+            params.push(...inputsOf(id, shape));
           } else if (elements) {
             if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
             records.push({ name: id, sort: elements, array: true, ...(map && { map: true as const }) });
             for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
               params.push({ ...field, ...(numericType && { refinement: numericType + '[]' }) });
+          } else if (part?.array) {
+            if (omitted) fail(param, onlyScalars);
+            params.push(...arraysOf(id, part.sort));
           } else if (library) {
             objects.set(id, library);
             params.push(...libraryInputs(id, library, numericPolicy.mixed, param));
           } else {
+            if (type && given.flags & ts.TypeFlags.Object) refuseOtherSchema(type, checker);
             const annotated = parameterSort(param, checker, general, true);
             if (omitted && (isArray(annotated) || isCollection(annotated))) fail(param, onlyScalars);
             // The domain of NormalizedFloat is stated in binary64.
@@ -2124,7 +2228,7 @@ export function lower(
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
-        const declared = checker.getReturnTypeOfSignature(signature);
+        const declared = returnType(node, checker);
         const result = (isAsync(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
@@ -2137,9 +2241,11 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const fields = uncallable ? undefined : recordFields(node.type, checker, numericPolicy.defaultSort, fail);
+        // Only inline type syntax declares record fields.
+        const own = ts.getJSDocReturnType(node) ? node.type : resultType(node, checker);
+        const fields = uncallable ? undefined : recordFields(own, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
-        const written = resultAnnotation(node);
+        const written = resultAnnotation(node, checker);
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
@@ -2159,7 +2265,7 @@ export function lower(
         );
         const recordsResult = first ? recordResult(node, result, checker, numericPolicy) : undefined;
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
-        const returnTag = !node.type && !arrayResult && !recordsResult && ts.getJSDocReturnTag(node);
+        const returnTag = !own && !arrayResult && !recordsResult && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
           fail(returnTag, literalResult);
         const sort =

@@ -28,8 +28,9 @@ function inputs(roots: string[]) {
     } catch {
       return;
     }
-    for (const [, specifier] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.\.?(?:\/[^'"]*)?)['"]/g)) {
-      const target = resolve(dirname(path), specifier!);
+    for (const [, specifier] of text.matchAll(/\b(?:from|import)\s*\(?\s*['"`](\.\.?(?:\/[^'"`]*)?)['"`]/g)) {
+      // `./c.js?x` loads `./c.js`.
+      const target = resolve(dirname(path), specifier!.replace(/[?#].*$/s, ''));
       visit(target);
       const base = target.replace(/\.(?:[cm]?js|jsx)$/, '');
       if (!base.endsWith('.rts'))

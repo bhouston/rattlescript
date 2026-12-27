@@ -136,7 +136,7 @@ export function collectAssumptions(
       }
     });
     const own = [];
-    for (const callee of calls.keys())
+    for (const callee of [...calls.keys(), ...(fn.passes ?? []).map((given) => given.name)])
       if (signatures.get(callee)!.trusted) trusted.add(callee);
       else own.push(callee);
     direct.set(name, { trusted, calls: own });
@@ -147,7 +147,9 @@ export function collectAssumptions(
     const trusted = new Set<string>();
     const reachable = new Set([name]);
     for (const target of reachable) {
-      const use = direct.get(target)!;
+      const use = direct.get(target);
+      // A function that is only passed by name can have a contract that does not hold.
+      if (!use) continue;
       for (const key of use.trusted) trusted.add(key);
       for (const callee of use.calls) reachable.add(callee);
     }

@@ -280,6 +280,10 @@ export function guess(
       const visited = bin('&&', bin('<=', num(0), ref(name)), bin('<', ref(name), i));
       add(bin('||', bin('===', ref(name), num(0)), visited));
     }
+  // A let with a list of its own, as in `best = ys[i]` for an element of `xs`, keeps an object. See `moveTo`.
+  for (const item of items)
+    if (item.kind === 'assign' && item.expr.kind === 'fresh' && scope.has(item.name) && item.name.endsWith('[]#id'))
+      add(bin('===', { kind: 'length', name: item.name, loc }, num(1, 'number')));
   items.forEach((item, at) => {
     const before = items[at - 1];
     if (item.kind === 'assert' && item.refinement && before?.kind === 'assign' && scope.has(before.name))
@@ -315,12 +319,12 @@ export function guess(
   }
   // The index itself is a common result, as in a search that returns it.
   const sorted = fn.arrayResult ?? fn.sort;
-  const results = [...modified, index].filter(
-    (v) => scope.get(v) === sorted || (counter && sorted === 'float64' && scope.get(v) === 'number'),
-  );
   // An integer local can be a number that the function returns.
-  const value = (v: string): Expr =>
-    scope.get(v) === sorted ? ref(v) : { kind: 'convert', target: 'float64', operand: ref(v), loc };
+  const whole = (v: string) => !!counter && sorted === 'float64' && scope.get(v) === 'number';
+  const value = (v: string): Expr => (whole(v) ? { kind: 'convert', target: 'float64', operand: ref(v), loc } : ref(v));
+  const results = fn.recordResult?.array
+    ? [...modified].filter((v) => v.endsWith('[]#id')).map(arrayName)
+    : [...modified, index].filter((v) => scope.get(v) === sorted || whole(v));
   for (const { result, expr } of parts) {
     // A limit that the contract does not name can be a local with the length of an array.
     const local = limit.kind === 'var' && !mentions(expr, limit.name);
@@ -329,8 +333,11 @@ export function guess(
       const weak = rewrite(expr, (e) => {
         if (e.kind === 'var' && e.name === result && v) return ((changed = true), value(v));
         // A loop that fills the result keeps what holds for all its elements.
-        if ((e.kind === 'length' || e.kind === 'index' || e.kind === 'iterate') && e.name === result && v)
-          return ((changed = true), { ...e, name: v });
+        if (e.kind === 'length' || e.kind === 'index' || e.kind === 'iterate') {
+          // Each field of an array of records has a name of its own.
+          if (v && (e.name === result || e.name.startsWith(result + '[]')))
+            return ((changed = true), { ...e, name: v + e.name.slice(result.length) });
+        }
         if (down)
           return e.kind === 'quantifier' && e.lower.kind === 'literal' && e.lower.value === 0
             ? ((changed = true), { ...e, lower: bin('+', i, num(1)) })
@@ -368,7 +375,7 @@ export function guess(
       });
       // The local can have the name of the result.
       if (!changed || (v !== result && mentions(weak, result))) continue;
-      const to = v && fn.arrayResult ? filled : out;
+      const to = v && (fn.arrayResult ?? fn.recordResult?.array) ? filled : out;
       add(weak, to);
       // An early return can leave the opposite fact about the visited prefix.
       if (weak.kind === 'quantifier') add({ kind: 'unary', op: '!', operand: weak, loc }, to);
@@ -430,7 +437,8 @@ export function guess(
   // An array that starts empty has at most the elements that each iteration pushes.
   const pushed = new Map<string, number>();
   for (const item of items)
-    if (item.kind === 'assign' && item.expr.kind === 'push')
+    // The arrays of an array of records grow together.
+    if (item.kind === 'assign' && item.expr.kind === 'push' && !/\[\]\./.test(item.name))
       pushed.set(item.name, (pushed.get(item.name) ?? 0) + item.expr.values.length);
   if (sort === 'number')
     for (const [name, count] of pushed)

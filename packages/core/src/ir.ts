@@ -91,6 +91,8 @@ export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'
 export const arrayName = (name: string) => name.split('[]')[0]!;
 /** The array that has a number for each object in an array of records. No field has this name. */
 export const identities = (name: string) => name + '[]#id';
+/** An `apply` of this name is the number of a new object, of which nothing is known. */
+export const newObject = '#object';
 /** How the source reads an element: `xs[i]`, or `xs[i].price` in an array of records. */
 export const elementName = (name: string, index: string) =>
   name.includes('[]') ? name.replace(/\[\](#id$)?/, () => `[${index}]`) : `${name}[${index}]`;
@@ -255,6 +257,8 @@ export type Expr = { loc: Location } & (
       element: string;
       position?: string;
       body: Expr;
+      /** `Promise.all` waits for the calls that a `map` starts. Only the guarantees of the function are known. */
+      waits?: true;
       /** The array has the keys of a Map, and the body tests whether the element is this key. */
       key?: Expr;
       sort?: ArraySort;
@@ -291,6 +295,9 @@ export type Expr = { loc: Location } & (
   | { kind: 'count'; array: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
+  // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
+  // If one is NaN, nothing is known about the order.
+  | { kind: 'sorted'; name: string; descending: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
@@ -334,6 +341,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'length':
     case 'array':
     case 'pick':
+    case 'sorted':
     case 'size':
     case 'collection':
     case 'null':
@@ -440,7 +448,7 @@ export function children(e: Expr): Expr[] {
   return found;
 }
 
-export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'filter';
+export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'findLast' | 'findLastIndex' | 'map' | 'filter';
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
 export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
@@ -474,6 +482,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'switch'; body: Stmt[] }
   // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
   | { kind: 'wait'; names: string[]; facts: Expr[] }
+  // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
+  | { kind: 'start'; values: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -501,6 +511,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'write':
       return [s.object, s.index, s.value].filter((e) => e !== undefined);
     case 'throw':
+    case 'start':
       return s.values;
     case 'wait':
       return s.facts;
@@ -559,6 +570,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** An array of these. Only the type of a schema gives a field that is one. See `zod-schemas.ts`. */
+  array?: true;
   /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
   nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
@@ -602,9 +615,11 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
+  /** The functions that calls pass by name for a parameter that no check reads, and those that they reach. */
+  passes?: { name: string; loc: Location }[];
   // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
   // which have the fields `key` and `value`.
-  records?: (Shape[number] & { array?: true; map?: true })[];
+  records?: (Shape[number] & { map?: true })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean; nil?: Nullable }[][];
   // Record returns carry ordered projections alongside a boolean completion
@@ -619,8 +634,8 @@ export interface Fn {
   newArray?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
-  // element.
-  recordResult?: { sort: Shape; array?: true; optional?: boolean };
+  // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.
+  recordResult?: { sort: Shape; array?: true; optional?: boolean; made?: true };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

@@ -207,7 +207,7 @@ export function use(d: Date, x: number, box: Box, options?: Options, context?: C
     ],
     ['let n = 0; const r = from(() => { n = 1; return d; }, 0); return n + +r;', closure],
     ['let n = 0; const r = size(box, () => { n = 1; }); return n + r;', closure],
-    ['return size(box, next);', /^Unknown or unsupported variable/],
+    ['return size(box, next);', /^size can call next with any arguments/],
   ];
   for (const [body, problem] of refused) {
     const use = `/** @ensures true */
@@ -783,4 +783,266 @@ export function up(x: number): number { return x > 5 ? x + 1 : x; }
   expect(up(10)).toBe(11);
   expect(() => up(0)).toThrow('up precondition failed');
   expect(() => up(1)).toThrow('up postcondition failed');
+});
+
+test('a call passes a function by its name only if the function changes nothing', async () => {
+  const run = `/** @trusted
+ * @ensures typeof result === 'number' */
+export function run(x: unknown, cb: Function, extra?: unknown): number { cb(x, extra); return 1; }
+interface B { n: number }
+let n = 0;
+`;
+  const pure = 'function g(x: number): number { return x; }';
+  const refused = /^run can call g with any arguments/;
+  const cases: [string, string, RegExp?][] = [
+    [pure, 'run(x, g)'],
+    [pure, 'run(x, g, { cb: g })'],
+    ['const g = (x: unknown): boolean => typeof x == "number" || x == null || Object.is(x, 1);', 'run(x, g)'],
+    ['function g(x: number): number { const y = x; if (!y) { return 1; } else return g(y) ?? 2; }', 'run(x, g)'],
+    // The two pass each other, which is no recursion that needs a measure.
+    ["/** @ensures typeof result === 'number' */ function g(x: number): number { return run(x, f); }", 'run(x, g)'],
+    // Only the contract of the trusted function counts.
+    ['/** @ensures result === 1 */ function g(x: number): number { return x; }', 'run(x, g)'],
+    ['', 'run(x, f)'],
+    // The trusted function can pass values that the types rule out, so code that they rule out can run.
+    ['function g(x: number, b: any): number { return x ?? (b.n = 1); }', 'run(x, g, b)', refused],
+    [
+      'function h(x: never): number { n = 1; return x; } function g(x: number): number { return typeof x === "number" ? x : h(x); }',
+      'run(x, g)',
+      refused,
+    ],
+    [
+      "function g(x: number): number { if (typeof x === 'number') return x; x satisfies never; n = 1; return 0; }",
+      'run(x, g)',
+      refused,
+    ],
+    // Each of these runs code of an object.
+    ['function g(v: unknown): string { return String(v); }', 'run(x, g)', refused],
+    ['function g(x: number): number { return x + 1; }', 'run(x, g)', refused],
+    ['function g(x: number): boolean { return x < 1; }', 'run(x, g)', refused],
+    ['function g(x: string): number { return x.length; }', 'run(x, g)', refused],
+    ['async function g(x: number): Promise<number> { return x; }', 'run(x, g)', refused],
+    [
+      "import { requires } from '@rattlescript/core'; function g(x: number): number { requires(x > 1); return 1; }",
+      'run(x, g)',
+      refused,
+    ],
+    [
+      "function g(x: number): number { if (typeof x === 'number') return x; x satisfies never; using y = x; return 0; }",
+      'run(x, g)',
+      /./,
+    ],
+    [
+      "import { requires as __rattlescript_js_requires } from '@rattlescript/core'; function g(x: number): number { __rattlescript_js_requires(x > 1); return 1; }",
+      'run(x, g)',
+      /./,
+    ],
+    [
+      "import { requires as __rattlescript_requires } from '@rattlescript/core'; function g(x: number): number { __rattlescript_requires(x > 1); return 1; }",
+      'run(x, g)',
+      refused,
+    ],
+    // The contract of a trusted function says nothing about arguments that it does not allow.
+    ['/** @trusted\n * @ensures true */ function g(x: number): string { return String(x); }', 'run(x, g)', refused],
+    [
+      "/** @trusted\n * @requires typeof v !== 'object'\n * @ensures true */ function h(v: unknown): string { return String(v); } function g(x: unknown): string { return h(x); }",
+      'run(x, g)',
+      refused,
+    ],
+    [
+      'function g(v: string): string;\n/** @trusted\n * @ensures true */\nfunction g(v: any): string { return v.trim(); }',
+      'run(x, g)',
+      refused,
+    ],
+    ['/** @trusted\n * @ensures true */\nfunction g(): string { return String(arguments[0]); }', 'run(x, g)', refused],
+    ['/** @trusted\n * @ensures true */ function g(v: unknown): number { return 1; }', 'run(x, g)'],
+    // These change something, also through a function that they call or pass.
+    ['function g(x: number): number { n = x; return n; }', 'run(x, g)', refused],
+    [
+      'function h(x: number): number { n = x; return n; } function g(x: number): number { return h(x); }',
+      'run(x, g)',
+      refused,
+    ],
+    [
+      'function h(x: number): number { n = x; return n; } function g(x: number): number { return run(x, h); }',
+      'run(x, g)',
+      refused,
+    ],
+    ['function g(b: B): void { b.n = 1; }', 'run(x, g, b)', refused],
+    ['function g(d: Date): void { d.setTime(0); }', 'run(x, g)', refused],
+    ['function g(x: number, y: number = (n = 1)): number { return x; }', 'run(x, g)', /./],
+    ['class K { static g(): void { n = 1; } }', 'run(x, K.g)', /./],
+    ['let g = (x: number): number => x;', 'run(x, g)', /./],
+  ];
+  for (const [code, call, problem] of cases) {
+    const f = `
+/** @ensures typeof result === 'number' */
+export function f(x: number, b: B): number { return ${call}; }
+`;
+    const { verified, problems } = await check(run + code + f);
+    expect(verified.includes('f'), code + call).toBe(!problem);
+    if (problem)
+      expect(
+        problems.map((p) => p.replace(/^\d+ /, '')),
+        code,
+      ).toContainEqual(expect.stringMatching(problem));
+  }
+});
+
+test('the names of inserted calls are reserved in a file without a contract', async () => {
+  const g = `export function g(v: number): number {
+  if (typeof v === 'number') return v;
+  v satisfies never;
+  const __rattlescript_js_v: any = v;
+  __rattlescript_js_v();
+  return 0;
+}
+`;
+  const { verified, problems } = await check(g);
+  expect(verified).toEqual([]);
+  expect(problems.join()).toContain('Reserved JSDoc helper identifier');
+});
+
+test('a trusted function is passed only if its callers see its own parameters', async () => {
+  const js = (g: string) => `/** @trusted
+ * @param {Function} cb
+ * @returns {number}
+ * @ensures result === 1 */
+function run(cb) { cb({}); return 1; }
+${g}
+/** @returns {number}
+ * @ensures result === 1 */
+export function f() { return run(g); }
+`;
+  const g = `/** @trusted
+ * @param {any} v
+ * @returns {string}
+ * @ensures typeof result === 'string' */
+const g = (v) => 'a';`;
+  const overload = `/**
+ * @overload
+ * @param {string} v
+ * @returns {string}
+ */
+`;
+  const escaped = `/** @trusted
+ * @returns {string}
+ * @ensures typeof result === 'string' */
+function g() { return String(argument\\u0073[0]); }`;
+  const file = join(root, 'signature.js');
+  const verified = async (code: string) => {
+    writeFileSync(file, js(code));
+    return (await verify([file])).verified.includes('f');
+  };
+  expect(await verified(g)).toBe(true);
+  expect(await verified(overload + g)).toBe(false);
+  expect(await verified(escaped)).toBe(false);
+});
+
+test('an isolated check passes no function that reaches a trusted one', async () => {
+  const code = (g: string) => `/** @trusted
+ * @param {any} cb
+ * @returns {number}
+ * @ensures result === 1 */
+function run(cb) { cb({}); return 1; }
+${g}
+/** @returns {number}
+ * @ensures result === 1 */
+export function f() { return run(g); }
+`;
+  const trusted = `/** @trusted
+ * @returns {string}
+ * @ensures typeof result === 'string' */
+function g() { return String(arguments[0]); }`;
+  const pure = `/** @param {unknown} x
+ * @returns {unknown}
+ * @ensures true */
+function g(x) { return x; }`;
+  const file = join(root, 'isolated-pass.js');
+  const run = async (g: string) => {
+    writeFileSync(file, code(g));
+    return (await verify([file], { isolated: true })).verified;
+  };
+  expect(await run(pure)).toContain('f');
+  expect(await run(trusted)).not.toContain('f');
+});
+
+test('a function that is passed inside another function counts for the checked one', async () => {
+  const code = (more: string) => `/** @trusted
+ * @ensures result === 1 */
+export function run(cb: Function): number { cb({}); return 1; }
+function g(x: unknown): unknown { return x; }
+${more}
+/** @ensures result === 1 */
+export function f(x: number): number {
+  const inner = (y: number): number => { const r = run(g); return y > 1 ? r : 1; };
+  return inner(x);
+}
+`;
+  expect((await check(code(''))).verified).toContain('f');
+  const changed = await check(code('let n = 0;\n// @ts-ignore\ng = () => { n = 1; };'));
+  expect(changed.verified).not.toContain('f');
+});
+
+test('a trusted function cannot write to an argument', async () => {
+  const cases: [string, string?][] = [
+    ['(m: M): number { m.id = 9;', 'm.id'],
+    ['(m: M): number { m.next!.n++;', 'm.next!.n'],
+    ['(m: any): number { delete (m as M).next;', '(m as M).next'],
+    ['(m: unknown): number { (m as number[])[0] = 1;', '(m as number[])[0]'],
+    ['(m: M): number { const f = () => { m.id = 9; }; f();', 'm.id'],
+    ['(m: M): number { (m satisfies M).id = 9;', '(m satisfies M).id'],
+    ['(m: M): number { ({ a: m.id } = { a: 9 });', 'm.id'],
+    ['(m: M): number { [, ...[m.id = 3]] = [1, 9];', 'm.id'],
+    ['(m: M): number { for ({ ...m.next } of [{ n: 3 }]) {}', 'm.next'],
+    ['(m?: M): number { m ??= { id: 1 }; m.id = 9;', 'm.id'],
+    ['(m?: M): number { m = m || { id: 1 }; m.id = 9;', 'm.id'],
+    ['(m?: M): number { var m: M | undefined = (m as M) ?? { id: 1 }; m!.id = 9;', 'm!.id'],
+    ['(m: M): number { var m: M; m.id = 9;', 'm.id'],
+    ['({ next }: M): number { next!.n = 9;', 'next!.n'],
+    ['(m: M): number { m = { id: 1 }; m.id = 9;'],
+    ['(m: M): number { (m as any) = { id: 1 }; m.id = 9;'],
+    ['(m: M): number { ({ m } = { m: { id: 1 } }); m.id = 9;'],
+    ['(m: M): number { var m: M = { id: 1 }; m.id = 9;'],
+    ['(m: M): number { for (var m of [{ id: 1 } as M]) m.id = 9;'],
+    ['(m: M): number { [m] = [{ id: 1 }]; m.id = 9;'],
+    ['(m: M): number { const c = { ...m }; c.id = 9;'],
+    ['(m: M): number { const f = (m: M) => { m.id = 1; }; f({ id: 2 });'],
+  ];
+  for (const [code, target] of cases) {
+    const { verified, problems } = await check(`interface M { id: number; next?: { n: number } }
+/** @trusted
+ * @ensures result === 9 */
+export function bump${code} return 9; }
+/** @requires m.id === 1
+ * @ensures result === 1 */
+export function use(m: M): number { bump(m); return m.id; }
+`);
+    expect(verified, code).toEqual(target ? [] : ['use']);
+    if (target)
+      expect(problems.join(), code).toContain(
+        `Cannot trust bump: it changes ${target}, and a trusted function cannot change an argument`,
+      );
+  }
+});
+
+test('a write is found whatever the contract says of the parameter', async () => {
+  const cases: [string, string, string][] = [
+    ['m: M', '(m as W).id = 9;', 'm.id'],
+    ['xs: readonly number[]', '(xs as number[])[0] = 9;', 'xs[0]'],
+    ['{ n }: { readonly n: M }', '(n as W).id = 9;', 'n.id'],
+  ];
+  for (const [param, write, read] of cases)
+    for (const claim of ['', `result !== ${read} + 1 && `]) {
+      const { verified, problems } = await check(`interface M { readonly id: number }
+type W = { id: number };
+/** @trusted
+ * @ensures ${claim}result === 9 */
+export function bump(${param}): number { ${write} return 9; }
+/** @ensures result === 9 */
+export function use(${param}): number { return bump(${param.startsWith('{') ? '{ n }' : param.split(':')[0]}); }
+`);
+      expect(verified, write + claim).toEqual([]);
+      expect(problems.join(), write + claim).toContain('Cannot trust bump: it changes');
+    }
 });
