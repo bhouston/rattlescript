@@ -232,30 +232,28 @@ export function arrayKeys(type: ts.Type, checker: ts.TypeChecker): Keys {
   return ofType(type, 0);
 }
 
-const readsResult = new WeakMap<ts.Node, boolean>();
+const given = new WeakMap<ts.Node, boolean>();
 /**
- * Whether the contract of a function reads an array in the object that the function returns. A read that this leaves
- * out is an error, because the result then has no arrays. See `objectResult`.
+ * Whether callers can read the arrays in the object that a function returns, because its contract reads one or the
+ * object has nothing else. A read that this leaves out is an error, because the result then has no arrays. See
+ * `objectResult`.
  */
-export function readsResultArray(fn: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
-  const known = readsResult.get(fn);
+export function givesArrays(fn: ts.SignatureDeclaration, checker: ts.TypeChecker): boolean {
+  const known = given.get(fn);
   if (known !== undefined) return known;
   const { body } = fn as ts.FunctionLikeDeclaration;
-  const arrays = arrayKeys(returnType(fn, checker), checker);
+  const type = returnType(fn, checker);
+  const arrays = arrayKeys(type, checker);
   const reads = (all: Keys, read: Keys): boolean =>
     [...all].some(([key, inner]) => read.has(key) && (!inner.size || reads(inner, read.get(key)!)));
-  const found =
-    arrays.size > 0 &&
-    !!body &&
-    ts.isBlock(body) &&
-    body.statements.some((clause) => {
-      const call = ts.isExpressionStatement(clause) ? clause.expression : undefined;
-      if (!call || !ts.isCallExpression(call) || marker(checker, call) !== 'ensures') return false;
-      const post = call.arguments[0];
-      const result = post && ts.isArrowFunction(post) ? post.parameters[0] : undefined;
-      return !!result && reads(arrays, readKeys(result.name, checker, false));
-    });
-  readsResult.set(fn, found);
+  // An object with only arrays has no other model.
+  const only = checker.getPropertiesOfType(type).every(({ name }) => arrays.get(name)?.size === 0);
+  const read = (clause: ts.Statement) => {
+    const result = resultOf(clause, checker);
+    return !!result && reads(arrays, readKeys(result.name, checker, false));
+  };
+  const found = arrays.size > 0 && !!body && (only || (ts.isBlock(body) && body.statements.some(read)));
+  given.set(fn, found);
   return found;
 }
 
@@ -266,7 +264,7 @@ function returnedKeys(node: ts.Expression, checker: ts.TypeChecker): Keys {
   const declared =
     fn && (ts.isFunctionDeclaration(fn) || (ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent)));
   if (!declared) return new Map();
-  return readsResultArray(fn, checker) && !givesElement(fn, checker)
+  return givesArrays(fn, checker) && !givesElement(fn, checker)
     ? arrayKeys(returnType(fn, checker), checker)
     : new Map();
 }
@@ -289,12 +287,21 @@ function passedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
   return !!taken && !!pickedLocals(argument as ts.Expression, checker) && unreadParameter(taken, checker);
 }
 
+/** The parameter of an `ensures` clause that stands for the result. */
+const resultOf = (clause: ts.Expression | ts.Statement, checker: ts.TypeChecker) => {
+  const call = ts.isExpressionStatement(clause) ? clause.expression : clause;
+  const post = ts.isCallExpression(call) && marker(checker, call) === 'ensures' ? call.arguments[0] : undefined;
+  return post && ts.isArrowFunction(post) ? post.parameters[0] : undefined;
+};
+
 /**
- * Whether an expression is a parameter, a top-level constant or an object in a field of one, also by the name of a
- * `const`. No element of an array is, nor what a callback gets.
+ * Whether an expression is a parameter, a top-level constant, the result of a function or an object in a field of one,
+ * also by the name of a `const`. No element of an array is, nor what a callback gets. The arrays in a result have
+ * lengths of their own, or none that code can read. See `objectResult`.
  */
 function outsideArrays(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (wrapped(node)) return outsideArrays(node.expression, checker);
+  if (ts.isCallExpression(node)) return !!called(node, checker);
   if (isAccess(node)) return literalKey(node) !== undefined && outsideArrays(node.expression, checker);
   const declaration = ts.isIdentifier(node) && valueSymbol(node, checker)?.valueDeclaration;
   return !!declaration && declaredOutside(declaration, checker);
@@ -306,7 +313,11 @@ function declaredOutside(declaration: ts.Declaration, checker: ts.TypeChecker): 
     if (ts.isArrayBindingPattern(root.parent)) return false;
     root = root.parent.parent;
   }
-  if (ts.isParameter(root)) return !ts.findAncestor(root.parent.parent, ts.isFunctionLike);
+  if (ts.isParameter(root))
+    return (
+      !ts.findAncestor(root.parent.parent, ts.isFunctionLike) ||
+      (ts.isCallExpression(root.parent.parent) && resultOf(root.parent.parent, checker) === root)
+    );
   if (!ts.isVariableDeclaration(root) || !(ts.getCombinedNodeFlags(root) & ts.NodeFlags.Const)) return false;
   if (!root.initializer) return false;
   return !ts.findAncestor(root, ts.isFunctionLike) || outsideArrays(root.initializer, checker);
