@@ -5,7 +5,7 @@ import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { mayDerive } from './patches.js';
+import { baseOf, mayDerive } from './patches.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
 import { topLevel } from './untrusted.js';
@@ -107,12 +107,19 @@ const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isF
  * static member. So a store that can break what a checked method assumes about an object has to stop that method.
  */
 export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
-  /** Whether code is in a method that is checked: one with a contract, or any of a class with an invariant. */
+  /** Whether a class or one of its base classes has an invariant, which each of its members is checked to keep. */
+  const keepsInvariant = (cls: ts.ClassDeclaration, seen = new Set<ts.Node>()): boolean => {
+    if (classInvariants(cls).length) return true;
+    const base = baseOf(cls);
+    const above = base && checker.getTypeAtLocation(base.expression).getSymbol()?.valueDeclaration;
+    return !!above && ts.isClassDeclaration(above) && !seen.has(above) && keepsInvariant(above, seen.add(cls));
+  };
+  /** Whether code is in a method that is checked: one with a contract, or any of a class that keeps an invariant. */
   const checkedMember = (node: ts.Node) => {
     const cls = topLevel(node);
     const member = contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
     if (!member || !ts.isClassElement(member) || isStaticMember(member)) return false;
-    const all = classInvariants(cls).length > 0;
+    const all = keepsInvariant(cls);
     // The check of the constructor covers the first value of a field, but no function in it.
     return ts.isPropertyDeclaration(member) ? all && node === member : all || hasContractTag(member);
   };

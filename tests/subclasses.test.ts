@@ -270,7 +270,8 @@ describe('the invariant of a base class', () => {
     const report = await check(source);
     expect(report.verified).toEqual([]);
     expect(report.messages.join('\n')).toMatch(
-      /Cannot use the invariant of Base, because (a class expression|the class Local) may extend Base and is not declared at the top level/,
+      // The store in such a class is found first.
+      /Cannot use the invariant of Base, because field x is changed in line \d+ of main\.ts by code that is not checked/,
     );
     const object = new (run(source, 'Derived').Derived)();
     object.poke();
@@ -306,7 +307,9 @@ export const Derived = class extends Base {
 `;
     const report = await check(source, 'js');
     expect(report.verified).not.toContain('Base.get');
-    expect(report.messages.join('\n')).toMatch(/a class expression may extend Base/);
+    expect(report.messages.join('\n')).toMatch(
+      /Cannot use the invariant of Base, because field x is changed in line 12/,
+    );
     const object = new (run(source, 'Derived').Derived)();
     object.poke();
     expect(object.get()).toBe(-5);

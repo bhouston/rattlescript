@@ -141,7 +141,7 @@ export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, 
   return { found, members };
 }
 
-const baseOf = (cls: ts.ClassLikeDeclaration) =>
+export const baseOf = (cls: ts.ClassLikeDeclaration) =>
   cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
 
 /** Every class of a file with a base class, also one in a function or an expression. */
