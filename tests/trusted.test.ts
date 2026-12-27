@@ -127,7 +127,7 @@ export function nine(d: Date): 9 { return toDate<Date, Nine>(d).getDay(); }
 
 test('a function that only passes a parameter on to a trusted function does not read it', async () => {
   const given =
-    '16 context of toDate can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in';
+    '16 context of toDate can be a function, and this one could change something. Leave it out, or pass undefined, a checked function by its name or a function that is a parameter, as in options?.in';
   const field = '16 Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record';
   const cases: [string, string[]][] = [
     ['+toDate(d, options?.in)', []],
@@ -175,6 +175,8 @@ export function size(box: Box, other: unknown): number { return box.list.length;
     ['true', 'return +now(context) + +now(3) + +now("x");', []],
     ['true', 'return +same(d, { in: options?.in });', []],
     ['true', 'return size(box, box) + size(box, d) + size(box, x > 1);', []],
+    ['true', 'return size(box, next) + size(box, use);', []],
+    ['result === 0', 'return size(box, use);', ['Postcondition failed']],
     // Nothing is known of the result.
     ['result === 0', 'return +from(options?.in || d, 0);', ['Postcondition failed']],
     ['result === 0', 'return size(box, 0);', ['Postcondition failed']],
@@ -207,7 +209,6 @@ export function use(d: Date, x: number, box: Box, options?: Options, context?: C
     ],
     ['let n = 0; const r = from(() => { n = 1; return d; }, 0); return n + +r;', closure],
     ['let n = 0; const r = size(box, () => { n = 1; }); return n + r;', closure],
-    ['return size(box, next);', /^Unknown or unsupported variable/],
   ];
   for (const [body, problem] of refused) {
     const use = `/** @ensures true */
@@ -783,4 +784,54 @@ export function up(x: number): number { return x > 5 ? x + 1 : x; }
   expect(up(10)).toBe(11);
   expect(() => up(0)).toThrow('up precondition failed');
   expect(() => up(1)).toThrow('up postcondition failed');
+});
+
+test('a call passes a function by its name only if the function changes nothing', async () => {
+  const run = `/** @trusted
+ * @ensures typeof result === 'number' */
+export function run(x: number, cb: Function, extra?: unknown): number { cb(x, extra); return 1; }
+interface B { n: number }
+let n = 0;
+`;
+  const pure = 'function g(x: number): number { return x; }';
+  const refused = /can be a function, and this one could change something|^Unverified callee|^Unknown or unsupported/;
+  const cases: [string, string, RegExp?][] = [
+    [pure, 'run(x, g)'],
+    [pure, 'run(x, f, { cb: g })'],
+    ['const g = (x: number): number => x;', 'run(x, g)'],
+    ['', 'run(x, f)'],
+    // The two pass each other, which is no recursion that needs a measure.
+    ["/** @ensures typeof result === 'number' */ function g(x: number): number { return run(x, f); }", 'run(x, g)'],
+    // Only the contract of the trusted function counts.
+    ['/** @ensures result === 1 */ function g(x: number): number { return x; }', 'run(x, g)'],
+    ['function g(x: number): number { n = x; return n; }', 'run(x, g)', refused],
+    [
+      'function h(x: number): number { n = x; return n; } function g(x: number): number { return h(x); }',
+      'run(x, g)',
+      refused,
+    ],
+    [
+      'function h(x: number): number { n = x; return n; } function g(x: number): number { return run(x, h); }',
+      'run(x, g)',
+      refused,
+    ],
+    ['function g(b: B): void { b.n = 1; }', 'run(x, g, b)', refused],
+    ['function h(b: B): void { b.n = 1; } function g(b: B): void { h(b); }', 'run(x, g, b)', refused],
+    ['function g(d: Date): void { d.setTime(0); }', 'run(x, g)', refused],
+    ['class K { static g(): void { n = 1; } }', 'run(x, K.g)', /./],
+    ['let g = (x: number): number => x;', 'run(x, g)', refused],
+  ];
+  for (const [code, call, problem] of cases) {
+    const f = `
+/** @ensures typeof result === 'number' */
+export function f(x: number, b: B): number { return ${call}; }
+`;
+    const { verified, problems } = await check(run + code + f);
+    expect(verified.includes('f'), code + call).toBe(!problem);
+    if (problem)
+      expect(
+        problems.map((p) => p.replace(/^\d+ /, '')),
+        code,
+      ).toContainEqual(expect.stringMatching(problem));
+  }
 });

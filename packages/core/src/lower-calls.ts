@@ -426,7 +426,7 @@ function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: 
 }
 
 const givenFunction = (input: string, name: string) =>
-  `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
+  `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined, a checked function by its name or a function that is a parameter, as in options?.in`;
 
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
@@ -599,8 +599,13 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       const locals =
         pickedLocals(passed, checker) ?? (isCallable(checker.getTypeAtLocation(passed)) ? undefined : [passed]);
       // Nothing reads the values, but evaluating them can need a proof.
-      for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name)))
-        unread.push(lowering.expression(local, scope, mode).expr);
+      for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name))) {
+        const named = lowering.signatureOf(local);
+        if (!named) unread.push(lowering.expression(local, scope, mode).expr);
+        else if (named.methods || named.uncallable || named.fn.spec || named.fn.lemma)
+          fail(local, givenFunction(input, target.fn.name));
+        else (fn.passes ??= []).push({ name: named.fn.name, loc: location(local) });
+      }
       return [];
     }
     // A default also replaces undefined.
