@@ -289,7 +289,7 @@ In a constructor, a read that only tests the value is accepted, as in `if (this.
 
 **Other ways to read a field early are not found,** and a proof can then rely on a field that is `undefined`. Examples are:
 
-- a function that gets `this` through `bind`, `apply` or `arguments`, or as the second argument of `forEach`
+- a function that gets `this` through `bind`, `apply` or `arguments`, through `call` if the function comes from a list, or as the second argument of `forEach`
 - a function or an object whose type is `any`, as in `handlers.run = () => this.start; handlers.run()` with `handlers: any`
 - a callback that another object keeps and calls before the constructor ends
 - a function that calls itself with other arguments

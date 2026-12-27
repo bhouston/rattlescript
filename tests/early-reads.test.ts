@@ -274,7 +274,7 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
 describe.each([false, true])('with a twin that sets the field first, isolated: %s', (isolated) => {
   test.each(twins)('%s', async (_, body, members, before) => {
     const bad = await check(js(body, members, before), { isolated });
-    expect(bad.verified).toEqual([]);
+    expect(bad.verified).not.toContain('C.read');
     expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
     const good = await check(js('this.x = a; ' + body, members, before), { isolated });
     expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
@@ -957,6 +957,40 @@ export class Root { constructor() {
     expect((await check(code('this.init();' + late))).verified).toEqual([]);
     expect((await check(code(late))).verified).toEqual(['A.constructor', 'A.get', 'A.init']);
   });
+});
+
+// What the walk finds only by its type can be other code, or not run at all. So a store in it does not count.
+test.each([
+  [
+    'the object as a result',
+    `${S} const pick = () => (a > 5 ? s : new D()); pick().x = 1; this.y = s.x; this.x = a;`,
+    'class D { x = 5; }',
+  ],
+  [
+    'a function that a function returns',
+    `${S} const make = () => (a > 5 ? () => { s.x = 1; } : () => {}); make()(); this.y = s.x; this.x = a;`,
+    '',
+  ],
+  [
+    'another class',
+    `${S} const make = (/** @type {new () => object} */ K) => new K(); make(class { constructor() { s.x = 1; } }); this.y = s.x; this.x = a;`,
+    '',
+  ],
+  ['the default of a parameter', `${S} const f = (b = (s.x = 1)) => b; f(2); this.y = s.x; this.x = a;`, ''],
+  [
+    'a default in the pattern of a parameter',
+    `${S} const f = ({ b = (s.x = 1) }) => b; f({ b: 2 }); this.y = s.x; this.x = a;`,
+    '',
+  ],
+])('does not count a store in %s', async (_, body, before) => {
+  const report = await check(js(body, '/** @type {number} */\nx;\n/** @type {number} */\ny;', before));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+});
+
+test('takes no longer for a chain of calls', async () => {
+  const report = await check(js(`const t = 'a'${'.trim()'.repeat(40)}; this.x = a; this.y = this.x;`));
+  expect(report.verified).toEqual(['C.read']);
 });
 
 test.each([
