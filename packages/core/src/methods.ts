@@ -1184,8 +1184,8 @@ export class Methods {
   /** The first place that may store an array in the field which is not new. */
   private oldArray(cls: ts.ClassDeclaration, field: string): ts.Node | undefined {
     const files = this.program();
-    // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So the rest
-    // counts where the original has it.
+    // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So only the
+    // classes count there. The original counts as a whole, as only it has the constants and types of the module.
     const generated = files.filter((file) => this.checked?.generated?.has(resolve(file.fileName)));
     const kept = new Set(
       generated.flatMap((file) => file.statements.filter(ts.isClassDeclaration).map((c) => classPlace(c))),
@@ -1194,7 +1194,7 @@ export class Methods {
       const file = node.getSourceFile();
       const top = ts.findAncestor(node, ({ parent }) => parent === file)!;
       const checked = ts.isClassDeclaration(top) && kept.has(classPlace(top));
-      return generated.includes(file) ? checked : !checked;
+      return !generated.includes(file) || checked;
     };
     // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
     const isNew = (value: ts.Expression) =>
@@ -2233,7 +2233,9 @@ export class Methods {
         const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
         // A call can take any overload, so the result is known only if all declare the same one.
         const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
-        return new Set(overloads.map((m) => m.type?.getText())).size > 1 ? [undefined] : overloads.slice(0, 1);
+        return new Set(overloads.map((m) => (ts.getJSDocReturnType(m) ?? m.type)?.getText())).size > 1
+          ? [undefined]
+          : overloads.slice(0, 1);
       }
       return [];
     });
