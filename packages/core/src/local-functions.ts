@@ -101,7 +101,7 @@ export function changedObject(
     const type = checker.getNonNullableType(checker.getTypeAtLocation(direct));
     const platform = type.getSymbol()?.valueDeclaration;
     // Checked code cannot read an object such as `document`.
-    if (!whole && platform && platformFile(platform.getSourceFile()) && !checker.isArrayLikeType(type)) return false;
+    if (!whole && platform && platformFile(platform.getSourceFile()) && !type.getNumberIndexType()) return false;
     return from !== of || !ts.isIdentifier(direct) || !ts.isVariableDeclaration(at) || !keepsObject(at, checker);
   };
   const root = (node: ts.Expression): ts.Expression => {

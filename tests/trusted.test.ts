@@ -1286,6 +1286,7 @@ test('a trusted function cannot write to an object of the module that a caller c
     ['const all: Item[] = [];\nconst [first] = all;', 'first!.id = 7;', 'first!.id'],
     ['class Store { static last: Item = { id: 0 }; }', 'Store.last.id = 7;', 'Store.last.id'],
     ['const now = new Error();', 'now.message = `${n}`;'],
+    ['export const all = new Float64Array(2);', 'all[0] = 7;', 'all[0]'],
   ];
   for (const [code, body, target] of cases) {
     const { verified, problems } = await check(`interface Item { id: number }
