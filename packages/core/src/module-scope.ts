@@ -316,9 +316,7 @@ export function inertArrowBinding(
 
 // The arrow itself must supply the signature. A type on the binding could hide
 // numeric names such as int, and with them an obligation.
-export function arrowBinding(
-  d: ts.Node,
-): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+export function arrowBinding(d: ts.Node): boolean {
   return (
     inertArrowBinding(d) &&
     !d.type &&

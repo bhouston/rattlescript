@@ -293,7 +293,6 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
               : 'Expected its implementation')
         : 'a function without a name. Expected a named function';
     }
-    if (ts.isArrowFunction(node)) return 'an async arrow function. Declare it as async function with a name';
     if (ts.isModuleDeclaration(node)) return 'a namespace. Declare its functions at the top level of a file';
     if (ts.isEnumDeclaration(node)) return 'an enum. Declare a constant for each value';
     if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node))
@@ -1816,7 +1815,13 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
-        if (inertArrowBinding(item) && !arrowBinding(item)) fail(item, 'Unsupported top-level arrow declaration');
+        if (inertArrowBinding(item) && !arrowBinding(item))
+          fail(
+            item,
+            isAsync(item.initializer) && !isNative(file)
+              ? `Unsupported type on ${item.name.text}. Write the types of an async arrow function on its parameters and its result, as in async (x: number): Promise<number> => ...`
+              : 'Unsupported top-level arrow declaration',
+          );
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
@@ -1890,7 +1895,7 @@ export function lower(
               (m) =>
                 m.kind !== ts.SyntaxKind.ExportKeyword &&
                 m.kind !== ts.SyntaxKind.DefaultKeyword &&
-                !(m.kind === ts.SyntaxKind.AsyncKeyword && ts.isFunctionDeclaration(node) && !isNative(file)),
+                !(m.kind === ts.SyntaxKind.AsyncKeyword && !isNative(file)),
             ))
         ) {
           return fail(node, unsupportedStatement(node, isNative(file)));

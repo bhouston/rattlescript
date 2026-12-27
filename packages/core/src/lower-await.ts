@@ -212,7 +212,7 @@ function standsAlone(node: ts.AwaitExpression): boolean {
       parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
       ts.isExpressionStatement(parent.parent)
     );
-  return ts.isExpressionStatement(parent) || ts.isReturnStatement(parent);
+  return ts.isExpressionStatement(parent) || ts.isReturnStatement(parent) || ts.isArrowFunction(parent);
 }
 
 /**
@@ -413,12 +413,13 @@ export function awaited(
 }
 
 /**
- * Whether `return e` in an async function gives its caller the promise `e`. In a `try` statement, JavaScript leaves the
- * block before the promise settles, so no `catch` sees a rejection, and only `return await e` is like the model.
+ * Whether `return e`, or `=> e`, in an async function gives its caller the promise `e`. In a `try` statement, JavaScript
+ * leaves the block before the promise settles, so no `catch` sees a rejection, and only `return await e` is like the
+ * model.
  */
 function returnsPromise(declaration: ts.Node, node: ts.Expression): boolean {
   const parent = skipParentheses(node);
-  if (!ts.isReturnStatement(parent) || !isAsync(declaration)) return false;
+  if (!(ts.isReturnStatement(parent) || parent === declaration) || !isAsync(declaration)) return false;
   if (ts.findAncestor(parent, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n))))
     fail(
       node,
