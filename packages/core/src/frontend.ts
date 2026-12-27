@@ -100,7 +100,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { readKeys, unreadParameter } from './read-keys.js';
+import { lengthsRead, readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
@@ -2329,7 +2329,7 @@ export function lower(
                   ? packageElements(param, type, checker, numericPolicy)
                   : part?.array
                     ? ofSchema
-                    : elementsShape(array, checker, numericPolicy)));
+                    : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, reading(keys)) ??

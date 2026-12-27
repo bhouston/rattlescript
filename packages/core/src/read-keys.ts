@@ -12,6 +12,9 @@ import { topLevel } from './untrusted.js';
 /** The names that code reads from an object by a literal key, and those that it reads from the value of each. */
 export interface Keys extends Map<string, Keys> {}
 
+const isAccess = (node: ts.Node): node is ts.AccessExpression =>
+  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+
 /** The literal key of `p.x` or `p['x']`. */
 export function literalKey(node: ts.AccessExpression): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
@@ -192,6 +195,58 @@ function passedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (!ts.isCallExpression(call)) return false;
   const taken = called(call, checker)?.parameters[call.arguments.indexOf(argument as ts.Expression)];
   return !!taken && !!pickedLocals(argument as ts.Expression, checker) && unreadParameter(taken, checker);
+}
+
+/**
+ * Whether an expression is a parameter, a top-level constant or an object in a field of one, also by the name of a
+ * `const`. No element of an array is, nor what a callback gets.
+ */
+function outsideArrays(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (wrapped(node)) return outsideArrays(node.expression, checker);
+  if (isAccess(node)) return literalKey(node) !== undefined && outsideArrays(node.expression, checker);
+  const declaration = ts.isIdentifier(node) && valueSymbol(node, checker)?.valueDeclaration;
+  return !!declaration && declaredOutside(declaration, checker);
+}
+
+function declaredOutside(declaration: ts.Declaration, checker: ts.TypeChecker): boolean {
+  let root: ts.Node = declaration;
+  while (ts.isBindingElement(root)) {
+    if (ts.isArrayBindingPattern(root.parent)) return false;
+    root = root.parent.parent;
+  }
+  if (ts.isParameter(root)) return !ts.findAncestor(root.parent.parent, ts.isFunctionLike);
+  if (!ts.isVariableDeclaration(root) || !(ts.getCombinedNodeFlags(root) & ts.NodeFlags.Const)) return false;
+  if (!root.initializer) return false;
+  return !ts.findAncestor(root, ts.isFunctionLike) || outsideArrays(root.initializer, checker);
+}
+
+/**
+ * The names of the fields of elements whose length a function or one that it calls reads, as in
+ * `orders[i].items.length`, also by another name of the field. A read that this leaves out is an error, because it has
+ * no input.
+ */
+export function lengthsRead(fn: ts.Node, checker: ts.TypeChecker): Set<string> {
+  const found = new Set<string>();
+  const seen = new Set<ts.Node>();
+  const nameField = (node: ts.Expression): void => {
+    if (wrapped(node)) return nameField(node.expression);
+    const key = isAccess(node) ? literalKey(node) : undefined;
+    if (key !== undefined && !outsideArrays(node, checker)) found.add(key);
+    const d = ts.isIdentifier(node) && valueSymbol(node, checker)?.valueDeclaration;
+    if (d && ts.isBindingElement(d) && !declaredOutside(d, checker)) found.add((d.propertyName ?? d.name).getText());
+    if (d && ts.isVariableDeclaration(d) && d.initializer && !ts.isIdentifier(d.initializer)) nameField(d.initializer);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'length') nameField(node.expression);
+    const target = ts.isCallExpression(node) && called(node, checker);
+    if (target && !seen.has(target)) {
+      seen.add(target);
+      visit(target);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(fn);
+  return found;
 }
 
 /**
