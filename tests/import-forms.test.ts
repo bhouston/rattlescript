@@ -484,6 +484,23 @@ test('a relative import runs its module, so the module is checked even if nothin
   expect(bare.messages.join('\n')).toContain('An import without a name is unsupported');
 });
 
+test('a constant that depends on a replaced built-in is found in a shorthand property too', async () => {
+  const main = (argument: string) => `export { y } from './patch.js';
+const x = Math.max(1, 2) === 2;
+/** @ensures result === p.x */
+function same(p: { x: boolean }): boolean { return p.x; }
+/** @ensures result */
+export function f(): boolean { return same(${argument}); }`;
+  const report = (argument: string, patch: string) =>
+    check({ 'main.ts': main(argument), 'patch.ts': `export const y = 1;\n${patch}` });
+  for (const argument of ['{ x }', '{ x: x }']) {
+    const { verified, messages } = await report(argument, 'Math.max = () => 0;');
+    expect(verified, argument).toEqual(['same']);
+    expect(messages.join('\n')).toContain('x may be replaced by code that is not checked, at patch.ts:2');
+    expect(await report(argument, '')).toMatchObject({ verified: ['f', 'same'], messages: [] });
+  }
+});
+
 test('a re-export of a package obeys the rules for its declarations', async () => {
   const main = "import { one } from './a.js';\n" + typed('f', 2).replace('return 2', 'return one()');
   const files = { 'main.ts': main, 'a.ts': "export * from 'lib';", 'types/lib.d.ts': declared('one', 2) };

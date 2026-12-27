@@ -2475,7 +2475,8 @@ function lowerWith(
       : [copy];
     for (const node of read) standardCalls(node, written, own);
   }
-  const others = unknownObjects(accessed.get(checked)!, root);
+  const used = accessed.get(checked)!;
+  const others = unknownObjects(used, root);
   if (others.length) checked.others = others;
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
@@ -2496,9 +2497,18 @@ function lowerWith(
     delete checked.globals;
     delete checked.preserves;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
-  } else if ((storesCell || resizes) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
+  } else if (
+    (storesCell ||
+      resizes ||
+      // An object that is not one of a class can be an array.
+      used.some(
+        ({ key, kind, type }) =>
+          kind === 'write' && key === 'length' && typeof (type && methods.kindOfName(type)) !== 'object',
+      )) &&
+    bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort)))
+  )
     // A readonly array can be the array of a field.
-    fail((storesCell ?? resizes)!, 'A write to an array is unsupported in a method with a readonly array');
+    fail(storesCell ?? resizes ?? root, 'A write to an array is unsupported in a method with a readonly array');
   if (sized && changesMap)
     fail(
       sized,
@@ -2512,7 +2522,6 @@ function lowerWith(
     );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
-  const used = accessed.get(checked)!;
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh);
   const getter = ts.isGetAccessorDeclaration(root);
   if (change && !base && (getter || ts.isMethodDeclaration(root)) && !permissionOf(root, 'writes'))
