@@ -833,36 +833,81 @@ describe('an object of a subclass stands where the type names another subclass',
     expect((await check(files(right))).verified).toContain('H.f');
   });
 
-  // `D` lacks the field `z` of `M`, so TypeScript rejects a `D` as an `M`. It accepts each of these objects.
+  // TypeScript accepts each object as an `M`, also where `D` lacks the field `z` of `M`.
+  const mix = `/**
+ * @template T, U
+ * @param {T} a
+ * @param {U} b
+ * @returns {T & U}
+ */
+function mix(a, b) {
+  for (const k in b) if (!(k in /** @type {any} */ (a))) /** @type {any} */ (a)[k] = b[k];
+  return /** @type {any} */ (a);
+}`;
+  const own = 'class M extends B { z = 1; }';
   test.each([
-    ['a subclass that inherits the override', 'class E extends D { z = 1; }', 'new E()', 'v() { return -5; }'],
-    ['a field that Object.assign adds', '', 'Object.assign(new D(), { z: 1 })', 'v() { return -5; }'],
-    ['fields that a spread merges', '', '{ ...new M(), ...new D() }', 'v = () => -5;'],
-  ])('%s', async (_, more, object, override) => {
-    const source = (code: string) => `class B {
+    [
+      'a subclass that inherits the override',
+      `${own}\nclass D extends B { OVERRIDE }\nclass E extends D { z = 1; }`,
+      'new E()',
+    ],
+    ['a field that Object.assign adds', `${own}\nclass D extends B { OVERRIDE }`, 'Object.assign(new D(), { z: 1 })'],
+    ['a field that a function adds', `${own}\nclass D extends B { OVERRIDE }\n${mix}`, 'mix(new D(), new M())'],
+    [
+      'a field that a comment declares',
+      `${own}\nclass D extends B { constructor() { super(); /** @type {number} */ this.z; } OVERRIDE }`,
+      'new D()',
+    ],
+    [
+      'a field of a class between',
+      'class Mid extends B { z = 1; }\nclass M extends Mid {}\nclass D extends Mid { OVERRIDE }',
+      'new D()',
+    ],
+  ])('%s', async (_, code, object) => {
+    const method = (ensures: string, value: number) =>
+      `/** @ensures ${ensures}\n   * @returns {number} */\n  v() { return ${value}; }`;
+    const source = (override: string) => `class B {
   x = 0;
-  /** @ensures result >= 0
-   * @returns {number} */
-  v() { return 0; }
+  ${method('result >= 0', 0)}
 }
-export class M extends B {
-  z = 1;
-}
-class D extends B { ${override} }
+${code.replace('OVERRIDE', `\n  ${override}\n`)}
 export class H {
   /** @ensures result >= 0
    * @param {M} b
    * @returns {number} */
   f(b) { return b.v(); }
 }
-${code}`;
-    const wrong = source(`${more}\nexport const f = () => new H().f(${object});\n`);
+export const f = () => new H().f(${object});
+`;
+    const wrong = source(method('true', -5));
+    expect(run(wrong, 'f')['f']()).toBe(-5);
+    for (const isolated of [false, true]) {
+      const verified = async (text: string) => (await check({ 'a.js': text }, isolated)).verified;
+      expect(await verified(wrong), String(isolated)).not.toContain('H.f');
+      expect(await verified(source(method('result >= 0', 5))), String(isolated)).toContain('H.f');
+    }
+  });
+
+  test('two objects that a spread merges', async () => {
+    const wrong = `class B {
+  x = 0;
+  /** @ensures result >= 0
+   * @returns {number} */
+  v() { return 0; }
+}
+${own}
+class D extends B { v = () => -5; }
+export class H {
+  /** @ensures result >= 0
+   * @param {M} b
+   * @returns {number} */
+  f(b) { return b.v(); }
+}
+export const f = () => new H().f({ ...new M(), ...new D() });
+`;
     expect(run(wrong, 'f')['f']()).toBe(-5);
     for (const isolated of [false, true])
       expect((await check({ 'a.js': wrong }, isolated)).verified, String(isolated)).not.toContain('H.f');
-    // An ordinary check refuses the call also if nothing can have the field.
-    expect((await check({ 'a.js': source('') }, true)).verified).toContain('H.f');
-    expect((await check({ 'a.js': source('') })).verified).not.toContain('H.f');
   });
 
   test('with an optional field of another type, through a variable', async () => {
