@@ -1,6 +1,17 @@
 # Common functions
 
-These are functions people often try first. Copy one into a file of its own and run `rts check` on it. Each one verifies as written, and the note after it gives a change that makes the check fail.
+Start from a function that already verifies. These are the functions people often try first: totals, paging, clamping, retry delays and masking. Each one has a contract you can copy, and the note after it gives a change that makes the check fail, so you can see what the contract catches.
+
+Copy one into a file of its own and run `rts check` on it. Use `.js` for the JavaScript examples and `.ts` for the TypeScript one.
+
+| You are writing                   | Example                                                               | What it shows                         |
+| --------------------------------- | --------------------------------------------------------------------- | ------------------------------------- |
+| A total of money                  | [Add up an array of cents](#add-up-an-array-of-cents)                 | `bigint`, a `for...of` loop, `reduce` |
+| A total of prices with fractions  | [Add up fractions](#add-up-fractions)                                 | `number`, NaN and rounding            |
+| Paging                            | [Find the items on a page](#find-the-items-on-a-page)                 | TypeScript, an object result          |
+| A value kept between two limits   | [Clamp a number that might be NaN](#clamp-a-number-that-might-be-nan) | NaN in `Math.min` and `Math.max`      |
+| A retry delay                     | [Back off between retries](#back-off-between-retries)                 | `int`, a loop with a limit            |
+| Text that hides part of its input | [Mask a card number](#mask-a-card-number)                             | `string`, `length` and `slice`        |
 
 ## Add up an array of cents
 
@@ -22,7 +33,7 @@ export function total(cents) {
 }
 ```
 
-Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](rts.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
+Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does not say that the result is the exact sum, which needs a [recursive specification](rts/loops.md#infer-invariants-for-sums-counts-maxima-and-searches). Keep a test for that.
 
 ### With `reduce`
 
@@ -136,7 +147,7 @@ export function backoffMs(attempt, baseMs, maxMs) {
 }
 ```
 
-Using `delay * 2` without `Math.min` breaks `inRange`, because the last doubling can pass the limit. The usual one-line version with `2 ** attempt` is rejected, because `**` works only on [integer constants](supported.md#powers-of-constants). The contract does not promise that the delay doubles.
+Using `delay * 2` without `Math.min` breaks `inRange`, because the last doubling can pass the limit. The usual one-line version with `2 ** attempt` is rejected, because `**` works only on [integer constants](supported/statements.md#powers-of-constants). The contract does not promise that the delay doubles.
 
 ## Mask a card number
 
@@ -158,4 +169,5 @@ Without the length check, a four-character input would be shown in full after th
 ## Next
 
 - [Contract patterns](ai-agents.md#contract-patterns) for searching, filtering, rounding and wrapping around
+- [Understand a failure](diagnostics.md) when your own version does not verify
 - [Will it work on my code?](supported.md) when something is rejected
