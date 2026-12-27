@@ -67,7 +67,9 @@ function called(value: ts.Expression, checker: ts.TypeChecker) {
   const symbol = found && found.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(found) : found;
   for (const node of [own, ...(symbol?.declarations ?? [])]) {
     if (!node || (!own && !ts.isGetAccessor(node))) continue;
-    if (ts.isFunctionLike(node) && 'body' in node && node.body) return { fn: node, declared: node };
+    // TypeScript does not compare the body with the result of the overload that the call uses.
+    if (ts.isFunctionLike(node) && 'body' in node && node.body)
+      return { fn: node, declared: (own && !ts.isVariableDeclaration(own) ? own : node) as ts.SignatureDeclaration };
     // The type of the variable or the field says what such a function returns.
     const holds = own && (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node)) && node.initializer;
     if (holds && (ts.isArrowFunction(holds) || ts.isFunctionExpression(holds)))
@@ -161,8 +163,11 @@ function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts
         : ts.forEachChild(node, visit);
   if (!ts.isBlock(fn.body)) return wrong(fn.body);
   // TypeScript also asks for a `return` if the declared result includes undefined.
-  const fits = !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), target);
-  return visit(fn.body) ?? (!fits && endsWithout(fn, checker) ? 'undefined' : undefined);
+  const allows = (type: ts.Type) => !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
+  // It does not ask if only the function itself allows undefined, and not its overload or the type of its variable.
+  const own = declared !== fn && checker.getSignatureFromDeclaration(fn as ts.SignatureDeclaration);
+  const silent = own && allows(checker.getReturnTypeOfSignature(own)) && fn.flags & ts.NodeFlags.HasImplicitReturn;
+  return visit(fn.body) ?? (!allows(target) && (silent || endsWithout(fn, checker)) ? 'undefined' : undefined);
 }
 
 /** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
