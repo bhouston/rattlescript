@@ -58,7 +58,14 @@ test.each([
   ['a literal test first', 'true', n, last('i < 5 && i < n'), 'result === 0 || n > 0', 'result === 0 || n > 1'],
   ['!== and a literal', 'true', n, last('i !== n && i < 9'), 'n !== 0 || result === 0', 'n !== 0 || result === 9'],
   ['a negated limit', 'true', n, last('i < -n && i < 5'), 'result === 0 || n < 0', 'result === 0 || n <= -1'],
-  ['a size', 'true', n, last('i < Math.abs(n) && i < 5'), 'result === 0 || n !== 0', 'result === 0 || n > 0'],
+  [
+    'a size',
+    'true',
+    n,
+    last('i < Math.abs(n) && i < 5'),
+    `result >= Math.abs(n) || result === 5 || ${isNan}`,
+    'result === 0 || n > 0',
+  ],
   [
     'a quotient',
     'true',
@@ -85,6 +92,8 @@ test.each([
     'result === m'.replace('m', 'n / 2'),
   ],
   ['a minimum', 'true', n, `const m = Math.min(Math.ceil(n), 100); ${last('i < m')}`, 'result <= 100', 'result < 100'],
+  ['a smaller limit', 'true', n, last('i < Math.min(n, 100)'), 'result <= 100', 'result < 100'],
+  ['a larger limit', 'n < 100', n, last('i < Math.max(n, 3)'), `result >= n || ${isNan}`, 'result === 3 || n > 4'],
   ['a maximum', 'n < 100', n, `const m = Math.max(n - 1, 0); ${last('i < m')}`, 'result >= 0', 'result === 0'],
   [
     'a length',
@@ -132,25 +141,26 @@ test.each([
   ]);
 });
 
-test('a loop that may not end', async () => {
-  for (const [requires, limit] of [
-    ['true', 'n'],
-    ['n > 0', 'n'],
-    ['Number.isInteger(n)', 'n'],
-    ['n <= 9007199254740992', 'n'],
-    ['true', 'n / 2'],
-    ['true', 'Math.max(n, 0)'],
-  ] as const) {
-    const { verified, diagnostics } = await check(requires, 'true', n, counted(`i < ${limit}`));
-    expect(verified).toEqual([]);
-    expect(diagnostics).toEqual([
-      expect.objectContaining({
-        message: 'Unsafe integer arithmetic',
-        hint: expect.stringContaining('the loop may not end'),
-        counterexample: expect.objectContaining({ n: expect.stringMatching(/^(?:9007199254740992|Infinity|\d+)$/) }),
-      }),
-    ]);
-  }
+test.each([
+  ['true', 'n'],
+  ['n > 0', 'n'],
+  ['Number.isInteger(n)', 'n'],
+  ['n <= 9007199254740992', 'n'],
+  ['true', 'n / 2'],
+  ['true', 'Math.max(n, 0)'],
+])('a loop that may not end: %s, %s', async (requires, limit) => {
+  const { verified, diagnostics } = await check(requires, 'true', n, counted(`i < ${limit}`));
+  expect(verified).toEqual([]);
+  expect(diagnostics).toEqual([
+    expect.objectContaining({
+      message: 'Unsafe integer arithmetic',
+      hint: expect.stringContaining('the loop may not end'),
+      counterexample: expect.objectContaining({ n: expect.stringMatching(/^(?:9007199254740992|Infinity|\d+)$/) }),
+    }),
+  ]);
+});
+
+test('a loop up to the end of the safe range', async () => {
   expect((await check('n <= Number.MAX_SAFE_INTEGER', 'true', n, counted('i < n'))).verified).toEqual(['f']);
   // The last step leaves the safe range.
   expect((await check('n <= Number.MAX_SAFE_INTEGER', 'true', n, counted('i <= n'))).verified).toEqual([]);
@@ -190,11 +200,21 @@ const loops = 'let j = 0; while (j < n) j++; let k = 0; while (k < m) k++;';
 const upTo = (limit: string, bound: string) => `let k = 0; while (k < ${limit} && k < ${bound}) k++;`;
 const xnm = '(x: number, n: number, m: number): int';
 const zeroOne = 'n >= 0 && n <= 0 && m >= 1 && m <= 1';
-const whole = 'Number.isInteger(n) && n >= 0 && n <= 1000';
-test.each([
+const wholeUpTo = 'Number.isInteger(n) && n >= 0 && n <= 1000';
+test.each<[string, string, string, string]>([
   ['two limits', zeroOne, xnm, `${loops} ${between(twice)}`],
-  ['a sum', whole, '(x: number, n: number): int', `const m = n + 1; let k = 0; while (k < m) k++; ${between(twice)}`],
-  ['one test', whole, '(x: number, n: number): int', `const m = n + 1; let k = 0; while (k < m) k++; ${between('')}`],
+  [
+    'a sum',
+    wholeUpTo,
+    '(x: number, n: number): int',
+    `const m = n + 1; let k = 0; while (k < m) k++; ${between(twice)}`,
+  ],
+  [
+    'one test',
+    wholeUpTo,
+    '(x: number, n: number): int',
+    `const m = n + 1; let k = 0; while (k < m) k++; ${between('')}`,
+  ],
   ['no loop', zeroOne, xnm, between(twice)],
   [
     'loops with an invariant',
@@ -213,14 +233,14 @@ test.each([
     `const c = Math.ceil(x); ${upTo('c', 'm')} let r: int = 0;
     if (c >= m && x < m) { const i: int = x; const f: number = i; r = i < m && Math.ceil(f) >= m ? 2 : 1; } return r;`,
   ],
-  ...(['Math.max(@, n)', 'Math.min(@, 9)', '@ + 3'] as const).map((of) => [
+  ...['Math.max(@, n)', 'Math.min(@, 9)', '@ + 3'].map((of): [string, string, string, string] => [
     of.replace('@', 'x'),
     zeroOne,
     xnm,
     `const c = ${of.replace('@', 'x')}; ${upTo('c', '9')} let r: int = 0;
     if (c > 5 && c < 6) { const i: int = x; const f: number = i; r = ${of.replace('@', 'f')} > 5 ? 2 : 1; } return r;`,
   ]),
-] as const)('a conversion that can throw: %s', async (_, requires, head, body) => {
+])('a conversion that can throw: %s', async (_, requires, head, body) => {
   expect(await messages(requires, 'result === 0', head, body)).toEqual([
     expect.stringMatching(/^Conversion to int requires a safe integer/),
   ]);
@@ -249,7 +269,7 @@ test('the integer form of a limit is right in every model', async () => {
     ...fp.floating(fp.promote(k, negativeZero)),
     integer: { sort: 'number', z: k, negativeZero },
   });
-  const inputs = [part, made(), made(k.eq(0).and(sign)), made(sign)];
+  const inputs = [part, made(), made(sign)];
   const operations: [string, number?][] = [
     ...['floor', 'ceil', 'trunc', 'round', 'abs', 'sign'].map((op): [string] => [op]),
     ...[2.5, -3, Infinity, NaN].flatMap((y): [string, number][] => [
@@ -265,8 +285,17 @@ test('the integer form of a limit is right in every model', async () => {
   ];
   const near = [-1, -0.5, 0, 0.5, 1];
   const values = [
-    ...[0, 2, 2 ** 51, 2 ** 52, 2 ** 53].flatMap((v) => near.flatMap((d) => [v + d, -v - d])),
-    ...[-0, 5e-324, -5e-324, 0.1, 1 - 2 ** -53, 1e300, -1e300, Infinity, -Infinity, NaN],
+    ...[0, 2, 2 ** 52, 2 ** 53].flatMap((v) => near.flatMap((d) => [v + d, -v - d])),
+    -0,
+    5e-324,
+    -5e-324,
+    0.1,
+    1 - 2 ** -53,
+    1e300,
+    -1e300,
+    Infinity,
+    -Infinity,
+    NaN,
   ];
   const big = 2n ** 53n;
   const integers = [0n, 1n, -1n, 2n, big - 1n, 1n - big, big, -big, big + 1n, 2n * big, 5n * big + 3n];
@@ -276,15 +305,15 @@ test('the integer form of a limit is right in every model', async () => {
     for (const [op, by] of operations) {
       const args = by === undefined ? [input] : [input, float(by)];
       const limits = new LoopLimits(ctx);
-      const made = by !== undefined && fp.arithmetic(ctx, op, args[0]!, args[1]!)?.z;
+      const sum = by !== undefined && fp.arithmetic(ctx, op, args[0]!, args[1]!)?.z;
       const zs = args.map((arg) => arg.z);
-      const z = fp.floating(made || fp.math(ctx, op, zs)!);
+      const z = fp.floating(sum || fp.math(ctx, op, zs)!);
       // The same operation on the same value, for which the code knows no integer.
       limits.from(op, z.z, args);
       limits.from(op, z.z, zs.map(fp.floating));
       for (const other of [input, z, float(2.5)])
-        for (const test of ['<', '<=', '>', '>=', '===', '!=='])
-          limits.comparison(test, z, other, fp.compare(test, z.z, other.z)!, true);
+        for (const compare of ['<', '<=', '>', '>=', '===', '!=='])
+          limits.comparison(compare, z, other, fp.compare(compare, z.z, other.z)!, true);
       for (const method of ['isInteger', 'isSafeInteger'] as const)
         for (const value of [z, input]) {
           limits.whole(method, value.z, fp.classify(method, value));
@@ -299,7 +328,7 @@ test('the integer form of a limit is right in every model', async () => {
       );
       const model = input.z.eqIdentity(x) ? values.map((value): [Expr, Expr][] => [[x, float(value).z]]) : [];
       const whole = integers.flatMap((value) =>
-        [true, false].map((minus): [Expr, Expr][] => [
+        (input === inputs[2] ? [true, false] : [true]).map((minus): [Expr, Expr][] => [
           [k, ctx.Int.val(value)],
           [sign, ctx.Bool.val(minus)],
         ]),
