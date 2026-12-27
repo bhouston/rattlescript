@@ -26,12 +26,12 @@ export function inc(x) {
 }
 
 /**
- * @param {Set<number>} xs
+ * @param {readonly number[]} xs
  * @returns {number}
  */
 export function total(xs) {
   let s = 0;
-  for (const x of xs) s += x;
+  for (const i in xs) s += xs[i];
   return s;
 }
 `;
@@ -41,7 +41,7 @@ test('checks supported functions next to an unsupported one and still fails', as
   const report = await verify([file]);
   expect(report.verified).toEqual(['inc']);
   expect(report.diagnostics.map((d) => [d.line, d.message])).toEqual([
-    [16, expect.stringContaining('Declare Map and Set parameters as ReadonlyMap')],
+    [18, expect.stringContaining('for...in is unsupported')],
   ]);
   const cli = spawnSync(process.execPath, ['--import', 'tsx', 'packages/cli/src/cli.ts', 'check', file], {
     encoding: 'utf8',
@@ -101,8 +101,8 @@ test('failFast restores the whole-module rejection', async () => {
     unchecked: 2,
     diagnostics: [
       expect.objectContaining({
-        line: 16,
-        message: expect.stringContaining('Declare Map and Set parameters as ReadonlyMap'),
+        line: 18,
+        message: expect.stringContaining('for...in is unsupported'),
       }),
     ],
   });
@@ -281,7 +281,7 @@ export function total(xs: bigint[]): bigint
 {
   xs.pop();
   let s = 0n;
-  for (const x of xs) s += x;
+  for (const i in xs) s += xs[i];
   return s;
 }
 `,

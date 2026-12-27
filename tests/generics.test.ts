@@ -308,7 +308,7 @@ test.each([
   ['<T extends uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T extends string | uint8>(x: T): T', 'return x;', 'Use a numeric annotation directly'],
   ['<T>(x: { readonly a: T }): boolean', 'return x.a === x.a;', 'Record fields must be'],
-  ['<T>(x: ReadonlyMap<string, T>): number', 'return x.size;', 'Map and Set keys and values must be'],
+  ['<T>(x: T): number', 'const m = new Map<string, T>(); return m.size;', 'Map and Set keys and values'],
   ['<T>(xs: readonly (T | null)[]): number', 'return xs.length;', 'An array cannot combine a type parameter with null'],
   [
     '<T extends string | null>(xs: readonly T[]): number',

@@ -151,7 +151,7 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
       if (!value) return { reason: 'unsupported-input' };
       inputs.set(param.name, value);
     }
-    const args = [...inputs.values()].join(', ');
+    const args = fn.params.map(({ name, set }) => (set ? `new Set(${inputs.get(name)})` : inputs.get(name))).join(', ');
     const check = render(post.expr, inputs.set(post.result, 'result'));
     if (!check) return { reason: 'unsupported-predicate' };
     const specifier = replayPath(file, d.file);

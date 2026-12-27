@@ -39,8 +39,17 @@ import {
   sequencePaths,
 } from './lower-sequences.js';
 import { builtInText } from './lower-strings.js';
+import { mapEntry, mapRead, mapType, mapUpdate, newMap, type MapUse } from './lower-maps.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
-import { convert, marker, type Lowering, type Mode, type Numbers, type ObjectForms } from './lowering.js';
+import {
+  convert,
+  marker,
+  postcondition,
+  type Lowering,
+  type Mode,
+  type Numbers,
+  type ObjectForms,
+} from './lowering.js';
 import type { MethodSources } from './method-source.js';
 import { hasBase, inheritedInvariants, withoutConstructor } from './subclasses.js';
 import {
@@ -91,6 +100,7 @@ const reference = ({
   elements,
   items,
   view,
+  map,
   field,
 }: ObjectType): ObjectType => ({
   type,
@@ -102,6 +112,7 @@ const reference = ({
   elements,
   items,
   view,
+  map,
   field,
 });
 
@@ -327,6 +338,8 @@ function lowerWith(
   const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.refinement;
   const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
+  /** A read of the size of an object without a known class, which can be a map. */
+  let sized: ts.Node | undefined;
   interface Body {
     method: Callable;
     /** What the caller knows of array lengths and arguments, if the body depends on it. */
@@ -417,6 +430,16 @@ function lowerWith(
       ...(invariantClass && { class: invariantClass }),
       ...(methods.mayBeNumber(type) && { unsure: true }),
     };
+  }
+
+  /** The type of a field, which can also be a map. A parameter with such a type is a value of its own. */
+  function fieldType(node: ts.TypeNode | undefined): Declared | undefined {
+    const declared = declaredType(node);
+    const type = !declared && node && present(node);
+    if (!type || canBeUndefined(node)) return declared;
+    const map = mapType(type, plainSort, declaredType);
+    if (!map || methods.kindOfName(namedType(type)!) !== map.name) return;
+    return { sort: 'object', map, known: true, ...(unionMembers(node!).includes('null') && { nullable: true }) };
   }
 
   /** The value of a parameter without an argument. A body can give an object in its first use of the parameter. */
@@ -595,8 +618,9 @@ function lowerWith(
     return sequencePaths((copy.members.at(-1) as ts.MethodDeclaration).body!, checker);
   }
 
-  function field(name: string, declared: Declared, node: ts.Node) {
+  function field(name: string, declared: Declared | Omit<HeapField, 'name'>, node: ts.Node) {
     const { sort, refinement, nullable, class: type } = declared;
+    const keys = 'keys' in declared && declared.keys;
     const known = heap.find((other) => other.name === name);
     if (!known)
       heap.push({
@@ -605,6 +629,7 @@ function lowerWith(
         ...(refinement && { refinement }),
         ...(nullable && { nullable }),
         ...(type && { class: type }),
+        ...(keys && { keys }),
       });
     else if (
       known.sort !== sort ||
@@ -620,15 +645,16 @@ function lowerWith(
     if (problem) fail(node, problem);
   }
 
-  /** The type of an object with type arguments, of which only the size or the class is known. */
+  /** The type of an object with type arguments or without a declared type, of which only the size or the class is known. */
   function container({ owner, key }: { owner?: ClassRef; key: string }) {
-    const type = owner && methods.field(owner, key);
+    const type = owner && (methods.field(owner, key) ?? methods.made(owner, key));
     return typeof type === 'object' ? type : undefined;
   }
 
   /** `stated` is what a contract says that the field holds. */
   function data(object: Typed, key: string, node: ts.Node, stated?: Stated): Declared {
-    const { type: cls, array, view, field: from } = object.object ?? {};
+    const { type: cls, array, view, map, field: from } = object.object ?? {};
+    if (map) return fail(node, `Unsupported use of ${key} of a ${map.name}`);
     if (view) {
       if (key !== 'length') fail(node, 'Expected the length or an element of a Float64Array');
       return viewLength;
@@ -642,6 +668,8 @@ function lowerWith(
       const all = union.map((type) => data({ ...object, object: { type } }, key, node));
       return all.every(isPlain) ? number : fail(node, 'Expected a number in each class of a union');
     }
+    const holder = cls ?? (from && container(from));
+    if (key === 'size' && !(holder && !holder.record && methods.classDeclaration(holder))) sized ??= node;
     const layouts: Partial<Record<Stated, Declared>> = {
       view: { sort: 'object', view: true },
       flag: { sort: 'boolean' },
@@ -655,9 +683,12 @@ function lowerWith(
         fail(node, `Accessor ${known!.name}.${key} cannot be read from the field ${from.key}`);
       if (known) methods.checkStores(known, key);
       if (key === 'length' && from.owner && methods.arrayField(from.owner, from.key)) return lengthField;
-      const inner = stated === 'owner' && known && methods.field(known, key);
-      if (typeof inner === 'object' && methods.classDeclaration(inner))
-        return { sort: 'object', field: { owner: known, key } };
+      if (stated === 'owner')
+        return {
+          sort: 'object',
+          field: { owner: known, key },
+          ...(known && methods.nullable(known, key) && { nullable: true }),
+        };
       return (stated && layouts[stated]) ?? number;
     }
     if (!cls) return fail(node, 'Expected an object');
@@ -676,10 +707,11 @@ function lowerWith(
       if (typeof record === 'object') return { sort: 'object', type: record };
     }
     const domain = nullableDomain(annotation);
-    if (domain && !declaredType(annotation)) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
+    if (domain && !fieldType(annotation)) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
-    const said = declaredType(annotation);
+    const said = fieldType(annotation);
+    if (said?.map?.problem) fail(node, said.map.problem);
     // Nothing checks what other code stores in the array.
     const typed = said?.items ? undefined : said;
     // An object without a class can be any object that the program stores in the field.
@@ -719,8 +751,11 @@ function lowerWith(
             : ''),
       );
     if (declared === number || capacity) methods.checkNumber(cls, key);
+    // The class of the object is that of the stores at hand. Code in any other file can store something else.
+    if (declared === layouts.owner) methods.checkStores(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
     if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
+    if (declared.map) methods.checkMap(cls, key, declared.map.name);
     return declared.array ? { ...declared, field: { owner: cls, key } } : declared;
   }
 
@@ -1079,6 +1114,8 @@ function lowerWith(
         // The capacity and the length are integers.
         if (stated && stated !== 'array') found.numeric = true;
         const declared = use(object, key, node, stated);
+        // Code that is not checked can change the map of another object that holds it, at any time.
+        if (declared.map && code) fail(node, `A ${declared.map.name} is unsupported in an invariant`);
         access(object, key, kind, node, mode);
         return { object, key, declared };
       }
@@ -1113,7 +1150,84 @@ function lowerWith(
       return { object, key, declared };
     }
 
-    /** The hidden fields of a sequence. */
+    /** The map that an expression reads, and the mode of the read. */
+    function mapOf(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      if (node.kind === ts.SyntaxKind.SuperKeyword || hasMethodCall(node) || !refers(lowering, node, scope, mode))
+        return;
+      const value = lowering.expression(node, scope, mode);
+      if (value.object?.map) return value;
+    }
+
+    const mapUse = (lowering: Lowering, scope: Scope, node: ts.Node): MapUse => ({
+      lowering,
+      scope,
+      slot: slot(node),
+      assigned,
+    });
+
+    /** `m.size`, `m.has(k)` or a comparison with `m.get(k)`. */
+    function mapValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      const compared = compareEntry(lowering, node, scope, mode);
+      if (compared) return compared;
+      const access = ts.isCallExpression(node) ? node.expression : node;
+      if (!ts.isPropertyAccessExpression(access)) return;
+      const map = mapOf(lowering, access.expression, scope, mode);
+      if (!map) return;
+      if (access.questionDotToken || (ts.isCallExpression(node) && node.questionDotToken))
+        fail(node, 'Optional access is unsupported here');
+      if (access === node) found.numeric = true;
+      return mapRead(mapUse(lowering, scope, node), node as ts.CallExpression | ts.PropertyAccessExpression, map, mode);
+    }
+
+    /** `m.get(k) === v` or `m.get(k) !== v`, also in `old(...)`. */
+    function compareEntry(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      if (!ts.isBinaryExpression(node) || !/^[!=]==$/.test(node.operatorToken.getText())) return;
+      const entryOf = (side: ts.Expression, at: Mode): ReturnType<typeof mapEntry> | undefined => {
+        if (ts.isParenthesizedExpression(side)) return entryOf(side.expression, at);
+        if (!ts.isCallExpression(side)) return;
+        const inner = entryValue(side, at);
+        if (inner) return entryOf(inner, { ...at, post: true, entry: true });
+        const { expression: callee } = side;
+        if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'get') return;
+        const map = mapOf(lowering, callee.expression, scope, at);
+        if (!map) return;
+        if (!lowering.proofContext(at)) mapRead(mapUse(lowering, scope, side), side, map, at);
+        if (callee.questionDotToken || side.questionDotToken) fail(side, 'Optional access is unsupported here');
+        return mapEntry(mapUse(lowering, scope, side), side, map, at);
+      };
+      const { left, right } = node;
+      const [a, b] = [left, right].map((side) => entryOf(side, mode));
+      if (!a && !b) return;
+      if (a && b) return fail(node, 'Compare each result of get with a value');
+      const loc = location(node);
+      const [x, y] = [left, right].map((side, i) => {
+        const entry = i ? b : a;
+        if (entry) return entry.value;
+        const value = isUndefined(side) ? undefined : lowering.expression(side, scope, mode);
+        // A missing key would be equal to undefined.
+        if (!value || isNullable(value.sort))
+          return fail(side, 'Expected a value that cannot be undefined. Use has to say whether the key is there');
+        return value;
+      }) as [Typed, Typed];
+      const equal = binary(node, loc, '===', left, x, right, y, !integers, policy.mixed, fail).expr;
+      const expr: Expr = { kind: 'binary', op: '&&', left: (a ?? b)!.present, right: equal, loc };
+      const differs = node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+      return { sort: 'boolean', expr: differs ? { kind: 'unary', op: '!', operand: expr, loc } : expr };
+    }
+
+    /** Whether a map stays where it is: a method of it is called, or it is compared. */
+    function keepsMap(node: ts.Expression): boolean {
+      const { parent } = node;
+      if (ts.isParenthesizedExpression(parent)) return keepsMap(parent);
+      if (ts.isCallExpression(parent))
+        return parent.arguments[0] === node && !!entryValue(parent, postcondition) && keepsMap(parent);
+      return (
+        ts.isPropertyAccessExpression(parent) ||
+        (ts.isBinaryExpression(parent) && /^[!=]==$/.test(parent.operatorToken.getText()))
+      );
+    }
+
+    /** The hidden fields of a sequence or a map. */
     const slot = (node: ts.Node) => (key: string, declared: Omit<HeapField, 'name'>) => field(key, declared, node);
 
     /** A push, a shift or an assignment to the length of a sequence, or undefined if the target is something else. */
@@ -1268,7 +1382,9 @@ function lowerWith(
       const annotation = methods.fieldTypeNode(type, key);
       const stated = !annotation && views.nulls.has(path + '.' + key);
       const domain: NullableDomain | undefined = stated ? { null: true, undefined: false } : nullableDomain(annotation);
-      if (!domain || (!domain.numeric && !stated && declaredType(annotation))) return;
+      const whole = !domain?.numeric && !stated ? fieldType(annotation) : undefined;
+      // A comparison with null needs no more of a map with unsupported types.
+      if (!domain || (whole && !whole.map?.problem)) return;
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
       if (methods.accessor(type, key) || (stated && (methods.stringFields(type)?.has(key) || methods.field(type, key))))
         fail(node, 'Expected an ordinary untyped null field');
@@ -1675,7 +1791,7 @@ function lowerWith(
         const test = compareUndefined(lowering, node.condition, scope, mode);
         if (test !== undefined) return lowering.expression(test ? node.whenTrue : node.whenFalse, scope, mode);
       }
-      const compared = compareNullish(lowering, node, scope, mode);
+      const compared = compareNullish(lowering, node, scope, mode) ?? mapValue(lowering, node, scope, mode);
       if (compared) return compared;
       const fact =
         ts.isCallExpression(node) &&
@@ -1693,6 +1809,11 @@ function lowerWith(
       const value = expandGetter(lowering, node, scope, mode, (value) => lowering.expression(value, new Map(), mode));
       if (value) return value;
       const { object, key, index, declared } = place(lowering, node, scope, mode);
+      if (declared.map && !keepsMap(node))
+        fail(
+          node,
+          `The ${declared.map.name} in ${key} can only be used where it is, as in ${node.getText()}.has(key). Any other use, such as an argument, a local or a result, is unsupported`,
+        );
       return load(object, key, declared, loc, mode.entry, index);
     }
 
@@ -1772,6 +1893,16 @@ function lowerWith(
         const { object, key: field, id } = first!;
         const array = name(id, '#array');
         return [...newArray('#array' + id, loc, slot(right)), { kind: 'write', object, field, value: array, loc }];
+      }
+      const map = none ? undefined : places.find(({ declared }) => declared.map)?.declared.map;
+      if (map) {
+        if (places.length > 1) fail(right, `Expected a new ${map.name} for each field`);
+        const { object, key: field, id } = first!;
+        const local = name(id, '#new');
+        return [
+          ...newMap(checker, right, map, '#new' + id, slot(right)),
+          { kind: 'write', object, field, value: local, loc },
+        ];
       }
       let stored = value();
       if (places.length === 1 && !first!.declared.refinement)
@@ -2004,6 +2135,12 @@ function lowerWith(
         accesses.push({ root: 'this', key, kind: 'write' });
         return [{ kind: 'write', object: self.expr, field: key, loc }];
       }
+      const map = !optional && mapOf(lowering, callee.expression, scope, {});
+      if (map) {
+        const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
+        accesses.push({ root, key: key ?? '#map', kind: 'write', element: true });
+        return mapUpdate(mapUse(lowering, scope, effect), effect, map, temporaries++);
+      }
       const { expr } = call(lowering, effect, scope, {}, true);
       return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];
     }
@@ -2115,6 +2252,17 @@ function lowerWith(
   } else if ((storesCell || resizes) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
     // A readonly array can be the array of a field.
     fail((storesCell ?? resizes)!, 'A write to an array is unsupported in a method with a readonly array');
+  if (sized && heap.some(({ keys }) => keys))
+    fail(
+      sized,
+      `${sized.getText()} can be the size of a map in a field. Declare the type of the object as a class or a map`,
+    );
+  // The parameter is a value here, and it can be the map of a field.
+  if (heap.some(({ keys }) => keys) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isCollection(sort))))
+    fail(
+      root,
+      'A map in a field is unsupported in a method with a Map or a Set as a parameter, because both can be the same object. Use the field in a method without this parameter',
+    );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
   const used = accessed.get(checked)!;

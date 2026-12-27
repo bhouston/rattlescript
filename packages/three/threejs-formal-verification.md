@@ -1,53 +1,210 @@
 # Three.js verification with RattleScript
 
-We started with [Three.js 3927a1f](https://github.com/mrdoob/three.js/tree/3927a1ffcee160651548290b611850d55962bc1b). The changes below live on [the annotated fork](https://github.com/bhouston/three.js/tree/bf289493465eea25af1ca42b78dc121c314b41d7). Separate patches are identified explicitly. This report makes no claim about acceptance upstream.
+RattleScript checks an [annotated fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) of Three.js, the branch `proofscript-math`. This report lists what that work found, ordered by what matters most to users of Three.js, and then describes the proofs and their limits.
 
 ## Summary
 
-RattleScript verifies **610 of 3,909 eligible declarations (15.6%)**. This includes 369 of 541 math functions and methods (68.2%), 208 of 3,178 functions and methods outside math (6.5%) and 33 of 190 accessors. Constructors and static members are excluded from the 3,909.
+**The findings that matter most take small numbers.** Moving the start of a line to its midpoint puts it in the wrong place. A ray can return the wrong hit point although its distance is right. A Bézier track can play a wrong value near a key, and `Object3D.add` can disconnect a whole subtree. None of these calls throws an error.
+
+Every finding in this summary happens in [upstream Three.js at 66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1) of 26 December 2026. The column **Fork** says whether the annotated fork repairs it, and **Patch** links a pull request on the fork that repairs the upstream code. No fix has been accepted upstream, and the maintainers may not consider each case a bug. A library can reasonably ask for a separate target.
+
+| Priority | What a user does                                                                                              | What happens                                        | Fork                                    | Patch                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 1        | [Moves an endpoint of a line, or reuses a vector of a ray](#line-and-ray-queries-that-write-into-their-input) | A wrong position, without an error                  | Fixed, except `Ray.distanceSqToSegment` | [#395](https://github.com/bhouston/three.js/pull/395), [#396](https://github.com/bhouston/three.js/pull/396) |
+| 2        | [Plays a Bézier track with flat time handles](#animation-near-a-flat-time-handle)                             | A wrong value near a key, without any shared object | Open                                    | [#397](https://github.com/bhouston/three.js/pull/397)                                                        |
+| 3        | [Moves a parent under its own descendant](#a-parent-moved-under-its-descendant)                               | A lost subtree and an endless traversal             | Open                                    | None                                                                                                         |
+| 4        | [Reverses a segment or swaps the vertices of a triangle](#other-shared-inputs-and-outputs)                    | Vertices collapse onto each other                   | Fixed                                   | None                                                                                                         |
+
+The other findings are grouped by what triggers them: [a shared input and output](#other-shared-inputs-and-outputs), [rounding and incomplete data](#rounding-and-incomplete-data), [a parameter that only looks optional](#parameters-that-only-look-optional) and [extreme numbers](#extreme-numbers). [Issue #871](https://github.com/bhouston/rattlescript/issues/871) tracks the fixes and corrections.
+
+### How to read the ratings
+
+The ratings combine the impact with how likely a typical caller is to trigger the problem. They are judgments from the inputs and the API. We have no usage data.
+
+- **High**: a plausible workflow gives a clearly wrong result or breaks traversal, without an error.
+- **Medium**: a natural but less common edit in place, or a specialized workflow, gives a wrong result.
+- **Low**: it takes an unusual way of sharing objects or malformed data, or the numerical difference is negligible.
+
+Writing a result into an input changes that input, which is intended. The question is whether the result is the one that the original inputs give. No method can store two different results in one vector.
+
+We ran each case of the tables below with Node 26.3 on both revisions, except the internal helper `cubicBezierSlope` and most of the missing arguments, which we checked in the source. **Fixed** means that the fork gives the expected result. To run an example, save it as an `.mjs` file in the root of an upstream Three.js checkout and run it with `node`.
+
+### Line and ray queries that write into their input
+
+All coordinates are on the x axis. The line goes from 1 to 5. The ray starts at 2 and points along +x. With a new vector as the target, each call gives the expected result.
+
+| Method                      | Trigger                                                                                                                    | Expected | Upstream | Rating | Fork  |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------- | -------- | ------ | ----- |
+| `Line3.at`                  | Move the start halfway along the segment, a natural way to clip                                                            | 3        | 4        | High   | Fixed |
+| `Line3.closestPointToPoint` | Move the start to the projection of 3                                                                                      | 3        | 4        | High   | Fixed |
+| `Ray.closestPointToPoint`   | Project 5 and write into the origin, or into the direction                                                                 | 5        | 6, or 20 | High   | Fixed |
+| `Ray.at`                    | Distance 3, written into the direction. Writing into the origin works.                                                     | 5        | 8        | Medium | Fixed |
+| `Ray.distanceSqToSegment`   | Segment from (5, −1, 0) to (5, 1, 0), with the direction as the optional point on the ray. The returned distance is right. | 5        | 8        | Low    | Open  |
+
+```js
+import { Line3, Ray, Vector3 } from './src/Three.Core.js';
+
+const line = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
+console.log(line.at(0.5, line.start).x); // 4 instead of 3
+
+const ray = new Ray(new Vector3(2, 0, 0), new Vector3(1, 0, 0));
+console.log(ray.at(3, ray.direction).x); // 8 instead of 5
+```
+
+`Line3.at` stores the scaled difference in the start before it adds the start. `Ray.at` copies the origin over the direction before it uses the direction. The patches [#395](https://github.com/bhouston/three.js/pull/395) and [#396](https://github.com/bhouston/three.js/pull/396) compute the result before they write it and allocate nothing. [A destination overwrote a live input](#a-destination-overwrote-a-live-input) has the details.
+
+### Animation near a flat time handle
+
+**High. Open on the fork, repaired by [#397](https://github.com/bhouston/three.js/pull/397).** `BezierInterpolant.evaluate` can return a value far from the curve, although the key times increase. It takes explicit Bézier time handles and a sample near a flat tangent. This track plays at 60 updates per second:
+
+```js
+import { AnimationClip, AnimationMixer, InterpolateBezier, NumberKeyframeTrack, Object3D } from './src/Three.Core.js';
+
+const key = 0.9999;
+const track = new NumberKeyframeTrack('.position[x]', [key, key + 1], [0, 100], InterpolateBezier);
+track.settings = {
+  outTangents: new Float32Array([key, 100 / 3, 0, 0]),
+  inTangents: new Float32Array([0, 0, key, 200 / 3]),
+};
+const object = new Object3D();
+const mixer = new AnimationMixer(object);
+mixer.clipAction(new AnimationClip('move', 2, [track])).play();
+for (let i = 0; i < 60; i++) mixer.update(1 / 60);
+const fraction = (mixer.time - track.times[0]) / (track.times[1] - track.times[0]);
+console.log(object.position.x, 100 * Math.cbrt(fraction)); // about 6.4394 instead of 4.6418
+```
+
+Both time handles are at the first key, so the time is the cube of the curve parameter and the value is linear in it. The search for the parameter stops at a small slope or runs out of iterations. This is a synthetic track. We tested no imported file. [Flat time tangents](#flat-time-tangents-in-bézier-interpolation) has the direct calls.
+
+### A parent moved under its descendant
+
+**High. Open on the fork, without a patch.** A hierarchy editor or a script that moves objects can do this. Building a tree in the normal way does not.
+
+```js
+import { Object3D } from './src/Three.Core.js';
+
+const [root, a, b] = [new Object3D(), new Object3D(), new Object3D()];
+root.add(a);
+a.add(b);
+b.add(a);
+console.log(root.children.length, a.parent === b, b.parent === a); // 0 true true
+```
+
+The root has lost the subtree, and a traversal from `a` visits both objects again and again until the stack overflows. A repair has to refuse the ancestor before it removes it from its parent or fires an event. Walking up from the new parent costs time proportional to the depth, which matters for every `add`. An object without children needs no walk. See [the bounded traversal](#an-ancestor-can-become-its-own-descendant-121).
+
+### Other shared inputs and outputs
+
+These cases also take small numbers. In the first table an argument shares a vector with the object that changes. In the second table the result is written into an input.
+
+| Method that changes its object            | Trigger and result                                                                                                 | Rating | Fork                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------ | --------------------------------------------- |
+| `Line3.set`                               | `line.set(line.end, line.start)` turns [1, 5] into [5, 5] instead of [5, 1].                                       | Medium | Fixed                                         |
+| `Triangle.set`                            | Swapping two vertices to reverse the winding makes them equal.                                                     | Medium | Fixed                                         |
+| `Triangle.copy`                           | The other triangle has the same vertices in another order. One is lost.                                            | Medium | Fixed                                         |
+| `Line3.applyMatrix4`                      | Both endpoints are the same vector. A translation by 1 moves it by 2.                                              | Medium | Fixed                                         |
+| `Box2` and `Box3.setFromCenterAndSize`    | The center is the lower bound. With center and size 1, the upper bound is 1 instead of 1.5.                        | Medium | Fixed                                         |
+| `Line3.copy`, `Ray.set`, `Ray.copy`       | The new end or direction is the old start or origin, which is overwritten first.                                   | Low    | Fixed                                         |
+| `Box2` and `Box3`: `set`, `copy`, `union` | The new upper bound is the old lower bound, which is overwritten first.                                            | Low    | Fixed                                         |
+| `Box2` and `Box3.translate`               | The offset is the lower bound. [1, 3] becomes [2, 5] instead of [2, 4].                                            | Low    | Fixed                                         |
+| `Box2` and `Box3.expandByVector`          | The vector is the lower bound. [1, 3] becomes [0, 3] instead of [0, 4].                                            | Low    | Fixed                                         |
+| `Plane.setFromNormalAndCoplanarPoint`     | The point is the old normal. The constant is −1 instead of 0.                                                      | Low    | Fixed                                         |
+| `SphericalHarmonics3.scale`               | One vector is stored as two coefficients. Scaling by 2 multiplies it by 4. The constructor makes separate vectors. | Low    | Open. Its contract requires separate vectors. |
+
+| Method that writes a result                            | Trigger and result                                                                       | Rating | Fork  | Patch                                                 |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------ | ----- | ----------------------------------------------------- |
+| `LineCurve` and `LineCurve3`: `getPoint`, `getPointAt` | Shorten a curve by writing into its first point. The middle of [1, 5] is 0 instead of 3. | Medium | Open  | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Triangle.getInterpolation`                            | Write into a vertex value. Its share of the result is lost.                              | Medium | Open  | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Triangle.getInterpolatedAttribute`                    | Write into the barycentric weights. The result is 0, also at a vertex.                   | Medium | Open  | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Box3.getBoundingSphere`                               | The center of the sphere is a corner of the box. The radius is 1 instead of 2.           | Medium | Open  | None                                                  |
+| `Triangle.getMidpoint`                                 | Write into vertex c. The coordinates 1, 2, 0 give 2 instead of 1.                        | Medium | Fixed | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Triangle.getNormal`                                   | Write into vertex a or b. A valid triangle can give the normal 0.                        | Low    | Open  | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Capsule.getCenter`                                    | Write into the start. The center is the end.                                             | Low    | Open  | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `OBB.clampPoint`                                       | Write into `halfSize`. The limits are lost.                                              | Low    | Open  | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Box2` and `Box3.clampPoint`                           | Write into a bound. The point stays outside the box.                                     | Low    | Fixed | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Sphere.clampPoint`                                    | Write into the center. 2 becomes 0 instead of 1 for a unit sphere.                       | Low    | Fixed | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Plane.projectPoint`                                   | Write into the normal. Projecting 2 on the plane x = 0 gives −6.                         | Low    | Fixed | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `SphericalHarmonics3.getAt`, `getIrradianceAt`         | Write into one of the coefficients 1 to 8. Its term is wrong.                            | Low    | Fixed | [#378](https://github.com/bhouston/three.js/pull/378) |
+| `Matrix3.transposeIntoArray`                           | Write into the elements of the matrix itself. `transpose` works in place.                | Low    | Fixed | None                                                  |
+
+The evidence is in [the counterexamples](#counterexamples-when-inputs-are-shared), [the repairs](#repairs-for-those-counterexamples), [box construction](#box-construction-and-bézier-slopes), [the separate patches](#related-fixes-on-separate-threejs-branches) and [the bounding sphere](#a-shared-center-halves-the-bounding-sphere-radius).
+
+### Rounding and incomplete data
+
+Ordinary numbers trigger these cases, but the difference is tiny or the data is malformed. All are rated low.
+
+| Method                           | Trigger and result                                                                 | Fork                                                  |
+| -------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `MathUtils.smootherstep`         | At 0.999999 on [0, 1] the result is 1.0000000000000018, above 1.                   | Fixed                                                 |
+| `CatmullRom`                     | At t = 1 the control point 0.1 becomes 0.09999999999999987.                        | Fixed                                                 |
+| `QuadraticBezier`, `CubicBezier` | A first control point of −0 becomes +0 at t = 0.                                   | Fixed                                                 |
+| `Box2` and `Box3.intersect`      | With shared bounds, −0 becomes +0. The box is the same.                            | Fixed                                                 |
+| `Box3.setFromArray`              | The array [1, 2, 3, 4] has an incomplete vertex. The upper bound is (4, NaN, NaN). | Open. Three.js does not say what such an array means. |
+
+See [spline endpoints](#spline-cancellation-and-signed-zero), [signed zero in box intersection](#branches-early-returns-and-fixed-loops) and [the box scan](#inference-on-a-strided-box-scan).
+
+### Parameters that only look optional
+
+The JSDoc of these methods marks a parameter as optional, but the code needs it. A caller who trusts the documentation gets `undefined` in a matrix or an error later. The code works for the calls in the library.
+
+| Method                                                                                                                                   | What happens without the argument                                                             | Fork                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `Matrix3.set`, `Matrix4.set`                                                                                                             | `new Matrix3().set()` holds nine `undefined` values.                                          | Documentation corrected                                                 |
+| `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set`, and `generateArrayDeclaration`, `generateArray` and `generateStruct` of `NodeBuilder` | The missing value is used or stored.                                                          | Documentation corrected                                                 |
+| `ComputeNode.getUpdateBeforeType`                                                                                                        | It reads `frame.compute` of a missing `frame`.                                                | Documentation corrected                                                 |
+| `createTexture` and `updateTexture` of the WebGL fallback backend, `updateTexture` of the WebGPU backend                                 | The documented default `{}` is not in the code, which destructures the value.                 | Documentation corrected                                                 |
+| `StorageTextureNode.store`, `textureStore`                                                                                               | The documented default `null` is not in the code, so generating the shader fails.             | Open, repaired by [#431](https://github.com/bhouston/three.js/pull/431) |
+| Constructors of `ViewHelper`, `MorphBlendMesh` and `Volume` in the examples                                                              | The constructor, or a later call, needs `domElement`, `geometry` or `arrayBuffer` and throws. | Open                                                                    |
+
+The first two rows are [proposed upstream](https://github.com/mrdoob/three.js/pull/36146). [Required parameters documented as optional](#required-parameters-documented-as-optional) tells how a contract shows this. The fork also corrects types of results that can be `null`, such as that of `getMRT`.
+
+### Extreme numbers
+
+**These can wait.** They show limits of the arithmetic. No case has a visible effect at the scale of a typical scene, so none has a rating.
+
+| Method                                                                                           | Input and result                                                                                    | Fork  |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ----- |
+| `Line3.closestPointToPointParameter`, `closestPointToPoint`                                      | The end of a segment of length 1e200 or 1e−200 has the parameter NaN or 0 instead of 1.             | Open  |
+| `MathUtils.mapLinear` between the ends                                                           | Mapping [0, 1e200] onto itself gives infinity in the middle. With subnormal numbers it gives 0.     | Open  |
+| `MathUtils.inverseLerp`, `smoothstep`, `smootherstep`                                            | The middle of [−1e308, 1e308] gives 0 instead of 0.5.                                               | Open  |
+| `Sphere.containsPoint`                                                                           | With a radius of 1e200, a point outside counts as inside.                                           | Open  |
+| `Vector2` and `Vector3.angleTo`                                                                  | A vector of length 2^300 or 2^−300 has the angle π/2 with itself.                                   | Open  |
+| `MathUtils.floorPowerOfTwo`, `ceilPowerOfTwo`                                                    | The integers next to 2^49 are rounded past the input.                                               | Open  |
+| `Ray.intersectsPlane`                                                                            | A slope and a distance near 1e−300 multiply to zero, so a hit is missed.                            | Open  |
+| `Box2` and `Box3.getCenter`                                                                      | A box of one point near ±1e308 has an infinite center.                                              | Open  |
+| `lerp` and `lerpVectors` of `Vector2`, `Vector3` and `Vector4`, `Color.lerp`, `Color.lerpColors` | From 1e16 to 1, weight 1 gives 0. Opposite extremes give NaN at weight 0.                           | Fixed |
+| `MathUtils.mapLinear`, `inverseLerp` at the ends                                                 | The end of the range is lost at 1e16 or near 1e308.                                                 | Fixed |
+| `LinearInterpolant.interpolate_`                                                                 | Key times of ±1e308 give 0 instead of 0.5 in the middle.                                            | Fixed |
+| `CatmullRom`                                                                                     | At 1e16 the endpoint is 4 instead of 1. At 1e308 it is NaN.                                         | Fixed |
+| `RectAreaLight.power`                                                                            | With an intensity or a width of 1e308 the getter gives infinity and the setter stores 0.            | Fixed |
+| `cubicBezierSlope`, an internal helper                                                           | Control points near ±1e308 give NaN at an endpoint. We do not know a public call that reaches this. | Fixed |
+
+### Observations that are not bugs
+
+[Layer 31](#layer-31-has-two-numeric-representations) has a signed and an unsigned form with the same meaning. [`ImageBitmapLoader.abort`](#cancellation-during-image-decoding-118) stops a fetch but not the decoding after it, as documented. [`getVectorLength`](#gpu-buffer-layout-interleaving-and-update-ranges) did not state its units. A missing proof or an inconclusive result of the solver is not a bug either.
+
+### Before a patch goes upstream
+
+The maintainer of the fork decides what is proposed upstream.
+
+1. Reproduce the case on the current `dev` branch and look for an existing issue. Record the revision, a small public call, the expected and the observed result, and a call that works. Use new objects for each call.
+2. Add a failing unit test. Change one behavior per branch, without contracts and generated files. Check the returned object, the inputs that must not change and the ordinary calls.
+3. Read and explain the patch yourself, as the [AI policy of Three.js](https://github.com/mrdoob/three.js/blob/dev/.github/CONTRIBUTING.md#ai-policy) asks.
+
+## What found each problem
+
+- **Seen at runtime or in review first.** Both `at` methods, which the solver confirms, the projection on a line, the centroid of a triangle, `Sphere.clampPoint`, sampling of spherical harmonics, the methods that only [#378](https://github.com/bhouston/three.js/pull/378) repairs, flat time tangents, `angleTo`, rounding to a power of two, `mapLinear` with subnormal numbers, box centers, the bounding sphere and the scene cycle.
+- **Found by the solver first.** Setters and copies of lines, rays, triangles and boxes, the box operations `translate`, `expandByVector`, `union` and `setFromCenterAndSize`, `setFromNormalAndCoplanarPoint`, `Line3.applyMatrix4`, `smootherstep`, `transposeIntoArray`, `cubicBezierSlope`, `LinearInterpolant.interpolate_`, spline endpoints, `Sphere.containsPoint` and the middle of the ranges in `MathUtils`. The incomplete vertex in `Box3.setFromArray` comes from an adapted model.
+- **Found by writing a contract.** The parameters that only look optional.
+- **Not recorded.** `Ray.closestPointToPoint`, the ends of `lerp`, `mapLinear` and `inverseLerp`, box intersection, repeated harmonic coefficients, `RectAreaLight.power` and `Ray.intersectsPlane`. The solver confirms some of these, which does not say what found them first.
+
+## Coverage and assumptions
+
+RattleScript verifies **882 of 3,909 eligible declarations (22.6%)** of the fork. This includes 376 of 541 math functions and methods (69.5%), 409 of 3,178 functions and methods outside math (12.9%) and 97 of 190 accessors. Constructors and static members are excluded from the 3,909.
 
 These numbers depend on the following:
 
-- **Contracts written for this project in a fork, not inferred.** The fork's `src` carries 3,236 contract tag lines (2,543 `@ensures`, 536 `@requires`, 128 `@snapshot`, 29 `@writes`). A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
+- **Contracts written for this project in a fork, not inferred.** The fork's `src` has 3,101 `@ensures` and 556 `@requires` lines. A declaration counts only against its own contract. Many contracts restate the implemented formula, for example `addVectors` ensures `Object.is(this.x, old(a.x) + old(b.x))`. Such a proof mainly establishes evaluation order and safety under aliasing, not that the formula is the right one. Independent properties, where stated below, are called out separately.
 - **Isolated, float64 checking.** Checks run in isolated mode under binary64 arithmetic. The model assumes stable object references and data fields, static dispatch, and no proxies or arbitrary callbacks. Getters that return an expression over fields are expanded; other getters are rejected. Sine, cosine, tangent, acos and atan2 are abstract functions; square root is assumed correctly rounded. Constructors are excluded and not checked. Matrix proofs assume ordinary dense numeric arrays, and buffer proofs assume stable Float64Array storage. Many proofs also require distinct destination objects or a state-preserving change callback. See [Verification model and remaining gaps](#verification-model-and-remaining-gaps).
-
-The table classifies each finding by how it was first found, as the sections below describe it, and by the inputs it needs. "Solver" means RattleScript refuted a contract on source it did not execute. "Runtime" means the failure was first observed by running code or by code review, and RattleScript or Node later confirmed it. "Extreme" means it needs magnitudes near the limits of binary64 (around 1e308 or 1e-300, or subnormals) or large cancellation; "reachable" means ordinary values or ordinary object sharing trigger it.
-
-| Finding                                                                                                                                  | Found by                                              | Inputs                                       | Status                     |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------- | -------------------------- |
-| `Line3.at`, `Ray.at` alias overwrite                                                                                                     | Runtime, solver-confirmed                             | Reachable                                    | Fixed in fork              |
-| `Line3` endpoint projection overflows or underflows                                                                                      | Runtime                                               | Extreme (1e200 or 1e-200)                    | Open                       |
-| `Line3.closestPointToPoint` alias overwrite                                                                                              | Runtime                                               | Reachable                                    | Fixed in fork              |
-| `Ray.closestPointToPoint` target reuse                                                                                                   | Unclear                                               | Reachable                                    | Fixed in fork              |
-| `Line3.set`/`copy`, `Ray.set`/`copy` alias overwrite                                                                                     | Solver                                                | Reachable                                    | Fixed in fork              |
-| Vector and color `lerp`/`lerpVectors` endpoints                                                                                          | Unclear; supplied example confirmed by solver         | Extreme (1e16 cancellation, ~1e308 NaN)      | Fixed in fork              |
-| `MathUtils.mapLinear`, `inverseLerp` endpoints                                                                                           | Unclear                                               | Extreme (1e16 cancellation, ~1e308)          | Fixed in fork              |
-| Triangle, Box2/Box3 setters, `translate`, `expandByVector`, `union`, `Plane.setFromNormalAndCoplanarPoint`, `Line3.applyMatrix4` aliases | Solver                                                | Reachable                                    | Fixed in fork              |
-| `Triangle.getMidpoint`, `Sphere.clampPoint` alias overwrite                                                                              | Runtime or code review, solver-confirmed              | Reachable                                    | Fixed in fork              |
-| `MathUtils.smootherstep` returns 1.0000000000000018                                                                                      | Solver                                                | Reachable (x = 0.999999)                     | Fixed in fork              |
-| `Matrix3.transposeIntoArray` into its own storage                                                                                        | Solver                                                | Reachable                                    | Fixed in fork              |
-| `SphericalHarmonics3.getAt`, `getIrradianceAt` coefficient overlap                                                                       | Runtime or code review (separate branch)              | Reachable                                    | Fixed in fork              |
-| `Box2`/`Box3.setFromCenterAndSize` alias overwrite                                                                                       | Solver                                                | Reachable                                    | Fixed in fork              |
-| `Box2`/`Box3.intersect` loses −0 under aliasing                                                                                          | Unclear                                               | Reachable, signed zero only                  | Fixed in fork              |
-| `SphericalHarmonics3.scale` with a repeated coefficient                                                                                  | Unclear; solver-confirmed                             | Reachable only via a modified array          | Recorded as precondition   |
-| `BezierInterpolant.evaluate` misses the value near a flat time tangent                                                                   | Runtime                                               | Reachable with monotone key times            | Open                       |
-| `cubicBezierSlope` endpoint NaN                                                                                                          | Solver                                                | Extreme (1e308); public reachability unclear | Fixed in fork              |
-| `Box3.setFromArray` reads past an incomplete vertex                                                                                      | Solver, adapted model only                            | Reachable (length not a multiple of 3)       | Unclear                    |
-| `LinearInterpolant.interpolate_` midpoint becomes 0                                                                                      | Solver                                                | Extreme (±1e308 times)                       | Fixed in fork              |
-| `CatmullRom` endpoint rounding; Bézier first-point −0                                                                                    | Solver                                                | Reachable (also 1e16, 1e308 cases)           | Fixed in fork              |
-| `RectAreaLight.power` getter and setter overflow                                                                                         | Unclear; solver-confirmed                             | Extreme (1e308)                              | Fixed in fork              |
-| `Sphere.containsPoint` accepts a distant point                                                                                           | Solver (review-suggested contract), runtime-confirmed | Extreme (1e200)                              | Open                       |
-| `Vector2`/`Vector3.angleTo(v, v)` returns π/2                                                                                            | Runtime                                               | Extreme (2^±300)                             | Open                       |
-| `floorPowerOfTwo`, `ceilPowerOfTwo` cross the input                                                                                      | Runtime                                               | Reachable for integers near 2^49             | Open                       |
-| `Ray.intersectsPlane` misses a forward hit                                                                                               | Unclear; solver and runtime both reproduce            | Extreme (1e-300)                             | Open                       |
-| `mapLinear`, `inverseLerp`, `smoothstep`, `smootherstep` midpoints                                                                       | Solver (independent contract), runtime-confirmed      | Extreme (1e200, ±1e308)                      | Open                       |
-| `mapLinear` identity map returns 0                                                                                                       | Runtime (numeric exploration)                         | Extreme (subnormal)                          | Open                       |
-| `Box2`/`Box3.getCenter` of a point box is infinite                                                                                       | Runtime, solver-confirmed                             | Extreme (±1e308)                             | Open                       |
-| `Box3.getBoundingSphere` with a shared center halves the radius                                                                          | Runtime                                               | Reachable                                    | Open                       |
-| `Object3D.add` accepts an ancestor, creating a cycle                                                                                     | Runtime                                               | Reachable                                    | Open                       |
-| Other alias fixes on separate branches (`clampPoint`, `projectPoint`, `getNormal`, `getInterpolation`, `LineCurve`, `Capsule`, `OBB`)    | Runtime or code review                                | Reachable                                    | Fixed on separate branches |
-
-Observations that are not defects: layer 31 has two numeric representations (solver), `getVectorLength` does not state its units (solver, documentation only), and decoding continues after `ImageBitmapLoader.abort()` (runtime, within the documented contract).
 
 ## Declaration coverage and blocker tracking
 
@@ -78,8 +235,8 @@ A passing declaration satisfies its written postconditions for inputs meeting it
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Line3.at`                  | For endpoints (1, 2, 3) and (5, 6, 7), writing the midpoint into the start returned (4, 4, 4) instead of (3, 4, 5). The last addition read the scaled delta as the start. | [Use lerpVectors](https://github.com/bhouston/three.js/commit/d197f0129755e55b4b0407ee66fca1d171d47634). Originally observed at runtime. With the coordinates supplied, RattleScript selected the start as the failing target. The corrected component contracts pass. |
 | `Ray.at`                    | Copying the origin into the direction destroyed the direction before scaling it.                                                                                          | Evaluate all three arguments to `target.set` before writing. Same discovery sequence as the line case. The solver selected the direction.                                                                                                                              |
-| `Line3.closestPointToPoint` | The final interpolation repeated the destructive delta calculation when the target was the start.                                                                         | Delegate to the corrected `at`. Runtime evidence covers this path. The full projection remains outside the proof.                                                                                                                                                      |
-| `Ray.closestPointToPoint`   | The target held an intermediate displacement, so reusing the origin or direction could change the projection and final addition.                                          | Compute the projection using a scratch vector and call `at` on the forward path. The complete branch logic remains unverified.                                                                                                                                         |
+| `Line3.closestPointToPoint` | The final interpolation repeated the destructive delta calculation when the target was the start.                                                                         | Delegate to the corrected `at`. The contract covers the projection, the clamping and a target that is an endpoint.                                                                                                                                                     |
+| `Ray.closestPointToPoint`   | The target held an intermediate displacement, so reusing the origin or direction could change the projection and final addition.                                          | Compute the projection using a scratch vector and call `at` on the forward path. The contract covers both branches.                                                                                                                                                    |
 | `Line3.set`, `Line3.copy`   | `line.set(line.end, line.start)` collapsed a segment to a point. A source line whose end is the destination start has the same problem.                                   | [Save the second vector's coordinates](https://github.com/bhouston/three.js/commit/8e56c33e070547a70dd3a4feb590bca418d6c580) before writing the first. Delegate copy to set. RattleScript exposed the overlap and verified the fix.                                    |
 | `Ray.set`, `Ray.copy`       | Writing the origin first destroyed an input direction shared with that origin.                                                                                            | Snapshot direction coordinates, then write the two vectors. Copy delegates to set. RattleScript checked the same entry-value guarantees across calls.                                                                                                                  |
 
@@ -192,7 +349,7 @@ The clamped parameter contract excludes a NaN quotient for nonzero squared lengt
 
 The public `BezierInterpolant.evaluate` can return a value far from the curve near a horizontal time derivative. Use a scalar track with times and values both equal to `[0, 1]`. Set `outTangents` to `[0, 1 / 3, 0, 0]` and `inTangents` to `[0, 0, 0, 2 / 3]`. The control points give time `x(s) = s³` and value `y(s) = s` up to rounding. At time `2 ** -21`, the expected value is `2 ** -7` (0.0078125). With either Float32Array or Float64Array storage, the fork returns `2 ** -21` (about 0.000000477).
 
-The initial parameter estimate equals the query time. Its time derivative is `3 * 2 ** -42`, below the solver's `1e-10` cutoff. The Newton loop exits with a large residual relative to the query. At time 0.0001 the same curve exhausts its eight iterations and returns about 0.06439 instead of 0.04642. A bracketed fallback could handle both cases. The runtime check in `check-three-regressions.ts` exercises the first case and a control at time 0.125. This is a runtime finding. A separate abstract loop counterexample did not establish a failure of the parameter range.
+The initial parameter estimate equals the query time. Its time derivative is `3 * 2 ** -42`, below the solver's `1e-10` cutoff. The Newton loop exits with a large residual relative to the query. At time 0.0001 the same curve exhausts its eight iterations and returns about 0.06439 instead of 0.04642. [A patch](https://github.com/bhouston/three.js/pull/397) handles both cases. The runtime check in `check-three-regressions.ts` exercises the first case and a control at time 0.125. This is a runtime finding. A separate abstract loop counterexample did not establish a failure of the parameter range.
 
 ## Branches, early returns and fixed loops
 
@@ -239,8 +396,8 @@ The general contracts cover one interval between two three-component samples in 
 
 The following changes were located in parallel Three.js work. They have runtime or code-review evidence. They are excluded from the count of defects discovered by RattleScript unless a formal counterexample is described above.
 
-- [Line and ray patch](https://github.com/bhouston/three.js/commit/8c6e6b6407f8f69f46aac02c0a8f051d8c28eb74) also delegates the optional ray output in `Ray.distanceSqToSegment` to `at`. Copying the origin first can overwrite a direction used as output.
-- [Math target patch](https://github.com/bhouston/three.js/commit/2bcde1b8493b2924dda60e1e34d0c52b3cc2ed08) contains the remaining changes in this table.
+- The patches for [`Line3`](https://github.com/bhouston/three.js/pull/395) and [`Ray`](https://github.com/bhouston/three.js/pull/396) start from the upstream code. The one for `Ray` also delegates the optional ray output in `Ray.distanceSqToSegment` to `at`. Copying the origin first can overwrite a direction used as output.
+- [Math target patch](https://github.com/bhouston/three.js/pull/378) contains the remaining changes in this table.
 
 | Methods                                                             | Input destroyed by a write                                                                     | Separate fix                                                                                           |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -276,7 +433,7 @@ Stronger trial contracts asked whether `set` always stores the signed shift and 
 
 At [a0914b2](https://github.com/bhouston/three.js/blob/a0914b2f50fd79b16d3fdd4b7f34ac79e87580b7/src/loaders/ImageBitmapLoader.js#L175-L224), `ImageBitmapLoader.abort()` aborts the fetch signal. Once decoding has begun, resolving the decoder still puts the bitmap in the enabled cache and fulfills `loadAsync`. This is a limit of fetch cancellation. The documented guarantee covers ongoing fetches, so this observation does not establish a violation of the loader contract.
 
-Run `pnpm exec vitest run packages/three/tests/three-runtime.test.ts`. The runtime test calls the actual loader with controlled fetch and decoder promises. It aborts after decoder entry and before resolving the decoder, without timers or rendering. RattleScript does not check async functions, so no loader method gains direct proof coverage.
+Run `pnpm exec vitest run packages/three/tests/three-runtime.test.ts`. The runtime test calls the actual loader with controlled fetch and decoder promises. It aborts after decoder entry and before resolving the decoder, without timers or rendering. `load` and `loadAsync` have no contract, so this adds no proof.
 
 ### Limits of camera and keyframe proofs
 
@@ -325,7 +482,7 @@ This is a runtime reproduction. The [mutual induction tests](../../tests/recursi
 
 **Local transforms.** The checker expands the vector operations in `translateOnAxis`, `translateX`, `translateY` and `translateZ`. The generic axis can be the position vector. The proof uses entry coordinates, distinct position and quaternion objects, stable quaternion reads, a private temporary and immutable private basis vectors. It checks the binary64 formula. Unit quaternion validity, normalization, parent transforms and arbitrary overrides remain open.
 
-**Timing.** The proof of `Timer.update` assumes a numeric timestamp and a null page-visibility handler. It checks the previous and current timestamps, scaled delta, accumulated elapsed time, and preservation of start time and scale. The browser clock and hidden-page path remain unchecked.
+**Timing.** The contract of `Timer.update` states the previous and current times, the scaled delta, the elapsed time, and that the start time and the scale stay the same, for a null page-visibility handler. It does not verify, because the JSDoc lets a caller leave out the timestamp, and `timestamp - this._startTime` in the contract has no value then. `getDelta`, `getElapsed`, `getTimescale` and `setTimescale` verify.
 
 ### Symbolic component writes (#111)
 
@@ -347,7 +504,7 @@ Runtime comparisons cover three (length, stride, offset, width) layouts (1, 1, 0
 
 At a0914b2 the `DirectRenderPipeline.render` runtime test calls the fork method with a renderer double. It borrows the context node, calls render and restores the original node exactly once on success and on a thrown error. Tone mapping, color space and dithering are restored in both cases. No GPU is used. This does not exercise XR, background changes, callbacks, context replacement by another writer or failures in the property setters.
 
-The test is in `packages/three/tests/three-runtime.test.ts`. RattleScript does not support `try`/`finally`, so this adds no direct proofs. The test found no fork bug.
+The test is in `packages/three/tests/three-runtime.test.ts`. The method has no contract, so this adds no proof. The test found no fork bug.
 
 ## Reproduce the checks
 
