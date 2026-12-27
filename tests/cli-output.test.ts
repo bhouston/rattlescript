@@ -52,6 +52,30 @@ test('quotes the source line under a diagnostic', () => {
     expect(print(missing).err).toHaveLength(1);
 });
 
+test('lists at most ten type errors that stop contracts', () => {
+  const lines = (n: number, strictNullChecks?: false) => {
+    const typeErrors = Array.from({ length: n }, (_, i) => ({
+      file: resolve('x.ts'),
+      line: i + 1,
+      column: 1,
+      message: 'TS2322 Wrong type\n  More',
+      contracts: n - i,
+    }));
+    using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    printReport({ verified: [], diagnostics: [], typeErrors, ...(strictNullChecks === false && { strictNullChecks }) });
+    return log.mock.calls.map(([line]) => line as string);
+  };
+  expect(lines(1).slice(1)).toEqual(['1 type error stops contracts:', '  x.ts:1 stops 1 contract. TS2322 Wrong type']);
+  const many = lines(12, false);
+  expect(many.filter((line) => line.includes('Wrong type'))).toHaveLength(10);
+  expect(many.slice(1, 3)).toEqual([
+    '12 type errors stop contracts:',
+    '  x.ts:1 stops 12 contracts. TS2322 Wrong type',
+  ]);
+  expect(many[12]).toBe('  and 2 more');
+  expect(many[13]).toMatch(/strictNullChecks, so tsc may not report/);
+});
+
 test('leaves out inputs that do not matter and adds the hint', () => {
   const some = { counterexample: { x: 'NaN', y: '1' }, irrelevant: ['y'], hint: 'Require finite inputs' };
   expect(print(some).err.slice(1)).toEqual(['  Counterexample  x = NaN', '  Require finite inputs']);
