@@ -12,6 +12,8 @@ export interface Premise {
 
 export interface Assumption {
   assume: Bool;
+  /** It says nothing about the state and has no variable of a quantifier around it, so a callback can add it. */
+  total?: true;
   source?: Premise;
 }
 

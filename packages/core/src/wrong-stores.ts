@@ -1,12 +1,12 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
-import { javascriptFile } from './extensions.js';
+import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
-import { classPlace, misfitOf } from './methods.js';
+import { classPlace, misfitOf, type ClassRef } from './methods.js';
 import { isAccess, memberKey, wrapper } from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
 import { changes, keyOf, outsideStores } from './outside-stores.js';
@@ -16,10 +16,10 @@ import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
 
 /**
- * The problem of a field that some code gives a value of another type, for a class of the second pass. Without a field,
- * that of the invariants of the class.
+ * The problem of a field that some code gives a value of another type, for a class of the second pass or the name of an
+ * interface. Without a field, that of the invariants of the class.
  */
-export type WrongStore = (cls: ts.ClassDeclaration, key?: string) => string | undefined;
+export type WrongStore = (type: ts.ClassDeclaration | ClassRef, key?: string) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
 // The last code is for a derived class that declares a field with another type.
@@ -48,6 +48,24 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+/** The line of a node in the file that the user wrote. */
+function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location) => Location) {
+  const { line, character } = source.getLineAndCharacterOfPosition(offset);
+  return original({ file: source.fileName, line: line + 1, column: character + 1 });
+}
+
+/** Whether the object of a store may be one that the code uses as `shape`, which is no class. */
+function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker): boolean {
+  const fits = (type: ts.Type): boolean => {
+    if (type.isUnion()) return type.types.some(fits);
+    if (type.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) return true;
+    if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return false;
+    return checker.isTypeAssignableTo(type, shape) || checker.isTypeAssignableTo(shape, type);
+  };
+  const type = checker.getTypeAtLocation(object);
+  return (ts.isClassLike(object) && !!object.typeParameters) || fits(checker.getBaseConstraintOfType(type) ?? type);
+}
+
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
@@ -66,10 +84,7 @@ export function wrongStores(
   apart: ts.SourceFile[],
 ): WrongStore {
   const checker = program.getTypeChecker();
-  const placeOf = (source: ts.SourceFile, offset: number) => {
-    const { line, character } = source.getLineAndCharacterOfPosition(offset);
-    return original({ file: source.fileName, line: line + 1, column: character + 1 });
-  };
+  const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
   const find = (source: ts.SourceFile) => {
     const line = (offset: number) => placeOf(source, offset).line;
     const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
@@ -94,6 +109,20 @@ export function wrongStores(
     const place = placeOf(node.getSourceFile(), node.getStart());
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
   };
+  const shapes = new Map<string, ((object: FieldChange['object']) => boolean) | undefined>();
+  /** Whether an object may be one that the code uses as the interface or the alias of that name. */
+  const shapeOf = (source: ts.SourceFile, name: string) => {
+    const id = `${source.fileName} ${name}`;
+    if (!shapes.has(id)) {
+      const symbol = checker
+        .getSymbolsInScope(source, ts.SymbolFlags.Type | ts.SymbolFlags.Alias)
+        .find((found) => found.name === name);
+      const type = symbol && checker.getDeclaredTypeOfSymbol(checker.getExportSymbolOfSymbol(symbol));
+      const generic = type && (type.aliasTypeArguments ?? (type as ts.InterfaceType).typeParameters);
+      shapes.set(id, type && ((object) => !!generic || mayFit(object, type, checker)));
+    }
+    return shapes.get(id);
+  };
   const numeric = (cls: ts.ClassDeclaration, key: string) =>
     checker
       .getTypeAtLocation(cls)
@@ -104,22 +133,26 @@ export function wrongStores(
         ),
       );
   return (given, key) => {
-    const file = resolve(written(resolve(given.getSourceFile().fileName)));
-    const cls = program
-      .getSourceFile(file)
-      ?.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === given.name?.text);
-    if (!cls) return;
+    const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
+    const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
+    if (!source) return;
+    const cls = source.statements.find(
+      (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
+    );
+    const shape = cls || !name ? undefined : shapeOf(source, name);
+    if (!cls && !shape) return;
+    const mayBe = ({ object }: FieldChange) => (cls ? mayHold(object, cls, checker) : shape!(object));
     if (key === undefined) {
-      const broken = outside.breaks(cls) ?? elsewhere?.breaks(cls);
+      const broken = cls && (outside.breaks(cls) ?? elsewhere?.breaks(cls));
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
-      return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. Move the change to a method of a class with contracts`;
+      return `Cannot use the invariant of ${name}, because ${what} is changed ${at(broken.node)}. Move the change to a method of a class with contracts`;
     }
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     for (const found of all)
       for (const store of found.stores) {
         const { source } = found;
-        if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
+        if (!changes(store, key, checker) || !mayBe(store)) continue;
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
         const misfits = (found.misfits ??= find(source));
         // The type of the object is taken as it is in a file apart, so only a wrong value counts.
@@ -137,7 +170,8 @@ export function wrongStores(
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
-    const store = numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
+    const store =
+      cls && numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
     if (store)
       return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
   };
@@ -249,5 +283,87 @@ export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs 
           for (const c of classes) if (step.to.some((to) => related(c, to))) places.add(classPlace(c));
         }
     return places;
+  };
+}
+
+/** A write to a member of an object that can be a built-in one, as a store or as a definition. */
+export type BuiltinWrite = { key: string; object: ts.Expression; kind: 'foreign' | 'redefined' };
+
+/** What can be in a field for a built-in `Map`, or another collection with this name, although it is not one. */
+export type OtherMap = (name: string) => string | undefined;
+
+/**
+ * Finds the classes and values that TypeScript accepts as a collection of the platform although they have another type,
+ * whose methods can do something else, the classes whose base class is unknown, and the code that replaces a method.
+ */
+export function otherMaps(
+  program: ts.Program,
+  files: ts.SourceFile[],
+  original: (loc: Location) => Location,
+  writes: BuiltinWrite[],
+): OtherMap {
+  const checker = program.getTypeChecker();
+  const library = (type: ts.Type) => !!type.getSymbol()?.declarations?.some(builtIn);
+  const namesOf = (type: ts.Type) => type.getProperties().map((p) => p.escapedName);
+  const hasAll = (type: ts.Type, members: ts.__String[]) => {
+    const own = new Set(namesOf(type));
+    return members.every((member) => own.has(member));
+  };
+  const accepted = (given: ts.Type, members: ts.__String[]): boolean => {
+    const type = checker.getBaseConstraintOfType(given) ?? given;
+    if (type.isUnion()) return type.types.some((t) => accepted(t, members));
+    // `m instanceof Map` gives `T & Map`, which has the methods of a Map unless another part has one too.
+    if (type.isIntersection() && type.types.some((t) => library(t) && hasAll(t, members)))
+      return type.types.some((t) => !library(t) && namesOf(t).some((member) => members.includes(member)));
+    return !library(type) && hasAll(type, members);
+  };
+  const find = (name: string) => {
+    // A file can have its own type of this name.
+    const symbol = checker
+      .getSymbolsInScope(program.getSourceFiles().find(builtIn)!, ts.SymbolFlags.Interface)
+      .find((s) => s.name === name && s.declarations?.some(builtIn));
+    const prototype = symbol && checker.getTypeOfSymbol(symbol).getProperty('prototype');
+    if (!prototype) return `The type ${name} of TypeScript is not found`;
+    const map = checker.getTypeOfSymbol(prototype);
+    const members = namesOf(map);
+    /** Whether an object of a type can be a map. */
+    const holds = (given: ts.Type): boolean => {
+      const type = checker.getBaseConstraintOfType(given) ?? given;
+      return type.isUnionOrIntersection() ? type.types.some(holds) : checker.isTypeAssignableTo(map, type);
+    };
+    const replaced = writes.find(
+      ({ key, object, kind }) =>
+        // The size has no setter, so only a definition changes it.
+        (kind === 'redefined' || key !== 'size') &&
+        members.includes(ts.escapeLeadingUnderscores(key)) &&
+        holds(checker.getTypeAtLocation(object)),
+    );
+    const place = (node: ts.Node) => {
+      const { file, line } = lineOf(node.getSourceFile(), node.getStart(), original);
+      return `line ${line} of ${basename(file)}`;
+    };
+    if (replaced) return `The code in ${place(replaced.object)} can replace a method of a ${name}`;
+    const visit = (node: ts.Node): string | undefined => {
+      const base =
+        ts.isClassLike(node) &&
+        node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      const open = ts.TypeFlags.Any | ts.TypeFlags.TypeParameter;
+      const unknown = base && !!(checker.getTypeAtLocation(base).flags & open);
+      const value = ts.isClassLike(node) || ts.isExpression(node);
+      if (unknown || (value && accepted(checker.getTypeAtLocation(node), members))) {
+        const what = ts.isClassLike(node) ? 'class' : 'value';
+        return `The ${what} in ${place(node)} can ${unknown ? 'extend' : 'stand for'} a ${name}`;
+      }
+      return ts.forEachChild(node, visit);
+    };
+    for (const file of files) {
+      const found = visit(file);
+      if (found) return found;
+    }
+  };
+  const known = new Map<string, string | undefined>();
+  return (name) => {
+    if (!known.has(name)) known.set(name, find(name));
+    return known.get(name);
   };
 }

@@ -503,8 +503,11 @@ export function functionArgument(
 ): FunctionArgument {
   const { checker, declaration, fn: caller } = lowering;
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
-  if (type.promise || type.void || type.params.some((sort) => isArray(sort)))
-    fail(arg, `A call cannot pass a function for ${parameter}, because its type takes an array or returns nothing`);
+  if (type.promise || type.void || type.params.some((sort) => isArray(sort) || isCollection(sort)))
+    fail(
+      arg,
+      `A call cannot pass a function for ${parameter}, because its type takes an array, a Set or a Map, or returns nothing`,
+    );
   const value = strip(arg);
   const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
   if (param && ts.isParameter(param) && param.parent === declaration) {
