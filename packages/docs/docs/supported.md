@@ -208,12 +208,38 @@ export function toCount(value: any): number {
 - Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`. `instanceof` with a class of your own is unsupported.
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
-- `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true. The text of a value, as in `` `${x}` ``, `String(x)` and `'a' + x`, is an obligation: the value must be a scalar, `null` or `undefined`, and a number must be a [safe integer](strings.md#convert-integers-to-strings).
-- Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `+x`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
+- `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true.
+- `Number(x)`, `+x`, `String(x)`, `` `${x}` `` and `x + 'a'` [convert](#convert-a-value-of-any-type) the value.
+- Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
 - TypeScript accepts a value of type `any` for every other type, such as the parameter `x: 0 | 1` of a package function. RattleScript does not, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
 - Fields of an object with an unknown type, and objects other than a [`Date`](#dates) as a result, are unsupported. So are `unknown` and `any` in records, arrays, `Map`, `Set` and class members, as an argument for a type parameter, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
+
+#### Convert a value of any type
+
+```ts
+/** @ensures implies(typeof value === 'number', Object.is(result, value))
+ * @ensures implies(value === null, result === 0) */
+export function toNumber(value: unknown): number {
+  return Number(value);
+}
+```
+
+The proof knows the result for these values:
+
+| Value                   | `Number(x)`, `+x` | `String(x)`, `` `${x}` ``, `x + ''` |
+| ----------------------- | ----------------- | ----------------------------------- |
+| A number                | The same number   | Its digits, if it is a safe integer |
+| A string                | Any number        | The same string                     |
+| A `bigint`              | Any number        | Its digits                          |
+| `true`, `false`, `null` | 1, 0 and 0        | `'true'`, `'false'` and `'null'`    |
+| `undefined`             | `NaN`             | `'undefined'`                       |
+| An object or a function | Any number        | Any string                          |
+
+- **An object runs its own code,** such as its `valueOf`. Two conversions of one object can give different results, and a conversion can throw, as it does for most symbols. So the function counts as one that can throw.
+- **That code can change arrays, objects and variables of a module.** Where the function uses one of them, or a function that it calls does, the value must not be an object. Otherwise the check reports `x can be an object, whose own code runs in this conversion`. Test the value first, as in `typeof x !== 'object' && typeof x !== 'function'`, or write the test as a `@requires`. The same holds for an argument of a function that converts it, and for a value that is not a parameter.
+- **In contracts and array callbacks,** the value must be one whose result the table gives.
 
 The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes, and it leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.
 

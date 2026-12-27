@@ -304,17 +304,13 @@ test.each([
 
 const expected = (sort: string) =>
   `Expected ${sort}, got a value that can have another type. Test its type first, as in typeof x === 'number'`;
-const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
 const typeofOnly = 'typeof is supported only in a comparison with one of its results';
 test.each([
   ['number', 'return x + 1;', untested('+')],
   ['number', 'return 1 - x;', untested('-')],
-  ['number', 'return +x;', untested('+')],
   ['boolean', 'return x < 1;', untested('<')],
   ['boolean', 'return x == 1;', untested('==')],
   ['boolean', 'return x == y;', untested('==')],
-  ['string', 'return `${x}`;', textOnly],
-  ['string', "return 'a' + x;", textOnly],
   ['string', 'return x.toString();', 'Only toString() of a number, bigint, boolean or string is supported'],
   ['number', 'return x && 1;', expected('float64')],
   ['number', 'return x.length;', untested('A property or method')],
@@ -325,7 +321,6 @@ test.each([
   ['number', 'const n: number = x; return n;', expected('float64')],
   ['number', 'let n = 1; n = x; return n;', expected('number')],
   ['number', 'return takes(x);', expected('float64')],
-  ['number', 'return Number(x);', untested('Number(x)')],
   ['bigint', 'return BigInt(x);', untested('BigInt(x)')],
   ['number', 'return Math.abs(x);', expected('number')],
   ['number', 'const xs: number[] = [1]; xs.push(x); return 1;', expected('float64')],
@@ -593,4 +588,91 @@ export function f${seed}(x, y) {
   expect(Math.min(verified.length - 1, refuted)).toBeGreaterThan(programs / 5);
   // The checked forms run no code of the values.
   expect(calls).toEqual([]);
+});
+
+test('converts a value of any type to a number and to text', () =>
+  verifies(`
+/** @ensures implies(typeof x === 'number', Object.is(result, x))
+ * @ensures implies(typeof x === 'boolean', result === (x ? 1 : 0))
+ * @ensures implies(x === null, Object.is(result, 0))
+ * @ensures implies(x === undefined, Number.isNaN(result)) */
+export function toNumber(x: unknown): number { return Number(x); }
+/** @ensures implies(typeof x === 'number', Object.is(result, x)) */
+export function plus(x: any): number { return +x; }
+/** @ensures implies(typeof x === 'string', result === x)
+ * @ensures implies(typeof x === 'boolean', result === (x ? 'true' : 'false'))
+ * @ensures implies(typeof x === 'number' && Number.isSafeInteger(x), result === String(x))
+ * @ensures implies(typeof x === 'bigint', result === String(x))
+ * @ensures implies(x === null, result === 'null')
+ * @ensures implies(x === undefined, result === 'undefined') */
+export function toText(x: unknown): string { return x + ''; }
+/** @ensures implies(typeof x === 'string', result === 'a' + x) */
+export function template(x: unknown): string { return \`a\${x}\`; }
+/** @ensures implies(typeof x === 'number', Object.is(result, x)) */
+export function throughCall(x: unknown): number { return toNumber(x); }
+/** @ensures result === 1 */
+export function caught(x: unknown): number { try { toNumber(x); return 1; } catch { return 1; } }
+/** @ensures Object.is(result, n) */
+export function besideArray(xs: readonly number[], n: number): number { return toNumber(n); }
+/** @requires typeof x !== 'object' && typeof x !== 'function'
+ * @ensures implies(typeof x === 'number', Object.is(result, x)) */
+export function notAnObject(xs: readonly number[], x: unknown): number { return Number(x); }
+/** @ensures x === 1 */
+export function thrower(x: unknown): void { if (x !== 1) throw new TypeError(\`no \${x}\`); }
+`));
+
+const ownCode = 'x can be an object, whose own code runs in';
+test.each([
+  // An object can give another result each time, and a string any number.
+  ['Object.is(Number(x), Number(x))', 'result', 'Postcondition failed'],
+  ['String(x) === String(x)', 'result', 'Postcondition failed'],
+  ['Number.isNaN(Number(x))', "implies(typeof x === 'string', result)", 'Postcondition failed'],
+  // Number(1n) is 1, and +1n throws.
+  ['Number(x) === 1', "implies(typeof x === 'bigint', !result)", 'Postcondition failed'],
+  ["String(x) === ''", "implies(typeof x === 'number', !result)", 'Postcondition failed'],
+  // Its code can change what the function reads.
+  ['Number(x) === xs.length', 'true', ownCode],
+  ['toNumber(x) === xs.length', 'true', ownCode],
+  ['nested(x) === xs.length', 'true', ownCode],
+  ['`${x}` === `${xs[0]}`', 'true', ownCode],
+  ['p.n === Number(x)', 'true', ownCode],
+  ['x instanceof Date && Number(x) === 1', 'true', ownCode],
+  ["typeof Blob === 'undefined' && Number(x) === 1", 'true', ownCode],
+  ['Number(other()) === 1', 'true', 'The value can be an object, whose own code runs in'],
+  ['toNumber(other()) === 1', 'true', 'The value can be an object, whose own code runs in'],
+  ['size(d, x) === 1', 'true', ownCode],
+  // Each element has its own conversion, and a contract needs one result.
+  ['xs.every((n) => Number(x) === n)', 'true', 'Conversion to number requires'],
+  ['true', 'Number(x) === 1', 'Conversion to number requires'],
+  ['true', "String(x) !== ''", 'to string'],
+])('refuses %s with %s', async (body, ensures, message) => {
+  const { verified, messages } = await check(`
+/** @ensures true */
+export function toNumber(x: unknown): number { return Number(x); }
+/** @ensures true */
+export function nested(x: unknown): number { return toNumber(x); }
+/** @trusted
+ * @ensures true */
+export function other(): unknown { return {}; }
+${body.startsWith('size') ? 'export function size(d: Date, x: unknown): number { const n = Number(x); return +d; }' : ''}
+/** @ensures ${ensures} */
+export function f(x: unknown${/xs/.test(body) ? ', xs: readonly number[]' : ''}${body.startsWith('p') ? ', p: { readonly n: number }' : ''}${body.startsWith('size') ? ', d: Date' : ''}): boolean { return ${body}; }`);
+  expect(verified).not.toContain('f');
+  expect(messages.join()).toContain(message);
+});
+
+test('a conversion can throw', async () => {
+  const { verified, messages } = await check(`
+/** @ensures result === 1 */
+export function f(x: unknown): number { try { const n = Number(x); return 1; } catch { return 2; } }
+/** @ensures result === 1 */
+export function g(x: unknown): number { try { throw new Error(\`\${x}\`); } catch { return 1; } }`);
+  expect({ verified, messages }).toEqual({ verified: ['g'], messages: ['Postcondition failed'] });
+  const report = await verify(
+    [fixture('/** @ensures true */\nexport function f(x: unknown): string { return `${x}`; }')],
+    {
+      compilerOptions,
+    },
+  );
+  expect(report).toMatchObject({ verified: ['f'], mayThrow: ['f'] });
 });
