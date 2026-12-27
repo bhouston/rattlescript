@@ -328,6 +328,22 @@ function fits(value: number, type: string) {
   return Number.isFinite(value) && (type === 'FiniteNumber' || (0 <= value && value <= 1));
 }
 
+/** Whether an expression of literals and operators has a value of a numeric type, or undefined for any other one. */
+export function constantFits(node: ts.Expression, type: string): boolean | undefined {
+  try {
+    return fits(closedValue(node), type);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether each value of a numeric type is one of another. */
+export function typeFits(from: string, to: string) {
+  const [own, other] = [integerDomain(from), integerDomain(to)];
+  if (own) return other ? other.min <= own.min && own.max <= other.max : to === 'FiniteNumber';
+  return from === to || (from === 'NormalizedFloat' && to === 'FiniteNumber');
+}
+
 /** Why the declared type of a module constant is wrong or lost. The text of its value is closed. */
 export function constantClaim(d: ts.VariableDeclaration, text: string): string | undefined {
   const name = numericClaim(ts.getJSDocType(d) ?? ts.getJSDocSatisfiesTag(d)?.typeExpression.type);

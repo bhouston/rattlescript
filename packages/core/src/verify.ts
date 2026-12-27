@@ -111,6 +111,11 @@ export interface Options {
    * `withoutContract`. Code in them that can make a proof wrong, such as a write to a built-in object, still stops it.
    */
   contractsOnly?: boolean;
+  /**
+   * Files of the same program that are not checked, such as `skipped` of {@link loadProject}. Code in them that can make
+   * a proof wrong stops it, such as a subclass that overrides a method or a write to a field that an invariant reads.
+   */
+  otherFiles?: string[];
   /** List each declaration of code with a contract that has the type `number` instead of a numeric type in `warnings`. */
   warnNumberTypes?: boolean;
   /**
@@ -279,13 +284,15 @@ export function createVerificationSession() {
         compilerOptions: { ...config.compilerOptions },
         approvedContracts: config.approvedContracts?.slice(),
       };
+      // They only decide what is proved, so a new file keeps the proofs.
+      const otherFiles = config.otherFiles?.slice();
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
       const { outputs: _, ...report } = await analyze(
         paths,
         false,
-        { ...options, onQuery: config.onQuery, onSummary: config.onSummary },
+        { ...options, otherFiles, onQuery: config.onQuery, onSummary: config.onSummary },
         { pass },
       );
       previous = { options, proofs: pass.next };

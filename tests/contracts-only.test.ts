@@ -123,6 +123,7 @@ export class Small {
   get(): number { return this.n; }
 }
 `;
+const smallWith = (member: string) => small.replace(/}\n$/, `  ${member}\n}\n`);
 const load = (name: string) => `import { ${name} } from './a';\n${one}`;
 
 test('a module can ask whether it runs as CommonJS, but not change its exports', async () => {
@@ -759,4 +760,108 @@ test('rts check leaves functions without a contract out of a project, unless --a
     expect(run(...args)).toMatchObject({ status: 1, stderr: contains('generator function') });
   writeFileSync(join(cwd, 'a.ts'), broken);
   expect(run()).toMatchObject({ status: 2, stdout: '', stderr: contains('No file with contracts') });
+}, 60000);
+
+const other = (member: string, base = '') => `${small}export class Other ${base}{
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+  ${member}
+}
+`;
+
+test.each([
+  ['a static method', smallWith('static set(s: Small, k: number): void { s.n = k; }')],
+  ['a method', smallWith('set(k: number): void { this.n = k; }')],
+  ['an arrow function', smallWith('set = (k: number): void => { this.n = k; };')],
+  ['a setter', smallWith('set all(k: number) { this.n = k; }')],
+  ['a constructor', smallWith('constructor(k: number) { this.n = k; }')],
+  ['a method of a subclass', other('set(k: number): void { this.n = k; }', 'extends Small ')],
+  ['a method of another class', other('set(s: Small, k: number): void { s.n = k; }')],
+  ['an arrow function of another class', other('set = (s: Small, k: number): void => { s.n = k; };')],
+  ['a static method of another class', other('static set(s: Small, k: number): void { s.n = k; }')],
+  ['an increment', smallWith('up(): void { this.n++; }')],
+  ['a parameter with another value', smallWith('set(k: uint8): void { k = k * 2; this.n = k; }')],
+  ['a parameter with a wrong default', smallWith('set(k: uint8 = 300): void { this.n = k; }')],
+  ['a wider type', smallWith('set(k: int): void { this.n = k; }').replace('uint8 }', 'uint8, int }')],
+  [
+    'a field with a wrong value',
+    smallWith('m: uint8 = 0;\n  a(k: number): void { this.m = k; }\n  b(): void { this.n = this.m; }'),
+  ],
+  [
+    'a field with a wrong value, through a third one',
+    smallWith(`a: uint8 = 0;
+  b: uint8 = 0;
+  c: uint8 = 0;
+  /** @ensures result <= 255 */
+  other(): number { return this.c; }
+  set(k: number): void { this.b = this.a; this.a = this.b; this.a = k; this.c = this.a; this.n = this.b; }`),
+  ],
+])(
+  'a field cannot get a number outside the range of its type in %s without a contract',
+  async (_, code) => {
+    const { verified, problems } = await check({ 'a.ts': code });
+    expect(verified).not.toContain('Small.get');
+    expect(problems).toContainEqual(contains('can break the range of its type'));
+  },
+  60000,
+);
+
+test.each([
+  ['a constant', 'set(): void { this.n = 255; }'],
+  ['a parameter of the type', 'set(k: uint8, b: boolean): void { this.n = b ? k : 9; }'],
+  ['the field of another object', 'copy(s: Small): void { const n = this.n; this.n = s.n; s.n = n; }'],
+  ['a constant variable', 'copy(s: Small): void { const k = s.n || 5; this.n = k; }'],
+  ['fields that depend on each other', 'm: uint8 = 0;\n  swap(s: Small): void { this.m = s.n; this.n = this.m; }'],
+  ['a method with a contract', '/** @requires this.n < 255\n   * @ensures true */\n  up(): void { this.n++; }'],
+])(
+  'a field can get a number in the range of its type: %s',
+  async (_, member) => {
+    expect((await check({ 'a.ts': smallWith(member) })).verified).toContain('Small.get');
+  },
+  60000,
+);
+
+test('a copy from one subclass is no proof of a copy from the base class', async () => {
+  const code = (value: string) => `${small}export class A extends Small {}
+export class B extends Small {}
+export class Top {
+  m: uint8 = 0;
+  /** @ensures result <= 255 */
+  get(): number { return this.m; }
+  fromA(a: A): void { this.m = a.n; }
+  from(s: Small): void { this.m = s.n; }
+}
+export function set(b: B, x: number): void { ${value} }
+`;
+  expect((await check({ 'a.ts': code('void b.n;') })).verified).toContain('Top.get');
+  expect(await check({ 'a.ts': code('b.n = x;') })).toMatchObject({
+    verified: [],
+    problems: [contains('Field n is changed in line 16'), contains('Field m is changed in line 14')],
+  });
+}, 60000);
+
+test('an integer field can get the length of an array, but no sum with any number', async () => {
+  // As the pool of PixiJS.
+  const pool = (add: string) => `import type { NonNegativeInteger } from '@rattlescript/core';
+export class Pool {
+  private _count: NonNegativeInteger = 0;
+  /** @ensures Number.isInteger(result) */
+  get totalSize(): number { return this._count; }
+  ${add}
+}
+`;
+  const verified = ['Pool.get.totalSize'];
+  expect(await check({ 'a.ts': pool('fill(items: string[]): void { this._count = items.length; }') })).toMatchObject({
+    verified,
+    problems: [],
+  });
+  const files = { 'a.ts': pool('prepopulate(total: number): void { this._count += total; }') };
+  for (const contractsOnly of [true, false])
+    expect(await check(files, contractsOnly)).toMatchObject({
+      verified: [],
+      problems: [contains('Field _count is changed in line 6 of a.ts by code that is not checked')],
+    });
+  expect((await check({ 'a.ts': pool('fill(items: any): void { this._count = items.length; }') })).verified).toEqual(
+    [],
+  );
 }, 60000);

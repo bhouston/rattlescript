@@ -722,6 +722,8 @@ function lowerWith(
             : ''),
       );
     if (declared === number || capacity) methods.checkNumber(cls, key);
+    // The class of the object is that of the stores at hand. Code in any other file can store something else.
+    if (declared === layouts.owner) methods.checkStores(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
     if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
     return declared.array ? { ...declared, field: { owner: cls, key } } : declared;

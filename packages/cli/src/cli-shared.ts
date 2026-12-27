@@ -144,11 +144,18 @@ function annotation(d: Diagnostic) {
   return `::error file=${escapeProperty(file)},line=${d.line},col=${d.column}::${escapeData(message)}`;
 }
 
+/** What a report says about the project files that are not checked. */
+export const leftOut = ({ skipped, tests }: Project) => ({
+  skippedFiles: skipped.length || tests.length ? [...skipped, ...tests] : undefined,
+  testFiles: tests.length ? tests : undefined,
+});
+
 export function printReport(
   report: Report & {
     review?: ReviewCase[];
     summaries?: ContractSummary[];
     skippedFiles?: string[];
+    testFiles?: string[];
     strictNullChecks?: false;
   },
   json = false,
@@ -241,7 +248,12 @@ export function printReport(
       );
     }
     if (report.skippedFiles?.length)
-      console.log(`Not checked: ${count(report.skippedFiles.length, 'other project file')}`);
+      console.log(
+        `Not checked: ${count(report.skippedFiles.length, 'other project file')}` +
+          (report.testFiles?.length
+            ? `, of which ${count(report.testFiles.length, 'test file')} assumed not to run with the program`
+            : ''),
+      );
     if (report.strictNullChecks === false)
       console.log(
         'Warning: strictNullChecks is off in this project, so tsc accepts null for a number. No proof covers such a call',
