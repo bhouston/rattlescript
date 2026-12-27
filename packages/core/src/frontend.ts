@@ -130,7 +130,7 @@ import {
   withoutName,
 } from './lower-arrays.js';
 import { strip } from './inner-functions.js';
-import { changedArgument, callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
+import { changedObject, callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
@@ -1688,13 +1688,13 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
-    const change = changedArgument(node.body!, p, checker);
-    if (change)
-      fail(
-        change,
-        `it changes ${change.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change an argument`,
-      );
   }
+  const change = changedObject(node, checker);
+  if (change)
+    fail(
+      change.target,
+      `it changes ${change.target.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change ${change.argument ? 'an argument' : 'an object that a caller can have too'}`,
+    );
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
   const [clause] = unreadCode(node).flatMap((code) => written(code) ?? []);

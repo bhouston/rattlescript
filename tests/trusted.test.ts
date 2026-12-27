@@ -1004,6 +1004,8 @@ test('a trusted function cannot write to an argument', async () => {
     ['(m: unknown): number { if (Array.isArray(m)) m.sort();', 'm'],
     ['(m: unknown): number { (m as { xs?: number[] }).xs?.pop();', '(m as { xs?: number[] }).xs'],
     ['(m: unknown): number { (m as [number, number]).reverse();', '(m as [number, number])'],
+    ['(m: unknown): number { (m as Set<number>).add(1);', '(m as Set<number>)'],
+    ['(m: unknown): number { (m as M[]).at(0)!.id = 9;', '(m as M[]).at(0)!.id'],
     ['(m: M): number { m = { id: 1 }; m.id = 9;'],
     ['(m: unknown): number { (m as number[]).slice().sort();'],
     ['(m: unknown): number { [...(m as number[])].push(1);'],
@@ -1052,4 +1054,69 @@ export function use(${param}): number { return bump(${param.startsWith('{') ? '{
       expect(verified, write + claim).toEqual([]);
       expect(problems.join(), write + claim).toContain('Cannot trust bump: it changes');
     }
+});
+
+test('a trusted function cannot write to an object of the module that a caller can have', async () => {
+  const cases: [string, string, string?][] = [
+    ['const all: Item[] = [];', 'all[0]!.id = 7;', 'all[0]!.id'],
+    ['const all: Item[] = [];', 'all.push({ id: n });'],
+    ['const all: Item[] = [];', 'all[0] = { id: n };'],
+    ['export const all: Item[] = [];', 'all.push({ id: n });', 'all'],
+    ['const all: Item[] = [];\nexport { all };', 'all[0] = { id: n };', 'all[0]'],
+    ['const all: Item[] = [];\nexport const more = () => all;', 'all.pop();', 'all'],
+    ['const all: Item[] = [];\nexport const more = { all };', 'all.pop();', 'all'],
+    ['const all: Item[] = [];\nexport const more = all.sort();', 'all.pop();', 'all'],
+    ['const all: Item[] = [];\nexport const more = () => all.length;', 'all.pop();'],
+    ['const all: { items: Item[] } = { items: [] };', 'all.items.push({ id: n });', 'all.items'],
+    ['const all: { items: Item[] } = { items: [] };', 'all.items = [];'],
+    ['const last: Item = { id: 0 };', 'last.id = n;'],
+    ['const last = { id: 0, own() { return this; } };', 'last.id = n;', 'last.id'],
+    ['export const last: Item = { id: 0 };', 'last.id = n;', 'last.id'],
+    ['let last: Item | undefined;', 'last!.id = n;', 'last!.id'],
+    ['let last: Item | undefined;', 'last = { id: n };'],
+    ['let calls = 0;', 'calls++;'],
+    ['const cache = new Map<number, Item>();', 'cache.set(n, { id: n });'],
+    ['const cache = new Map<number, Item>();', 'cache.get(n)!.id = 7;', 'cache.get(n)!.id'],
+    ['export const cache = new Map<number, Item>();', 'cache.set(n, { id: n });', 'cache'],
+    ['export const ids = new Set<number>();', 'ids.add(n);', 'ids'],
+    ['const all: Item[] = [];', 'const all: Item[] = [{ id: 1 }]; all[0]!.id = 7;'],
+  ];
+  for (const [code, body, target] of cases) {
+    const { verified, problems } = await check(`interface Item { id: number }
+${code}
+/** @trusted
+ * @ensures result === n */
+export function g(n: number): number { ${body} return n; }
+/** @requires o.length > 0
+ * @ensures result */
+export function f(o: readonly Item[]): boolean { const a = o[0]!.id; g(1); return Object.is(o[0]!.id, a); }
+`);
+    expect(verified, code + body).toEqual(target ? [] : ['f']);
+    if (target)
+      expect(problems.join(), code + body).toContain(
+        `Cannot trust g: it changes ${target}, and a trusted function cannot change an object that a caller can have too`,
+      );
+  }
+});
+
+test('a trusted function cannot write to an object of another module', async () => {
+  for (const [load, target] of [
+    ["import { last } from './b.js';", 'last.id'],
+    ["import * as b from './b.js';", 'b.last.id'],
+  ])
+    expect(
+      await check({
+        'a.ts': `${load}
+/** @trusted
+ * @ensures result === n */
+export function g(n: number): number { ${target} = 7; return n; }
+/** @ensures result */
+export function f(o: { readonly id: number }): boolean { const a = o.id; g(1); return Object.is(o.id, a); }
+`,
+        'b.ts': 'export const last = { id: 0 };\n',
+      }),
+    ).toMatchObject({
+      verified: [],
+      problems: expect.arrayContaining([expect.stringContaining(`it changes ${target},`)]),
+    });
 });
