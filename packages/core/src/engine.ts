@@ -2252,13 +2252,17 @@ class Execution {
             // nonnegative integer n imply 0 <= floor(t*n) <= n. The fresh
             // integer over-approximates that result; all other inputs retain
             // the exact floating-point projection and conversion check.
+            // For t < 1 and n >= 1, the result is below n: t is at most 1 - 2^-53, so t*n is at most n - n/2^53. For
+            // n = 2^k, that is the next binary64 value below n. For 2^k < n < 2^(k+1), n/2^53 is more than half of the
+            // step 2^(k-52) below n, so t*n rounds to at most n - 2^(k-52).
             const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
             this.queries.push({
               assume: path.and(guard).implies(
                 abstract
                   .ge(0)
                   .and(abstract.le(product.bound.z))
-                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0))),
+                  .and(product.factor.z.isZero().or(product.bound.z.eq(0)).implies(abstract.eq(0)))
+                  .and(product.factor.z.lt(1).and(product.bound.z.ge(1)).implies(abstract.lt(product.bound.z))),
               ),
             });
             projected = this.ctx.If(guard, abstract, projected);
