@@ -141,7 +141,7 @@ describe('an object that the body creates if it is omitted', () => {
     });
   });
 
-  const optional = expect.stringContaining('Only a number, bigint, boolean or string can be undefined here');
+  const first = expect.stringContaining('The default of out must be its first use');
   test.each([
     [
       'a contract reads the parameter',
@@ -155,9 +155,14 @@ describe('an object that the body creates if it is omitted', () => {
       'the default is in a branch',
       '/** @ensures result === 1 */\nm(out?: P): number { if (this.x) out ||= new P(); return 1; }',
     ],
-    ['there is no default', '/** @ensures result === 1 */\nm(out?: P): number { return out ? 2 : 1; }'],
   ])('is unsupported if %s', async (_, method) => {
-    expect(await check(cls(method))).toEqual({ verified: [], messages: [optional] });
+    expect(await check(cls(method))).toEqual({ verified: [], messages: [first] });
+  });
+
+  test('without a default the method tests it', async () => {
+    const source = (post: string) => cls(`/** @ensures ${post} */\nm(out?: P): number { return out ? 2 : 1; }`);
+    expect((await check(source('result === (out ? 2 : 1)'))).verified).toEqual(['P.m']);
+    expect(await check(source('result === 1'))).toEqual(failed);
   });
 
   test('in JavaScript', async () => {
@@ -290,7 +295,7 @@ own(b?: number): number { return this.m(b); }`;
     expect(await check(source(3), 'js')).toEqual(failed);
   });
 
-  test.each(['P', 'Array<number>', "('low'|'high')", 'Object'])(
+  test.each(['P|null', 'Array<number>', "('low'|'high')", 'Object'])(
     'anything else in brackets needs a default: {%s} [a]',
     async (type) => {
       const source = tagged(
@@ -299,7 +304,7 @@ own(b?: number): number { return this.m(b); }`;
       );
       expect(await check(source, 'js')).toEqual({
         verified: [],
-        messages: [expect.stringContaining('Only a number, bigint, boolean or string can be undefined here')],
+        messages: [expect.stringContaining('Only a number, bigint, boolean, string or an object of a class can be undefined here')],
       });
     },
   );

@@ -942,6 +942,12 @@ function lowerWith(
             ? 'Only a number, bigint, boolean, string or an object of a class can be undefined here, and an object cannot be null too. Give the parameter a default, such as `new C()`'
             : (given?.problem ?? 'Expected a parameter with a supported JSDoc type'),
         );
+      const name = param.name.getText();
+      if (nil && some(method.body!, (node) => isObjectDefault(node) && node.left.text === name))
+        fail(
+          param,
+          `The default of ${name} must be its first use. Put it at the start of the body, and do not name ${name} in the contract`,
+        );
       nullable ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
       const readsField = !!fields && stringDefault(param, fields);
@@ -956,7 +962,6 @@ function lowerWith(
       if (fallback && !scalarDefault(param) && !readsField && !fresh && !(declared?.array && isEmptyArray(fallback)))
         fail(param, 'Unsupported parameter default');
       if (fresh && !expanded) newDefaults.push(created);
-      const name = param.name.getText();
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name, ...(nil && { nil }) });
       params.push({
         name,
