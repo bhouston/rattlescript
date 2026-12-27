@@ -5,6 +5,7 @@ import type { UnsetField } from './early-reads.js';
 import { builtIn } from './extensions.js';
 import { changed, changers } from './field-types.js';
 import { memberKey, storing, wrapper } from './module-writes.js';
+import { mayDerive } from './patches.js';
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
@@ -21,7 +22,15 @@ interface Context {
   checker: ts.TypeChecker;
   /** Why `new` can leave a field without a value. */
   unset: UnsetField;
+  /** The parameters and variables that the code gives such a field, each with the reason. */
+  passed: ReadonlyMap<ts.Symbol, string>;
 }
+
+/** The variable of a name, also in `{ n }`. */
+const nameSymbol = (name: ts.Identifier, checker: ts.TypeChecker) =>
+  ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
+    ? checker.getShorthandAssignmentValueSymbol(name.parent)
+    : checker.getSymbolAtLocation(name);
 
 /** The expressions that can give a value its result, also through a variable without a type. */
 function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Expression[] {
@@ -39,9 +48,19 @@ function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<t
     // Any other operator gives a new number, string or boolean.
     return [',', '=', '||=', '??='].includes(operator) ? inner(value.right) : [];
   }
-  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
   if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !ts.getJSDocType(variable))
-    return inner(variable.initializer);
+    return [value, ...inner(variable.initializer)];
+  // `const [n] = [q.n]`
+  if (variable && ts.isBindingElement(variable) && ts.isArrayBindingPattern(variable.parent)) {
+    const { initializer: list } = variable.parent.parent;
+    const item = list && ts.isArrayLiteralExpression(list) && list.elements[variable.parent.elements.indexOf(variable)];
+    if (item && !variable.initializer) return [value, ...inner(item)];
+  }
+  // `const o = { n: q.n }; o.n`
+  const property = fieldRead(value, checker)?.symbol?.valueDeclaration;
+  if (property && ts.isPropertyAssignment(property)) return [value, ...inner(property.initializer)];
+  if (property && ts.isShorthandPropertyAssignment(property)) return [value, ...inner(property.name)];
   return [value];
 }
 
@@ -170,38 +189,150 @@ function plainValue(
     return among(variable.initializer);
 }
 
-/** The field that an expression reads, also as `o['x']` and through `const { x } = o`. */
+/** The field that an expression reads, also as `o['x']` and through a pattern such as `{ x }`. */
 function fieldRead(read: ts.Expression, checker: ts.TypeChecker) {
   if (ts.isPropertyAccessExpression(read))
     return { symbol: checker.getSymbolAtLocation(read.name), object: read.expression };
-  const at = ts.isIdentifier(read) ? checker.getSymbolAtLocation(read)?.valueDeclaration : undefined;
-  const pattern = at && ts.isBindingElement(at) && !at.initializer && !at.dotDotDotToken && at.parent;
-  const holder = pattern && ts.isObjectBindingPattern(pattern) && pattern.parent;
-  const [object, key] =
-    ts.isElementAccessExpression(read) && ts.isStringLiteralLike(read.argumentExpression)
-      ? [read.expression, read.argumentExpression.text]
-      : holder && ts.isVariableDeclaration(holder) && holder.initializer
-        ? [holder.initializer, memberKey(((at as ts.BindingElement).propertyName ?? read) as ts.PropertyName)]
-        : [];
-  return (
-    object && key !== undefined && { symbol: checker.getPropertyOfType(checker.getTypeAtLocation(object), key), object }
-  );
+  const property = (type: ts.Type, key: string | undefined) =>
+    key === undefined ? undefined : checker.getPropertyOfType(type, key);
+  if (ts.isElementAccessExpression(read) && ts.isStringLiteralLike(read.argumentExpression))
+    return {
+      symbol: property(checker.getTypeAtLocation(read.expression), read.argumentExpression.text),
+      object: read.expression,
+    };
+  const at = ts.isIdentifier(read) ? nameSymbol(read, checker)?.valueDeclaration : undefined;
+  if (!at || !ts.isBindingElement(at) || at.initializer || at.dotDotDotToken || !ts.isObjectBindingPattern(at.parent))
+    return;
+  const { parent: holder } = at.parent;
+  const root = ts.findAncestor(at, (n) => ts.isVariableDeclaration(n) || ts.isParameter(n));
+  return {
+    symbol: property(checker.getTypeAtLocation(at.parent), memberKey((at.propertyName ?? read) as ts.PropertyName)),
+    object: ts.isVariableDeclaration(holder) ? holder.initializer : root && ts.isParameter(root) ? root : undefined,
+  };
+}
+
+/** Each place that an assignment such as `({ n: this.n } = q)` stores to, with the property or the value that it gets. */
+function stored(
+  target: ts.Expression,
+  type: ts.Type,
+  value: ts.Expression | undefined,
+  checker: ts.TypeChecker,
+  symbol?: ts.Symbol,
+): { target: ts.Expression; value: ts.Expression | undefined; symbol: ts.Symbol | undefined }[] {
+  if (wrapper(target)) return stored(target.expression, type, value, checker, symbol);
+  const literal = value && wrapper(value) ? value.expression : value;
+  if (ts.isArrayLiteralExpression(target)) {
+    const items = literal && ts.isArrayLiteralExpression(literal) ? literal.elements : undefined;
+    return target.elements.flatMap((to, i) => {
+      const item = items?.[i];
+      const given = item ? checker.getTypeAtLocation(item) : type.getNumberIndexType();
+      return given ? stored(to, given, item, checker) : [];
+    });
+  }
+  if (ts.isObjectLiteralExpression(target))
+    return target.properties.flatMap((p) => {
+      // A default replaces undefined.
+      const to = ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? p.name : undefined;
+      const key = p.name && memberKey(p.name);
+      const property = key === undefined ? undefined : checker.getPropertyOfType(type, key);
+      if (!to || !property || (ts.isShorthandPropertyAssignment(p) && p.objectAssignmentInitializer)) return [];
+      const d = property.valueDeclaration;
+      const inner = d && literal && d.parent === literal && ts.isPropertyAssignment(d) ? d.initializer : undefined;
+      return stored(to, checker.getTypeOfSymbol(property), inner, checker, property);
+    });
+  return ts.isBinaryExpression(target) ? [] : [{ target, value, symbol }];
 }
 
 /** Why a field that gives a value can be undefined, as with `size!: number` that nothing sets. TypeScript reports nothing. */
-function unsetField(read: ts.Expression, { checker, unset }: Context): string | undefined {
-  const { symbol, object } = fieldRead(read, checker) || {};
-  const cls = symbol?.valueDeclaration && ts.findAncestor(symbol.valueDeclaration, ts.isClassDeclaration);
-  if (!object || !cls?.name) return;
+export function unsetField(
+  { symbol, object }: { symbol: ts.Symbol | undefined; object: ts.Node | undefined },
+  /** Where the code reads it. */
+  read: ts.Node,
+  { checker, unset }: Context,
+): string | undefined {
+  const field = symbol?.valueDeclaration;
+  // A class can contain other objects with fields.
+  if (!field || ts.isPropertySignature(field) || ts.isObjectLiteralElementLike(field)) return;
+  const cls = ts.findAncestor(field, ts.isClassDeclaration);
+  if (!cls?.name) return;
   if (checker.isTypeAssignableTo(checker.getUndefinedType(), checker.getTypeOfSymbol(symbol!))) return;
-  // `earlyReads` follows the order in which `new` sets the fields of its object, which no parameter holds.
-  const holder = ts.isIdentifier(object) && checker.getSymbolAtLocation(object)?.valueDeclaration;
-  const making = ts.findAncestor(read, (n) => ts.isConstructorDeclaration(n) || ts.isPropertyDeclaration(n));
-  if (making && !(holder && ts.isParameter(holder))) return;
-  const own = object.kind === ts.SyntaxKind.ThisKeyword;
-  const code = own && ts.findAncestor(read, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
+  // `earlyReads` follows the order in which `new` sets the fields of its object, which no parameter or copy holds.
+  const holder = object && ts.isIdentifier(object) ? checker.getSymbolAtLocation(object)?.valueDeclaration : object;
+  const other =
+    holder &&
+    (ts.isParameter(holder) ||
+      (ts.isVariableDeclaration(holder) && holder.initializer && ts.isObjectLiteralExpression(holder.initializer)));
+  const making = ts.findAncestor(read, (n) => ts.isConstructorDeclaration(n) || ts.isPropertyDeclaration(n))?.parent;
+  const own = making && ts.isClassLike(making) && (making === cls || mayDerive(making, cls, checker));
+  if (own && !other) return;
+  const code =
+    object?.kind === ts.SyntaxKind.ThisKeyword &&
+    ts.findAncestor(read, (n) => ts.isFunctionLike(n) && !ts.isArrowFunction(n));
   if (code && 'body' in code && setsField(code.body as ts.Block | undefined, symbol!.name, read)) return;
   return unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name);
+}
+
+/** Why a value can be undefined because it comes from a field without a value. */
+function unsetSource(value: ts.Expression, context: Context): string | undefined {
+  const { checker, passed } = context;
+  for (const read of sources(value, checker)) {
+    const name = ts.isIdentifier(read) && nameSymbol(read, checker);
+    const field = fieldRead(read, checker);
+    const found = (name && passed.get(name)) || (field && unsetField(field, read, context));
+    if (found) return found;
+  }
+}
+
+/** The variables and the parameters that the code of the files gives a field without a value, as in `this.set(q.n)`. */
+export function unsetNames(files: readonly ts.SourceFile[], checker: ts.TypeChecker, unset: UnsetField) {
+  const passed = new Map<ts.Symbol, string>();
+  const context: Context = { checker, unset, passed };
+  let before: number;
+  const add = (symbol: ts.Symbol | undefined, message: string | undefined) => {
+    if (!symbol || !message || passed.has(symbol)) return;
+    // TypeScript checks a store of a variable that can be undefined. It finds the type of `let n;` from its stores.
+    const d = symbol.valueDeclaration;
+    const open = d && ts.isVariableDeclaration(d) && !d.type && !d.initializer;
+    if (open || !checker.isTypeAssignableTo(checker.getUndefinedType(), checker.getTypeOfSymbol(symbol)))
+      passed.set(symbol, message);
+  };
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    for (const { target, message } of unsetStores(node, context))
+      if (ts.isIdentifier(target)) add(nameSymbol(target, checker), message);
+    if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
+    for (const [i, arg] of (node.arguments ?? []).entries()) {
+      const message = unsetSource(arg, context);
+      const parameter = message ? checker.getResolvedSignature(node)?.parameters[i] : undefined;
+      const d = parameter?.valueDeclaration;
+      // A default replaces undefined.
+      if (d && ts.isParameter(d) && !d.initializer && !d.dotDotDotToken) add(parameter, message);
+    }
+  };
+  // A function can pass its parameter to another one.
+  do {
+    before = passed.size;
+    files.forEach(visit);
+  } while (passed.size > before);
+  return passed;
+}
+
+/** The stores of a field without a value by an assignment or a loop, each with the reason. */
+function unsetStores(node: ts.Node, context: Context) {
+  const { checker } = context;
+  const loop = ts.isForOfStatement(node) && !ts.isVariableDeclarationList(node.initializer) && node;
+  const assignment = ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText()) && node;
+  const target = loop ? (loop.initializer as ts.Expression) : assignment ? assignment.left : undefined;
+  if (!target) return [];
+  const value = assignment ? assignment.right : undefined;
+  const type = checker.getTypeAtLocation(value ?? (loop as ts.ForOfStatement).expression);
+  const given = value ? type : type.getNumberIndexType();
+  return (given ? stored(target, given, value, checker) : []).flatMap((place) => {
+    const message = place.value
+      ? unsetSource(place.value, context)
+      : unsetField({ symbol: place.symbol, object: value }, place.target, context);
+    return message ? [{ target: place.target, message }] : [];
+  });
 }
 
 /** The type of a value that a function returns although its declared type says something else. */
@@ -234,7 +365,7 @@ function wrongResult(
     const plain = result && plainValue(result, target, checker);
     if (plain) return checker.typeToString(plain);
     if (result && !defined && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
-      if (sources(result, checker).some((read) => unsetField(read, context))) return 'undefined';
+      if (unsetSource(result, context)) return 'undefined';
     for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
       const found = wrongResult(inner, context, seen);
       if (found) return found;
@@ -364,11 +495,9 @@ export function hiddenIn(
         nullable: false,
       });
   }
-  if (!added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
-    for (const read of sources(value, checker)) {
-      const unset = unsetField(read, context);
-      if (unset) found.push({ store: node, message: unset, nullable: false });
-    }
+  const unset =
+    !added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target) && unsetSource(value, context);
+  if (unset) found.push({ store: node, message: unset, nullable: false });
   for (const read of sources(value, checker)) {
     const symbol = ts.isPropertyAccessExpression(read) && checker.getSymbolAtLocation(read.name);
     if (!symbol) continue;
@@ -409,6 +538,8 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
           nullable: false,
         });
     }
+    for (const { target, message } of unsetStores(node, context))
+      if (target.parent !== node && changed(target)) found.push({ store: target, message, nullable: false });
     if (ts.isPropertyDeclaration(node) && node.initializer)
       store(node, node.initializer, checker.getTypeAtLocation(node));
     if (ts.isBinaryExpression(node) && changed(node.left)) {

@@ -695,6 +695,51 @@ test.each([
   expect(messages).toEqual(valid ? [] : [expect.stringMatching(/^Field other is given a value of another type in /)]);
 });
 
+// `new From()` leaves `size` and `other` without a value.
+test.each([
+  ['constructor(q: From) { let size = 1; ({ size } = q); this.other = size; }', false],
+  ['constructor(q: From) { let n = 1; ({ size: n } = q); this.other = n; }', false],
+  ['constructor(q: From) { ({ size: this.other } = q); }', false],
+  ['constructor(q: From) { let n = 1; [n] = [q.size]; this.other = n; }', false],
+  ['constructor(q: From) { let n = 1; ({ a: [{ size: n }] } = { a: [q] }); this.other = n; }', false],
+  ['constructor(q: From) { let size = 1; for ({ size } of [q]) this.other = size; }', false],
+  ['constructor(q: From) { let size = 1; ({ size = 2 } = q); this.other = size; }', true],
+  ['constructor(q: From) { let size = 1; ({ size } = { size: 2 }); this.other = size; }', true],
+  ['constructor(q: From) { let n = 1; ({ set: n } = q); this.other = n; }', true],
+  ['constructor(q: From) { let n: number | undefined; n = q.size; this.other = n ?? 2; }', true],
+  ['constructor(q: From) { const { a: { size } } = { a: q }; this.other = size; }', false],
+  ['constructor(q: From) { const { a: { set } } = { a: q }; this.other = set; }', true],
+  ['constructor(q: From) { for (const { size } of [q]) this.other = size; }', false],
+  ['constructor({ size }: From) { this.other = size; }', false],
+  ['constructor({ size = 2 }: From) { this.other = size; }', true],
+  ['constructor(q: From) { const o = { ...q }; this.other = o.size; }', false],
+  ['constructor(q: From) { const o = { ...q, size: 2 }; this.other = o.size; }', true],
+  ['constructor(q: From) { const o = { n: q.size }; this.other = o.n; }', false],
+  ['constructor(q: From) { const n = q.size; const o = { n }; this.other = o.n; }', false],
+  ['constructor(q: From) { const o = { n: q.set }; this.other = o.n; }', true],
+  ['constructor(q: From) { let n; if (q.set) n = q.size; else n = 1; this.other = n; }', false],
+  ['size!: number;\n  constructor(q: From) { const o = { size: 5 }; this.other = o.size; }', true],
+  ['size!: number;\n  constructor({ size }: { size: number }) { this.other = size; }', true],
+  ['constructor(q: From) { Object.assign(this, q); }', false],
+  ['constructor(q: From) { Object.assign(this, { other: q.set }); }', true],
+  ['constructor(q: From) { this.put(q.size); }\n  put(n: number) { this.other = n; }', false],
+  [
+    'constructor(q: From) { this.put(q.size); }\n  put(n: number) { this.go(n); }\n  go(n: number) { this.other = n; }',
+    false,
+  ],
+  ['constructor(q: From) { this.put(q.set); }\n  put(n: number) { this.other = n; }', true],
+  ['constructor(q: From) { this.put(q.size * 2); }\n  put(n: number) { this.other = n; }', true],
+  ['constructor(q: From) { this.put(q.size); }\n  put(n = 2) { this.other = n; }', true],
+  ['constructor(q: From) { this.put(q.size); }\n  put(n?: number) { this.other = n ?? 2; }', true],
+])('follows a field that can be unset: %s', async (members, valid) => {
+  const code = `class From { size!: number; other!: number; set = 2; }\n${shape('', members)}`;
+  const { verified, messages } = await run({ 'main.ts': code });
+  expect(verified).toEqual(valid ? ['Shape.read'] : []);
+  expect(messages).toEqual(
+    valid ? [] : [expect.stringMatching(/^Field other is given a value of another type in .*From\. Give it/)],
+  );
+});
+
 // A function that reads a field of a class relies on the same stores as a method.
 test.each([
   ['s.other = null;', false],
