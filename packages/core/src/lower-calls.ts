@@ -4,6 +4,7 @@ import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sort
 import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
+import { harmless } from './harmless.js';
 import { functionArgument } from './local-functions.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
@@ -427,11 +428,21 @@ function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: 
 
 const givenFunction = (input: string, name: string) =>
   `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
+const passedByName = (name: string, target: string) =>
+  `${target} can call ${name} with any arguments, so ${name} can only pick values, test them with ===, typeof or == null, and call functions that do the same`;
 
 // A call by name: a proof operation, the callback parameter or a verified function.
-export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
+export function functionCall(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+  around: Use,
+): Typed {
   const { checker, declaration, fn, mutable } = lowering;
   const loc = location(node);
+  const started = lowering.started.get(node);
+  const use = { ...around, ...started };
   const op = marker(checker, node);
   if (op && errorChecks.includes(op)) return errorBudget(lowering, node, op, scope, mode);
   if (op === 'forall' || op === 'exists') return quantifier(lowering, node, op, scope, mode);
@@ -469,6 +480,8 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       target.declaration.getStart() >= declaration.getStart()
     )
       fail(node, 'Specifications can only reference earlier specifications');
+  } else if (started && !mode.inContract) {
+    // The statement of the `await` checks what the call needs, for each element of an array.
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
@@ -603,8 +616,15 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       const locals =
         pickedLocals(passed, checker) ?? (isCallable(checker.getTypeAtLocation(passed)) ? undefined : [passed]);
       // Nothing reads the values, but evaluating them can need a proof.
-      for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name)))
-        unread.push(lowering.expression(local, scope, mode).expr);
+      for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name))) {
+        if (!lowering.signatureOf(local)) {
+          unread.push(lowering.expression(local, scope, mode).expr);
+          continue;
+        }
+        const names = harmless(lowering, local) ?? fail(local, passedByName(local.getText(), target.fn.name));
+        // A function inside the checked one has no check of its own.
+        ((lowering.outer ?? lowering).fn.passes ??= []).push(...names.map((name) => ({ name, loc: location(local) })));
+      }
       return [];
     }
     // A default also replaces undefined.

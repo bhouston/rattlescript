@@ -255,6 +255,8 @@ export type Expr = { loc: Location } & (
       element: string;
       position?: string;
       body: Expr;
+      /** `Promise.all` waits for the calls that a `map` starts. Only the guarantees of the function are known. */
+      waits?: true;
       /** The array has the keys of a Map, and the body tests whether the element is this key. */
       key?: Expr;
       sort?: ArraySort;
@@ -473,6 +475,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'switch'; body: Stmt[] }
   // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
   | { kind: 'wait'; names: string[]; facts: Expr[] }
+  // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
+  | { kind: 'start'; values: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -500,6 +504,7 @@ export function expressions(s: Stmt): Expr[] {
     case 'write':
       return [s.object, s.index, s.value].filter((e) => e !== undefined);
     case 'throw':
+    case 'start':
       return s.values;
     case 'wait':
       return s.facts;
@@ -601,6 +606,8 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
+  /** The functions that calls pass by name for a parameter that no check reads, and those that they reach. */
+  passes?: { name: string; loc: Location }[];
   // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
   // which have the fields `key` and `value`.
   records?: (Shape[number] & { array?: true; map?: true })[];

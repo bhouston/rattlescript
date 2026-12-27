@@ -2,8 +2,10 @@ import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
 // Every test of a file extension. A file of another kind is not a source file.
-export const declarationFile = /\.d\.[cm]?ts$/;
-export const typescriptFile = /(?<!\.d)\.(?:[cm]?ts|tsx)$/;
+// `a.d.css.ts` declares the types of `a.css`.
+export const declarationFile = /\.d\.(?:[cm]?ts|[^\\/]+\.ts)$/;
+export const assetDeclaration = (path: string) => declarationFile.test(path) && !/\.d\.[cm]?ts$/.test(path);
+export const typescriptFile = /(?<!\.d)\.(?:[cm]ts|tsx)$|(?<!\.d|\.d\.[^\\/]+)\.ts$/;
 export const javascriptFile = /\.(?:[cm]?js|jsx)$/;
 export const implementationFile = (path: string) => typescriptFile.test(path) || javascriptFile.test(path);
 
@@ -67,6 +69,50 @@ export function importedScript(from: string, name: string): string | undefined {
     .flatMap((stem) => ['.js', '.jsx', '.mjs', '.cjs'].map((extension) => stem + extension))
     .find((file) => ts.sys.fileExists(file));
   return target && !pathCandidates(path).rival(target, (file) => ts.sys.fileExists(file)) ? target : undefined;
+}
+
+// The files that are accepted as not code: shaders, styles, images, fonts, audio, video and plain text. A bundler can
+// load any other file as a script, whatever its extension.
+export const assetExtension = new RegExp(
+  `\\.(?:${[
+    'frag vert comp geom tesc tese glsl wgsl hlsl metal',
+    'css scss sass less styl',
+    'png jpg jpeg gif webp avif bmp ico tif tiff ktx ktx2 dds basis hdr exr',
+    'woff woff2 ttf otf eot',
+    'mp3 wav ogg oga m4a aac flac opus',
+    'mp4 webm ogv mov m4v',
+    'txt csv tsv',
+  ]
+    .join(' ')
+    .replaceAll(' ', '|')})$`,
+  'i',
+);
+
+/** Whether a map in the package of a file names it, such as `browser`, so that a bundler loads another file. */
+function mapped(path: string) {
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    const manifest = resolve(dir, 'package.json');
+    const json = ts.parseConfigFileTextToJson(manifest, ts.sys.readFile(manifest) ?? '').config ?? {};
+    const maps = [json.browser, json['react-native'], json.alias].filter((map) => map && typeof map === 'object');
+    // The package can be further up, because a folder can have a package.json that only sets options.
+    if (maps.flatMap(Object.keys).some((key) => resolve(dir, key) === path)) return true;
+    if (dir === dirname(dir)) return false;
+  }
+}
+
+/**
+ * The file that is not code and that a relative import in the file `from` loads through a bundler, such as `./a.frag` or
+ * `./a.css?raw`. A path that can also lead to code, or to a file that does not exist, has none.
+ */
+export function assetFile(from: string, name: string): string | undefined {
+  const [given] = name.split('?') as [string];
+  if (!relativePath(name) || /[%#!\\]/.test(name) || !assetExtension.test(given)) return;
+  const path = resolve(dirname(from), given);
+  const exists = (file: string) => ts.sys.fileExists(file);
+  const scripts = [...sourceCandidates(path), path + '.es6', path + '.es'];
+  const real = ts.sys.realpath?.(path) ?? path;
+  if (!exists(path) || !assetExtension.test(real) || scripts.some(exists) || [path, real].some(mapped)) return;
+  return path;
 }
 
 const methodMark = '#methods';

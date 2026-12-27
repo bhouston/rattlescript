@@ -7,6 +7,7 @@ import type { ProofPass } from './incremental.js';
 import { aliasProblem } from './project.js';
 import { libraryImports, type LibraryImports } from './library-imports.js';
 import {
+  assetDeclaration,
   declarationFile,
   implementationFile,
   javascriptFile,
@@ -35,7 +36,7 @@ import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { outsideStores } from './outside-stores.js';
-import { memberPlace, namedBase, type Overrider } from './patches.js';
+import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
@@ -95,6 +96,8 @@ function connectedFiles(
       const specifier = moduleSpecifier(node);
       const target = specifier && checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target || (!relativePath(specifier.text) && !aliased(target))) continue;
+      // It describes a file that is not code, which `checkModule` tests.
+      if (assetDeclaration(target.fileName)) continue;
       yield {
         dependency: resolve(target.fileName),
         typesOnly: loadsNothing(node, verbatim),
@@ -970,7 +973,7 @@ function classInputs(
         overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
       mayDerive: (...classes) => {
         const [cls, from] = classes.map(inProgram) as (ts.ClassDeclaration | undefined)[];
-        return !cls || !from || namedBase(cls, from, checker);
+        return !cls || !from || mayDerive(cls, from, checker);
       },
       seenAs: seenAs(sources, checker),
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),

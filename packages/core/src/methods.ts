@@ -1394,20 +1394,20 @@ export class Methods {
     }
   }
 
-  // Whether a class in the file of `cls` or of a base class, a checked file or a module between them derives from
-  // `cls` and declares `key`.
-  private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
-    return this.derived(cls, ({ members }) =>
-      members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)),
-    );
+  // Whether a class in the file of `below` or of a base class, a checked file or a module between them derives from
+  // `cls` and declares `key`. `below` is `cls` or a class that derives from it.
+  private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean, below = cls) {
+    const matches = ({ members }: ts.ClassLikeDeclaration) =>
+      members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key));
+    return this.derived(cls, matches, below);
   }
 
-  private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
-    for (const other of this.subclasses(cls, match)) return other;
+  private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean, below = cls) {
+    for (const other of this.subclasses(cls, match, below)) return other;
   }
 
-  private *subclasses(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
-    for (const file of this.filesOf(cls))
+  private *subclasses(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean, below = cls) {
+    for (const file of this.filesOf(below))
       for (const other of derivedClasses(file))
         if (
           other !== cls &&
@@ -1417,9 +1417,8 @@ export class Methods {
           (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
         )
           yield other;
-    // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those
-    // whose methods are checked.
-    const known = new Set([...this.filesOf(cls)].map((file) => resolve(file.fileName)));
+    // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those.
+    const known = new Set([...this.filesOf(below)].map((file) => resolve(file.fileName)));
     for (const path of this.checked?.generated ? [] : (this.checked?.inputs ?? []))
       if (!known.has(resolve(path)) && ts.sys.fileExists(path))
         for (const other of derivedClasses(this.read(resolve(path))))
@@ -1427,18 +1426,16 @@ export class Methods {
   }
 
   /**
-   * The subclasses of `cls` in files that it does not import which declare a member of `owner`, one of its base classes,
-   * again. Throws if the contracts of one cannot be compared.
+   * The subclasses of `owner` in the other files of the check that declare one of its members again. Throws if the
+   * contracts of one cannot be compared.
    */
-  private overriders(cls: ts.ClassDeclaration, owner: ts.ClassDeclaration, key: string) {
+  private overriders(owner: ts.ClassDeclaration, key: string) {
     return (this.checked?.overridden?.(owner, key) ?? []).flatMap(({ file, name, problem }) => {
       const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
       const other = this.read(form).statements.find(
         (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === name,
       );
       const bases = other ? this.lineage(other) : [];
-      // It derives from the class that has the member, but not from this one.
-      if (includesClass(bases, owner) && !includesClass(bases, cls)) return [];
       if (!other || problem || !includesClass(bases, owner))
         throw new Error(problem ?? `${owner.name?.text}.${key} is overridden in ${name}`);
       return other;
@@ -1446,17 +1443,19 @@ export class Methods {
   }
 
   /**
-   * The methods, or getters, that a use of `member` on an object declared as `cls` can run instead, which subclasses
-   * declare. Each is checked against the contract of `member`. Throws if one cannot be.
+   * The methods, or getters, that a use of `member` on an object declared as `receiver` can run instead, which subclasses
+   * declare. Each is checked against the contract of `member`. Throws if one cannot be. Those of the class that declares
+   * `member` count, also if `receiver` only inherits it: TypeScript accepts an object of another subclass there, because
+   * the shape is the same.
    */
-  overriding<T extends Overridable>(cls: ts.ClassDeclaration, member: T): T[] {
+  overriding<T extends Overridable>(receiver: ts.ClassDeclaration, member: T): T[] {
     if (ts.isPrivateIdentifier(member.name)) return [];
+    const cls = member.parent as ts.ClassDeclaration;
     const key = memberKey(member.name)!;
-    const label = `${(member.parent as ts.ClassDeclaration).name?.text ?? 'class'}.${key}`;
+    const label = `${cls.name?.text ?? 'class'}.${key}`;
     const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
-    const all = [...this.subclasses(cls, ({ members }) => members.some(declares))];
-    for (const other of this.overriders(cls, member.parent as ts.ClassDeclaration, key))
-      if (!includesClass(all, other)) all.push(other);
+    const all = [...this.subclasses(cls, ({ members }) => members.some(declares), receiver)];
+    for (const other of this.overriders(cls, key)) if (!includesClass(all, other)) all.push(other);
     return all.map((other) => {
       const reject = (reason = ''): never => {
         const name = other.name?.text.replace(/\$$/, '') ?? 'a class expression';
@@ -1526,7 +1525,7 @@ export class Methods {
     if (above) return;
     if (!ts.isSetAccessorDeclaration(member)) this.overriding(receiver, member);
     else {
-      const derived = this.override(receiver, key, () => true);
+      const derived = this.override(cls, key, () => true, receiver);
       if (derived)
         throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
     }
@@ -1580,11 +1579,16 @@ export class Methods {
         else throw new Error(label + ' may be a method or a computed member of ' + c.name?.text + ', not a data field');
       }
     }
-    const derived = any && accessors.length ? undefined : this.override(cls, key, (m) => !ts.isPropertyDeclaration(m));
+    // An object of a class beside this one can stand here if both inherit the member, as in `overriding`.
+    const chain = [...this.chain(cls)];
+    const declaring = chain.find((c) => c.members.some((m) => m.name && !isStaticMember(m) && couldBe(m.name, key)));
+    const owner = declaring ?? chain.at(-1)!;
+    const derived =
+      any && accessors.length ? undefined : this.override(owner, key, (m) => !ts.isPropertyDeclaration(m), cls);
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
-    for (const c of any && accessors.length ? [] : this.chain(cls))
-      for (const other of this.overriders(cls, c, key))
+    for (const c of any && accessors.length ? [] : chain.slice(0, chain.indexOf(owner) + 1))
+      for (const other of this.overriders(c, key))
         throw new Error(`${label} is overridden in ${other.name!.text}`);
     if (!accessors.length) return;
     const first = accessors.filter((m) => m.parent === accessors[0]!.parent);

@@ -123,7 +123,7 @@ import {
   withoutName,
 } from './lower-arrays.js';
 import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
-import { assign, variables } from './lower-locals.js';
+import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
   literalResult,
@@ -237,6 +237,7 @@ import {
   checkNarrow,
   checkPostcondition,
   isAsync,
+  promiseAll,
   promiseType,
   resultAnnotation,
 } from './lower-await.js';
@@ -1011,6 +1012,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
   // The value of `await e;` is dropped, like that of a call.
+  const all = update && promiseAll(lowering, update);
+  if (all) return startedTogether(lowering, all, scope);
   if (update && ts.isAwaitExpression(update)) {
     const { expr } = lowering.expression(update, scope, executable, { statement: true });
     return [{ loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr }];
@@ -2470,19 +2473,20 @@ export function lower(
         fail(at ?? node, message);
       };
       for (const member of members) {
-        const others = subclasses.filter(
+        const overriding = subclasses.filter(
           (c) =>
-            ![own, member.cls.getSourceFile()].includes(c.getSourceFile()) &&
+            c.getSourceFile() !== member.cls.getSourceFile() &&
             overrides(c, member) &&
             mayDerive(c, member.cls, checker),
         );
         // The check of the classes compares the two contracts, or refuses the code that uses the member.
         const compared = (c: ts.ClassLikeDeclaration) =>
           !member.data && sources.includes(c.getSourceFile()) && comparable(c, member);
-        if (others.length)
+        // Every class that uses the member reads this list, so it cannot leave out the classes in the file of `user`.
+        if (overriding.length)
           overriders.set(
             memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
-            others.map((c) => {
+            overriding.map((c) => {
               const { fileName } = c.getSourceFile();
               const name = c.name?.text ?? 'a class expression';
               const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}`;
