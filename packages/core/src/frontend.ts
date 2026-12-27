@@ -179,6 +179,7 @@ import {
   namedConstant,
   resolveSymbol,
   typeImport,
+  valueSymbol,
   type CheckedFunction,
   type Constants,
   moduleSpecifier,
@@ -942,7 +943,7 @@ function mention(
   checker: ts.TypeChecker,
   test: (id: ts.Identifier) => boolean = () => true,
 ): ts.Identifier | undefined {
-  if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === checker.getSymbolAtLocation(name) && test(node))
+  if (ts.isIdentifier(node) && valueSymbol(node, checker) === checker.getSymbolAtLocation(name) && test(node))
     return node;
   return ts.forEachChild(node, (child) => mention(child, name, checker, test));
 }

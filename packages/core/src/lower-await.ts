@@ -24,7 +24,7 @@ import {
 import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Signature, Use } from './lowering.js';
-import { overloaded } from './module-scope.js';
+import { overloaded, valueSymbol } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
@@ -371,10 +371,8 @@ export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
   // `old` has no declaration in a package. Its contract reads the arguments as they are at the call.
   if (!givesPromise(declaration) || inPackage(declaration) || isEntryCall(node, checker)) return;
   if (ts.isIdentifier(node)) {
-    const symbol = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
-    if (shared(declaration, checker).some((p) => p === symbol?.valueDeclaration))
+    const named = valueSymbol(node, checker)?.valueDeclaration;
+    if (shared(declaration, checker).some((p) => p === named))
       fail(
         node,
         `Other code can change ${node.text} before the caller of an async function goes on. Write old(...) around what the postcondition reads of it, which gives the values at the call`,
@@ -532,7 +530,7 @@ export function refuseShared({ checker, declaration }: Lowering, node: ts.Node, 
   const objects = new Set<ts.Node | undefined>(shared(declaration, checker));
   const seen = new Set<ts.Node>();
   const visit = (at: ts.Node): void => {
-    const named = ts.isIdentifier(at) ? checker.getSymbolAtLocation(at)?.valueDeclaration : undefined;
+    const named = ts.isIdentifier(at) ? valueSymbol(at, checker)?.valueDeclaration : undefined;
     if (objects.has(named))
       fail(
         at.pos >= node.pos && at.end <= node.end ? at : node,

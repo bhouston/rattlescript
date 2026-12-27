@@ -1546,6 +1546,50 @@ export async function f(o: { x: bigint }): Promise<void> { const ys = [1n]; cons
   ]);
 });
 
+test('a shorthand property reads an object after a trusted function has started', async () => {
+  const names = ['id', 'g', 'gs', 'k', 'mid'];
+  const source = (values: string, first = '') => `/** @trusted
+ * @requires true */
+async function touch(o: { readonly x: bigint }): Promise<void> { Reflect.set(o, 'x', 0n); }
+/** @ensures result === x */
+async function id(x: bigint): Promise<bigint> { return x; }
+/** @ensures result === old(p.o.x) */
+async function g(p: { o: { readonly x: bigint } }): Promise<bigint> { return p.o.x; }
+/** @ensures result === p.o.x */
+function gs(p: { o: { readonly x: bigint } }): bigint { return p.o.x; }
+/** @ensures result === p.x */
+function k(p: { x: bigint }): bigint { return p.x; }
+async function mid(o: { readonly x: bigint }): Promise<void> { await touch(o); }
+/** @ensures result */
+export async function f(o: { readonly x: bigint }): Promise<boolean> {
+  ${first} const x = o.x; const [${values.startsWith('touch') || values.startsWith('mid') ? ', ' : ''}b] = await Promise.all([${values}]); return b === x;
+}`;
+  const inner = 'function r(): bigint { return gs({ o }); }';
+  for (const [values, first] of [
+    ['touch(o), g({ o })'],
+    ['touch(o), gs({ o })'],
+    ['touch(o), id(gs({ o }))'],
+    ['touch(o), id(r())', inner],
+    ['mid(o), id(gs({ o }))'],
+  ] as const) {
+    const wrong = source(values, first);
+    expect(await check(wrong), values).toMatchObject({
+      verified: names,
+      messages: [expect.stringContaining('touch is trusted, and it could change o before Promise.all reads it here')],
+    });
+    expect(await run(wrong, 'f').f({ x: 1n }), values).toBe(false);
+  }
+  for (const [values, first] of [
+    ['g({ o }), touch(o)'],
+    ['id(r()), touch(o)', inner],
+    ['touch(o), id(k({ x }))'],
+  ] as const) {
+    const good = source(values, first);
+    expect(await check(good), values).toMatchObject({ verified: [...names, 'f'], messages: [] });
+    expect(await run(good, 'f').f({ x: 1n }), values).toBe(true);
+  }
+});
+
 test('a returned Promise.all reads no object of the caller under another name', async () => {
   const source = (first: string, from: string) => `/** @trusted
  * @requires x > 0n
