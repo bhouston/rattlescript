@@ -14,7 +14,7 @@ import {
 import type { Scope } from './loop-inference.js';
 import { convert, executable, narrowTo, once, type Lowering, type Mode } from './lowering.js';
 import { optionalPath } from './lower-records.js';
-import { namedConstant, regexOf } from './module-scope.js';
+import { namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { coversSet, exactMatch, fixedText, parseMatch, parseRegex, type Match } from './regex.js';
 import { namesOf } from './scopes.js';
 import { maxRepeat, overlaps } from './strings.js';
@@ -126,7 +126,7 @@ export function splitLocal(
   const made: Stmt[] = [{ loc, kind: 'const', name: kept, expr }];
   const symbol = lowering.checker.getSymbolAtLocation(d.name);
   const uses = namesOf(d.getSourceFile()).get((d.name as ts.Identifier).text)!;
-  if (uses.some((use) => use !== d.name && lowering.checker.getSymbolAtLocation(use) === symbol && !readsPart(use))) {
+  if (uses.some((use) => use !== d.name && valueSymbol(use, lowering.checker) === symbol && !readsPart(use))) {
     const parts = partsOf(lowering, split, { kind: 'var', name: kept, loc });
     scope.set(name, parts.sort);
     made.push({ loc, kind: 'const', name, expr: parts.expr });
