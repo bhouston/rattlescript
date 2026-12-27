@@ -8,6 +8,7 @@ import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.j
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
+import { heldRecord } from './generic-fields.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
 import { chained, createdLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
@@ -93,6 +94,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
       bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
     });
+    const held = !ghost && heldRecord(lowering, d, name, initial, scope, flags === ts.NodeFlags.Const);
+    if (held) return held;
     if (initial.expr.kind === 'call' && initial.expr.bind) {
       scalarOnly(false);
       bindRecord(lowering, d.name, signatures.get(initial.expr.name)!.fn.fields!);

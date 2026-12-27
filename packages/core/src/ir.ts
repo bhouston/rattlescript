@@ -264,6 +264,10 @@ export type Expr = { loc: Location } & (
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
   // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
   | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
+  // An object as a value of a type parameter: a value that has these fields, in the order of `recordFields`. Nothing
+  // says that it is another object than any other. With `elements`, it is the array of the objects in an array of
+  // records: the values are the arrays of the fields, and `elements` is the array of `identities`.
+  | { kind: 'record'; sort: Generic; values: Expr[]; elements?: string }
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
@@ -331,6 +335,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'elements':
     case 'fresh':
     case 'push':
+    case 'record':
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
