@@ -985,10 +985,11 @@ export class H {
       ).toEqual(['H.f', 'H.g']);
   });
 
-  test('but not a class with a stand-in for a class of the browser', async () => {
-    const element = (none: string) =>
-      `const Base = typeof HTMLElement === 'undefined' ? (${none} as unknown as typeof HTMLElement) : HTMLElement;\nexport class E extends Base { v(): number { return -7; } }\n`;
-    const files = (none: string) => ({ 'a.js': a, 'b.ts': `import { B } from './a.js';\n${element(none)}` });
+  test('but not a class with a stand-in for a class of the language', async () => {
+    const files = (none: string) => ({
+      'a.js': a,
+      'b.ts': `import { B } from './a.js';\nconst Base = typeof Error === 'undefined' ? (${none} as unknown as typeof Error) : Error;\nexport class E extends Base { v(): number { return -7; } }\n`,
+    });
     expect((await check(files('class {}'))).verified).toContain('H.f');
     expect((await check(files('B'))).verified).not.toContain('H.f');
   });
