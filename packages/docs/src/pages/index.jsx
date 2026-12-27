@@ -65,10 +65,14 @@ const comparison = [
   [
     'Fit with your project',
     [
-      ['Source files', null, 'JS, TS', 'TS', 'TS', 'TS', 'JS', 'TS'],
+      ['JavaScript', null, 'Yes', 'No', 'No', 'No', 'Yes', 'No'],
+      ['TypeScript', null, 'Yes', 'Yes', 'Yes', 'Yes', 'No', 'Yes'],
+      ['JSDoc contracts', null, 'Yes', 'No', 'No', 'Yes', 'No', 'No'],
+      ['Reads JavaScript types from JSDoc', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
       ['Every annotation can be a comment', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'Yes'],
       ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
+      ['Restricts trusted contracts by package or file', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Runtime checks on exports', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
       ['Errors in the editor', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
     ],
@@ -76,11 +80,13 @@ const comparison = [
   [
     'What a result tells you',
     [
-      ['JavaScript number rules', null, 'Yes', 'No', 'No', 'Safe integers', 'No', 'No'],
+      ['Models floating-point rounding', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Models NaN and Infinity', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Verifies the contents of split() results', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Proves that loops end', null, 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
       ['Gives a failing input', null, 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
       ['Writes a regression test', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Finds contracts that are too weak', null, 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
+      ['Checks whether a contract allows trivial implementations', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Proofs checked without the solver', 503, 'Partial', 'Partial', 'No', 'Yes', 'No', 'No'],
     ],
   ],
