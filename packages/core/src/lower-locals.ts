@@ -20,7 +20,7 @@ import { binary as scalarBinary, common, compoundOperator, numeric, type Typed }
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
-import { parsedLocal } from './zod-schemas.js';
+import { parsedLocal } from './zod-parses.js';
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
   const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
