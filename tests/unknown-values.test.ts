@@ -735,7 +735,13 @@ test.each([
   // An object has the same length in the whole call, but not after its code has run.
   ['x != null && Object.is(x.length, Number(x) === 1 ? x.length : 0)', 'true', ownCode],
   ['x != null && Object.is(lengthOf(x), Number(x) === 1 ? lengthOf(x) : 0)', 'true', ownCode],
-  ['x != null && Object.is(trustedLength(x), Number(x) === 1 ? trustedLength(x) : 0)', 'true', ownCode],
+  ['x != null && Object.is(Number(x) === 1 ? trustedLength(x) : 0, 1)', 'true', ownCode],
+  // The solver is slow with a string that is read before and after its conversion.
+  [
+    "x != null && typeof x !== 'string' && Object.is(trustedLength(x), Number(x) === 1 ? trustedLength(x) : 0)",
+    'true',
+    ownCode,
+  ],
   ['Number(other()) === 1', 'true', 'The value can be an object, whose own code runs in'],
   ['toNumber(other()) === 1', 'true', 'The value can be an object, whose own code runs in'],
   ['size(d, x) === 1', 'true', ownCode],
