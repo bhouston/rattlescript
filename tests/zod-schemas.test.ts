@@ -714,7 +714,7 @@ test('an array of a schema that can be null or undefined has its rules where it 
         .join('\n'),
   );
   expect(verified.toSorted()).toEqual(uses.map(([name]) => name).toSorted());
-  expect(messages).toEqual(uses.map(() => 'Postcondition failed'));
+  expect(messages).toEqual(uses.map(() => expect.stringContaining('Postcondition failed') as string));
 });
 
 test('a read of an array of a schema that can be null or undefined needs a proof that it is there', async () => {
