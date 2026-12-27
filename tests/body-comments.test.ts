@@ -150,8 +150,8 @@ test.each([
   ],
   [
     'a function inside a function',
-    `export function f(n: bigint): bigint {\n  const g = () => {\n    ${proof}\n    while (true) {}\n  };\n  return n;\n}`,
-    `3:9 Expected @invariant ${own} a loop of a checked function`,
+    'export function f(n: bigint): bigint {\n  const g = () => {\n    /** @invariant n < 0n */\n    while (true) {}\n  };\n  return n;\n}',
+    '3:9 Nothing calls the function that this comment is in, so nothing checks it',
   ],
   [
     'a class without contracts',
@@ -414,12 +414,12 @@ test.each([
   [
     'at the end of a function inside the function',
     'const g = () => {\n    /** @assert n > 4n */\n  };\n  return n;',
-    '4:9 Expected @assert',
+    '4:9 Nothing calls the function that this comment is in, so nothing checks it',
   ],
   [
     'at the end of a callback',
     '[1n].forEach((x) => {\n    /** @assert n > 4n */\n  });\n  return n;',
-    '4:9 Expected @assert',
+    'Unsupported statement: ExpressionStatement',
   ],
   ['with an invariant', '{\n    /** @invariant n > 4n */\n  }\n  return n;', '4:9 Expected @invariant'],
   ['with a precondition', '{\n    /** @requires n > 4n */\n  }\n  return n;', '4:9 @requires has no meaning'],

@@ -53,16 +53,14 @@ test('checks supported functions next to an unsupported one and still fails', as
 test('skips inert unsupported arrows without trusting their callers', async () => {
   const file = write(
     'arrows.ts',
-    `export const unsupported: (x: bigint) => bigint = (x) => x + 1n;
-     export const asyncArrow = async (x: bigint): Promise<bigint> => x;
+    `export const unsupported: <T>(x: bigint) => bigint = (x) => x + 1n;
      export function caller(x: bigint): bigint { return unsupported(x); }
      export function independent(x: bigint): bigint { return x; }`,
   );
   const report = await verify([file]);
   expect(report.verified).toEqual(['independent']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Unsupported top-level arrow declaration',
-    expect.stringContaining('Unsupported top-level statement'),
+    expect.stringContaining('The checker cannot read the types of unsupported'),
     'Only direct calls to verified functions are supported',
   ]);
 });
@@ -70,16 +68,18 @@ test('skips inert unsupported arrows without trusting their callers', async () =
 test('an effectful initializer next to an unsupported arrow does not stop the other functions', async () => {
   const file = write(
     'effectful-arrow.ts',
-    `const unsupported: (x: bigint) => bigint = (x) => x, effect = Date.now();
+    `const unsupported: <T>(x: bigint) => bigint = (x) => x, effect = Date.now();
      export function independent(x: bigint): bigint { return x; }`,
   );
   const report = await verify([file]);
   expect(report.verified).toEqual(['independent']);
-  expect(report.diagnostics.map((d) => d.message)).toEqual(['Unsupported top-level arrow declaration']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringContaining('The checker cannot read the types of unsupported'),
+  ]);
 });
 
 test('an imported unsupported arrow cannot be trusted by its caller', async () => {
-  write('unsupported-arrow.ts', 'export const unchecked: (x: bigint) => bigint = (x) => x + 1n;');
+  write('unsupported-arrow.ts', 'export const unchecked: <T>(x: bigint) => bigint = (x) => x + 1n;');
   const file = write(
     'arrow-caller.ts',
     `import { unchecked } from './unsupported-arrow.js';
@@ -89,7 +89,7 @@ test('an imported unsupported arrow cannot be trusted by its caller', async () =
   const report = await verify([file]);
   expect(report.verified).toEqual(['independent']);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Unsupported top-level arrow declaration',
+    expect.stringContaining('The checker cannot read the types of unchecked'),
     'Only direct calls to verified functions are supported',
   ]);
 });

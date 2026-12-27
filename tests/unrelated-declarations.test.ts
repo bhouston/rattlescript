@@ -67,7 +67,6 @@ describe('declarations that no checked function uses', () => {
     ['namespace N { export const x = 1; }', 'a namespace'],
     ['export default { a: 1 };', 'the export of an expression'],
     ['if (Date.now() > 1) {}', 'IfStatement'],
-    ['export const later = async () => {};', 'an async arrow function'],
     ['export function* many() {}', 'a generator function'],
   ])('%s is reported', async (statement, message) => {
     const report = await check(statement + '\n' + good);
@@ -1171,7 +1170,9 @@ export class User {
       'z.ts': "import { Base } from './a.js';\nexport class Z extends Base {}\n",
       'b.ts': `import * as z from './z.js';\n${wide(`export const o: { z: typeof z } = { z: { Z: ${cls} } };\nexport class Loud extends ${base} { ${get} }`)}`,
     });
-    expect((await run(files('Counter', 'o.z.Z'))).messages).toContain('Counter.get is overridden in Loud, at b.ts:4');
+    expect((await run(files('Counter', 'o.z.Z'))).messages).toContain(
+      'Counter.get is overridden in Loud, at b.ts:4. The code does not show which class o.z.Z is, the base of Loud',
+    );
     expect((await run(files('Counter', 'z.Z'))).verified).toEqual(['Counter.get', 'User.use']);
   });
 
