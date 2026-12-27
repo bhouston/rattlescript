@@ -445,7 +445,7 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 
 - `xs.includes(x)` is true if an element equals `x`, and `xs.indexOf(x)` returns the first index of one or `-1`. As in JavaScript, both treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does. A second argument is rejected.
 - `xs.slice(start, end)` takes zero to two safe integers. A negative position counts from the end, and both positions clamp to the array, so `slice` never fails.
-- `[...xs, x]`, `[x, ...xs]` and `[...a, ...b]` copy each array in order. A spread can also be a `map`, `filter` or `slice` of a named array, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings, `Map` and `Set` cannot be spread.
+- `[...xs, x]`, `[x, ...xs]` and `[...a, ...b]` copy each array in order. A spread can also be a `map`, `filter` or `slice` of a named array, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings and a local `Map` or `Set` cannot be spread. [`[...map]`](#read-a-map-parameter) works only on its own.
 - JavaScript throws a `RangeError` for an array of more than 2<sup>32</sup> - 1 elements, so a spread is checked only on paths where it succeeds.
 - Bind the result of `slice` or a spread directly to a `const`, or return it. `filter`, `slice` and `map` can follow each other there, as in `return xs.filter((x) => x > 0).slice(0, 3)`. A local array that changes later must start as a literal without spreads.
 - The result of `filter`, `slice`, `map` or a checked function needs no name in a `return`, an `if` condition, an assignment, the value of a local or `for (const x of xs.filter(...))`. Read it by index, with `length` or with a method such as `some` or `reduce`. It needs a `const` where the read may not run, as after `&&` or in `test ? xs.slice(1)[0] : 0`, in the condition of a loop, and in a method outside `for...of`. It also needs one if the array calls a function and something to its left has a call or a check of its own, as in `ys[0] === xs.slice(from(n)).slice(1).length`, because JavaScript evaluates that first. A contract or a callback can read only the length, as in `xs.filter(...).length`.
@@ -752,7 +752,7 @@ The exact value of a sum of array elements needs a recursive specification, whic
 
 A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body, also where a `continue` ends it and after any `finally` block. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as [`@invariant` and `@decreases`](jsdoc.md#loop-invariants-and-assertions) in a comment before the loop in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
 
-`for (const x of xs)` visits each element of a readonly array parameter or `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
+`for (const x of xs)` visits each element of a readonly array parameter, a [`Set` or `Map` parameter](#read-a-set-parameter) or a `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
 
 ```text
 for (const [i, x] of xs.entries())
@@ -762,7 +762,7 @@ for (const [i, x] of xs.entries())
 }
 ```
 
-Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. `for...of` over strings, `Map`, `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. `for...of` over strings, a local `Map` or `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
 
 ### Build an array with push
 
@@ -837,9 +837,60 @@ The checker models a collection as the set of keys present, a value for each key
 
 - `get` returns `undefined` for a missing key. [Compare it](supported.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it. Class methods need `??` or `!`.
 - Values can be `null` or `undefined`, but keys cannot.
-- Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`.
-- Parameters must be `ReadonlyMap` or `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
+- Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`. Only a [`Set` parameter](#read-a-set-parameter) and a [`Map` parameter](#read-a-map-parameter) can be iterated.
+- A parameter of a method must be a `ReadonlyMap` or a `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
+
+#### Read a Set parameter
+
+A function can also visit the values of a `Set<T>` or `ReadonlySet<T>` parameter with `for...of`. In a contract and in code, `[...set]` stands for these values in insertion order, so every array method that a contract supports works on it:
+
+```ts
+/**
+ * @pure doesMatch
+ * @ensures result === [...set].every((value) => doesMatch(value))
+ */
+export function every<T>(set: Set<T>, doesMatch: (value: T) => boolean): boolean {
+  for (const value of set) {
+    if (!doesMatch(value)) return false;
+  }
+  return true;
+}
+```
+
+Write `return true` in the loop and the checker reports a set with a value that does not match.
+
+- `T` can be a type parameter. The values differ from each other by SameValueZero, and none of them is `-0`, because a `Set` stores `0` instead.
+- To name the visited values in an invariant, loop over `for (const [i, value] of [...set].entries())` and read `[...set][k]` for `k < i`.
+- The function cannot change the set, also where its type is `Set<T>`. A function of a package or with `@trusted` needs a `ReadonlySet<T>`, because its body is not read. `set.add(x)`, `forEach`, `keys`, `values`, `entries` and `const other = set` are rejected.
+- A function can pass its own local `Set`, and change it after the call. The order of its values is then unknown.
+- A parameter of a class method, and every parameter in `--isolated` mode, supports only `size` and `has`.
+
+#### Read a Map parameter
+
+The entries of a `Map<K, V>` or `ReadonlyMap<K, V>` parameter work in the same way. `for (const [key, value] of map)` visits them, and `[...map]` stands for them in insertion order:
+
+```ts
+/**
+ * @pure doesMatch
+ * @ensures none: implies(![...map].some(([k, v]) => doesMatch(v, k, map)), result === undefined)
+ * @ensures one: result === undefined || (map.has(result) && doesMatch(map.get(result)!, result, map))
+ */
+export function findKey<K, V>(map: Map<K, V>, doesMatch: (value: V, key: K, map: Map<K, V>) => boolean): K | undefined {
+  for (const [key, value] of map) {
+    if (doesMatch(value, key, map)) return key;
+  }
+  return undefined;
+}
+```
+
+Leave out the test in the loop and the checker reports a map with an entry that does not match.
+
+- The keys differ from each other by SameValueZero, and none of them is `-0`. The values can be equal.
+- `map.get(k)` is the value of the entry with that key, or `undefined` without one. A callback can use it too, as in `[...a].every(([k, v]) => b.get(k) === v)`.
+- Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.
+- To name the visited entries in an invariant, loop over `for (const [i, [key, value]] of [...map].entries())`.
+- `map.set(k, v)`, `forEach`, `keys`, `values`, `entries` and `const other = map` are rejected. The other rules are those of a `Set` parameter. A parameter of a class method, and every parameter in `--isolated` mode, supports only `size`, `has` and `get`.
 
 ### Leave or skip an iteration with break and continue
 
