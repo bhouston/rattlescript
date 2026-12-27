@@ -1668,16 +1668,19 @@ class Execution {
     for (const z of fn.lemma ? [] : texts) for (const assume of this.limits(z, path)) this.queries.push({ assume });
     // Nobody proved the contract of a library for strings that no engine can make, which matters if it is about them.
     const engine = fn.trusted ? fn.ensures.some((post) => measures(post.expr)) : this.limited && !fn.lemma;
-    const open = fn.trusted && engine ? texts : texts.filter((z) => !this.short(z));
+    const open = args.flatMap((arg) => {
+      const z = stringIn(arg)?.z;
+      if (!z || (!(fn.trusted && engine) && this.short(z))) return [];
+      const bound = engine ? engineBound(z) : lengthBound({ sort: 'string', z });
+      // The string of a value that is no string says nothing.
+      if (arg.sort === 'unknown') return hasTag(arg, 'string').implies(bound);
+      return arg.sort === 'nullable' ? this.ctx.Or(arg.null, arg.undefined, bound) : bound;
+    });
     const lengths = this.long
       ? fn.params.flatMap(({ sort }, i) => (isArray(sort) ? [(args[i] as IntegerTerm).z] : []))
       : [];
     if (open.length || lengths.length) this.readsLength = true;
-    return this.ctx.And(
-      path,
-      ...open.map((z) => (engine ? engineBound(z) : lengthBound({ sort: 'string', z }))),
-      ...lengths.map((length) => length.le(maxLength)),
-    );
+    return this.ctx.And(path, ...open, ...lengths.map((length) => length.le(maxLength)));
   }
 
   /**
@@ -4631,6 +4634,10 @@ async function solveAlone(
       const problem = execution.build(fn, !!items);
       ({ used } = execution.integers);
       readsLength ||= execution.readsLength;
+      // Such a goal can be false only for a string that is too long for Z3 to make one, and the proof that knows the
+      // limit of a length follows anyway.
+      if (execution.readsLength && !limits && !certify)
+        for (const q of problem.queries) if ('formula' in q && q.kind === 'overflow') q.brief = true;
       answering = new Answering(ctx, problem, settings, houdini);
       const diagnostic = await answering.check(items, proof);
       simplify = answering.simplify;

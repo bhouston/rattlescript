@@ -61,6 +61,8 @@ export interface Query {
   optional?: boolean;
   /** Most inputs satisfy it if their strings are short. */
   short?: boolean;
+  /** Another proof follows if this one has no quick answer. */
+  brief?: boolean;
   /** The formula says that a value is null or undefined where an expression needs another one. */
   missing?: true;
   // The path to a library call, whose contract must not contradict itself there.
@@ -476,7 +478,7 @@ export class Answering {
         const guessed = this.houdini && !!q.candidate;
         const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
         // If a length is not known to be short enough, another proof uses the limit, and no counterexample is needed.
-        const brief = q.kind === 'too-long';
+        const brief = q.brief || q.kind === 'too-long';
         const allowed = Math.min(budget, filled ? resourceLimits.filled : brief ? resourceLimits.fresh : budget);
         if (allowed < budget) limitSolver(solver, allowed, timeoutMs);
         const search = async (facts: Bool[], resources: number, seed = 0) => {

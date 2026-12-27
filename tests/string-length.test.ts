@@ -337,6 +337,38 @@ describe('a string that is too long', () => {
       expect.stringMatching(/^Only code that runs can call size, which throws/),
     ]);
   });
+  test.each([
+    ['unknown', "typeof value === 'number'", 'return key;'],
+    ['string | null', 'value === null', 'return null;'],
+  ])('is not possible in a value of type %s that is no string', async (type, claim, body) => {
+    const { verified, messages } = await check(`
+      /** @ensures ${claim.replace('value', 'result')} */
+      export function read(key: number): ${type} { ${body} }
+      /** @ensures implies(${claim}, result === 1) */
+      export function kind(value: ${type}): number { return ${claim} ? 1 : 0; }
+      /** @ensures result === 1 */
+      export function one(key: number): number { return kind(read(key)); }
+      /** @ensures result === 2 */
+      export function use(key: number): number {
+        /** @assert one(key) === 1 */
+        return 2;
+      }`);
+    expect(messages).toEqual([]);
+    expect(verified).toEqual(['read', 'kind', 'one', 'use']);
+  });
+  test('takes few steps where the proof needs the limit', async () => {
+    let steps = 0;
+    const { verified } = await check(
+      `import type { int } from '@rattlescript/core';
+      /** @requires n >= 0
+       * @ensures result.length === 2 * n */
+      export function f(n: int): string { return 'ab'.repeat(n); }`,
+      'ts',
+      { onQuery: ({ resources }: { resources: number }) => (steps += resources) },
+    );
+    expect(verified).toEqual(['f']);
+    expect(steps).toBeLessThan(500_000);
+  });
   test('is not needed for what holds without the limit', async () => {
     const { verified, messages } = await check(`import type { int } from '@rattlescript/core';
       /** @requires n >= 0\n * @ensures result.length === n */
