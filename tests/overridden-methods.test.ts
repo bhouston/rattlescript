@@ -1,0 +1,460 @@
+// Calls that can run the method of a subclass rely on the contract of the base method, and each override is checked
+// against it (#811). In each case, the right program verifies. Its wrong twin breaks a contract in Node and is rejected.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { afterAll, describe, expect, test } from 'vitest';
+import { verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
+import { evaluate } from './adversarial-helpers.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-overridden-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let count = 0;
+function write(files: Record<string, string>) {
+  const folder = join(root, String(count++));
+  mkdirSync(folder);
+  return Object.entries(files).map(([name, text]) => {
+    writeFileSync(join(folder, name), text);
+    return join(folder, name);
+  });
+}
+async function check(files: Record<string, string>, isolated = false) {
+  const options = isolated ? { isolated, numericMode: 'float64' as const } : {};
+  const { verified, diagnostics } = await verify(write(files), options);
+  return { verified: verified.toSorted(), messages: [...new Set(diagnostics.map((d) => d.message))] };
+}
+/** The wrong and the right program of a source with places such as `<<wrong|||right>>`. */
+const twins = (source: string) =>
+  [1, 2].map((i) => source.replace(/<<([\s\S]*?)\|\|\|([\s\S]*?)>>/g, (...match) => match[i])) as [string, string];
+const run = (source: string, ...names: string[]) =>
+  evaluate(ts.transpileModule(source, { compilerOptions: { target: 99, module: 99 } }).outputText, ...names);
+
+const shapes = `export class Shape {
+  /**
+   * @ensures result >= 0
+   * @returns {number}
+   */
+  area() { return 0; }
+}
+export class Square extends Shape {
+  constructor() {
+    super();
+    /** @type {number} */
+    this.size = -1;
+  }
+  /**<<
+   * @requires this.size >= 0|||>>
+   * @ensures result >= 0
+   * @returns {number}
+   */
+  area() { return this.size<<||| > 0 ? this.size : 0>>; }
+}
+`;
+const holder = `export class Holder {
+  constructor() {
+    /** @type {Shape} */
+    this.shape = new Shape();
+  }
+  /**
+   * @ensures result >= 0
+   * @returns {number}
+   */
+  shapeArea() { return this.shape.area(); }
+}
+`;
+
+describe.each([false, true])('with isolated: %s', (isolated) => {
+  test('an override has to keep the contract of the base method', async () => {
+    const [wrong, right] = twins(shapes + holder);
+    expect(await check({ 'shape.js': right }, isolated)).toEqual({
+      verified: ['Holder.shapeArea', 'Shape.area', 'Square.area'],
+      messages: [],
+    });
+    expect(await check({ 'shape.js': wrong }, isolated)).toEqual({
+      verified: ['Shape.area'],
+      messages: [
+        'Square.area overrides Shape.area, but needs more: the contract of Shape.area does not imply @requires this.size >= 0',
+        'Unverified callee Shape.area, because its override Square.area is not verified',
+      ],
+    });
+    const { Holder, Square } = run(wrong, 'Holder', 'Square');
+    const made = new Holder();
+    made.shape = new Square();
+    expect(made.shapeArea()).toBe(-1);
+  });
+
+  test('the subclass can be in another file that is checked', async () => {
+    const [base, square] = shapes.split('export class Square');
+    const [wrong, right] = twins(`import { Shape } from './shape.js';\nexport class Square${square}`);
+    const files = (derived: string) => ({ 'shape.js': base + holder, 'square.js': derived });
+    expect((await check(files(right), isolated)).verified).toEqual(['Holder.shapeArea', 'Shape.area', 'Square.area']);
+    const report = await check(files(wrong), isolated);
+    expect(report.verified).toEqual(['Shape.area']);
+    expect(report.messages.join()).toMatch(/Square\.area overrides Shape\.area, but needs more/);
+  });
+});
+
+/** A base class and a subclass with a method `m`, and a user of the base class. */
+const classes = (base: string, derived: string, user: string, before = '') => `${before}export class B {
+  x: number = 0;
+  ${base}
+}
+export class D extends B {
+  size: number = -5;
+  constructor() { super(); }
+  ${derived}
+}
+export class H {
+  b: B = new B();
+  ${user}
+}
+`;
+const area = '/** @ensures result >= 0 */\n  m(): number { return 0; }';
+const user = '/** @ensures result >= 0 */\n  f(): number { return this.b.m(); }';
+const writes = (ensures: string, code: string, tag = '@writes this.x') =>
+  `/** ${tag}\n   * @ensures ${ensures} */\n  m(): void { ${code} }`;
+const positive = 'this.x >= 0';
+type Objects = ReturnType<typeof run>;
+/** Whether the contract of `H.f` holds for a run of it. */
+type Holds = (objects: Objects) => boolean;
+const keeps: Holds = ({ h }) => h.f() >= 0;
+
+describe('the wrong twin is rejected', () => {
+  test.each<[string, string, Holds, RegExp]>([
+    [
+      'a weaker @ensures',
+      classes(area, '/** @ensures result >= <<-5|||0>> */\n  m(): number { return <<this.size|||1>>; }', user),
+      keeps,
+      /D\.m overrides B\.m, but does not keep its @ensures result >= 0/,
+    ],
+    [
+      'a field that the base method does not list',
+      classes(
+        area,
+        '/** @ensures result >= 0 */\n  m(): number { <<this.x = -1; |||>>return 1; }',
+        '/** @requires this.b.x === 0\n   * @ensures this.b.x === 0 */\n  f(): void { this.b.m(); }',
+      ),
+      ({ h }) => (h.f(), h.b.x === 0),
+      /D\.m overrides B\.m, but writes this\.x, which is not in the @writes of B\.m/,
+    ],
+    [
+      'a base method that writes and does not say so',
+      classes(
+        '/** <<|||@writes this.x\n   * >>@ensures result >= 0 */\n  m(): number { this.x = 0; return 0; }',
+        '/** @ensures result >= 0 */\n  m(): number { return 1; }',
+        '/** @requires this.b.x === 3\n   * @ensures <<this.b.x === 3|||true>> */\n  f(): void { this.b.m(); }',
+      ),
+      ({ h, D }) => ((h.b = new (Object.getPrototypeOf(D))()), (h.b.x = 3), h.f(), h.b.x === 3),
+      /B\.m changes this\.x, and a subclass overrides it\. List what it changes in @writes/,
+    ],
+    [
+      'the value of a field before the call',
+      classes(
+        writes(positive, 'this.x = 0;'),
+        writes(positive, 'this.x = 7;'),
+        '/** @ensures <<this.b.x === 0|||this.b.x >= 0>> */\n  f(): void { this.b.x = 0; this.b.m(); }',
+      ),
+      ({ h }) => (h.f(), h.b.x === 0),
+      /Postcondition failed/,
+    ],
+    [
+      'another name of the object that changes',
+      classes(
+        writes(positive, 'this.x = 0;'),
+        writes(positive, 'this.x = 7;'),
+        '/** @requires o.x === 3\n   * @ensures o.x === 3<<||| || o.x >= 0>> */\n  f(o: B): void { this.b.m(); }',
+      ),
+      ({ h }) => ((h.b.x = 3), h.f(h.b), h.b.x === 3),
+      /Postcondition failed/,
+    ],
+    [
+      'old(...) in the contract of the call',
+      classes(
+        writes('this.x > old(this.x) || !(old(this.x) < 100)', 'if (this.x < 100) this.x = 100;'),
+        writes('this.x > old(this.x) || !(old(this.x) < 100)', 'if (this.x < 100) this.x = <<this.x - 1|||101>>;'),
+        '/** @requires this.b.x === 3\n   * @ensures this.b.x > 3 */\n  f(): void { this.b.x = 4; this.b.m(); }',
+      ),
+      ({ h }) => ((h.b.x = 3), h.f(), h.b.x > 3),
+      /does not keep its @ensures this\.x > old\(this\.x\)/,
+    ],
+    [
+      'the state at the call, and not at the start of the caller',
+      classes(
+        writes('Object.is(this.x, old(this.x)) || this.x === 9', 'this.x = 9;'),
+        writes('Object.is(this.x, old(this.x)) || this.x === 9', 'if (this.x > 100) this.x = 9;'),
+        '/** @requires this.b.x === 3\n   * @ensures this.b.x === <<3|||4>> || this.b.x === 9 */\n  f(): void { this.b.x = 4; this.b.m(); }',
+      ),
+      ({ h }) => ((h.b.x = 3), h.f(), h.b.x === 3),
+      /Postcondition failed/,
+    ],
+    [
+      'a narrower class of a parameter',
+      classes(
+        '/** @ensures result >= 0 */\n  m(p: P): number { return 0; }',
+        '/** @ensures result >= 0 */\n  m(p: <<Q|||P>>): number { return p.<<w|||v>> === 1 ? 1 : <<p.w === 2 ? 2 : -1|||3>>; }',
+        '/** @ensures result >= 0 */\n  f(p: P): number { return this.b.m(p); }',
+        'export class P {\n  v: number = 0;\n}\nexport class Q extends P {\n  w: number = 1;\n  constructor() { super(); }\n}\n',
+      ),
+      ({ h }) => h.f({ v: 0 }) >= 0,
+      /./,
+    ],
+    [
+      'a narrower literal type of a parameter',
+      classes(
+        "/** @ensures result >= 0 */\n  m(p: 'a' | 'b'): number { return 0; }",
+        "/** @ensures result >= <<-1|||0>> */\n  m(p: 'a'<<||| | 'b'>>): number { return p === 'a' ? 1 : <<-1|||2>>; }",
+        "/** @ensures result >= 0 */\n  f(): number { return this.b.m('b'); }",
+      ),
+      keeps,
+      /./,
+    ],
+    [
+      'a subclass of a subclass',
+      classes(area, '/** @ensures result >= 0 */\n  m(): number { return 1; }', user) +
+        'export class E extends D {\n  constructor() { super(); }\n  /** @ensures result >= <<-1|||0>> */\n  m(): number { return <<-1|||1>>; }\n}\n',
+      ({ h }) => h.f() >= 0,
+      /E\.m overrides B\.m, but does not keep its @ensures result >= 0/,
+    ],
+    [
+      'a call on this in the base class',
+      classes(
+        area + '\n  /** @ensures result >= 1 */\n  t(): number { return this.m() + 1; }',
+        '/** @ensures result >= <<-5|||0>> */\n  m(): number { return <<this.size|||1>>; }',
+        '/** @ensures result >= 1 */\n  f(): number { return this.b.t(); }',
+      ),
+      ({ h }) => h.f() >= 1,
+      /D\.m overrides B\.m, but does not keep its @ensures result >= 0/,
+    ],
+    [
+      'an override that throws',
+      classes(
+        area,
+        '/** @ensures result >= 0 */\n  m(): number { <<if (this.size < 0) throw new Error(); |||>>return 1; }',
+        '/** @ensures result >= 0 */\n  f(): number { let r = <<-1|||0>>; try { r = this.b.m(); } catch { return r; } return r; }',
+      ),
+      keeps,
+      /./,
+    ],
+    [
+      'a constructor that calls the method',
+      classes(
+        area,
+        '/** @ensures result >= 0 */\n  m(): number { return this.size === -5 ? 1 : <<-1|||0>>; }',
+        user,
+      ).replace('constructor() { super(); }', '/** @ensures true */\n  constructor() { super(); }'),
+      ({ h, D }) => h.f() >= 0 && D.prototype.m.call({}) >= 0,
+      /D\.m overrides B\.m, but does not keep|Postcondition failed/,
+    ],
+    [
+      'an object result',
+      classes(
+        '/** @writes this.x\n   * @ensures result === this\n   * @ensures this.x === 1 */\n  m(): B { this.x = 1; return this; }',
+        '/** @writes this.x\n   * @ensures this.x === 1 */\n  m(): B { this.x = 1; return <<this.o|||this>>; }\n  o: B = this;',
+        '/** @ensures result === 1 */\n  f(): number { return this.b.m().x; }',
+      ),
+      ({ h, D }) => ((h.b.o = new D()), h.f() === 1),
+      /D\.m overrides B\.m, but does not keep its @ensures result === this/,
+    ],
+    [
+      'an override without a contract',
+      classes(area, '<<|||/** @ensures result >= 0 */>>\n  m(): number { return <<this.size|||1>>; }', user),
+      keeps,
+      /B\.m is overridden in D, where it has no contract\. Give it one to check it against B\.m/,
+    ],
+    [
+      'a field with a function in the subclass',
+      classes(area, '<<m|||n>> = (): number => -1;', user),
+      keeps,
+      /B\.m is overridden in D/,
+    ],
+    [
+      'a getter in the subclass',
+      classes(
+        area,
+        '/** @ensures true */\n  k(): void { }\n  get <<m|||n>>(): () => number { return () => -1; }',
+        user,
+      ),
+      keeps,
+      /./,
+    ],
+    [
+      'an assignment to the prototype',
+      classes(area, '/** @ensures result >= 0 */\n  m(): number { return 1; }', user) +
+        '<<D.prototype.m = () => -1;|||>>\n',
+      keeps,
+      /replaced/,
+    ],
+    [
+      'a class expression',
+      classes(area, '/** @ensures result >= 0 */\n  m(): number { return 1; }', user) +
+        'export const E = (() => <<class extends D { m(): number { return -1; } }|||D>>)();\n',
+      keeps,
+      /B\.m is overridden in Anonymous/,
+    ],
+    [
+      'a class invariant that the caller does not know',
+      `${classes(area, '/** @ensures result >= 0 */\n  m(): number { return <<this.size + 5|||1>>; }', user).replace(
+        'export class D',
+        '<</** @invariant this.size >= -5 */\n|||>>export class D',
+      )}`,
+      ({ h }) => ((h.b.size = -9), h.f() >= 0),
+      /B\.m is overridden in D, which has a class invariant/,
+    ],
+  ])('%s', async (_, source, holds, message) => {
+    const [wrong, right] = twins(source);
+    const good = await check({ 'main.ts': right });
+    expect(good.messages).toEqual([]);
+    expect(good.verified).toContain('H.f');
+    const bad = await check({ 'main.ts': wrong });
+    expect(bad.verified).not.toContain('H.f');
+    expect(bad.messages.join('\n')).toMatch(message);
+    const names = /\bE\b/.test(wrong) ? ['H', 'D', 'E'] : ['H', 'D'];
+    const { H, D, E } = run(wrong, ...names);
+    const h = new H();
+    h.b = new (E ?? D)();
+    let kept: boolean;
+    try {
+      kept = holds({ h, D });
+    } catch {
+      kept = false;
+    }
+    expect(kept).toBe(false);
+  });
+});
+
+describe('a call that cannot rely on the contract is rejected', () => {
+  test.each([
+    [
+      'in a constructor, where the fields of the subclass have no value yet',
+      classes(area, '/** @ensures result >= 0 */\n  m(): number { return this.size === -5 ? 1 : 2; }', '') +
+        'export class K {\n  y: number;\n  /** @ensures true */\n  constructor(b: B) { this.y = b.m(); }\n}\n',
+      'A constructor cannot call B.m, which a subclass overrides',
+    ],
+    [
+      'if it can lead back to the caller',
+      classes(area, '/** @ensures result >= 0 */\n  m(): number { return this.o.m(); }\n  o: B = new B();', user),
+      'Recursion through a method that a subclass overrides is unsupported, and a call in D.m can lead back to it',
+    ],
+    [
+      'if it leaves out an argument, because the default can differ',
+      classes(
+        '/** @ensures result >= 0 */\n  m(a: number = 1): number { return 0; }',
+        '/** @ensures result >= 0 */\n  m(a: number = -1): number { return a > 0 ? a : 0; }',
+        user,
+      ),
+      'A subclass overrides B.m and can have another default. Write every argument',
+    ],
+    [
+      'if the result is an object that the contract does not name',
+      classes(
+        '/** @ensures true */\n  m(): B { return this; }',
+        '/** @ensures true */\n  m(): B { return this; }',
+        '/** @ensures true */\n  f(): number { return this.b.m().x; }',
+      ),
+      'Without `@ensures result === this`, an object as the result is unsupported in the contract of B.m, which a subclass overrides',
+    ],
+    [
+      'if a method that it can run can throw',
+      classes(
+        area,
+        '/** @ensures result >= 0 */\n  m(): number { if (this.size < 0) throw new Error(); return 1; }',
+        user,
+      ),
+      'D.m can throw, so no call can rely on the contract of B.m, which a subclass overrides',
+    ],
+  ])('%s', async (_, source, message) => {
+    const { verified, messages } = await check({ 'main.ts': source });
+    expect(verified).toEqual(expect.not.arrayContaining(['H.f', 'K.constructor']));
+    expect(messages).toContain(message);
+  });
+});
+
+test('a call of a class without overriding subclasses, and one through super, still run the body', async () => {
+  const source = classes(
+    area,
+    '/** @ensures result === 2 */\n  m(): number { return 2; }\n  /** @ensures result === 0 */\n  up(): number { return super.m(); }',
+    'd: D = new D();\n  /** @ensures result === 2 */\n  f(): number { return this.d.m(); }',
+  );
+  expect(await check({ 'main.ts': source })).toEqual({ verified: ['B.m', 'D.m', 'D.up', 'H.f'], messages: [] });
+});
+
+test('an override can differ if no checked method calls the base method through its class', async () => {
+  const source = (ensures: string, more = '') =>
+    classes(area, `/** @ensures ${ensures} */\n  m(): number { return -1; }`, more);
+  expect(await check({ 'main.ts': source('result === -1') })).toEqual({ verified: ['B.m', 'D.m'], messages: [] });
+  const { verified, messages } = await check({ 'main.ts': source('result === -1', user) });
+  expect(verified).toEqual(['B.m']);
+  expect(messages).toEqual([
+    'D.m overrides B.m, but does not keep its @ensures result >= 0',
+    'Unverified callee B.m, because its override D.m is not verified',
+  ]);
+});
+
+test('an override that cannot be compared stays verified by itself', async () => {
+  const source = (more = '') =>
+    classes(
+      area,
+      '/** @requires Object.is(b.x, 1)\n   * @ensures result === 1 */\n  m(b: B): number { return b.x; }',
+      more,
+    );
+  expect((await check({ 'main.ts': source() })).verified).toEqual(['B.m', 'D.m']);
+  const { verified, messages } = await check({ 'main.ts': source(user) });
+  expect(verified).toEqual(['B.m']);
+  expect(messages).toContain('D.m overrides B.m, but b is no parameter of B.m');
+});
+
+describe('an override in another file whose base class cannot be followed', () => {
+  const base = classes(area, '', user).split('export class D')[0]!;
+  const caller = `import { B } from './b.js';\n${classes('', '', user).slice(classes('', '', user).indexOf('export class H'))}`;
+  const derived = (name: string) =>
+    `export class D extends ${name} {\n  constructor() { super(); }\n  /** @ensures result >= -1 */\n  m(): number { return -1; }\n}\n`;
+  const all = "import * as ns from './b.js';\n";
+  test.each<[string, Record<string, string>]>([
+    ['a member of a module', { 'd.ts': all + derived('ns.B') }],
+    ['a constant', { 'd.ts': "import { B } from './b.js';\nconst X = B;\n" + derived('X') }],
+    [
+      'a constant in a third file',
+      { 'c.ts': all + 'export const X = ns.B;\n', 'd.ts': "import { X } from './c.js';\n" + derived('X') },
+    ],
+    [
+      'a class between them in a third file',
+      {
+        'c.ts': all + 'export class M extends ns.B { constructor() { super(); } }\n',
+        'd.ts': "import { M } from './c.js';\n" + derived('M'),
+      },
+    ],
+  ])('%s', async (_, files) => {
+    const { verified, messages } = await check({ 'b.ts': base, ...files, 'h.ts': caller });
+    expect(verified).not.toContain('H.f');
+    expect(messages).toContain('B.m is overridden in D');
+  });
+
+  test('a path of the same package, with isolated', async () => {
+    const js = shapes.split('export class Square');
+    const square = `import { Shape } from '#shape';\nexport class Square${twins(js[1]!)[0]}`;
+    const { verified, messages } = await check({ 'shape.js': js[0]! + holder, 'square.js': square }, true);
+    expect(verified).not.toContain('Holder.shapeArea');
+    expect(messages.join()).toContain('Cannot resolve Shape, the base class of Square');
+  });
+});
+
+test('a private method does not override another one', async () => {
+  const source = classes(
+    '/** @ensures result === 1 */\n  #m(): number { return 1; }\n  /** @ensures result === 1 */\n  t(): number { return this.#m(); }',
+    '/** @ensures result === 2 */\n  #m(): number { return 2; }\n  /** @ensures result === 2 */\n  u(): number { return this.#m(); }',
+    '/** @ensures result === 1 */\n  f(): number { return this.b.t(); }',
+  );
+  const { verified, messages } = await check({ 'main.ts': source });
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(expect.arrayContaining(['B.#m', 'B.t', 'D.#m', 'D.u', 'H.f']));
+});
+
+test('an assumption of a base method counts for its callers', async () => {
+  const [, right] = twins(shapes + holder);
+  const { verified, assumptions } = await verifyWithAssumptions(write({ 'shape.js': right }));
+  expect(verified.toSorted()).toEqual(['Holder.shapeArea', 'Shape.area', 'Square.area']);
+  expect(assumptions.map(({ name, callees }) => [name, callees])).toEqual(
+    expect.arrayContaining([['Holder.shapeArea', ['Shape.area', 'Square.area']]]),
+  );
+});

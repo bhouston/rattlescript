@@ -192,6 +192,8 @@ export interface ObjectForms {
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
   initializers?(lowering: Lowering): Stmt[];
+  /** What runs in place of the body, if only the contract of the method matters. */
+  instead?(lowering: Lowering): Stmt[];
 }
 
 // Signatures are keyed by the name that functionNames gives each function.
