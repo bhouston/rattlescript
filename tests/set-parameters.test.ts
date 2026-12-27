@@ -68,7 +68,7 @@ export function wrongCount(set: ReadonlySet<string>, x: string): number {
   return n;
 }`);
   expect(report.verified).toEqual(['every', 'find', 'isSubset', 'count', 'toArray']);
-  expect(report.diagnostics.map((d) => d.counterexample?.set)).toEqual(['[""]', '[""]']);
+  expect(report.diagnostics.map((d) => d.counterexample?.set)).toEqual(['[""]', expect.stringMatching(/^\[".*"\]$/)]);
 });
 
 test('the values of a Set differ from each other', async () => {
@@ -183,6 +183,24 @@ test.each([
   const report = await check(`/** @ensures result >= 0 */\nexport function f(${parameter}): number { ${body} }`);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]!.message).toContain(message);
+});
+
+test('refuses to read a Set by an index that the program declares', async () => {
+  const body = (read: string) => `declare global { interface ReadonlySet<T> { readonly [i: number]: T } }
+/** @ensures result === 0 */
+export function f(set: ReadonlySet<number>): number { return ${read} === undefined ? 1 : 0; }`;
+  for (const read of ['set[0]', 'set?.[0]', '(set)[0]', 'set.size > 0 && set[0]']) {
+    const report = await check(body(read));
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics).toHaveLength(1);
+  }
+  expect((await check(body('set[0]'))).diagnostics[0]!.message).toContain('supports only size, has, for...of');
+});
+
+test('a wrong claim about the size of a Set has a counterexample', async () => {
+  const report = await check(`/** @ensures result === 1 */
+export function f(set: ReadonlySet<string>): number { return set.size === 3 ? 0 : 1; }`);
+  expect(report.diagnostics[0]!.counterexample).toMatchObject({ 'set.size': '3', $result: '0' });
 });
 
 test('without arrays a Set parameter has size and has', async () => {

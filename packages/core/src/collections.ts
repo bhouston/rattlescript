@@ -99,6 +99,21 @@ export function has(coll: Coll, key: unknown): Bool {
   return coll.present.select(key as Arith) as Bool;
 }
 
+/** The position of a normalized key in the array of values or keys with this name. */
+export const positionOf = (ctx: Context, name: string, key: Arith) =>
+  // oxlint-disable-next-line unicorn/no-array-sort
+  ctx.Function.declare('position' + name, key.sort, ctx.Int.sort()).call(key) as Arith;
+
+/** The values of a Set and the keys of a Map differ from each other, so each one has one position. None is -0. */
+export function distinct(ctx: Context, array: ArrayValue, name: string): Bool {
+  const i = ctx.Int.const('at' + name);
+  const value = array.read(i) as Term;
+  const key = keyOf(ctx, value) as Arith;
+  const position = positionOf(ctx, name, key);
+  const plain = value.sort === 'number' ? minusZero(value).not() : key.eq(value.z as Arith);
+  return ctx.ForAll([i], i.ge(0).and(i.lt(array.length)).implies(position.eq(i).and(plain)));
+}
+
 /** What makes an array the values of a Set: each one is present, and each present key has a position. */
 export function ordered(ctx: Context, set: Coll, array: ArrayValue, name: string): Bool {
   const domain = smtSort(ctx, collectionParts(set.type).key);

@@ -28,8 +28,9 @@ import {
   withIndex,
 } from './lower-records.js';
 import { convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
-import { elementFields, elementShape, fieldArrays, leaves, recordShape } from './records.js';
+import { elementFields, fieldArrays, leaves, recordShape } from './records.js';
 import { numeric, type Typed } from './scalar.js';
+import { elementsShape, taggedShape } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 
 export const literalResult =
@@ -46,7 +47,7 @@ export function recordResult(
 ): RecordResult | undefined {
   const type = node.type ?? ts.getJSDocReturnType(node);
   if (!type) return inferredResult(node, result, checker, policy);
-  const elements = elementShape(type, checker, policy);
+  const elements = elementsShape(type, checker, policy);
   if (elements) return { sort: elements, array: true };
   let union: ts.TypeNode | undefined = type;
   while (union && !ts.isUnionTypeNode(union))
@@ -56,7 +57,7 @@ export function recordResult(
   const optional = others.length === 1 && parts.length === 2;
   let element = optional ? others[0]! : type;
   while (ts.isParenthesizedTypeNode(element)) element = element.type;
-  const shape = recordShape(element, checker, policy);
+  const shape = taggedShape(element, checker, policy) ?? recordShape(element, checker, policy);
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
 
@@ -75,7 +76,7 @@ function inferredResult(
   for (const param of node.parameters) {
     const type = param.type ?? ts.getJSDocType(param);
     const own = arrayType(type, checker)?.element;
-    const sort = own && checker.getTypeFromTypeNode(own) === element && elementShape(type, checker, policy);
+    const sort = own && checker.getTypeFromTypeNode(own) === element && elementsShape(type, checker, policy);
     if (sort) return { sort, ...(array ? { array } : optional && { optional }) };
   }
 }
@@ -441,8 +442,14 @@ export function sameElement(
   if ([left, right].some((side) => allKinds(lowering.checker.getTypeAtLocation(side)))) return;
   const [a, b] = [left, right].map((side) => optionalPath(lowering, side, scope, mode));
   if (!a?.index || !b?.index || !isElement(a) || !isElement(b)) return;
-  if (a.map || b.map)
-    fail(left.parent, 'Each read of an entry of a Map gives a new array. Compare the keys or the values');
+  return samePaths(lowering, a, b, left);
+}
+
+/** As `sameElement`, for the paths of two elements. `node` is one of the two expressions. */
+export function samePaths(lowering: Lowering, a: RecordPath, b: RecordPath, node: ts.Expression): Typed {
+  const left = node;
+  if (lowering.isMap(a) || lowering.isMap(b))
+    fail(node.parent, 'Each read of an entry of a Map gives a new array. Compare the keys or the values');
   const loc = location(left.parent);
   const join = (op: '&&' | '===' | 'is', x: Expr, y: Expr): Expr => ({ kind: 'binary', op, left: x, right: y, loc });
   return withIndex(lowering, a, (i) =>

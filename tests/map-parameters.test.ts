@@ -74,7 +74,7 @@ export function wrongZero(map: ReadonlyMap<number, number>): boolean {
   expect(report.verified).toEqual(['some', 'findKey', 'reads', 'counted', 'keys']);
   expect(report.diagnostics.map((d) => d.counterexample?.map)).toEqual([
     '[{ key: "", value: "" }]',
-    '[{ key: 0, value: -0 }]',
+    expect.stringContaining('value: -0'),
   ]);
 });
 
@@ -171,7 +171,6 @@ test.each([
   [map, 'for (const [k, v] of map.entries()) if (v === 1) return 1; return 0;', 'supports only size, has, get'],
   [map, "for (const k of map.keys()) if (k === '') return 1; return 0;", 'Strings, local Maps and other iterables'],
   [map, 'for (const e of map) if (e[1] === 1) return 1; return 0;', '[key, value]'],
-  [map, 'return [...map][0] === [...map][0] ? 1 : 0;', ''],
   [map, 'return [...map].filter(([, v]) => v > 5).map(([, v]) => v).length;', 'filter is unsupported'],
   ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
   ['map: ReadonlyMap<string, { a: number }>', 'return 0;', 'must be bigint, number, boolean or string'],
@@ -181,6 +180,31 @@ test.each([
   const report = await check(`/** @ensures result >= 0 */\nexport function f(${parameter}): number { ${body} }`);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]!.message).toContain(message);
+});
+
+test('refuses to read a Map by an index that the program declares', async () => {
+  for (const read of ['map[0]', '(map)[0]', 'map![0]', 'map?.[0]', '[...map].concat(map as never)[0]']) {
+    const report = await check(`declare global { interface ReadonlyMap<K, V> { readonly [i: number]: readonly [K, V] } }
+/** @ensures result === 0 */
+export function f(map: ReadonlyMap<string, number>): number { return map.size > 0 && ${read} === undefined ? 1 : 0; }`);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics).toHaveLength(1);
+  }
+});
+
+// Each spread makes new arrays for the entries.
+test.each([
+  'const a = [...map][0]!; const b = [...map][0]!; return a === b;',
+  "const a = [...map].find(([k]) => k === 'a'); return a === [...map].find(([k]) => k === 'a');",
+  "let a = [...map].find(([k]) => k === 'a'); return a === undefined;",
+  'return [...map].includes([...map][0]!);',
+  'return [...map][0] === [...map][0];',
+])('has no identity for an entry: %s', async (body) => {
+  const report = await check(`/** @requires map.size > 0
+ * @ensures result */
+export function f(map: ReadonlyMap<string, number>): boolean { ${body} }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]!.message).toMatch(/Name the key and the value|gives a new array/);
 });
 
 test('a callback can read a Map', async () => {

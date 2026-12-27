@@ -72,7 +72,7 @@ const entryField = (node: ts.AccessExpression) =>
     : undefined;
 
 export const unsupportedCall = (method: string) =>
-  `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...), if you read more than its length`;
+  `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields, or includes or indexOf with an element. The result of filter or slice needs a name, as in const ys = xs.filter(...), if you read more than its length`;
 
 export const unbound = 'Bind a call that returns objects of an array directly to a const, or return it';
 
@@ -118,11 +118,16 @@ export function optionalPath(
     // No method of a Map gives an object. See `mapRead`.
     if (lowering.mapOf(object)) return;
     const records = lowering.isName(object) && recordPath(lowering, object, scope, mode);
-    if (!records || !records.array || ['every', 'some', 'findIndex', 'map', 'reduce'].includes(name.text)) return;
+    if (
+      !records ||
+      !records.array ||
+      ['every', 'some', 'findIndex', 'map', 'reduce', 'includes', 'indexOf'].includes(name.text)
+    )
+      return;
     if (name.text !== 'find' || ts.isOptionalChain(node)) return fail(node, unsupportedCall(name.text));
     // Without a match, the index is -1, where the array has no element.
     const { expr } = lowering.expression(node, scope, mode, { position: true });
-    return { name: records.name + '[]', sort: records.sort, index: expr, ...(records.map && { map: true }) };
+    return { name: records.name + '[]', sort: records.sort, index: expr };
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   if (counted(node)) return;
@@ -134,16 +139,18 @@ export function optionalPath(
   }
   const { name, array } = parent;
   if (array) {
+    // Only `[...map]` has entries by index, whatever a program declares.
+    if (lowering.mapOf(node.expression)) return fail(node, mapUses);
     // The length is a number, which recordValue reads.
     if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') return;
     if (node.questionDotToken || !ts.isElementAccessExpression(node))
       return fail(node, `Read an array of objects by index, as in ${name}[i]. This form is unsupported`);
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
-    return { name: name + '[]', sort: parent.sort, index: at, ...(parent.map && { map: true }) };
+    return { name: name + '[]', sort: parent.sort, index: at };
   }
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
-  const key = parent.map ? entryField(node) : literalKey(node);
+  const key = lowering.isMap(parent) ? entryField(node) : literalKey(node);
   if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
@@ -252,12 +259,24 @@ function presence(lowering: Lowering, node: ts.Expression, { name, nil }: Record
   return { sort: nil, expr: { kind: 'conditional', test: there, yes, else: state, loc } };
 }
 
+/** The tag that says whether an object has a field. In an array, each element has its own. */
+const tagOf = (when: When, index: Expr | undefined, loc: Location) =>
+  read(when.tag, when.tag.includes('[]') ? index : undefined, loc);
+
 /** A read of a scalar field. The tag has to say that the object has it. */
-function readField(lowering: Lowering, { name, index, when }: RecordPath, loc: Location): Expr {
-  const value = read(name, index, loc);
-  if (!when) return value;
-  const test = present(when, read(when.tag, undefined, loc));
-  return checked(lowering.freshCallbackBinding(), value, test, onlyIf(name, when), loc);
+function readField(lowering: Lowering, path: RecordPath, loc: Location): Expr {
+  const { name, when } = path;
+  if (!when) return read(name, path.index, loc);
+  const guarded = (index?: Expr) =>
+    checked(
+      lowering.freshCallbackBinding(),
+      read(name, index, loc),
+      present(when, tagOf(when, index, loc)),
+      onlyIf(name, when),
+      loc,
+    );
+  // The tag and the field are read at one index, which is evaluated once.
+  return path.index ? withIndex(lowering, path, (index) => ({ sort: 'number', expr: guarded(index) })).expr : guarded();
 }
 
 /** The first field of an array of records. It stands for the array where only the length matters. */
@@ -367,12 +386,12 @@ export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordP
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(name)) {
     // Each read of an entry gives a new array, so a name for one could be compared with another.
-    if (path.map && typeof path.sort !== 'string') fail(name, mapEntries);
+    if (typeof path.sort !== 'string' && lowering.isMap(path)) fail(name, mapEntries);
     lowering.introduce(name, scope);
     recordParams.set(checker.getSymbolAtLocation(name)!, path);
     return;
   }
-  if (path.map && !path.array) {
+  if (!path.array && lowering.isMap(path)) {
     if (!ts.isArrayBindingPattern(name) || name.elements.length > 2) return fail(name, mapEntries);
     for (const [i, element] of name.elements.entries()) {
       if (ts.isOmittedExpression(element)) continue;
@@ -412,7 +431,10 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   const pattern = ts.isObjectBindingPattern(d.name);
   if (!path || typeof path.sort === 'string' || !(path.index || pattern)) return;
   if (path.optional) fail(d.initializer!, optionalScalar);
-  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+  const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
+  // A let holds the position of an element, which an assignment replaces. See `elementAssign`.
+  const stored = !fixed && !pattern && !!path.index && isElement(path);
+  if (!fixed && !stored)
     fail(
       d,
       pattern ? 'Names for the fields of an object must be const' : 'A name for an object in an array must be const',
@@ -426,12 +448,52 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   const { name, sort, index: expr } = path;
   // The variables in the index can change while the name is in use.
   const loc = location(d);
-  const index: Expr = { kind: 'var', name: '#index' + d.pos, loc };
+  // A counterexample shows the position that a let holds, under the name of the local.
+  const index: Expr = { kind: 'var', name: stored ? `#${d.pos}${d.name.getText()}#index` : '#index' + d.pos, loc };
   bindPath(lowering, d.name, { name, sort, index }, scope);
-  const made: Stmt[] = [{ kind: 'const', name: index.name, expr, loc }];
+  if (stored) {
+    scope.set(index.name, 'number');
+    reassigned.add(lowering.checker.getSymbolAtLocation(d.name)!);
+  }
+  const made: Stmt[] = [{ kind: stored ? 'let' : 'const', name: index.name, expr, loc }];
   // The element can be missing until a field of it is read.
   if (ts.isIdentifier(d.name) && isElement(path)) return made;
   return [...made, { kind: 'const', name: '#checked', expr: existing({ name, sort, index }, loc), loc }];
+}
+
+/** The names that `let` gives to an element of an array of records. */
+const reassigned = new WeakSet<ts.Symbol>();
+
+export const sameArray = (name: string) =>
+  `${name} can only get another object of the array that its first one is from, such as xs[i] or the result of xs.find(...), or undefined. Use a const for an object of another array, such as the result of filter`;
+
+/**
+ * `best = xs[i]` for a name that `let best = xs[0]` declares. The name stands for a position in that one array, so the
+ * new object has to be an element of it. A position outside the array stands for undefined. Undefined for any other
+ * assignment.
+ */
+export function elementAssign(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
+  const { checker, recordParams } = lowering;
+  const { left, right } = node;
+  const symbol = ts.isIdentifier(left) ? checker.getSymbolAtLocation(left) : undefined;
+  const path = symbol && reassigned.has(symbol) ? recordParams.get(symbol) : undefined;
+  if (!path || path.index?.kind !== 'var') return;
+  const loc = location(node);
+  if (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) fail(node, 'Only = can give an object a new name');
+  let value = right;
+  while (ts.isParenthesizedExpression(value)) value = value.expression;
+  if (isUndefined(lowering, value, scope))
+    return [{ kind: 'assign', name: path.index.name, expr: { kind: 'literal', value: -1, loc }, loc }];
+  const given = optionalPath(lowering, value, scope, executable);
+  if (
+    !given?.index ||
+    given.optional ||
+    !isElement(given) ||
+    given.name !== path.name ||
+    JSON.stringify(given.sort) !== JSON.stringify(path.sort)
+  )
+    return fail(right, sameArray(left.getText()));
+  return [{ kind: 'assign', name: path.index.name, expr: given.index, loc }];
 }
 
 /** Whether an expression is a record parameter or is read from one. Nothing is reported. */
@@ -668,7 +730,7 @@ export function recordArgument(
         ? { kind: 'conditional', test: present(when, tag), yes: own, else: padding(sort, loc), loc }
         : own;
     if (!path.when) return value;
-    const test = present(path.when, read(path.when.tag, undefined, loc));
+    const test = present(path.when, tagOf(path.when, path.index, loc));
     const needed: Expr = tag ? { kind: 'binary', op: '||', left: not(present(when, tag)), right: test, loc } : test;
     return guarded(value, needed, onlyIf(path.name, path.when));
   };

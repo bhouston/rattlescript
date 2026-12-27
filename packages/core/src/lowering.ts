@@ -247,8 +247,6 @@ export interface RecordPath {
   index?: Expr;
   /** The array itself. */
   array?: true;
-  /** The entries of a Map, or one of them. */
-  map?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
   /** The parameter can be null or undefined. See `Fn.records`. */
@@ -406,14 +404,13 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
-      const { array, map, nil } = entry;
+      const { array, nil } = entry;
       for (const [id, { sort }] of bound)
         if (typeof sort !== 'string')
           this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
             name: id.getText(),
             sort,
             ...(array && { array }),
-            ...(map && { map }),
             ...(nil && { nil }),
           });
     }
@@ -463,7 +460,10 @@ export class Lowering {
         const requirement = isArray(sort)
           ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
-        if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+        // In an array of records, each element has its own tag.
+        if (requirement && when && requirement.kind === 'quantifier' && isArray(sort))
+          this.fn.requires.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
+        else if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
       }
     }
   }
@@ -499,8 +499,16 @@ export class Lowering {
 
   /** The entries of a parameter that is a Map. */
   mapOf(node: ts.Expression) {
-    const path = ts.isIdentifier(node) && this.recordParams.get(this.checker.getSymbolAtLocation(node)!);
-    return path && path.map && path.array ? path : undefined;
+    let name = node;
+    while (ts.isParenthesizedExpression(name) || ts.isNonNullExpression(name)) name = name.expression;
+    const path = ts.isIdentifier(name) && this.recordParams.get(this.checker.getSymbolAtLocation(name)!);
+    return path && path.array && this.isMap(path) ? path : undefined;
+  }
+
+  /** Whether a path leads to the entries of a Map, or into one of them. */
+  isMap({ name }: RecordPath) {
+    const root = name.split('[]')[0];
+    return !!this.fn.records?.some((r) => r.map && r.name === root);
   }
 
   /** The entries that `map` or `[...map]` gives. */

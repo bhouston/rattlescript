@@ -615,8 +615,6 @@ export interface Fn {
   params: Param[];
   sort: Sort;
   requires: Expr[];
-  /** What is true of each Set parameter. Only a goal that fails without these facts uses them. */
-  sets?: Expr[];
   decreases?: Expr;
   /** A guarantee that another clause implies has its own `message`. */
   ensures: { result: string; expr: Expr; refinement?: string; message?: string }[];
@@ -636,6 +634,14 @@ export interface Report {
   unchecked?: number;
   /** With `contractsOnly`, how many functions have no contract, are not needed by one that has, and were not checked. */
   withoutContract?: number;
+  /**
+   * With `contractsOnly`, the type errors that contracts depend on, with the number of these contracts. The error with
+   * the most contracts comes first.
+   */
+  typeErrors?: (Diagnostic & {
+    /** How many contracts depend on the error. */
+    contracts: number;
+  })[];
   /** Where code without a contract calls or names a function with a precondition. Nothing checks that it holds there. */
   uncheckedCalls?: (Location & {
     /** The name that the code uses. */

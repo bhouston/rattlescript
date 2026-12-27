@@ -5,7 +5,7 @@ import { numericRefinement, predicate } from './numeric-refinement.js';
 import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
-  elementShape,
+  packageElements,
   fieldArrays,
   leaves,
   classFieldTypes,
@@ -97,7 +97,6 @@ import {
   reduce,
   refuseSharedArray,
   search,
-  setFacts,
   setUses,
   withoutName,
 } from './lower-arrays.js';
@@ -122,10 +121,13 @@ import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { known, typeTest, unknownLength } from './lower-unknown.js';
+import { elementSearch } from './record-search.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   checked,
   claimsNever,
+  elementsShape,
+  ifPresent,
   nullableShape,
   onlyBranch,
   recordDeclaration,
@@ -196,7 +198,7 @@ import {
   sortParts,
   statements,
 } from './ir.js';
-import type { ArraySort, Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, Fn, Location, Nullable, Param, Shape, Sort, Stmt } from './ir.js';
 import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
@@ -463,7 +465,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const value = maybeMissing(lowering, call, scope, mode);
     if (value && isNullable(value.sort))
       return ts.isNonNullExpression(inner)
-        ? narrowTo(value, sortParts(value.sort).base ?? value.sort, `${call.getText()} can be undefined`)
+        ? narrowTo(
+            value,
+            sortParts(value.sort).base ?? value.sort,
+            `${call.getText()} can be ${sortParts(value.sort).null ? 'null or undefined' : 'undefined'}`,
+          )
         : coalesce(inner, value, lowering.expression(inner.right, scope, mode));
   }
   const entry = maybeMissing(lowering, node, scope, mode);
@@ -674,12 +680,17 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (node.name.text !== size) fail(node, size === 'size' ? setUses : 'Unsupported array property');
       return { sort: 'number', expr: { loc, kind: 'length', name } };
     }
+    // Other code can declare an index for a Set, which has no such property.
+    if (lowering.isSet(node.expression)) fail(node, setUses);
     const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
     return narrowed(lowering, node, { sort: elementSort(sort), expr: { loc, kind: 'index', name, index } }, mode);
   }
   // `m.f(x)` for a namespace import is a call of `f`, whatever the two names are.
   const member = ts.isCallExpression(node) && functions.has(node.expression as ts.PropertyAccessExpression);
-  const visited = ts.isCallExpression(node) && !member && recordCall(lowering, node, scope, mode);
+  const visited =
+    ts.isCallExpression(node) &&
+    !member &&
+    (elementSearch(lowering, node, scope, mode) ?? recordCall(lowering, node, scope, mode));
   if (visited) return visited;
   if (ts.isCallExpression(node) && ofRecord(lowering, node.expression))
     fail(
@@ -1179,11 +1190,6 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       fn.requires.push(required.expr);
       if (input) input.refinement = required.refinement;
     }
-    // The values of a Set, or the keys of a Map.
-    const keys = input?.set
-      ? input
-      : lowering.mapOf(parameter.name as ts.Identifier) && fn.params.find((p) => p.name === name + '[].key');
-    if (keys) (fn.sets ??= []).push(setFacts(lowering, parameter, keys.name, keys.sort as ArraySort));
   }
   const resultName = '#return';
   const guarantee = lowering.obligation(
@@ -1198,8 +1204,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
   if (fn.recordResult)
-    for (const { name, sort, refinement: type } of leaves(resultName + '[]', fn.recordResult.sort)) {
-      const expr = type && numericRefinement(type, name, location(declaration), true, sort);
+    for (const { name, sort, refinement: type, when } of leaves(resultName + '[]', fn.recordResult.sort)) {
+      const all = type && numericRefinement(type, name, location(declaration), true, sort);
+      // Only an element whose tag gives it the field has a value there.
+      const expr =
+        all && when && all.kind === 'quantifier' ? { ...all, body: ifPresent(when, all.body, all.name) } : all;
       if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
     }
   const implementation = declaration.body!;
@@ -1829,7 +1838,8 @@ export function lower(
         )
           fail(node, 'Expected a generic step with one opaque context');
         const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
-          !!arraySort(type, checker, float64Policy, plain) || (!!plain && !!elementShape(type, checker, float64Policy));
+          !!arraySort(type, checker, float64Policy, plain) ||
+          (!!plain && !!elementsShape(type, checker, float64Policy));
         const general = numericDefaults(
           node,
           checker,
@@ -1952,8 +1962,14 @@ export function lower(
                 : (schemaShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, reading(keys)));
-          const map = library || shape ? undefined : mapShape(param, checker, numericPolicy);
-          const elements = library || shape ? undefined : (map ?? elementShape(type, checker, numericPolicy));
+    const map = library || shape ? undefined : mapShape(param, checker, numericPolicy);
+    const elements =
+      library || shape
+        ? undefined
+        : (map ??
+          (trusted
+            ? packageElements(param, type, checker, numericPolicy)
+            : elementsShape(type, checker, numericPolicy)));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -1976,8 +1992,6 @@ export function lower(
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));
           } else if (elements) {
-            // Its declaration would have to show that it writes to no element.
-            if (trusted && !map) fail(param, 'it takes an array of objects, which only a checked function can take');
             if (float64 && !numericPolicy.mixed) fail(param, 'Array parameters are unsupported in float64 mode');
             records.push({ name: id, sort: elements, array: true, ...(map && { map: true as const }) });
             for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
