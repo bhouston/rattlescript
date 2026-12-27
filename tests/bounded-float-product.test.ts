@@ -374,3 +374,29 @@ export function same(n: int): number { return whole(n); }`,
   const goals = report.evidence.find(({ name }) => name === 'same')!.goals;
   expect(JSON.stringify(goals.map(({ support }) => support))).toContain('"whole"');
 }, 60_000);
+
+test('sums, differences and products of integers are finite whole numbers', async () => {
+  const verified = async (value: string, claim: string) =>
+    (
+      await check(
+        `/** @ensures ${claim} */
+export function f(a: int, b: int, x: number, c: boolean): number { const A: number = a; return ${value}; }`,
+        100_000,
+      )
+    ).verified;
+  const whole = 'Number.isInteger(result) && Number.isFinite(result) && !Number.isNaN(result)';
+  for (const value of ['A + b + a', 'A + b - b', '(A + b) + (A - b)', '-(A + b)', 'A * b - 3', '(c ? A + b - a : -0)'])
+    expect(await verified(value, whole)).toEqual(['f']);
+  for (const value of ['A + b + 0.5', 'A + b + x', '(A + b) / 2', '(c ? A + b - a : x)'])
+    expect(await verified(value, 'Number.isInteger(result)')).toEqual([]);
+  // A partial sum can be rounded, so neither its value nor its size is known.
+  expect(await verified('A + b - b', 'result === a')).toEqual([]);
+  expect(await verified('A + b + a', 'Number.isSafeInteger(result)')).toEqual([]);
+  const max = 9007199254740991;
+  expect(max + 2 - 2).not.toBe(max);
+  // A product of many integers can be infinite.
+  const power = (n: number) => Array(n).fill('A').join(' * ');
+  expect(await verified(power(18), whole)).toEqual(['f']);
+  expect(await verified(power(20), 'Number.isFinite(result)')).toEqual([]);
+  expect((-max) ** 20).toBe(Infinity);
+}, 120_000);
