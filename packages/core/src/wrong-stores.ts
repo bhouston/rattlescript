@@ -1,6 +1,6 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
-import { javascriptFile } from './extensions.js';
+import { builtIn, javascriptFile } from './extensions.js';
 import { hidesNil } from './class-fields.js';
 import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
@@ -48,6 +48,12 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
   return holds(checker.getBaseConstraintOfType(type) ?? type);
 }
 
+/** The line of a node in the file that the user wrote. */
+function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location) => Location) {
+  const { line, character } = source.getLineAndCharacterOfPosition(offset);
+  return original({ file: source.fileName, line: line + 1, column: character + 1 });
+}
+
 /** Whether the object of a store may be one that the code uses as `shape`, which is no class. */
 function mayFit(object: FieldChange['object'], shape: ts.Type, checker: ts.TypeChecker): boolean {
   const fits = (type: ts.Type): boolean => {
@@ -78,10 +84,7 @@ export function wrongStores(
   apart: ts.SourceFile[],
 ): WrongStore {
   const checker = program.getTypeChecker();
-  const placeOf = (source: ts.SourceFile, offset: number) => {
-    const { line, character } = source.getLineAndCharacterOfPosition(offset);
-    return original({ file: source.fileName, line: line + 1, column: character + 1 });
-  };
+  const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
   const find = (source: ts.SourceFile) => {
     const line = (offset: number) => placeOf(source, offset).line;
     const codes = javascriptFile.test(source.fileName) ? otherCodes : new Set([...otherCodes, ...typescriptCodes]);
@@ -280,5 +283,87 @@ export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs 
           for (const c of classes) if (step.to.some((to) => related(c, to))) places.add(classPlace(c));
         }
     return places;
+  };
+}
+
+/** A write to a member of an object that can be a built-in one, as a store or as a definition. */
+export type BuiltinWrite = { key: string; object: ts.Expression; kind: 'foreign' | 'redefined' };
+
+/** What can be in a field for a built-in `Map`, or another collection with this name, although it is not one. */
+export type OtherMap = (name: string) => string | undefined;
+
+/**
+ * Finds the classes and values that TypeScript accepts as a collection of the platform although they have another type,
+ * whose methods can do something else, the classes whose base class is unknown, and the code that replaces a method.
+ */
+export function otherMaps(
+  program: ts.Program,
+  files: ts.SourceFile[],
+  original: (loc: Location) => Location,
+  writes: BuiltinWrite[],
+): OtherMap {
+  const checker = program.getTypeChecker();
+  const library = (type: ts.Type) => !!type.getSymbol()?.declarations?.some(builtIn);
+  const namesOf = (type: ts.Type) => type.getProperties().map((p) => p.escapedName);
+  const hasAll = (type: ts.Type, members: ts.__String[]) => {
+    const own = new Set(namesOf(type));
+    return members.every((member) => own.has(member));
+  };
+  const accepted = (given: ts.Type, members: ts.__String[]): boolean => {
+    const type = checker.getBaseConstraintOfType(given) ?? given;
+    if (type.isUnion()) return type.types.some((t) => accepted(t, members));
+    // `m instanceof Map` gives `T & Map`, which has the methods of a Map unless another part has one too.
+    if (type.isIntersection() && type.types.some((t) => library(t) && hasAll(t, members)))
+      return type.types.some((t) => !library(t) && namesOf(t).some((member) => members.includes(member)));
+    return !library(type) && hasAll(type, members);
+  };
+  const find = (name: string) => {
+    // A file can have its own type of this name.
+    const symbol = checker
+      .getSymbolsInScope(program.getSourceFiles().find(builtIn)!, ts.SymbolFlags.Interface)
+      .find((s) => s.name === name && s.declarations?.some(builtIn));
+    const prototype = symbol && checker.getTypeOfSymbol(symbol).getProperty('prototype');
+    if (!prototype) return `The type ${name} of TypeScript is not found`;
+    const map = checker.getTypeOfSymbol(prototype);
+    const members = namesOf(map);
+    /** Whether an object of a type can be a map. */
+    const holds = (given: ts.Type): boolean => {
+      const type = checker.getBaseConstraintOfType(given) ?? given;
+      return type.isUnionOrIntersection() ? type.types.some(holds) : checker.isTypeAssignableTo(map, type);
+    };
+    const replaced = writes.find(
+      ({ key, object, kind }) =>
+        // The size has no setter, so only a definition changes it.
+        (kind === 'redefined' || key !== 'size') &&
+        members.includes(ts.escapeLeadingUnderscores(key)) &&
+        holds(checker.getTypeAtLocation(object)),
+    );
+    const place = (node: ts.Node) => {
+      const { file, line } = lineOf(node.getSourceFile(), node.getStart(), original);
+      return `line ${line} of ${basename(file)}`;
+    };
+    if (replaced) return `The code in ${place(replaced.object)} can replace a method of a ${name}`;
+    const visit = (node: ts.Node): string | undefined => {
+      const base =
+        ts.isClassLike(node) &&
+        node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      const open = ts.TypeFlags.Any | ts.TypeFlags.TypeParameter;
+      const unknown = base && !!(checker.getTypeAtLocation(base).flags & open);
+      const value = ts.isClassLike(node) || ts.isExpression(node);
+      if (unknown || (value && accepted(checker.getTypeAtLocation(node), members))) {
+        const what = ts.isClassLike(node) ? 'class' : 'value';
+        return `The ${what} in ${place(node)} can ${unknown ? 'extend' : 'stand for'} a ${name}`;
+      }
+      return ts.forEachChild(node, visit);
+    };
+    for (const file of files) {
+      const found = visit(file);
+      if (found) return found;
+    }
+  };
+  const known = new Map<string, string | undefined>();
+  return (name) => {
+    if (!known.has(name)) known.set(name, find(name));
+    return known.get(name);
   };
 }

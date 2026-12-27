@@ -1742,6 +1742,46 @@ export class Methods {
     if (problem) throw new Error(problem);
   }
 
+  /** Refuse a field for a built-in map if it can hold an object of a class that extends it, or another object. */
+  checkMap(type: ClassRef, key: string, name: string) {
+    const cls = this.classDeclaration(type)!;
+    const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
+    const other = values.map(containerOf).find((found) => found && found !== name);
+    if (other) throw new Error(`Field ${key} holds ${other}, but its type is ${name}`);
+    if (this.checked?.otherMap) {
+      const found = this.checked.otherMap(name);
+      if (found) throw new Error(`${found}, so its methods can run instead of those of ${name} in the field ${key}`);
+      return;
+    }
+    const named = new RegExp(`\\b${name}\\b`);
+    // `const Base = Map; class Layers extends Base {}`, also with `const { Map: Base } = globalThis`
+    const extendsIt = (node: ts.Node): ts.Node | undefined => {
+      if (ts.isClassLike(node))
+        for (const { token, types } of node.heritageClauses ?? []) {
+          const base = token === ts.SyntaxKind.ExtendsKeyword ? types[0]!.expression : undefined;
+          const gives = (n: ts.Node) =>
+            ts.isVariableDeclaration(n) &&
+            !!n.name
+              .getText()
+              .match(/[\w$]+/g)
+              ?.includes(base!.getText()) &&
+            named.test(n.getText());
+          if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) return node;
+        }
+      return ts.forEachChild(node, extendsIt);
+    };
+    const extended = this.consult(() => {
+      for (const file of this.program()) {
+        const found = extendsIt(file);
+        if (found) return found;
+      }
+    });
+    if (extended)
+      throw new Error(
+        `A class in ${this.place(extended)} extends ${name}, so its methods can run instead of those of ${name} in the field ${key}`,
+      );
+  }
+
   // Both names denote the same declaration, or the same undeclared host type.
   // The checked file is read again if another module leads back to it.
   sameType(a: ClassRef, b: ClassRef) {
@@ -1975,7 +2015,8 @@ export class Methods {
     return ref && this.kindOfName(ref);
   }
 
-  private kindOfName(ref: ClassRef): ts.ClassDeclaration | string | undefined {
+  /** The class that a name of a type denotes, or the name of a built-in object without `Readonly`. */
+  kindOfName(ref: ClassRef): ts.ClassDeclaration | string | undefined {
     if (this.bound(ref) || typedef(ref)) return;
     let cls: ts.ClassDeclaration | undefined;
     try {

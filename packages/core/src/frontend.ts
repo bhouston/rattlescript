@@ -221,6 +221,7 @@ import { libraryTypes, platformFile, type Libraries } from './library.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { importProblem, type LibraryImport, type LibraryImports, type LibraryUse } from './library-imports.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
+import type { BuiltinWrite } from './wrong-stores.js';
 import { checkVars, isModule } from './var-scope.js';
 import { namesType, parsesWith, schemaRequires, schemaShape, schemaTypeName } from './zod-schemas.js';
 import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './lower-await.js';
@@ -1485,6 +1486,8 @@ export function lower(
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
+  /** The writes to a member of an object that can be a built-in one. */
+  builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Where code that was left out names a function or method with a precondition. */
@@ -2317,6 +2320,13 @@ export function lower(
     }),
   );
   for (const name of foreignNames) replaced.add(name);
+  const builtinWrites = [...written.values()].flatMap((writes) =>
+    writes instanceof Unsupported
+      ? []
+      : (['foreign', 'redefined'] as const).flatMap((kind) =>
+          [...writes[kind]].flatMap(([key, to]) => to.filter(mayBeBuiltin).map((object) => ({ key, object, kind }))),
+        ),
+  );
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
@@ -2522,6 +2532,7 @@ export function lower(
     skipped: contractsOnly ? 0 : components.length + skipped,
     patchedClasses,
     replacedMembers,
+    builtinWrites,
     ...rest,
   };
 }

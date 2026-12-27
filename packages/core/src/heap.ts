@@ -148,13 +148,18 @@ export class Heap {
     return 'storage ' + this.pair(a, b);
   }
 
-  /** Whether two terms certainly name the same place. */
+  /** Whether two terms certainly name the same place. A write without a key changes every entry of the map. */
   private same(a: Place, b: Place) {
-    return a.z.eqIdentity(b.z) && (!a.index || this.difference(a.index, b.index!) === 0n);
+    if (!a.z.eqIdentity(b.z) || (a.key && b.key && !a.key.z.eqIdentity(b.key.z))) return false;
+    return !a.index || this.difference(a.index, b.index!) === 0n;
   }
 
   /** Where two terms name the same place. */
-  private equal(a: Place, b: Place) {
+  private equal(a: Place, b: Place): Bool {
+    if (a.key && b.key) {
+      const equal = this.host.same(a.key, b.key);
+      return a.z.eqIdentity(b.z) ? equal : a.z.eq(b.z).and(equal);
+    }
     if (!a.index) return a.z.eq(b.z);
     if (a.z.eqIdentity(b.z)) return a.index.eq(b.index!);
     return this.start(a).add(a.index).eq(this.start(b).add(b.index!));
@@ -164,7 +169,9 @@ export class Heap {
    * Whether two terms that do not name the same place are distinct ones wherever the current path is taken. An index
    * outside its view is an error of its own, so an element of a view is in no view that is disjoint from it.
    */
-  private apart(a: Place, b: Place, distinct = this.distinct) {
+  private apart(a: Place, b: Place, distinct = this.distinct): boolean {
+    if (a.key?.sort === 'object' && b.key?.sort === 'object' && this.apart(a.key, b.key, distinct)) return true;
+    if (!a.index && a.z.eqIdentity(b.z)) return false;
     if (a.index)
       return a.z.eqIdentity(b.z) ? !!this.difference(a.index, b.index!) : distinct.includes(this.storage(a, b));
     if (distinct.includes(this.pair(a, b))) return true;
@@ -262,6 +269,9 @@ export class Heap {
       }
       const domain = host.domain(field, value);
       if (domain) host.assume(domain);
+      // A map with a key has an entry.
+      const size = !shown && field.keys && value.sort === 'boolean' && this.entry.get('#map size');
+      if (size) host.assume((value.z as Bool).implies((size.read({ sort: 'object', z: object.z }).z as Arith).ge(1)));
       return value;
     };
     return { sort: 'field', read, unset: before?.unset ?? ((object) => this.among(object, this.made)) };
@@ -271,7 +281,11 @@ export class Heap {
   private memo<T>(read: (object: Place) => T): (object: Place) => T {
     const values = new Map<string, T>();
     return (object) => {
-      const key = [this.id(object), object.index && this.id({ z: object.index }), ...this.distinct].join(' ');
+      const key = [
+        this.id(object),
+        ...[object.index, object.key?.z].map((z) => z && this.id({ z })),
+        ...this.distinct,
+      ].join(' ');
       if (!values.has(key)) values.set(key, read(object));
       return values.get(key)!;
     };
@@ -285,8 +299,8 @@ export class Heap {
           ? map.read(other)
           : this.host.select(this.equal(other, object), value, map.read(other)),
     );
-    // Every element of a view has a value.
-    if (object.index) return { sort: 'field', read, unset: map.unset };
+    // Every element of a view and every entry of a map has a value.
+    if (object.index || object.key) return { sort: 'field', read, unset: map.unset };
     const unset = this.memo((other) => {
       if (other.z.eqIdentity(object.z)) return;
       const missing = map.unset(other);

@@ -252,7 +252,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   if (!isArray(array))
     fail(
       node.expression,
-      'for...of is only supported over a readonly array parameter, a Set parameter or a const array local. Strings, Maps and other iterables are unsupported',
+      'for...of is only supported over a readonly array parameter, a Set parameter of a function or a const array local. Strings, Maps and other iterables are unsupported',
     );
   const inner = new Map(scope);
   const first = index && lowering.introduce(index, inner);

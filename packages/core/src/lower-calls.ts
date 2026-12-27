@@ -636,7 +636,12 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       const records = lowered.get(arg);
       if (records && `${records.sort}[]` === sort) return [records.expr];
       if (!ts.isIdentifier(arg) || arrayArgument(lowering, arg, scope) !== sort)
-        fail(arg, `Expected the name of a ${sort} array`);
+        fail(
+          arg,
+          target.fn.params.some((p) => p.name === input && p.set)
+            ? 'Expected the name of a Set parameter or a local Set'
+            : `Expected the name of a ${sort} array`,
+        );
       // The callee reads the current state. Only an array result could keep a reference to it.
       if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
         fail(
