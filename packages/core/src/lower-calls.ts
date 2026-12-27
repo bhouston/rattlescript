@@ -1,0 +1,657 @@
+import ts from 'typescript';
+import { contextField, contextValue } from './callback-context.js';
+import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sorts.js';
+import { errorChecks } from './error-budget.js';
+import { canRunFirst } from './evaluation-order.js';
+import { parameterCall } from './function-parameters.js';
+import { functionArgument } from './local-functions.js';
+import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
+import {
+  byPlace,
+  children,
+  declaredName,
+  elementSort,
+  excluded,
+  isArray,
+  isCollection,
+  isGeneric,
+  isNullable,
+  nullable,
+  sortParts,
+} from './ir.js';
+import type { ArraySort, Expr, Fn, Param, Shape, Sort } from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import { entryOnly, isEntryCall } from './entry-value.js';
+import type { Scope } from './loop-inference.js';
+import { typedParameter } from './lower-arrays.js';
+import { aliasCall } from './lower-math.js';
+import {
+  armOf,
+  checkFields,
+  dataFields,
+  elementsArgument,
+  hasObject,
+  nullableArgument,
+  recordArgument,
+  unbound,
+} from './lower-records.js';
+import { overloadResult } from './overloads.js';
+import { isCallable, pickedLocals, unreadParameter } from './read-keys.js';
+import type { CheckedFunction } from './module-scope.js';
+import {
+  convert,
+  hasCall,
+  isUndefined,
+  marker,
+  once,
+  parameterName,
+  type Lowering,
+  type Mode,
+  type Signature,
+  type Use,
+} from './lowering.js';
+import { checkFieldConstraints, givenRecord, givenRecords } from './generic-fields.js';
+import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+import { isAsync, refuseUnawaited } from './lower-await.js';
+
+// Admit a small syntactic subset whose runtime behaviour cannot depend on
+// captures, exceptions, calls or writes. The solver still has to prove growth.
+function checkCallback(
+  arg: ts.Expression,
+  candidate: Signature | undefined,
+  checker: ts.TypeChecker,
+  generic: boolean,
+) {
+  if (!candidate || candidate.declaration.getSourceFile() !== arg.getSourceFile())
+    fail(arg, 'Expected a named callback declared in this module');
+  const { declaration, fn } = candidate;
+  const [input, context] = declaration.parameters;
+  const field = contextField(context?.type);
+  if (
+    fn.spec ||
+    fn.lemma ||
+    declaration.parameters.length !== (generic ? 2 : 1) ||
+    (generic && context?.type?.kind !== ts.SyntaxKind.BigIntKeyword && !field) ||
+    input.type?.kind !== ts.SyntaxKind.BigIntKeyword ||
+    fn.sort !== 'bigint' ||
+    candidate.objects.size
+  )
+    fail(
+      arg,
+      generic ? 'Expected a bigint step with a bigint or readonly record context' : 'Expected a unary bigint callback',
+    );
+  const body = declaration.body!;
+  const statements = ts.isBlock(body) ? body.statements : [];
+  for (const stmt of statements.slice(0, -1)) {
+    if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression)) {
+      const kind = marker(checker, stmt.expression);
+      if (kind === 'requires') fail(arg, 'Callback obligation failed: preconditions are unsupported');
+      if (kind === 'ensures') continue;
+    }
+    fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
+  }
+  function arithmetic(node: ts.Expression): boolean {
+    if (ts.isParenthesizedExpression(node)) return arithmetic(node.expression);
+    if (ts.isIdentifier(node)) {
+      const binding = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      return binding === input || (!!context && !field && binding === context);
+    }
+    if (
+      field &&
+      ts.isPropertyAccessExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.expression) &&
+      checker.getSymbolAtLocation(node.expression)?.valueDeclaration === context
+    )
+      return node.name.text === field;
+    if (ts.isBigIntLiteral(node)) return true;
+    if (ts.isPrefixUnaryExpression(node)) return node.operator === ts.SyntaxKind.MinusToken && arithmetic(node.operand);
+    return (
+      ts.isBinaryExpression(node) &&
+      ['+', '-', '*'].includes(node.operatorToken.getText()) &&
+      arithmetic(node.left) &&
+      arithmetic(node.right)
+    );
+  }
+  const last = statements.at(-1);
+  const result = ts.isBlock(body) ? last && ts.isReturnStatement(last) && last.expression : body;
+  if (!result || !arithmetic(result)) fail(arg, 'Unsupported callback body: expected a single pure arithmetic return');
+  const loc = location(arg);
+  fn.growthObligation ??= loc;
+  return { name: fn.name, loc, field };
+}
+
+// A check of a rounding error, such as `withinUlps(actual, expected, 4)`.
+function errorBudget(lowering: Lowering, node: ts.CallExpression, op: string, scope: Scope, mode: Mode): Typed {
+  const { float64 } = lowering;
+  const loc = location(node);
+  if (!float64 || !lowering.proofContext(mode)) fail(node, 'Expected a binary64 proof context');
+  const budget = node.arguments.at(-1);
+  if (
+    node.arguments.length !== (op === 'withinMidpoint' ? 4 : 3) ||
+    !budget ||
+    !ts.isNumericLiteral(budget) ||
+    !Number.isFinite(Number(budget.text)) ||
+    (op === 'withinUlps' && !Number.isSafeInteger(Number(budget.text)))
+  )
+    fail(node, 'Expected explicit nonnegative finite literal tolerance (safe integer for ULP)');
+  const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
+  return { sort: 'boolean', expr: { kind: 'math', loc, method: op, args } };
+}
+
+// `forall(lo, hi, (i) => e)` or `exists(lo, hi, (i) => e)`.
+function quantifier(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  op: 'forall' | 'exists',
+  scope: Scope,
+  mode: Mode,
+): Typed {
+  const { checker, mixed, float64 } = lowering;
+  const loc = location(node);
+  if (float64 && !mixed) fail(node, 'Quantifiers need integer bounds and are unsupported in float64 mode');
+  if (!lowering.proofContext(mode)) fail(node, 'Quantifiers are proof-only');
+  const [lo, hi, predicate] = node.arguments;
+  if (
+    node.arguments.length !== 3 ||
+    !ts.isArrowFunction(predicate) ||
+    predicate.parameters.length !== 1 ||
+    predicate.modifiers?.length ||
+    predicate.typeParameters ||
+    ts.isBlock(predicate.body)
+  )
+    return fail(node, 'Expected a bounded quantifier with a one-parameter expression predicate');
+  const param = parameterName(predicate.parameters[0]);
+  if (primitive(checker.getTypeAtLocation(param), param) !== 'number')
+    fail(param, 'Expected a numeric quantifier index');
+  const range = new Map(scope);
+  const index = lowering.introduce(param, range);
+  const every: Mode = { ...mode, quantified: true };
+  const start = lowering.expected(lo, scope, every, 'number');
+  const upper = lowering.expected(hi, scope, every, 'number');
+  const typed = typedParameter(lowering, predicate.parameters[0], index, 'number');
+  const holds = lowering.expected(predicate.body, range.set(index, typed.sort), every, 'boolean');
+  const body = typed.check?.({ sort: 'boolean', expr: holds }).expr ?? holds;
+  return { sort: 'boolean', expr: { kind: 'quantifier', loc, op, name: index, lower: start, upper, body } };
+}
+
+const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
+
+/** The value is an integer from 0 to `limit`. */
+function inRange({ sort, expr: value }: Typed, limit: number): Expr {
+  const { loc } = value;
+  const floating = sort !== 'number';
+  const bound = (n: number): Expr => ({ kind: 'literal', value: n, floating, loc });
+  const inside = binary('&&', binary('<=', bound(0), value), binary('<=', value, bound(limit)));
+  const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [value], loc };
+  return floating ? binary('&&', whole, inside) : inside;
+}
+
+// `uintRange(e, n)`: an integer from 0 to n.
+function uintRange(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
+  if (!lowering.proofContext(mode)) fail(node, 'uintRange is proof-only');
+  const [arg, limit] = node.arguments;
+  if (node.arguments.length !== 2 || !ts.isNumericLiteral(limit!) || !Number.isSafeInteger(Number(limit.text)))
+    return fail(node, 'Expected uintRange(value, limit) with a safe integer literal as the limit');
+  return { sort: 'boolean', expr: inRange(lowering.expression(arg!, scope, mode), Number(limit.text)) };
+}
+
+// `validCapacity(e)`. The capacity of a sequence is an integer, so the comparison is one of integers too.
+function validCapacity(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
+  if (node.arguments.length !== 1) fail(node, 'Expected validCapacity(value)');
+  const value = lowering.expected(node.arguments[0]!, scope, mode, 'float64');
+  const { loc } = value;
+  const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [value], loc };
+  const integer: Expr = { kind: 'convert', target: 'number', operand: value, loc };
+  return { sort: 'boolean', expr: binary('&&', whole, inRange({ sort: 'number', expr: integer }, 0xffffffff)) };
+}
+
+// The contract functions over the elements of an array of floats.
+const arrayFacts = ['noNaN', 'someAtLeast', 'firstMinimum', 'firstMaximum'];
+function arrayFact(lowering: Lowering, node: ts.CallExpression, op: string, scope: Scope, mode: Mode): Typed {
+  const loc = location(node);
+  if (!lowering.proofContext(mode)) fail(node, op + ' is proof-only');
+  const [array, bound] = node.arguments;
+  const name = array && ts.isIdentifier(array) ? lowering.irName(array) : '';
+  const sort = scope.get(name);
+  if (sort !== 'float64[]' && sort !== 'float32[]') return fail(array ?? node, 'Expected an array of float64 values');
+  const variable = (id: string): Expr => ({ kind: 'var', name: id, loc });
+  const upper: Expr = { kind: 'length', name, loc };
+  if (op === 'firstMinimum' || op === 'firstMaximum') {
+    const [less, empty] = op === 'firstMinimum' ? ['<', Infinity] : ['>', -Infinity];
+    const [x, best] = [variable('#element'), variable('#best')];
+    const body: Expr = { kind: 'conditional', test: binary(less, x, best), yes: x, else: best, loc };
+    const init: Expr = { kind: 'literal', value: empty, floating: true, loc };
+    const fold = { name, acc: '#best', element: '#element', init, body, invariants: [], upper };
+    return { sort: 'float64', expr: { kind: 'reduce', loc, ...fold } };
+  }
+  const index = '#index';
+  const element: Expr = { kind: 'index', name, index: variable(index), loc };
+  const some = op === 'someAtLeast';
+  const body = some
+    ? binary('>=', element, lowering.expected(bound!, scope, { ...mode, quantified: true }, 'float64'))
+    : binary('===', element, element);
+  const lower: Expr = { kind: 'literal', value: 0, loc };
+  return {
+    sort: 'boolean',
+    expr: { kind: 'quantifier', loc, op: some ? 'exists' : 'forall', name: index, lower, upper, body },
+  };
+}
+
+/** The parameters that a precondition `uintRange(p, n)` makes integers. */
+export function rangedParameters(node: CheckedFunction, checker: ts.TypeChecker) {
+  const found = new Set<ts.Node | undefined>();
+  for (const stmt of ts.isBlock(node.body!) ? node.body.statements : []) {
+    if (!ts.isExpressionStatement(stmt) || !ts.isCallExpression(stmt.expression)) break;
+    const [clause] = stmt.expression.arguments;
+    if (marker(checker, stmt.expression) !== 'requires' || !clause || !ts.isCallExpression(clause)) continue;
+    const [arg] = clause.arguments;
+    if (marker(checker, clause) === 'uintRange' && arg) found.add(checker.getSymbolAtLocation(arg)?.valueDeclaration);
+  }
+  return node.parameters.filter((p) => found.has(p));
+}
+
+// A call of the callback parameter.
+function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
+  const { checker, declaration, fn } = lowering;
+  const loc = location(node);
+  if (fn.callbackContext) {
+    const context = node.arguments[1];
+    if (
+      !context ||
+      !ts.isIdentifier(context) ||
+      checker.getSymbolAtLocation(context)?.valueDeclaration !== declaration.parameters[2]
+    )
+      fail(node, 'Forward the unchanged callback context');
+  }
+  if (lowering.proofContext(mode) || mode.loopTest || node.arguments.length !== (fn.callbackContext ? 2 : 1))
+    fail(node, 'Expected one bigint callback argument in executable code');
+  return {
+    sort: 'bigint',
+    expr: { kind: 'increase', loc, operand: lowering.expected(node.arguments[0], scope, mode, 'bigint') },
+  };
+}
+
+/**
+ * What each type parameter of a called function stands for: the sort that holds every argument given for it. A contract
+ * holds for each type, so the choice only decides how a value is represented.
+ */
+function instantiation(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  fn: Fn,
+  inputs: string[],
+  offset: number,
+  scope: Scope,
+  mode: Mode,
+) {
+  const { checker, policy } = lowering;
+  const types: TypeArguments = {};
+  // An argument is lowered only once.
+  const lowered = new Map<ts.Expression, Typed>();
+  const parameter = (sort: Param['sort']) =>
+    isCollection(sort) ? undefined : isArray(sort) ? elementSort(sort) : sort;
+  for (const type of node.typeArguments ?? [])
+    if (holdsAny(checker.getTypeFromTypeNode(type), checker))
+      fail(type, 'The type any cannot be a type argument, because TypeScript accepts every value for it');
+    else if (numericAnnotationName(scalarAnnotation(type), checker))
+      fail(type, 'A numeric type cannot be a type argument. Annotate the result of the call instead');
+    else declared('number', type, checker, policy);
+  for (const [i, input] of inputs.entries()) {
+    const arg = node.arguments[offset + i];
+    const sort = fn.params.find((p) => p.name === input)?.sort;
+    const own = sort && parameter(sort);
+    if (!arg || !own) continue;
+    const { base, ...nil } = sortParts(own);
+    if (!isGeneric(base)) continue;
+    let given: Sort;
+    if (isArray(sort)) {
+      const records = givenRecords(lowering, arg, typeParameterName(base), declaredName(fn.name));
+      if (records) lowered.set(arg, records);
+      const array = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
+      if (!records && !isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
+      given = records?.sort ?? elementSort(array as ArraySort);
+    } else {
+      const value =
+        givenRecord(lowering, arg, typeParameterName(base), declaredName(fn.name)) ??
+        lowering.expression(arg, scope, mode);
+      lowered.set(arg, value);
+      given = value.sort;
+    }
+    if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
+    if (given === 'unknown')
+      fail(
+        arg,
+        'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
+      );
+    // What the parameter admits beside T is not part of T.
+    const parts = sortParts(given);
+    const value = nullable(parts.base, {
+      null: parts.null && !nil.null,
+      undefined: parts.undefined && !nil.undefined,
+    });
+    const before = types[base] && sortParts(types[base]).base;
+    if (before && parts.base && before !== parts.base && (recordFields(before) || recordFields(parts.base)))
+      fail(
+        arg,
+        `The arguments give the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} objects of different types. Declare them with one type, or with the same fields of the same types`,
+      );
+    if (value) types[base] = types[base] ? common(types[base], value, arg, fail) : value;
+  }
+  for (const sort of [...fn.params.map((p) => p.sort), fn.arrayResult ?? fn.sort]) {
+    const own = parameter(sort);
+    const base = own && sortParts(own).base;
+    if (!isGeneric(base)) continue;
+    const parts = types[base] && sortParts(types[base]);
+    if (!parts?.base)
+      return fail(
+        node,
+        `The arguments do not say what the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} is. Pass a value that is not just null or undefined`,
+      );
+    const has = isGeneric(parts.base) ? excluded(parts.base) : undefined;
+    const number = has ? !has.includes('number') : numeric(parts.base);
+    const admits = {
+      null: parts.null || (has && !has.includes('null')),
+      undefined: parts.undefined || (has && !has.includes('undefined')),
+      number,
+    };
+    for (const kind of excluded(base))
+      if (admits[kind as keyof typeof admits])
+        fail(
+          node,
+          `The type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} has no value that is ${kind === 'number' ? 'a number' : kind}, but this argument can be one`,
+        );
+  }
+  const sortOf = <S extends Param['sort']>(sort: S): S => {
+    try {
+      return instantiateSort(sort, types);
+    } catch (error) {
+      if (error instanceof NullableElements) fail(node, error.message);
+      throw error;
+    }
+  };
+  if (fn.arrayResult) sortOf(fn.arrayResult);
+  return { types: Object.keys(types).length ? types : undefined, lowered, sortOf };
+}
+
+/** The index with a call, if any, in the path to an object. */
+function indexCall(lowering: Lowering, node: ts.Expression | undefined): ts.Expression | undefined {
+  if (!node) return;
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isPropertyAccessExpression(node))
+    return indexCall(lowering, node.expression);
+  if (!ts.isElementAccessExpression(node) || lowering.updates.has(node.argumentExpression)) return;
+  return hasCall(node.argumentExpression, lowering.checker) ? node.argumentExpression : undefined;
+}
+
+/** `c ? a : b` or `a ?? b` as the argument for an object, without its parentheses. */
+function choice(node: ts.Expression | undefined): ts.ConditionalExpression | ts.BinaryExpression | undefined {
+  if (!node) return;
+  if (ts.isParenthesizedExpression(node)) return choice(node.expression);
+  const nullish = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
+  return nullish || ts.isConditionalExpression(node) ? node : undefined;
+}
+
+/** The expressions that give an object to an argument: the argument itself, or the ones in an object literal. */
+function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: Shape): ts.Expression[] {
+  if (!given) return [];
+  let node = armOf(lowering, given);
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  if (!ts.isObjectLiteralExpression(node)) return [given];
+  return dataFields(node).flatMap(([name, value]) => {
+    const field = shape.find((f) => f.name === name);
+    return field && typeof field.sort !== 'string' ? objectsIn(lowering, value, field.sort) : [];
+  });
+}
+
+const givenFunction = (input: string, name: string) =>
+  `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
+
+// A call by name: a proof operation, the callback parameter or a verified function.
+export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
+  const { checker, declaration, fn, mutable } = lowering;
+  const loc = location(node);
+  const op = marker(checker, node);
+  if (op && errorChecks.includes(op)) return errorBudget(lowering, node, op, scope, mode);
+  if (op === 'forall' || op === 'exists') return quantifier(lowering, node, op, scope, mode);
+  if (op === 'uintRange') return uintRange(lowering, node, scope, mode);
+  if (op === 'validCapacity' && lowering.proofContext(mode)) return validCapacity(lowering, node, scope, mode);
+  if (op && arrayFacts.includes(op)) return arrayFact(lowering, node, op, scope, mode);
+  if (fn.callback && checker.getSymbolAtLocation(node.expression)?.valueDeclaration === declaration.parameters[0])
+    return increase(lowering, node, scope, mode);
+  const applied = parameterCall(lowering, node, scope, mode, use.statement);
+  if (applied) return applied;
+  const target = lowering.signatureOf(node.expression);
+  if (isEntryCall(node, checker)) fail(node, entryOnly);
+  if (!target)
+    return (
+      aliasCall(lowering, node, scope, mode) ?? fail(node, 'Only direct calls to verified functions are supported')
+    );
+  if (isAsync(target.declaration)) refuseUnawaited(lowering, node);
+  if (target.uncallable)
+    fail(
+      node,
+      `Write the call of ${target.fn.name} as a statement of its own, after return or as a branch of a conditional, so that it can be proved unreachable`,
+    );
+  if (target.fn.lemma) {
+    if (!use.lemma) fail(node, 'Call a lemma only as a standalone proof statement');
+  } else if (target.returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
+  else if (target.fn.spec) {
+    if (!lowering.proofContext(mode)) fail(node, 'Specification functions are proof-only');
+    if (
+      fn.spec &&
+      target.declaration.getSourceFile() === declaration.getSourceFile() &&
+      target.declaration.getStart() >= declaration.getStart()
+    )
+      fail(node, 'Specifications can only reference earlier specifications');
+  } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
+  else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
+    fail(node, 'Calls inside contracts are unsupported');
+  if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
+  const functionTypes = target.fn.functions ?? {};
+  if (isAsync(target.declaration) && target.fn.functions)
+    fail(node, 'Calls to functions with a promise parameter are unsupported');
+  if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
+  const generic = !!target.fn.callbackContext;
+  const offset = target.fn.callback ? 1 : 0;
+  // Record parameters are flattened into one input per field.
+  const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
+  const inputs = parameters.map((p) => p.name.getText());
+  // Omitted trailing arguments take their constant defaults or are undefined.
+  const defaults = parameters.map((p) => p.initializer);
+  const unreadInputs = parameters.map((p) => unreadParameter(p, checker));
+  const optional = inputs.map((input, i) => {
+    if (unreadInputs[i]) return true;
+    const sort = target.fn.params.find((p) => p.name === input)?.sort;
+    return sort === 'unknown' || (isNullable(sort) && sortParts(sort).undefined);
+  });
+  const given = node.arguments.length - offset - Number(generic);
+  if (
+    given > inputs.length ||
+    (given < inputs.length && (offset || generic || defaults.slice(given).some((d, i) => !d && !optional[given + i])))
+  )
+    fail(
+      node,
+      target.trusted?.package
+        ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
+        : given > inputs.length
+          ? `The implementation of ${target.fn.name} takes fewer arguments, although an overload takes more`
+          : 'Wrong argument count',
+    );
+  const passedTo = (i: number) => {
+    const arg = node.arguments[offset + i];
+    return arg && armOf(lowering, arg);
+  };
+  // The call has to stay the outer expression for a result that is an object or an array.
+  const objects =
+    lowering.nullable && !target.fn.fields && !target.fn.recordResult && !target.fn.arrayResult
+      ? inputs.flatMap((input, i) => {
+          const shape = target.fn.records?.find((r) => r.name === input && !r.array);
+          return shape ? objectsIn(lowering, node.arguments[offset + i], shape.sort as Shape) : [];
+        })
+      : [];
+  // Each field of an object is an input, and all of them read the same element. A method could change what is read
+  // before the index. An object literal keeps the index in its place.
+  const index = objects
+    .filter((given) => node.arguments.includes(given))
+    .map((given) => {
+      const arg = armOf(lowering, given);
+      const chosen = choice(arg);
+      return indexCall(lowering, chosen && ts.isBinaryExpression(chosen) ? chosen.left : arg);
+    })
+    .find(Boolean);
+  // Each arm of a choice gets the call, so what is in it counts by its own place.
+  const parts = (e: Expr): Expr[] =>
+    e.kind === 'binding' || byPlace(e.loc, loc) === 0 ? children(e).flatMap(parts) : [e];
+  const runFirst = (part: ts.Expression, value: Expr, name: string, result: Expr[]) => {
+    if (canRunFirst(part, node, { values: [value], name, result: result.flatMap(parts) })) return;
+    const text = part.getText();
+    fail(
+      part,
+      `JavaScript evaluates what is to the left of ${text} in this call first. Store ${text} in a const before the call`,
+    );
+  };
+  if (index) {
+    const value: Typed = { sort: 'number', expr: lowering.expected(index, scope, mode, 'number') };
+    return once(lowering, value, (at) => {
+      lowering.updates.set(index, at);
+      const result = functionCall(lowering, node, scope, mode, use);
+      lowering.updates.delete(index);
+      runFirst(index, value.expr, at.expr.kind === 'var' ? at.expr.name : '', [result.expr]);
+      return result;
+    });
+  }
+  // An object has no value of its own, so each arm gets a call.
+  for (const given of objects) {
+    const chosen = choice(armOf(lowering, given));
+    if (!chosen) continue;
+    const conditional = ts.isConditionalExpression(chosen);
+    const test = conditional
+      ? lowering.condition(chosen.condition, scope, mode)
+      : hasObject(lowering, chosen.left, scope, mode);
+    const outer = lowering.arms.get(given);
+    const call = (arm: ts.Expression) => {
+      lowering.arms.set(given, arm);
+      return functionCall(lowering, node, scope, mode, use);
+    };
+    const yes = call(conditional ? chosen.whenTrue : chosen.left);
+    const no = call(conditional ? chosen.whenFalse : chosen.right);
+    if (outer) lowering.arms.set(given, outer);
+    else lowering.arms.delete(given);
+    runFirst(conditional ? chosen.condition : chosen.left, test, '', [yes.expr, no.expr]);
+    return { sort: yes.sort, expr: { kind: 'conditional', test, yes: yes.expr, else: no.expr, loc } };
+  }
+  const callback = target.fn.callback
+    ? checkCallback(node.arguments[0], lowering.signatureOf(node.arguments[0]), checker, generic)
+    : undefined;
+  if (generic) {
+    const context = node.arguments[2];
+    const value = callback?.field ? contextValue(context, callback.field) : context;
+    if (!value) fail(context, 'Expected a fresh record literal for the callback context');
+    // The step was proved for every context. Erasure is safe only for
+    // arguments with no calls, checks, side effects or partial arithmetic.
+    if (!ts.isBigIntLiteral(value) && !(ts.isIdentifier(value) && scope.get(lowering.irName(value)) === 'bigint'))
+      fail(value, 'Expected a bigint literal or binding for the callback context');
+    lowering.expected(value, scope, mode, 'bigint');
+  }
+  const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  const elements = target.fn.arrayResult && sortParts(elementSort(sortOf(target.fn.arrayResult))).base;
+  if (recordFields(elements))
+    fail(
+      node,
+      `${declaredName(target.fn.name)} returns an array of a type parameter that this call gives an object. Only a result that is one object, or no object, is supported there`,
+    );
+  if (types) checkFieldConstraints(node, types, { ...target, name: declaredName(target.fn.name) }, lowering, checker);
+  const unread: Expr[] = [];
+  const functions = Object.entries(functionTypes).map(([name, type]) => {
+    const at = inputs.indexOf(name);
+    if (at < 0 || unreadInputs[at] || node.arguments.some(ts.isSpreadElement))
+      return fail(node, `Cannot tell which function this call passes for ${name}`);
+    const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
+    return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
+  });
+  const args = inputs.flatMap((input, i): Expr[] => {
+    const passed = passedTo(i);
+    if (functionTypes[input]) return [];
+    if (unreadInputs[i]) {
+      if (!passed || isUndefined(lowering, passed, scope)) return [];
+      const locals =
+        pickedLocals(passed, checker) ?? (isCallable(checker.getTypeAtLocation(passed)) ? undefined : [passed]);
+      // Nothing reads the values, but evaluating them can need a proof.
+      for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name)))
+        unread.push(lowering.expression(local, scope, mode).expr);
+      return [];
+    }
+    // A default also replaces undefined.
+    const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
+    const shape = target.fn.records?.find((r) => r.name === input);
+    if (shape?.array) {
+      const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
+      checkFields(checker, arg!, checker.getTypeAtLocation(parameters[i]!), true);
+      return values;
+    }
+    if (shape?.nil) {
+      const given = arg ?? defaults[i];
+      if (given) checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      return nullableArgument(lowering, given, shape as typeof shape & { sort: Shape }, scope, mode, unread, loc);
+    }
+    if (shape) {
+      const { name } = parameters[i]!;
+      const given = arg ?? defaults[i]!;
+      const values = recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
+      checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      return values;
+    }
+    const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);
+    if (target.trusted?.package && optional[i]) {
+      // The contract of a package reads a parameter after its default, and a declaration does not show the default.
+      const { base, null: nil } = sortParts(sort as Sort);
+      if (!arg || !base)
+        fail(
+          arg ?? node,
+          `The declaration of ${target.fn.name} does not show whether ${input} has a default. Pass a value that is not undefined`,
+        );
+      const present = nullable(base, { null: nil, undefined: false });
+      return [convert({ sort: present, expr: lowering.expected(arg, scope, mode, present) }, sort as Sort, arg)];
+    }
+    if (!arg && !defaults[i])
+      return [convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, sort as Sort, node)];
+    if (!arg) return [lowering.expected(defaults[i]!, new Map(), mode, sort as Sort)];
+    if (isCollection(sort)) {
+      if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);
+      return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
+    }
+    if (isArray(sort)) {
+      // An array of records for a type parameter. See `givenRecords`.
+      const records = lowered.get(arg);
+      if (records && `${records.sort}[]` === sort) return [records.expr];
+      if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
+        fail(arg, `Expected the name of a ${sort} array`);
+      // The callee reads the current state. Only an array result could keep a reference to it.
+      if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
+        fail(
+          arg,
+          'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',
+        );
+      return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
+    }
+    const value = lowered.get(arg);
+    return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
+  });
+  if (target.fn.fields && !use.bind) fail(node, 'Bind a record call directly to a const');
+  if (target.fn.recordResult && !use.bind) fail(node, unbound);
+  const result: Typed = {
+    sort: sortOf(target.fn.sort),
+    expr: {
+      loc,
+      kind: 'call',
+      name: target.fn.name,
+      ...(types && { types }),
+      args: [...args, ...unread],
+      ...((target.fn.fields ?? target.fn.recordResult) && { bind: use.bind }),
+      ...(callback && { callback }),
+      ...(functions.length && { functions: Object.fromEntries(functions) }),
+    },
+  };
+  return overloadResult(lowering, node, target, result, use);
+}

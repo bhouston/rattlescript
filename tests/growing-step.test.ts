@@ -19,7 +19,7 @@ test('one parametric proof, two concrete contexts and executable dispatch', asyn
   expect(result.diagnostics).toEqual([]);
   expect(result.verified).toEqual(['twiceWith', 'addSquare', 'addOffset', 'scalarStep', 'recordStep']);
   const { javascript, declarations } = result.outputs[0];
-  expect(javascript + declarations).not.toContain('GrowingStep');
+  expect((javascript + declarations).replace(/\/\*\*.*?\*\//gs, '')).not.toContain('GrowingStep');
   const { scalarStep, recordStep } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript)
   );
@@ -68,7 +68,7 @@ test.each([
     '): bigint requires n > 0n; {\n  return n + amount',
     'preconditions are unsupported',
   ],
-  ['writable record', 'readonly offset', 'offset', 'Expected a required readonly data field'],
+  ['writable record', 'readonly offset', 'offset', 'Expected a bigint step with a bigint or readonly record context'],
   ['local alias', 'return n + amount', 'const alias = amount; return n + alias', 'Unsupported callback body'],
   ['unchecked division', '{ offset: delta }', '{ offset: delta / delta }', 'Expected a bigint literal'],
   ['indirect context', '{ offset: delta }', '{ get offset(){return delta;} }', 'Expected a fresh record'],

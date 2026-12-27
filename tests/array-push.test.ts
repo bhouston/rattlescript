@@ -13,9 +13,7 @@ function write(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-// A generous budget keeps these quantified proofs stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
-const check = (source: string, extension = 'rts') => verify([write(source, extension)], budget);
+const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
 const messages = async (source: string, extension = 'rts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
@@ -37,8 +35,8 @@ export function f(n: int): readonly int[]
 }`;
 
 test('verifies the range and clampAll examples and runs them in Node', async () => {
-  expect(await verify(['examples/positives.js'], budget)).toEqual({ verified: ['positives'], diagnostics: [] });
-  const report = await compile(['examples/native/build.rts'], budget);
+  expect(await verify(['examples/positives.js'])).toEqual({ verified: ['positives'], diagnostics: [] });
+  const report = await compile(['examples/native/build.rts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(['clampAll', 'range']);
   const { range, clampAll } = await execute(report.outputs[0]!.javascript);
@@ -166,9 +164,8 @@ export function range(n: int): readonly int[] {
     'ts',
   );
   expect(ts.diagnostics).toEqual([]);
-  const report = await verify(
-    [
-      write(`
+  const report = await verify([
+    write(`
 export function copy(xs: readonly number[]): readonly number[]
   ensures result.length === xs.length;
   ensures result.every((x, i) => Object.is(x, xs[i]));
@@ -182,9 +179,7 @@ export function copy(xs: readonly number[]): readonly number[]
   }
   return r;
 }`),
-    ],
-    budget,
-  );
+  ]);
   expect(report.diagnostics).toEqual([]);
 }, 120_000);
 
@@ -259,7 +254,7 @@ export function f(): number {
 
 test('mutation that could be observed through another reference is rejected', async () => {
   const cases: [string, string][] = [
-    ['export function f(xs: int[]): number { xs.push(1); return 0; }', 'found a mutable array'],
+    ['export function f(xs: int[]): number { xs.push(1); return 0; }', 'Array parameter xs is changed here'],
     [
       'export function f(xs: readonly int[]): number { return xs.length; }\nexport function g(): number { const r = [1]; const s = r; r.push(2); return s.length; }',
       'A mutable local array cannot be aliased',
@@ -283,7 +278,7 @@ test('mutation that could be observed through another reference is rejected', as
     ['export function g(): int { [0].push(1); return 0; }', 'push is supported only on a local array'],
     [
       'export function g(xs: readonly int[]): readonly int[] { const r = [...xs]; r.push(1); return r; }',
-      'Expected a dense array literal without spreads',
+      'A local array that changes must start as an array literal without spreads',
     ],
     ['export function g(): int { const r = []; r.push(1); return r.length; }', 'Annotate the element type'],
   ];

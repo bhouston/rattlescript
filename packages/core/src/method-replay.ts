@@ -8,7 +8,7 @@ function predicate(text: string, bindings: Map<string, string>, fields: Set<stri
   const source = ts.createSourceFile('post.js', '(' + text + ')', ts.ScriptTarget.ES2022, true);
   const stmt = source.statements[0];
   if (source.statements.length !== 1 || !ts.isExpressionStatement(stmt)) return;
-  const ops = new Set(['+', '-', '*', '/', '<', '>', '<=', '>=', '===', '!==', '&&', '||']);
+  const ops = new Set(['+', '-', '*', '/', '&', '<', '>', '<=', '>=', '===', '!==', '&&', '||']);
   function print(node: ts.Expression): string | undefined {
     if (ts.isParenthesizedExpression(node)) return print(node.expression);
     if (ts.isNumericLiteral(node)) return String(Number(node.text));
@@ -43,9 +43,10 @@ function predicate(text: string, bindings: Map<string, string>, fields: Set<stri
   return print(stmt.expression);
 }
 
-export function methodReplay(textSource: string, d: Diagnostic, specifier: string, index: number) {
+/** `partial` says that the counterexample leaves out the values and the distinct objects that do not matter to it. */
+export function methodReplay(textSource: string, d: Diagnostic, specifier: string, index: number, partial = false) {
   const source = ts.createSourceFile(d.file, textSource, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-  const model = d.counterexample!;
+  const model = { ...d.counterexample };
   const offset = source.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
   for (const cls of source.statements) {
     if (!ts.isClassDeclaration(cls) || !cls.name) continue;
@@ -79,6 +80,12 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
           bindings.set(key, value);
         }
       }
+      const aliased = (a: string, b: string) => [model[`alias.${a}.${b}`], model[`alias.${b}.${a}`]].includes('true');
+      const mentioned = [...(method.body.getText() + tag.comment).matchAll(/\b(\w+)\.(\w+)\b/g)];
+      for (const [, , field] of partial ? mentioned.filter(([, root]) => roots.includes(root!)) : [])
+        for (const root of roots)
+          model[`${root}.${field}`] ??=
+            roots.flatMap((other) => (aliased(other, root) ? (model[`${other}.${field}`] ?? []) : []))[0] ?? '0';
       const setup: string[] = [];
       const fields = new Set<string>();
       const shared = new Map<string, string[]>();
@@ -94,11 +101,9 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
         }
         if (!values.length) return;
         let ref = 'object' + i;
-        for (const other of roots.slice(0, i)) {
-          const same = model['alias.' + other + '.' + root];
-          if (same === 'true') ref = bindings.get(other)!;
-          else if (same !== 'false') return;
-        }
+        for (const other of roots.slice(0, i))
+          if (aliased(other, root)) ref = bindings.get(other)!;
+          else if (!partial && model['alias.' + other + '.' + root] !== 'false') return;
         if (ref === 'object' + i) {
           setup.push('const ' + ref + ' = { ' + values.join(', ') + ' };');
           shared.set(ref, values);
@@ -115,6 +120,7 @@ export function methodReplay(textSource: string, d: Diagnostic, specifier: strin
           ts.isCallExpression(n) ||
           ts.isElementAccessExpression(n) ||
           ts.isPrivateIdentifier(n) ||
+          ts.isThrowStatement(n) ||
           (ts.isPropertyAccessExpression(n) && !fields.has(n.getText())) ||
           !!ts.forEachChild(n, unsupported)
         );

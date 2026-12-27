@@ -1,0 +1,174 @@
+import ts from 'typescript';
+import { allKinds, knownSort, plain } from './declared-sorts.js';
+import { isGeneric, sortParts, type Expr, type Stmt } from './ir.js';
+import { platformFile } from './library.js';
+import type { Scope } from './loop-inference.js';
+import { convert, executable, type Lowering, type Mode } from './lowering.js';
+import { opaque, type Typed } from './scalar.js';
+import { tags } from './terms.js';
+import { fail, location } from './unsupported.js';
+import { localDeclaration } from './var-scope.js';
+
+const inner = (node: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(node) ? inner(node.expression) : node;
+
+const outer = (node: ts.Node): ts.Node => (ts.isParenthesizedExpression(node.parent) ? outer(node.parent) : node);
+
+/** A variable that the platform declares and no code of the project does. */
+export function platformGlobal(node: ts.Node, checker: ts.TypeChecker): node is ts.Identifier {
+  if (!ts.isIdentifier(node)) return false;
+  const values = checker
+    .getSymbolAtLocation(node)
+    ?.declarations?.filter((d) => !ts.isInterfaceDeclaration(d) && !ts.isTypeAliasDeclaration(d));
+  return !!values?.length && values.every((d) => platformFile(d.getSourceFile()));
+}
+
+/**
+ * The value of an expression where TypeScript knows more than that it can be anything. The engine has to prove that it
+ * has that type. A type without a sort, such as `Date` or `string | number`, leaves it unknown.
+ */
+export function known(lowering: Lowering, node: ts.Expression, value: Typed): Typed {
+  // typeof has an answer for every value, so nothing has to be proved for it.
+  if (ts.isTypeOfExpression(outer(node).parent)) return value;
+  const type = lowering.checker.getTypeAtLocation(node);
+  const sort = knownSort(type);
+  if (!sort) return value;
+  const { loc } = value.expr;
+  return { sort, kinds: allKinds(type), expr: { kind: 'convert', target: sort, operand: value.expr, loc } };
+}
+
+/** `x.length` where x can be any value. */
+export function unknownLength(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || node.questionDotToken) return;
+  let object = inner(node.expression);
+  while (ts.isAsExpression(object)) object = inner(object.expression);
+  if (!ts.isIdentifier(object) || scope.get(lowering.irName(object)) !== 'unknown') return;
+  const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
+  if (sort !== 'unknown') return;
+  if (!plain(lowering.checker.getTypeAtLocation(node), true))
+    fail(node, 'The checker cannot prove that the length has this type. Declare it as number');
+  return known(lowering, node, { sort, expr: { kind: 'lengthOf', operand, loc: location(node) } });
+}
+
+/** The declaration `const type = typeof x` of a name, and the variable that keeps the value which `x` has there. */
+export function storedTypeof(node: ts.Expression, checker: ts.TypeChecker) {
+  const d = ts.isIdentifier(node) ? localDeclaration(node, checker) : undefined;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || d.type || ts.getJSDocType(d)) return;
+  const value = inner(d.initializer);
+  return ts.isTypeOfExpression(value) ? { operand: value.expression, name: '#typeof:' + d.pos } : undefined;
+}
+
+/** `const type = typeof x`. Only a comparison can use the name, so it gets no sort in the scope. */
+export function typeofLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const stored = lowering.nullable && ts.isIdentifier(d.name) && storedTypeof(d.name, lowering.checker);
+  if (!stored) return;
+  const expr = tested(lowering, 'typeof', stored.operand, scope, executable);
+  lowering.introduce(d.name as ts.Identifier, scope);
+  scope.set(stored.name, 'unknown');
+  return [{ kind: 'const', name: stored.name, expr, loc: location(d) }];
+}
+
+/** The value that a test asks about. */
+function tested(lowering: Lowering, op: string, value: ts.Expression, scope: Scope, mode: Mode): Expr {
+  const given = lowering.expression(value, scope, mode);
+  if (isGeneric(sortParts(given.sort).base)) fail(value.parent, opaque(op, given.sort));
+  return convert(given, 'unknown', value);
+}
+
+/** The value of `switch (typeof x)`, or of a local that keeps a typeof, and the test of a case. */
+export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Scope) {
+  const at = inner(node);
+  const stored = storedTypeof(at, lowering.checker);
+  if (!ts.isTypeOfExpression(at) && !(stored && scope.has(stored.name))) return;
+  return {
+    expr: ts.isTypeOfExpression(at)
+      ? tested(lowering, 'typeof', at.expression, scope, executable)
+      : ({ kind: 'var', name: stored!.name, loc: location(at) } as Expr),
+    is(operand: Expr, label: ts.Expression): Expr {
+      const answer = inner(label);
+      if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(label, typeofHint);
+      return { kind: 'test', test: 'typeof', of: answer.text, operand, loc: location(label) };
+    },
+  };
+}
+
+/** `typeof x === 'number'`, `x instanceof Date`, `Array.isArray(x)`, `x as number` and a cast in a comment. */
+export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker } = lowering;
+  const loc = location(node);
+  const test = (kind: Extract<Expr, { kind: 'test' }>['test'], of: string, operand?: Expr): Typed => ({
+    sort: 'boolean',
+    expr: { kind: 'test', test: kind, of, ...(operand && { operand }), loc },
+  });
+  /** The value whose `typeof` a local keeps. */
+  const kept = (name: ts.Expression): Expr | undefined => {
+    const stored = storedTypeof(name, checker);
+    return stored && scope.has(stored.name) ? { kind: 'var', name: stored.name, loc: location(name) } : undefined;
+  };
+  if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
+    const [left, right] = [inner(node.left), inner(node.right)];
+    const asks = (side: ts.Expression) => ts.isTypeOfExpression(side) || !!kept(side);
+    const [question, answer] = asks(left) ? [left, right] : [right, left];
+    if (!asks(question)) return;
+    if (!ts.isStringLiteral(answer) || answer.text === 'null' || !tags.includes(answer.text)) fail(node, typeofHint);
+    const value = ts.isTypeOfExpression(question) ? inner(question.expression) : question;
+    if (platformGlobal(value, checker) && value.text !== 'NaN' && value.text !== 'Infinity') {
+      if (answer.text !== 'undefined')
+        fail(node, `The only test of a global is whether it exists, as in typeof ${value.text} === 'undefined'`);
+      const exists = test('defined', value.text);
+      if (node.operatorToken.getText()[0] === '!') return exists;
+      return { ...exists, expr: { kind: 'unary', op: '!', operand: exists.expr, loc } };
+    }
+    const { sort, expr } = test(
+      'typeof',
+      answer.text,
+      kept(question) ?? tested(lowering, 'typeof', value, scope, mode),
+    );
+    return {
+      sort,
+      expr: node.operatorToken.getText()[0] === '!' ? { kind: 'unary', op: '!', operand: expr, loc } : expr,
+    };
+  }
+  if (ts.isTypeOfExpression(node) || kept(node)) fail(node, typeofHint);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
+    if (!platformGlobal(node.right, checker))
+      fail(
+        node.right,
+        'instanceof is supported only with a class of the platform, such as Date, because other classes can decide the answer with code',
+      );
+    return test('instanceof', node.right.text, tested(lowering, 'instanceof', node.left, scope, mode));
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'isArray' &&
+    platformGlobal(node.expression.expression, checker) &&
+    node.expression.expression.text === 'Array' &&
+    !node.questionDotToken &&
+    !node.expression.questionDotToken
+  ) {
+    const [value] = node.arguments;
+    if (!value || node.arguments.length !== 1 || ts.isSpreadElement(value))
+      return fail(node, 'Expected one argument to Array.isArray');
+    return test('isArray', 'Array', tested(lowering, 'isArray', value, scope, mode));
+  }
+  // A cast in a comment, which checkClaims has seen.
+  if (ts.isParenthesizedExpression(node) && ts.getJSDocTypeTag(node)) {
+    const value = lowering.expression(node.expression, scope, mode);
+    return value.sort === 'unknown' ? known(lowering, node, value) : value;
+  }
+  if (ts.isAsExpression(node)) {
+    const value = lowering.expression(node.expression, scope, mode);
+    // It only keeps the type of a literal.
+    if (ts.isConstTypeReference(node.type)) return value;
+    const type = checker.getTypeAtLocation(node);
+    // After a test, `x as number` states what the checker knows already.
+    const same = value.sort === knownSort(type);
+    if (value.sort !== 'unknown' && !same) fail(node, 'as is supported only on a value of type unknown or any');
+    if (!plain(type, true))
+      fail(node.type, 'The checker cannot prove that the value has this type. Test the value instead');
+    return same ? value : known(lowering, node, value);
+  }
+}
+const typeofHint =
+  "typeof is supported only in a comparison with one of its results, as in typeof x === 'number' or typeof x !== 'undefined'. A local without a declared type can keep it for such comparisons, except in an array callback";

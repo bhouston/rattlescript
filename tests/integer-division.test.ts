@@ -71,13 +71,7 @@ test('rounds integer quotients toward the right direction in safe-integer mode',
 }, 30_000);
 
 test('rejects inexact or unsupported forms', async () => {
-  for (const body of [
-    'return Math.round(a / 3);',
-    'return a / 2;',
-    'return a >> b;',
-    'return a % 3 >> 1.5;',
-    'return 1n >> 1n ? 1 : 0;',
-  ]) {
+  for (const body of ['return Math.round(a / 3);', 'return a / 2;']) {
     const report = await check(`export function f(a: number, b: number): number { ${body} }`);
     expect(report.verified, body).toEqual([]);
     expect(report.diagnostics.length, body).toBeGreaterThan(0);
@@ -103,6 +97,35 @@ test('resolves the mixed-mode quotient cases quickly', async () => {
   expect(report.verified.toSorted()).toEqual(['each', 'float', 'half', 'signs', 'trunc']);
 }, 30_000);
 
+test('rounds an integer quotient held in a constant like the inline quotient', async () => {
+  const report = await check(
+    `
+    export function toHours(ms: int): int requires ms >= 0; ensures result * 3600000 <= ms; { const hours = ms / 3600000; return Math.trunc(hours); }
+    export function badHours(ms: int): int requires ms >= 0 && ms <= 10000000; ensures result * 3600000 < ms; { const hours = ms / 3600000; return Math.trunc(hours); }
+    export function twice(ms: int, d: int): int requires ms >= 0 && d > 0; ensures 0 <= result && result <= 1; { const q = (ms / d); return Math.ceil(q) - Math.floor((q)); }
+    export function remainder(ms: int): int requires ms >= 0; ensures 0 <= result && result < 60; { const minutes = ms / 60000; return Math.floor(minutes) % 60; }
+    export function round(a: int): int requires a <= 1000 && a >= -1000; ensures -1 <= result * 2 - a && result * 2 - a <= 1; { const half = a / 2; return Math.round(half); }
+    export function before(a: int): int requires a >= 0 && a <= 100; ensures result === 5; { let n = 10; const q = n / 2; n = a; return Math.floor(q); }
+    export function badBefore(a: int): int requires a >= 0 && a <= 100; ensures result * 2 <= a; { let n = 10; const q = n / 2; n = a; return Math.floor(q); }
+    export function shadowed(a: int): int requires a >= 0; ensures result * 7 <= a; { const q = a / 2; if (a > 5) { const q = a / 7; return Math.floor(q); } return Math.floor(q) >= 0 ? 0 : 1; }
+    export function badShadowed(a: int): int requires a >= 0 && a <= 100; ensures result * 7 <= a; { const q = a / 2; if (a > 50) { const q = a / 7; return Math.floor(q); } return Math.floor(q); }
+    export function guarded(a: int, b: int): int { const q = a / b; return b === 0 ? 0 : Math.trunc(q); }
+    export function zero(a: int, b: int): int { const q = a / b; return Math.trunc(q); }
+    export function halves(values: readonly int[]): readonly int[] ensures result.length === values.length; ensures forall(0, result.length, (i) => result[i] === Math.floor(values[i] / 2)); { return values.map((x) => { const half = x / 2; return Math.floor(half); }); }
+  `,
+    'mixed',
+  );
+  expect(report.verified.toSorted()).toEqual(
+    ['toHours', 'twice', 'remainder', 'round', 'before', 'shadowed', 'guarded', 'halves'].toSorted(),
+  );
+  expect(report.diagnostics.map((d) => d.message).toSorted()).toEqual([
+    'Division by zero',
+    'Postcondition failed',
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
+}, 30_000);
+
 // Compare the encoding's value with Node on literal operands.
 test('matches Node on boundary and random quotients and shifts', async () => {
   const big = 2 ** 53 - 1;
@@ -126,7 +149,13 @@ test('matches Node on boundary and random quotients and shifts', async () => {
       checks.push(`(${x} >> ${k}) === ${a >> k}`, `(${x} >>> ${k}) === ${a >>> k}`);
       checks.push(same(`Math.round(${x} / ${2 ** k})`, Math.round(a / 2 ** k)));
     }
-    lines.push(`export function p${i}(): boolean ensures result; { return ${checks.join(' && ')}; }`);
+    const held = (['floor', 'ceil', 'trunc'] as const).map((m) => same(`Math.${m}(q)`, Math[m](a / b)));
+    held.push(same('Math.round(h)', Math.round(a / 32)));
+    lines.push(`export function p${i}(): boolean ensures result; {
+      const q = ${x} / ${b};
+      const h = ${x} / 32;
+      return ${[...checks, ...held].join(' && ')};
+    }`);
   }
   const report = await check(lines.join('\n'), 'mixed');
   expect(report.diagnostics).toEqual([]);

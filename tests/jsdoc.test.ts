@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { annotate } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -103,8 +103,12 @@ const isolated = { isolated: true, numericMode: 'float64' } as const;
 
 test('isolated mode checks only annotated declarations and models stable numeric paths', async () => {
   const path = fixture(`import { ignored } from './missing.js';
+/** @typedef {{ x: number }} Vector */
 class Box {
-  constructor() { this.min = ignored(); }
+  constructor() {
+    /** @type {Vector} */
+    this.min = ignored();
+  }
   /** @param {Vector} p
    * @return {boolean}
    * @ensures !result || p.x >= this.min.x
@@ -142,8 +146,6 @@ test('isolated failures identify the original method contract and field values',
 });
 
 test.each([
-  'class Point { /** @ensures true */ move() { this.p.x = 1; return this.x; } }',
-  'class C { /** @ensures true */ f() { return this; } }',
   'class C { /** @ensures true */ f() { return this?.x; } }',
   'class C { /** @ensures true */ static f() { return 1; } }',
   'class C { /** @ensures true */ f() { return 1; } f() { return 2; } }',
@@ -388,6 +390,7 @@ test('ignores unrelated custom tags, prose, and string contents', async () => {
   const path = fixture(`/**
  * Use @ensure as an example of a typo.
  * @required by the caller
+ * @trustee of the estate
  * @ensure-safe custom metadata
  */
 export function identity(){ return true; }`);
@@ -397,7 +400,10 @@ export function identity(){ return true; }`);
 test.each([
   ['/** @ensures result */\nexport const flag = true;', 'Expected a contract tag'],
   ['/** @ensure result */\nexport function flag(): boolean { return true; }', 'Unknown contract tag'],
-  ['/** @requires */\nexport function flag(): boolean { return true; }', 'Expected a single-line expression'],
+  [
+    '/** @requires */\nexport function flag(): boolean { return true; }',
+    'Expected one expression on one line after @requires',
+  ],
 ])('rejects misplaced or malformed TypeScript contracts in %s', async (source, message) => {
   const file = join(dir, 'invalid' + ++id + '.ts');
   writeFileSync(file, source);
@@ -406,4 +412,131 @@ test.each([
   expect(report.diagnostics).toEqual([
     expect.objectContaining({ file, line: 1, message: expect.stringContaining(message) }),
   ]);
+});
+
+describe.each([false, true])('a comment replaces the types of an earlier one, isolated: %s', (isolated) => {
+  const check = async (code: string) => {
+    const { verified, diagnostics } = await verify([fixture(code)], { isolated });
+    return { verified, problems: diagnostics.map((d) => `${d.line} ${d.message}`) };
+  };
+  const bare = "TS2314 Generic type 'Array<T>' requires 1 type argument(s).";
+  const docs = '/** @param {Array} xs\n * @returns {Array} */\n';
+  const contract = (type: string, ensures: string) =>
+    `/** @param {${type}} xs\n * @returns {boolean}\n * @ensures ${ensures} */\n`;
+  const right = 'result === (xs.length === 0)';
+  const wrong = 'result === (xs.length === 1)';
+  const fn = 'export function empty(xs) { return xs.length === 0; }\n';
+  const method = (comments: string) => `export class A {\n${comments}empty(xs) { return xs.length === 0; }\n}\n`;
+
+  test('checks a function, an arrow function and a method with the type of the last comment', async () => {
+    const own = contract('readonly number[]', right);
+    expect(await check(docs + own + fn)).toEqual({ verified: ['empty'], problems: [] });
+    const arrow = 'export const empty = (xs) => xs.length === 0;\n';
+    expect(await check(docs + own + arrow)).toEqual({ verified: ['empty'], problems: [] });
+    expect(await check(method(docs + own))).toEqual({ verified: ['A.empty'], problems: [] });
+    // Names that TypeScript does not know.
+    const names = '/** @param {Foo | THREE.Bar | Generator} xs */\n';
+    expect(await check(names + docs + own + fn)).toEqual({ verified: ['empty'], problems: [] });
+  });
+
+  test('rejects a wrong contract after such a comment', async () => {
+    const own = docs + contract('readonly number[]', wrong);
+    expect(await check(own + fn)).toEqual({ verified: [], problems: ['5 Postcondition failed'] });
+    expect(await check(method(own))).toEqual({ verified: [], problems: ['6 Postcondition failed'] });
+  });
+
+  test('checks calls and results with the type of the last comment', async () => {
+    const first =
+      '/** @param {Array} xs\n * @returns {Array} */\n' +
+      '/** @param {readonly bigint[]} xs\n * @returns {bigint}\n * @requires xs.length > 0\n * @ensures result === xs[0] */\n' +
+      'export function first(xs) { return xs[0]; }\n';
+    const call = (type: string) =>
+      `/** @param {Array} xs */\n/** @param {${type}} xs\n * @returns {bigint}\n * @ensures true */\n` +
+      'export function call(xs) { return first(xs); }\n';
+    expect(await check(first + call('readonly bigint[]'))).toEqual({
+      verified: ['first'],
+      problems: ['12 Precondition failed calling first'],
+    });
+    const { verified, problems } = await check(first + call('readonly string[]'));
+    // An isolated run leaves out only the function with the type error.
+    expect(verified).toEqual(isolated ? ['first'] : []);
+    expect(problems).toEqual([expect.stringMatching(/^12 TS2345 /)]);
+  });
+
+  test('reports a bare generic type that is used', async () => {
+    const used = contract('Array', right);
+    expect(await check(used + fn)).toEqual({ verified: [], problems: [`1 ${bare}`] });
+    // The same type in an earlier comment does not hide it.
+    expect(await check(docs + used + fn)).toEqual({ verified: [], problems: [`3 ${bare}`] });
+    const result = '/** @param {readonly number[]} xs\n * @returns {Array}\n * @ensures true */\n';
+    expect(await check(docs + result + 'export function copy(xs) { return xs.slice(); }\n')).toEqual({
+      verified: [],
+      problems: [`4 ${bare}`],
+    });
+    // TypeScript reads overloads and type definitions from every comment.
+    const own = contract('readonly number[]', right);
+    const overload = '/** @overload\n * @param {Array} xs\n * @returns {boolean} */\n';
+    expect(await check(overload + own + fn)).toEqual({ verified: [], problems: [`2 ${bare}`] });
+    // A last comment without the parameter leaves it without a type.
+    const { verified, problems } = await check(docs + `/** @returns {boolean}\n * @ensures ${right} */\n` + fn);
+    expect(verified).toEqual([]);
+    expect(problems).toEqual([expect.stringMatching(/^5 TS7006 /)]);
+  });
+});
+
+test('reports a bare generic type that a method uses', async () => {
+  const path = fixture(
+    'export class A {\n/** @param {Array} xs\n * @returns {boolean}\n * @ensures result === (xs.length === 0) */\n' +
+      'empty(xs) { return xs.length === 0; }\n}\n',
+  );
+  const { diagnostics } = await verify([path]);
+  expect(diagnostics).toEqual([expect.objectContaining({ line: 2, message: expect.stringContaining('TS2314') })]);
+});
+
+describe.each([false, true])('a clause can use contract functions without an import, isolated: %s', (isolatedMode) => {
+  const run = async (clause: string, before = '', body = 'return xs.every((x) => x > 0);') => {
+    const text = `${before}/** @param {readonly number[]} xs
+ * @returns {boolean}
+ * ${clause} */
+export function f(xs) { ${body} }
+`;
+    const { verified, diagnostics } = await verify([fixture(text)], { isolated: isolatedMode });
+    expect(verified.includes('f'), text).toBe(!diagnostics.length);
+    return diagnostics.map((d) => d.message);
+  };
+  const positive = '@ensures implies(result, forall(0, xs.length, (i) => xs[i] > 0))';
+
+  test.each([
+    ['forall', positive],
+    ['exists', '@ensures !result === exists(0, xs.length, (i) => !(xs[i] > 0))'],
+    ['nested quantifiers', positive.replace('xs[i] > 0', 'exists(i, xs.length, (j) => xs[j] > 0)')],
+    ['a precondition', '@requires forall(0, xs.length, (i) => xs[i] > 1)\n * @ensures result'],
+    ['a limit', '@ensures forall(0, xs.length, (i) => i <= Uint32.MAX_VALUE)'],
+    [
+      'the array functions',
+      '@requires noNaN(xs) && validCapacity(xs.length)\n * @ensures !someAtLeast(xs, 1) || xs.length > 0',
+    ],
+    ['an import', positive, "import { forall } from '@rattlescript/core';\n"],
+    ['a local of the body', positive, '', 'const forall = 1; return xs.every((x) => x > 0) && forall === 1;'],
+  ])('%s', async (_name, clause, before = '', body?: string) => {
+    expect(await run(clause, before, body)).toEqual([]);
+  });
+
+  test('a false clause is rejected', async () => {
+    expect(await run(positive.replace('> 0)', '> 1)'))).toEqual(['Postcondition failed']);
+    expect(await run('@ensures exists(0, xs.length, (i) => xs[i] > 0)')).toEqual(['Postcondition failed']);
+  });
+
+  test.each([
+    'function forall() { return true; }\n',
+    'const forall = (a, b, c) => true;\n',
+    '/** @param {number} a\n * @param {number} b\n * @param {(i: number) => boolean} c\n * @returns {boolean} */\nfunction forall(a, b, c) { return true; }\n',
+  ])('a function of the program is no quantifier: %s', async (own) => {
+    expect((await run(positive, own)).length).toBeGreaterThan(0);
+  });
+
+  test('a parameter in the clause is no quantifier', async () => {
+    const clause = '@ensures xs.every((forall) => forall(0, 1, (i) => true))';
+    expect((await run(clause))[0]).toContain('not callable');
+  });
 });

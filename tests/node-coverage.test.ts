@@ -1,3 +1,4 @@
+import { node } from './platforms.js';
 import { Buffer } from 'node:buffer';
 import * as crypto from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ function fixture(code: string) {
 }
 
 async function load(code: string) {
-  const report = await compile([fixture(code)], { contracts: ['node'] });
+  const report = await compile([fixture(code)], { compilerOptions: node });
   expect(report.diagnostics).toEqual([]);
   return import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript));
 }
@@ -124,7 +125,7 @@ test('rejects invalid widths, offsets, relative indices, byte values and random 
     function reversed(c: NodeCrypto): int { return c.randomInt(3, 3); }
     function wide(c: NodeCrypto): int { return c.randomInt(0, 281474976710656); }
   `);
-  const report = await verify([file], { contracts: ['node'] });
+  const report = await verify([file], { compilerOptions: node });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual(
     [

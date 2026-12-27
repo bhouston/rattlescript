@@ -43,7 +43,7 @@ test('checks relative reads and search ranges across integer typed arrays', asyn
   `,
     )
     .join('\n');
-  const report = await compile([fixture(source)], { numericMode: 'safe-integer', contracts: ['es'] });
+  const report = await compile([fixture(source)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   const mod = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript)
@@ -68,7 +68,7 @@ test('rejects relative reads that could return undefined', async () => {
       requires a.length === 3;
     { return a.at(-4); }
   `);
-  const report = await verify([file], { numericMode: 'safe-integer', contracts: ['es'] });
+  const report = await verify([file], { numericMode: 'safe-integer' });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual(Array(3).fill('Precondition failed calling Uint8Array.at'));
 });
@@ -90,7 +90,7 @@ test('empty arrays never match and in-range values can still be absent', async (
       ensures result >= 0;
     { return a.lastIndexOf(0); }
   `);
-  const report = await verify([file], { numericMode: 'safe-integer', contracts: ['es'] });
+  const report = await verify([file], { numericMode: 'safe-integer' });
   expect(report.verified).toEqual(['empty']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
 });
@@ -230,7 +230,7 @@ test('never refutes the damp weight over a binary64 product', async () => {
       ensures 0 <= result && result <= 1;
     { return 1 - Math.exp(-lambda * dt); }
   `);
-  const full = await verify([damp], { numericMode: 'float64', queryTimeoutMs: 1000 });
+  const full = await verify([damp], { numericMode: 'float64', queryResourceLimit: 1_000_000 });
   const messages = full.diagnostics.map((d) => d.message);
   for (const message of messages) expect(message).toMatch(/^Inconclusive solver result for /);
   expect(full.verified).toHaveLength(messages.length === 0 ? 1 : 0);

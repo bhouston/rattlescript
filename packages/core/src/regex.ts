@@ -1,5 +1,5 @@
 import type { Context, Re } from 'z3-solver';
-import { stringLiteral } from './strings.js';
+import { stringLiteral } from './terms.js';
 
 // Regular-expression literals for RegExp.prototype.test, without the u or v
 // flag. A pattern matches UTF-16 code units, the alphabet of the Z3 strings
@@ -41,7 +41,8 @@ const space = units(
 );
 const lineTerminators = units([0x0a], [0x0d], [0x2028, 0x2029]);
 const all = units([0, 0xffff]);
-const anything: Regex = { kind: 'repeat', body: { kind: 'units', units: all }, min: 0, max: Infinity };
+export const anyUnit: Regex = { kind: 'units', units: all };
+export const anything: Regex = { kind: 'repeat', body: anyUnit, min: 0, max: Infinity };
 const nothing: Regex = { kind: 'seq', items: [] };
 
 // Without u, Canonicalize (§22.2.2.7.3) maps a unit to its upper case unless a
@@ -63,8 +64,14 @@ function fold(u: Units): Units {
   return out;
 }
 
-/** Parse a regular-expression literal such as `/^a+$/i`, or throw an Error naming the unsupported part. */
+/** The strings that a regular-expression literal such as `/^a+$/i` finds a match in, or an Error with the reason why not. */
 export function parseRegex(literal: string): Regex {
+  return parse(literal, true).regex;
+}
+
+/** Parse a literal for test(), which looks for a match anywhere, or for the text of the match itself. */
+function parse(literal: string, search: boolean): { regex: Regex; start: boolean; end: boolean } {
+  const pinned = { start: false, end: false };
   const end = literal.lastIndexOf('/');
   const source = literal.slice(1, end);
   const flags = literal.slice(end + 1);
@@ -190,7 +197,10 @@ export function parseRegex(literal: string): Regex {
     } else if (!at('*')) return body;
     pos++;
     // A lazy quantifier matches the same strings as a greedy one.
-    if (at('?')) pos++;
+    if (at('?')) {
+      if (!search) unsupported('a lazy quantifier');
+      pos++;
+    }
     if (at('*+?{')) unsupported('a repeated quantifier');
     return { kind: 'repeat', body, min, max };
   }
@@ -205,7 +215,8 @@ export function parseRegex(literal: string): Regex {
       if (top) {
         const anchored = at('^');
         if (anchored) pos++;
-        seq.push(anchored ? lineStart : anything);
+        if (search) seq.push(anchored ? lineStart : anything);
+        else pinned.start = anchored;
       }
       let anchored = false;
       while (pos < source.length && !at('|)')) {
@@ -216,16 +227,108 @@ export function parseRegex(literal: string): Regex {
         }
         seq.push(quantified(atom()));
       }
-      if (top) seq.push(anchored ? lineEnd : anything);
+      if (top && search) seq.push(anchored ? lineEnd : anything);
+      else if (top) pinned.end = anchored;
       items.push({ kind: 'seq', items: seq });
       if (!at('|')) break;
+      if (top && !search) unsupported('alternatives');
       pos++;
     }
     if (top && pos < source.length) unsupported('an unbalanced parenthesis');
     return items.length === 1 ? items[0]! : { kind: 'alt', items };
   }
-  return alternatives(true);
+  if (!search && flags.includes('m')) unsupported('the m flag');
+  return { regex: alternatives(true), ...pinned };
 }
+
+/** From `min` to `max` code units of one set. */
+export type Run = { units: Units; min: number; max: number };
+/**
+ * A pattern whose match is the same for every engine that follows the standard: it starts as far to the left as it can,
+ * and each quantifier takes as much as it can.
+ */
+export type Match = {
+  start: boolean;
+  end: boolean;
+  /** All of the pattern. */
+  runs: Run[];
+  /** Units before the pivot. None of them can start the pivot. */
+  lead?: Run;
+  /** One set for each unit of the part that every match has. */
+  pivot: Units[];
+  /** What can follow the pivot. */
+  tail: Run[];
+};
+
+const maxPivot = 20;
+const meet = (a: Units, b: Units) => a.some((x, i) => x && b[i]);
+
+/** Parse a pattern whose match can be told exactly, or throw an Error that says why it cannot. */
+export function parseMatch(literal: string): Match {
+  const { regex, start, end } = parse(literal, false);
+  const unsupported = (what: string): never => {
+    throw new Error(`Unsupported regular expression ${literal}: ${what}`);
+  };
+  const runs = (regex as { items: Regex[] }).items.map((item): Run => {
+    if (item.kind === 'units') return { units: item.units, min: 1, max: 1 };
+    if (item.kind === 'repeat' && item.body.kind === 'units') return { ...item, units: item.body.units };
+    return unsupported('a group');
+  });
+  const whole = { start, end, runs, pivot: [], tail: [] };
+  if (end) {
+    const [first, ...rest] = runs;
+    // The match ends at the end of the string, so it is the longest end of the string that the pattern matches.
+    const one = !rest.length;
+    const fixed = runs.every(({ min, max }) => min === max);
+    // No later unit can start another match.
+    const once = first?.min === 1 && first.max === 1 && !rest.some(({ units: later }) => meet(first.units, later));
+    if (!start && !one && !fixed && !once) unsupported('a match at the end that can start in several places');
+    return whole;
+  }
+  const at = runs.findIndex(({ min }) => min > 0);
+  if (at < 0) {
+    if (!start) unsupported('a pattern that can match an empty string');
+    return { ...whole, tail: runs };
+  }
+  if (at > 1) unsupported('several optional parts before the part that every match has');
+  const pivot: Units[] = [];
+  const tail: Run[] = [];
+  for (const { units: set, min, max } of runs.slice(at)) {
+    if (tail.length && min) unsupported('a part of fixed length after one that can repeat');
+    for (let k = 0; k < min; k++) pivot.push(set);
+    if (max > min) tail.push({ units: set, min: 0, max: max - min });
+  }
+  if (pivot.length > maxPivot) unsupported(`a match of more than ${maxPivot} characters`);
+  const lead = at ? runs[0] : undefined;
+  if (lead && meet(lead.units, pivot[0]!)) unsupported('an optional part that can take the character after it');
+  return { ...whole, ...(lead && { lead }), pivot, tail };
+}
+
+/** The text of a pattern that matches only one string. */
+export function fixedText({ start, end, runs }: Match): string | undefined {
+  const codes = runs.map(({ units: set, min, max }) => {
+    const code = set.indexOf(1);
+    return min === 1 && max === 1 && set.indexOf(1, code + 1) < 0 ? code : -1;
+  });
+  return start || end || !codes.length || codes.includes(-1) ? undefined : String.fromCharCode(...codes);
+}
+
+/** Whether each unit that can be in a match starts one, so that nothing in a set of units is left between matches. */
+export const coversSet = ({ start, end, lead, pivot, tail }: Match): boolean =>
+  !start && !end && !lead && pivot.length === 1 && tail.every((run) => !run.units.some((x, i) => x && !pivot[0]![i]));
+
+/** The strings that some runs match, one after the other. */
+export const runsRegex = (runs: Run[]): Regex => ({
+  kind: 'seq',
+  items: runs.map(({ units: set, min, max }) => ({ kind: 'repeat', body: { kind: 'units', units: set }, min, max })),
+});
+/** The strings that have no unit of a set. */
+export const without = (set: Units): Regex => ({
+  kind: 'repeat',
+  body: { kind: 'units', units: invert(set) },
+  min: 0,
+  max: Infinity,
+});
 
 /** The language of strings for which `regex.test(s)` is true. */
 export function regexTerm(ctx: Context, regex: Regex): Re {

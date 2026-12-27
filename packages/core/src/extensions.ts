@@ -1,0 +1,82 @@
+import { basename, dirname, resolve } from 'node:path';
+import ts from 'typescript';
+
+// Every test of a file extension. A file of another kind is not a source file.
+export const declarationFile = /\.d\.[cm]?ts$/;
+export const typescriptFile = /(?<!\.d)\.(?:[cm]?ts|tsx)$/;
+export const javascriptFile = /\.(?:[cm]?js|jsx)$/;
+export const implementationFile = (path: string) => typescriptFile.test(path) || javascriptFile.test(path);
+
+// Read on first use, because the playground sets up TypeScript's file system after it loads this module.
+let standardLibrary: string | undefined;
+/** Whether TypeScript's own library declares a node. Its folder shows that, so no file of a project can pretend it. */
+export function builtIn(node: ts.Node | undefined): boolean {
+  if (!node) return false;
+  const path = resolve(node.getSourceFile().fileName);
+  standardLibrary ??= dirname(resolve(ts.getDefaultLibFilePath({})));
+  // The folder also has the declarations of the compiler itself.
+  return dirname(path) === standardLibrary && /^lib\.(?:.+\.)?d\.ts$/.test(basename(path));
+}
+
+/** Whether TypeScript compiles `source` to `target`. The `jsx` option chooses between .js and .jsx for a .tsx file. */
+export function compilesTo(source: string, target: string) {
+  const compiled = source.replace(typescriptFile, (extension) => extension.replace('t', 'j'));
+  return compiled !== source && (compiled === target || compiled === target + 'x');
+}
+
+/** Whether an import names a file by its place, as in `./b`, `..` or `../a/b.js`. */
+export const relativePath = (name: string) => /^\.\.?(?:\/|$)/.test(name);
+
+/**
+ * What an import path without an extension can mean. Tools differ in the extensions they know and in their order,
+ * but all of them look for a file before they look in a folder of the same name.
+ */
+export function pathCandidates(base: string) {
+  const typescript = ['.ts', '.tsx', '.mts', '.cts'];
+  const others = ['.js', '.jsx', '.mjs', '.cjs', '.json', '.node', '.wasm'];
+  const index = resolve(base, 'index');
+  const files = [...typescript, ...others].map((extension) => base + extension);
+  const sources = typescript.map((extension) => index + extension);
+  const folder = others.map((extension) => index + extension);
+  return {
+    means: (target: string) => implementationFile(target) && [...files, ...sources, ...folder].includes(target),
+    /** The first other file that a tool could load in place of `target`. */
+    rival: (target: string, exists: (path: string) => boolean) =>
+      [base, ...files, resolve(base, 'package.json'), ...folder, ...(files.includes(target) ? [] : sources)].find(
+        (path) => path !== target && exists(path),
+      ),
+  };
+}
+
+/** Every path of a source file that an import of `path` can mean, for some tool. */
+export function sourceCandidates(path: string): string[] {
+  const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+  const names = [path, path.replace(/\.[mc]?jsx?$/, ''), resolve(path, 'index')];
+  return [path, ...names.flatMap((name) => extensions.map((ext) => name + ext))].filter(implementationFile);
+}
+
+/**
+ * The JavaScript file that a relative import in the file `from` loads. A path without an extension must have one meaning
+ * for every tool. A file named with its extension need not exist. Node reads the characters of a URL in a path.
+ */
+export function importedScript(from: string, name: string): string | undefined {
+  if (!relativePath(name) || /[%?#\\]/.test(name)) return;
+  const path = resolve(dirname(from), name);
+  if (javascriptFile.test(name)) return path;
+  const target = [path, resolve(path, 'index')]
+    .flatMap((stem) => ['.js', '.jsx', '.mjs', '.cjs'].map((extension) => stem + extension))
+    .find((file) => ts.sys.fileExists(file));
+  return target && !pathCandidates(path).rival(target, (file) => ts.sys.fileExists(file)) ? target : undefined;
+}
+
+const methodMark = '#methods';
+/**
+ * The file name in the locations of methods lowered from the source itself. An isolated check rewrites the
+ * other declarations of that file, so a position in the same file can mean the source or the rewritten text.
+ */
+export const methodFile = (path: string) => (path.endsWith(methodMark) ? path : path + methodMark);
+/** The path of the source that {@link methodFile} names, or undefined for any other file. */
+export const sourceOfMethod = (path: string) =>
+  path.endsWith(methodMark) ? path.slice(0, -methodMark.length) : undefined;
+
+export const extensionOf = (path: string) => /\.\w+$/.exec(path)?.[0];

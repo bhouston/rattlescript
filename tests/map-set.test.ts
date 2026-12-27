@@ -13,9 +13,7 @@ function write(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-// A generous budget keeps these quantified proofs stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
-const check = (source: string, extension = 'rts') => verify([write(source, extension)], budget);
+const check = (source: string, extension = 'rts') => verify([write(source, extension)]);
 const messages = async (source: string, extension = 'rts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
@@ -24,8 +22,8 @@ const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,
 const same = (a: number, b: number) => a === b || (a !== a && b !== b);
 
 test('verifies the Map and Set examples and agrees with real collections in Node', async () => {
-  expect(await verify(['examples/stock.js'], budget)).toEqual({ verified: ['stockOrZero'], diagnostics: [] });
-  const report = await compile(['examples/native/inventory.rts'], budget);
+  expect(await verify(['examples/stock.js'])).toEqual({ verified: ['stockOrZero'], diagnostics: [] });
+  const report = await compile(['examples/native/inventory.rts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(['distinct', 'stock', 'stockOrZero']);
   const { distinct, stock, stockOrZero } = await execute(report.outputs[0]!.javascript);
@@ -198,7 +196,7 @@ export function caller(k: string, v: int): int
 test('checked exports reject Map and Set parameters', async () => {
   const report = await compile(
     [write('export function f(m: ReadonlyMap<string, int>, k: string): boolean { return m.has(k); }')],
-    { ...budget, checkedExports: true },
+    { checkedExports: true },
   );
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Checked exports require scalar or readonly array parameters',
@@ -305,8 +303,8 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
   const cases: [string, string][] = [
     ['export function f(m: Map<string, int>): int { return m.size; }', 'Declare Map and Set parameters as ReadonlyMap'],
     [
-      'export function f(m: ReadonlyMap<string, int>, k: string): int { const v = m.get(k); return 0; }',
-      'can be undefined',
+      'export function f(m: ReadonlyMap<string, int>, k: string): int { return m.get(k); }',
+      "Type 'undefined' is not assignable to type 'number'",
     ],
     [
       'export function f(m: ReadonlyMap<string, int>): int { let t = 0; for (const x of m) { t = t + 1; } return t; }',
@@ -338,9 +336,8 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
     ],
     ["export function f(m: ReadonlyMap<string, int>): int { return m['size']; }", 'supports only size, has, get'],
     ['export function f(m: ReadonlyMap<string, int>, k: string): int { m.has(k); return 0; }', 'Unsupported statement'],
-    ['export function f(x: int): int { return x!; }', 'Unsupported expression'],
     ['export function f(): int { const s = new Set(); return s.size; }', 'Annotate the element type'],
-    ['export function f(): int { const d = new Date(); return 0; }', 'Unsupported expression'],
+    ['export function f(): int { const d = new Date(); return 0; }', 'new Date is supported only with one argument'],
     ['export function f(m: globalThis.ReadonlyMap<string, int>): int { return m.size; }', 'without an alias'],
     [
       'export function f(m: ReadonlyMap<string, int>, k: string): int { return m?.get(k) ?? 0; }',
@@ -364,3 +361,30 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
     expect(found.join('\n'), source).toContain(message);
   }
 }, 120_000);
+
+test.each([
+  ['parameter', "export function f(m: ReadonlyMap<string, T>): boolean { return m.has('a'); }"],
+  ['nullable value', "export function f(): void { const m = new Map<string, T | null>(); m.set('a', 1); }"],
+  ['declared local', "export function f(): void { const m: Map<string, T> = new Map(); m.set('a', 1); }"],
+  ['key', "export function f(): void { const m = new Map<T, string>(); m.set(1, 'a'); }"],
+  ['element of a Set', 'export function f(): void { const m = new Set<T>(); m.add(1); }'],
+])('a range is rejected in the type of a %s', async (_, code) => {
+  const source = (type: string) =>
+    `import type { FiniteNumber, int, uint8 } from '@rattlescript/core';\n${code.replace(/\bT\b/, type)}`;
+  expect(await check(source('int'), 'ts')).toEqual({ verified: ['f'], diagnostics: [] });
+  for (const [range, instead] of [
+    ['uint8', 'int'],
+    ['FiniteNumber', 'number'],
+  ] as const) {
+    const report = await check(source(range), 'ts');
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics[0]!.message).toContain(`cannot have the range of ${range}. Declare ${instead} `);
+  }
+});
+
+test('a range is rejected in the JSDoc type of a Map', async () => {
+  const source = `/** @param {ReadonlyMap<string, uint8>} m
+ * @returns {boolean} */
+export function f(m) { return m.has('a'); }`;
+  expect(await messages(source, 'js')).toEqual([expect.stringContaining('cannot have the range of uint8')]);
+});

@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -20,7 +20,7 @@ test('guards nested reads and erases implication from executable code', async ()
     { return xs.length > 0 ? xs[0] : 0n; }`);
   const { diagnostics, outputs } = await compile([file]);
   expect(diagnostics).toEqual([]);
-  expect(outputs[0].javascript).not.toContain('implies');
+  expect(outputs[0].javascript.replace(/\/\*\*.*?\*\//gs, '')).not.toContain('implies');
   const { head } = await import('data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   expect(head([])).toBe(0n);
   expect(head([3n])).toBe(3n);
@@ -56,6 +56,7 @@ const check = (value: string) =>
     [
       fixture(
         `class Point {
+    x = 0;
     /** @param {number} x
      * @ensures implies(x === 0, Object.is(this.x, old(this.x)))
      * @ensures implies(x !== 0, Object.is(this.x, x))
@@ -120,4 +121,46 @@ test('interleaves numeric limit and implication edits in source order', async ()
   for (const file of [native, js]) {
     expect((await verify([file])).diagnostics[0]).toMatchObject({ message: 'Postcondition failed', clause: 'small' });
   }
+});
+
+test('rejects contracts that would confuse a declared implies with the contract function', async () => {
+  const contract = `/** @param {number} x
+ * @returns {number}
+ * @ensures implies(false, false) */
+export function f(x) { return x; }
+`;
+  const source = fixture('export function implies() { return false; }\n', '.js');
+  for (const own of [
+    'function implies() { return false; }',
+    'const implies = () => false;',
+    `import { implies } from './${source.split('/').at(-1)}';`,
+    `import implies from './${source.split('/').at(-1)}';`,
+    `import * as implies from './${source.split('/').at(-1)}';`,
+  ])
+    for (const isolated of [false, true]) {
+      const report = await verify([fixture(own + '\n' + contract, '.js')], { isolated });
+      expect(report.verified, own).toEqual([]);
+      expect(report.diagnostics[0]!.message, own).toBe(
+        'Contracts cannot call implies, because the program declares or imports a value with that name',
+      );
+    }
+  // Other declarations and unrelated imports leave the contract function alone.
+  const file = fixture('let count = 0;\n' + contract, '.js');
+  expect((await verify([file], { isolated: true })).verified).toEqual(['f']);
+});
+
+test('a native file never gives its own implies the built-in meaning', async () => {
+  const other = fixture('export spec function implies(a: boolean, b: boolean): boolean { return a && b; }');
+  const clause = 'ensures implies(x === 1, x === 1); { return x; }';
+  // Each of these claims is false or meaningless at x = 0.
+  for (const source of [
+    `import { implies } from './${basename(other)}';\nexport function f(x: int): int ${clause}`,
+    `export function f(x: int, implies: boolean): int ${clause}`,
+    `const implies = (a: boolean, b: boolean): boolean => a && b;\nexport function f(x: int): int ${clause}`,
+  ]) {
+    const report = await verify([fixture(source)]);
+    expect(report.verified).not.toContain('f');
+    expect(report.diagnostics.length).toBeGreaterThan(0);
+  }
+  expect((await verify([fixture(`export function f(x: int): int ${clause}`)])).verified).toEqual(['f']);
 });

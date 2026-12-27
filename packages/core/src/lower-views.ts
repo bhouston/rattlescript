@@ -1,0 +1,248 @@
+// Fields and parameters that hold a Float64Array, which a contract declares with one of the functions below. Two
+// views can share storage, so each element has an address on one line of 64-bit cells: the hidden start of the view
+// plus the index. Views of different buffers have separate places on that line.
+import ts from 'typescript';
+import type { Expr, HeapField } from './ir.js';
+import type { Scope } from './loop-inference.js';
+import { marker, type Lowering, type Mode } from './lowering.js';
+import type { Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+
+/** The contract functions about views. Several say nothing without the other clauses, so none has a meaning at run time. */
+export const viewRelations = [
+  'float64View',
+  'disjointFloat64',
+  'stridedFloat64',
+  'completeRow',
+  'sharedFloat64',
+  'disjointStorage',
+  'writesRow',
+  'unchangedRange',
+];
+/** A clause that only this module can lower. */
+export const viewClause = /\b(?:float64View|disjointFloat64|stridedFloat64)\s*\(/;
+
+/** What the engine keeps of each view, as fields of the view. An element is a field with an index. */
+const fields = {
+  length: { sort: 'number', refinement: 'NonNegativeInteger' },
+  '#start': { sort: 'bigint' },
+  '#cells': { sort: 'float64' },
+} satisfies Record<string, Omit<HeapField, 'name'>>;
+export const viewLength = fields.length;
+export type Slot = (name: string, declared: Omit<HeapField, 'name'>) => void;
+/** Declare the fields of an element. */
+export function element(slot: Slot) {
+  for (const [name, declared] of Object.entries(fields)) slot(name, declared);
+  return '#cells';
+}
+
+/** What the clauses of a method say about paths such as `this.array`. */
+export interface Views {
+  views: Set<string>;
+  /** Parameters and fields that a layout or an integer literal makes integers, with the value of the literal. */
+  integers: Map<string, number | undefined>;
+  /** Fields that are false at entry. */
+  flags: Set<string>;
+  /** Fields that are null at entry. */
+  nulls: Set<string>;
+  /** Fields on the way to a view. */
+  owners: Set<string>;
+  /** The first views of `disjointFloat64`. Without a type, the result of the method is the second one. */
+  inputs: Set<string>;
+}
+
+const unwrap = (node: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+const terms = (node: ts.Expression): ts.Expression[] =>
+  ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken
+    ? [...terms(unwrap(node.left)), ...terms(unwrap(node.right))]
+    : [node];
+
+function* conjuncts(condition: ts.Expression): Generator<ts.Expression> {
+  const node = unwrap(condition);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    yield* conjuncts(node.left);
+    yield* conjuncts(node.right);
+  } else yield node;
+}
+/** The calls and comparisons that a contract states, each as a whole condition or an operand of `&&`. */
+function* stated(body: ts.Block, checker: ts.TypeChecker): Generator<ts.Expression> {
+  for (const { expression } of body.statements.filter(ts.isExpressionStatement)) {
+    if (!ts.isCallExpression(expression)) continue;
+    const [clause] = expression.arguments;
+    const kind = marker(checker, expression);
+    if (clause && kind === 'requires') yield* conjuncts(clause);
+    // The range of another view is only in the postcondition.
+    if (clause && kind === 'ensures' && ts.isArrowFunction(clause) && !ts.isBlock(clause.body))
+      for (const fact of conjuncts(clause.body)) if (ts.isCallExpression(fact)) yield fact;
+  }
+}
+
+/** `caller` has the paths of a method that calls this one on the same object. A helper need not repeat its clauses. */
+export function viewPaths(body: ts.Block, checker: ts.TypeChecker, direct: boolean, caller?: Views): Views {
+  const mine = (path: string) => path.startsWith('this.');
+  const own = (paths?: Set<string>) => new Set([...(paths ?? [])].filter(mine));
+  const found: Views = {
+    views: own(caller?.views),
+    integers: new Map([...(caller?.integers ?? [])].filter(([path]) => mine(path))),
+    flags: own(caller?.flags),
+    nulls: own(caller?.nulls),
+    owners: own(caller?.owners),
+    inputs: own(caller?.inputs),
+  };
+  for (const fact of stated(body, checker)) {
+    if (ts.isCallExpression(fact)) {
+      const op = marker(checker, fact)!;
+      const [view, ...rest] = fact.arguments;
+      if (!viewRelations.includes(op) || !view) continue;
+      const others =
+        op === 'disjointFloat64' || op === 'sharedFloat64' || op === 'disjointStorage' ? rest[0] : undefined;
+      for (const path of [view, others]) if (path) found.views.add(path.getText());
+      if (op === 'disjointFloat64') found.inputs.add(view.getText());
+      if (op === 'stridedFloat64')
+        for (const path of [rest[0], ...(rest[1] ? terms(unwrap(rest[1])) : []), rest[3]])
+          if (path) found.integers.set(path.getText(), found.integers.get(path.getText()));
+    } else if (ts.isBinaryExpression(fact) && fact.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+      if (fact.right.kind === ts.SyntaxKind.FalseKeyword) found.flags.add(fact.left.getText());
+      if (fact.right.kind === ts.SyntaxKind.NullKeyword) found.nulls.add(fact.left.getText());
+      if (ts.isNumericLiteral(fact.right) && /^\d+$/.test(fact.right.text))
+        found.integers.set(fact.left.getText(), +fact.right.text);
+    }
+  }
+  for (const view of found.views)
+    for (let end = view.lastIndexOf('.'); end > 0; end = view.lastIndexOf('.', end - 1))
+      found.owners.add(view.slice(0, end));
+  // In other methods these say nothing about a type.
+  if (!found.views.size && !direct)
+    for (const paths of Object.values(found) as Views[keyof Views][]) if (paths !== found.nulls) paths.clear();
+  return found;
+}
+
+const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
+const all = (...tests: Expr[]) => tests.reduce((a, b) => binary('&&', a, b));
+
+/** A condition on views, in a contract. */
+export function viewFact(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+  slot: Slot,
+): Typed | undefined {
+  const { checker } = lowering;
+  const op = marker(checker, node);
+  if (!op || !viewRelations.includes(op)) return;
+  if (!lowering.proofContext(mode)) fail(node, op + ' is proof-only');
+  const relation = op === 'writesRow' || op === 'unchangedRange';
+  if (relation ? !mode.post || mode.entry : mode.post)
+    fail(node, op + ` needs a ${relation ? 'post' : 'pre'}condition`);
+  const loc = location(node);
+  const args = node.arguments;
+  const count = { float64View: 1, disjointFloat64: 2, stridedFloat64: 5, completeRow: 1, disjointStorage: 2 }[op] ?? 3;
+  if (op === 'writesRow' ? args.length < 2 : args.length !== count) fail(node, 'Unexpected arguments of ' + op);
+  // Integers of any size, so that a clause cannot overflow.
+  const big = (operand: Expr): Expr => ({ kind: 'convert', target: 'bigint', operand, loc });
+  const constant = (value: number): Expr => ({ kind: 'literal', value: BigInt(value), loc });
+  const atEntry = relation ? { ...mode, entry: true } : mode;
+  const integer = (arg: ts.Expression) => big(lowering.expected(arg, scope, atEntry, 'number'));
+  const viewOf = (arg: ts.Expression, at = atEntry) => {
+    const { expr, object } = lowering.expression(arg, scope, at);
+    if (!object?.view) return fail(arg, 'Expected Float64Array fields or parameters');
+    element(slot);
+    return expr;
+  };
+  const read = (object: Expr, field: string): Expr => ({ kind: 'field', object, field, loc });
+  const boolean = (expr: Expr): Typed => ({ sort: 'boolean', expr });
+  const view = viewOf(args[0]!);
+  if (op === 'float64View') return boolean({ kind: 'literal', value: true, loc });
+  if (op === 'sharedFloat64')
+    return boolean(
+      binary('===', read(view, '#start'), binary('+', read(viewOf(args[1]!), '#start'), integer(args[2]!))),
+    );
+  const length = big(read(view, 'length'));
+  /** A condition holds for every element of the view, with its value at the end and at entry. */
+  function each(of: Expr, holds: (index: Expr, now: Expr, old: Expr) => Expr) {
+    // An arbitrary index stands for all of them. It is a field that nothing else reads, so nothing is known of its
+    // value. Each clause has its own.
+    const name = '#index' + args[0]!.getStart();
+    slot(name, { sort: 'bigint' });
+    const index: Expr = { kind: 'field', object: of, field: name, entry: true, loc };
+    const cell: Expr = { kind: 'field', object: of, field: '#cells', index, loc };
+    const outside = binary('||', binary('<', index, constant(0)), binary('>=', index, big(read(of, 'length'))));
+    return binary('||', outside, holds(index, cell, { ...cell, entry: true }));
+  }
+  if (op === 'disjointFloat64' || op === 'disjointStorage') {
+    // The first view of `disjointFloat64` is an input, whatever name or object a write goes through.
+    if (op === 'disjointFloat64' && !lowering.fn.expanded)
+      lowering.fn.ensures.push({
+        result: '#input',
+        expr: each(viewOf(args[0]!, { ...mode, post: true, entry: true }), (_, now, old) => binary('is', now, old)),
+        message: 'Cannot write the input Float64Array',
+      });
+    return boolean(binary('disjoint', view, viewOf(args[1]!)));
+  }
+
+  /** The parts of the row that `stridedFloat64` describes. */
+  function layout(call: ts.CallExpression) {
+    const [, stride, offset, width, index] = call.arguments;
+    if (!width || !index || !ts.isNumericLiteral(width) || !/^[1-9]\d*$/.test(width.text))
+      return fail(call, 'Expected stridedFloat64(view, stride, offset, width, index) with a positive literal width');
+    const [step, at] = [integer(stride!), integer(index)];
+    const offsets = terms(unwrap(offset!)).map(integer);
+    const row = binary('*', at, step);
+    const inside = offsets.reduce((a, b) => binary('+', a, b));
+    return {
+      step,
+      row,
+      inside,
+      start: binary('+', row, inside),
+      width: Number(width.text),
+      parts: [step, at, ...offsets],
+    };
+  }
+  if (op === 'stridedFloat64') {
+    const { step, inside, width, parts } = layout(node);
+    return boolean(
+      all(
+        ...parts.map((part) => binary('>=', part, constant(0))),
+        binary('<=', binary('+', inside, constant(width)), step),
+      ),
+    );
+  }
+
+  // The path of a postcondition must still lead to the view that it led to at entry.
+  const kept = () => binary('===', viewOf(args[0]!, mode), view);
+  if (op === 'unchangedRange') {
+    const [begin, end] = [integer(args[1]!), integer(args[2]!)];
+    const valid = all(binary('<=', constant(0), begin), binary('<=', begin, end), binary('<=', end, length));
+    const elsewhere = (index: Expr) => binary('||', binary('<', index, begin), binary('>=', index, end));
+    return boolean(
+      all(
+        valid,
+        kept(),
+        each(view, (index, now, old) => binary('||', elsewhere(index), binary('is', now, old))),
+      ),
+    );
+  }
+
+  const strided = [...stated(lowering.declaration.body as ts.Block, checker)].find(
+    (fact): fact is ts.CallExpression =>
+      ts.isCallExpression(fact) &&
+      marker(checker, fact) === 'stridedFloat64' &&
+      fact.arguments[0]?.getText() === args[0]!.getText(),
+  );
+  if (!strided) return fail(node, op + ' needs a precondition stridedFloat64 for the same view');
+  const { row, step, start, width } = layout(strided);
+  if (op === 'completeRow') return boolean(binary('<=', binary('+', row, step), length));
+  if (args.length !== width + 1) fail(node, 'Expected writesRow(view, ...values) matching the layout width');
+  const values = args.slice(1).map((arg) => lowering.expected(arg, scope, mode, 'float64'));
+  const written = each(view, (index, now, old) => {
+    const at = (i: number) => binary('===', index, binary('+', start, constant(i)));
+    const expected = values.reduceRight(
+      (rest, value, i): Expr => ({ kind: 'conditional', test: at(i), yes: value, else: rest, loc }),
+      old,
+    );
+    return binary('is', now, expected);
+  });
+  return boolean(all(binary('<=', binary('+', start, constant(width)), length), kept(), written));
+}

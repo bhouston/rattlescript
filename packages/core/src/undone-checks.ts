@@ -1,0 +1,321 @@
+import ts from 'typescript';
+import { marker } from './lowering.js';
+import { builtIn } from './extensions.js';
+import { changed, changers } from './field-types.js';
+import { wrapper } from './module-writes.js';
+
+/** A store that can be wrong without a type error at the store. */
+export interface HiddenMisfit {
+  store: ts.Node;
+  /** The declared type of a field or the result of a function, which may not fit where the code stores it. */
+  message: string;
+  /** What can change the field after the code has checked it. */
+  by?: ts.Node;
+  /** Whether the check only excludes null. */
+  nullable: boolean;
+}
+
+/** The expressions that can give a value its result, also through a variable without a type. */
+function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Expression[] {
+  if (seen.has(value)) return [];
+  seen.add(value);
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen));
+  // A cast is trusted.
+  if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return inner(value.expression);
+  if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
+  // The left side of these gives no null.
+  if (ts.isBinaryExpression(value) && ['??', '||'].includes(value.operatorToken.getText())) return inner(value.right);
+  if (ts.isBinaryExpression(value)) return inner(value.left, value.right);
+  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !ts.getJSDocType(variable))
+    return inner(variable.initializer);
+  return [value];
+}
+
+// Operators that can give one of their values, or a text that contains it.
+const passing = new Set(['+', '&&', '||', '??', ',', '=']);
+
+/** The calls and getters that can give a value its result, also through a variable. */
+function results(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Expression[] {
+  if (seen.has(value)) return [];
+  seen.add(value);
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => results(x, checker, seen));
+  // A cast is trusted.
+  if (ts.isAssertionExpression(value) || (ts.isParenthesizedExpression(value) && ts.getJSDocType(value))) return [];
+  if (wrapper(value) || ts.isAwaitExpression(value)) return inner(value.expression);
+  if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
+  if (ts.isArrayLiteralExpression(value)) return inner(...value.elements);
+  if (ts.isObjectLiteralExpression(value))
+    return inner(...value.properties.flatMap((p) => (ts.isPropertyAssignment(p) ? p.initializer : [])));
+  if (ts.isBinaryExpression(value))
+    return passing.has(value.operatorToken.getText()) ? inner(value.left, value.right) : [];
+  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  if (variable && ts.isVariableDeclaration(variable)) return variable.initializer ? inner(variable.initializer) : [];
+  return [value];
+}
+
+/** The function that a call or a getter runs, with the declaration that says what it returns. */
+function called(value: ts.Expression, checker: ts.TypeChecker) {
+  const own = ts.isCallExpression(value) ? checker.getResolvedSignature(value)?.declaration : undefined;
+  const name = ts.isCallExpression(value)
+    ? value.expression
+    : ts.isPropertyAccessExpression(value)
+      ? value.name
+      : undefined;
+  const at = name && (ts.isPropertyAccessExpression(name) ? name.name : name);
+  const found = at && checker.getSymbolAtLocation(at);
+  const symbol = found && found.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(found) : found;
+  for (const node of [own, ...(symbol?.declarations ?? [])]) {
+    if (!node || (!own && !ts.isGetAccessor(node))) continue;
+    if (ts.isFunctionLike(node) && 'body' in node && node.body) return { fn: node, declared: node };
+    // The type of the variable or the field says what such a function returns.
+    const holds = own && (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node)) && node.initializer;
+    if (holds && (ts.isArrowFunction(holds) || ts.isFunctionExpression(holds)))
+      return { fn: holds, declared: own as ts.SignatureDeclaration };
+  }
+}
+
+const primitive =
+  ts.TypeFlags.NumberLike |
+  ts.TypeFlags.StringLike |
+  ts.TypeFlags.BooleanLike |
+  ts.TypeFlags.BigIntLike |
+  ts.TypeFlags.ESSymbolLike;
+
+/**
+ * Whether a type has a primitive in it that TypeScript accepts for an object of a class. It does so if the primitive has
+ * every member of the class, as a number has those of `class Box {}` and of `Object`.
+ */
+function standsForObject(value: ts.Type, target: ts.Type, checker: ts.TypeChecker) {
+  const parts = (type: ts.Type) => (type.isUnion() ? type.types : [type]);
+  const isObject = ({ symbol }: ts.Type) => symbol?.name === 'Object' || !!symbol?.declarations?.some(ts.isClassLike);
+  return (
+    parts(target).some(isObject) &&
+    parts(value).some(
+      (part) =>
+        part.flags & primitive &&
+        parts(target).every((type) => isObject(type) || !checker.isTypeAssignableTo(part, type)),
+    )
+  );
+}
+
+/** The type of a value with such a primitive, among an expression and the values that can give it its result. */
+function plainValue(
+  value: ts.Expression,
+  target: ts.Type,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Node>(),
+): ts.Type | undefined {
+  if (seen.has(value)) return;
+  seen.add(value);
+  const type = checker.getTypeAtLocation(value);
+  if (standsForObject(type, target, checker)) return type;
+  const among = (...values: ts.Expression[]) => {
+    for (const inner of values) {
+      const found = plainValue(inner, target, checker, seen);
+      if (found) return found;
+    }
+  };
+  // A cast is trusted.
+  if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return among(value.expression);
+  // The type of `test ? NaN : new Box()` is only Box.
+  if (ts.isConditionalExpression(value)) return among(value.whenTrue, value.whenFalse);
+  if (ts.isBinaryExpression(value) && passing.has(value.operatorToken.getText()))
+    return value.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      ? among(value.left, value.right)
+      : among(value.right);
+  const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer) return;
+  // A check can exclude some of the values that the variable gets, and the type any is trusted.
+  if (!(type.flags & ts.TypeFlags.Any) && checker.getTypeAtLocation(variable) === type)
+    return among(variable.initializer);
+}
+
+/** The type of a value that a function returns although its declared type says something else. */
+function wrongResult(value: ts.Expression, checker: ts.TypeChecker, seen: Set<ts.Node>): string | undefined {
+  const { fn, declared } = called(value, checker) ?? {};
+  if (!fn?.body || seen.has(fn) || ('asteriskToken' in fn && fn.asteriskToken)) return;
+  seen.add(fn);
+  const signature = checker.getSignatureFromDeclaration(declared as ts.SignatureDeclaration);
+  if (!signature) return;
+  const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
+  const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
+  const target = typeOf(checker.getReturnTypeOfSignature(signature));
+  if (target.flags & ts.TypeFlags.Void) return;
+  const wrong = (result: ts.Expression | undefined) => {
+    const type = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
+    if (!checker.isTypeAssignableTo(type, target) || standsForObject(type, target, checker))
+      return checker.typeToString(type);
+    const plain = result && plainValue(result, target, checker);
+    if (plain) return checker.typeToString(plain);
+    for (const inner of result ? results(result, checker) : []) {
+      const found = wrongResult(inner, checker, seen);
+      if (found) return found;
+    }
+  };
+  const visit = (node: ts.Node): string | undefined =>
+    ts.isReturnStatement(node)
+      ? wrong(node.expression)
+      : ts.isFunctionLike(node)
+        ? undefined
+        : ts.forEachChild(node, visit);
+  if (!ts.isBlock(fn.body)) return wrong(fn.body);
+  // TypeScript also asks for a `return` if the declared result includes undefined.
+  const fits = !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), target);
+  return visit(fn.body) ?? (!fits && endsWithout(fn, checker) ? 'undefined' : undefined);
+}
+
+/** The type errors of a file, also those that a comment such as `@ts-ignore` hides. */
+export function typeErrors(source: ts.SourceFile, checker: ts.TypeChecker) {
+  const file = source as ts.SourceFile & { checkJsDirective?: object };
+  const { checkJsDirective } = file;
+  file.checkJsDirective = undefined;
+  try {
+    return (checker as ts.TypeChecker & { getDiagnostics(file: ts.SourceFile): ts.Diagnostic[] }).getDiagnostics(file);
+  } finally {
+    file.checkJsDirective = checkJsDirective;
+  }
+}
+
+/** Whether TypeScript reports that a function with a declared result can end without a `return`. */
+function endsWithout(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  const type = fn.type ?? ts.getJSDocReturnType(fn);
+  if (!type || !(fn.flags & ts.NodeFlags.HasImplicitReturn)) return false;
+  return typeErrors(fn.getSourceFile(), checker).some(
+    ({ code, start }) => (code === 2355 || code === 2366) && type.pos <= start! && start! <= type.end,
+  );
+}
+
+/** Whether a node runs code that is not written in it, other than a built-in function. */
+function runsCode(node: ts.Node, checker: ts.TypeChecker) {
+  if (ts.isAwaitExpression(node) || ts.isYieldExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
+  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
+  if (ts.isCallExpression(node) && marker(checker, node)) return false;
+  const passesCode = node.arguments?.some(
+    (arg) => !ts.isFunctionLike(arg) && checker.getTypeAtLocation(arg).getCallSignatures().length,
+  );
+  return passesCode || !builtIn(checker.getResolvedSignature(node)?.declaration);
+}
+
+/** The first node after a check of `read` and before `read` that can change the field. */
+function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts.Node | undefined {
+  const name = read.getText();
+  // ponytail: any use counts as a check, also if a real check follows the call. Few functions use the field, run other
+  // code and then store the field, and a constant avoids it. Follow the control flow if that rejects too much.
+  let used = false;
+  let loop = read.pos;
+  const visit = (node: ts.Node): ts.Node | undefined => {
+    if (node.pos >= Math.max(loop, read.end)) return;
+    // What a loop runs after the store comes before it in the next round.
+    if (used && ts.isIterationStatement(node, false) && node.end >= read.end) loop = Math.max(loop, node.end);
+    const inner = ts.forEachChild(node, visit);
+    if (inner) return inner;
+    const field = ts.isPropertyAccessExpression(node) && node.name.text === read.name.text ? node : undefined;
+    if (field && field !== read && field.getText() === name) used = true;
+    else if (used && node.end <= loop && ((field && field !== read && changed(field)) || runsCode(node, checker)))
+      return node;
+  };
+  const body = ts.findAncestor(read, ts.isFunctionLike);
+  return body && visit(body);
+}
+
+/** The type that the base class gives a field. `this.x = 1` in the constructor of a JavaScript class declares it again. */
+function inherited(target: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+  const cls = ts.findAncestor(target, ts.isClassLike);
+  const own = cls && checker.getTypeAtLocation(cls);
+  const base = own?.isClassOrInterface() ? checker.getBaseTypes(own)[0] : undefined;
+  const field = base && checker.getPropertyOfType(base, target.name.text);
+  return field && checker.getTypeOfSymbolAtLocation(field, target);
+}
+
+const textual = (type: ts.Type) =>
+  (type.isUnion() ? type.types : [type]).some(({ flags }) => flags & ts.TypeFlags.StringLike);
+
+/** The declared type of what an assignment writes. The type at the place itself is wider or narrower. */
+function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | undefined {
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return targetType(node.expression, checker);
+  const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+  if (symbol) return checker.getTypeOfSymbol(symbol);
+  if (!ts.isElementAccessExpression(node)) return;
+  const object = checker.getTypeAtLocation(node.expression);
+  const key = checker.getTypeAtLocation(node.argumentExpression);
+  const property = key.isStringLiteral() && checker.getPropertyOfType(object, key.value);
+  return property ? checker.getTypeOfSymbol(property) : checker.getIndexTypeOfType(object, ts.IndexKind.Number);
+}
+
+/**
+ * The stores that can be wrong without a type error there. TypeScript keeps what a check says about a field, although
+ * a call that follows can change the field, and it takes the declared result of a function for the one that it returns.
+ */
+export function hiddenMisfits(file: ts.SourceFile, checker: ts.TypeChecker) {
+  const found: HiddenMisfit[] = [];
+  const store = (node: ts.Node, value: ts.Expression, target: ts.Type) => {
+    const plain = plainValue(value, target, checker);
+    if (plain)
+      found.push({
+        store: node,
+        message: `a value of type ${checker.typeToString(plain)} is no object of type ${checker.typeToString(target)}`,
+        nullable: false,
+      });
+    for (const result of results(value, checker)) {
+      const type = wrongResult(result, checker, new Set());
+      if (type)
+        found.push({
+          store: node,
+          message: `${result.getText()} has the type ${checker.typeToString(checker.getTypeAtLocation(result))}, but the function can return a value of type ${type}`,
+          nullable: false,
+        });
+    }
+    for (const read of sources(value, checker)) {
+      const symbol = ts.isPropertyAccessExpression(read) && checker.getSymbolAtLocation(read.name);
+      if (!symbol) continue;
+      const declared = checker.getTypeOfSymbol(symbol);
+      if (checker.isTypeAssignableTo(declared, target)) continue;
+      if (!checker.isTypeAssignableTo(checker.getTypeAtLocation(read), target)) continue;
+      const by = undoing(read as ts.PropertyAccessExpression, checker);
+      if (!by) continue;
+      const rest = (declared.isUnion() ? declared.types : [declared]).filter(
+        ({ flags }) => !(flags & ts.TypeFlags.Null),
+      );
+      found.push({
+        store: node,
+        message: `${read.getText()} has the type ${checker.typeToString(declared)}`,
+        by,
+        nullable: rest.every((type) => checker.isTypeAssignableTo(type, target)),
+      });
+    }
+  };
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    // TypeScript accepts `mode += 'x'` for any type of strings, also for `'on' | 'off'`.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
+      const type = targetType(node.left, checker);
+      if (type && !checker.isTypeAssignableTo(checker.getBaseTypeOfLiteralType(type), type) && textual(type))
+        found.push({
+          store: node.left,
+          message: `the result has the type string, not ${checker.typeToString(type)}`,
+          nullable: false,
+        });
+    }
+    if (ts.isPropertyDeclaration(node) && node.initializer)
+      store(node, node.initializer, checker.getTypeAtLocation(node));
+    if (ts.isBinaryExpression(node) && changed(node.left)) {
+      store(node.left, node.right, checker.getTypeAtLocation(node.left));
+      const type = inherited(node.left, checker);
+      const value = checker.getTypeAtLocation(node.right);
+      if (type && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !checker.isTypeAssignableTo(value, type)) {
+        const message = `the base class gives it the type ${checker.typeToString(type)}, not ${checker.typeToString(value)}`;
+        found.push({ store: node.left, message, nullable: false });
+      }
+    }
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+    if (changers.has(node.expression.name.text))
+      for (const arg of node.arguments) {
+        const target = checker.getContextualType(arg);
+        if (target) store(node, arg, target);
+      }
+  };
+  visit(file);
+  return found;
+}

@@ -1,0 +1,74 @@
+import ts from 'typescript';
+import type { Expr } from './ir.js';
+import type { ClassRef, Methods } from './methods.js';
+
+type Invariant = { class: string; expr: Expr };
+
+/**
+ * The invariants of the base classes of `cls`, as invariants of the class with the name `id`. A method of a base class
+ * assumes them for every object that it gets, and such an object can be one of `cls`.
+ */
+export function inheritedInvariants(
+  methods: Methods,
+  cls: ts.ClassDeclaration,
+  /** Lowers the invariants of a class and gives its name in `lowered`. */
+  classOf: (base: ClassRef) => string | undefined,
+  lowered: readonly Invariant[],
+  id: string,
+  /** Matches an invariant about an array of records. */
+  sequenceClause: RegExp,
+): Invariant[] {
+  const base = methods.above(cls);
+  if (!base) return [];
+  // Such an invariant needs a contract on every member of its own class, and nothing says so for a subclass.
+  if (methods.invariants(base).some(({ comment }) => sequenceClause.test(String(comment))))
+    throw new Error(
+      `An invariant about an array of records is unsupported in ${base.name}, the base class of ${cls.name?.text}. Keep the array in a class without subclasses`,
+    );
+  const above = classOf(base);
+  return lowered.filter((invariant) => invariant.class === above).map(({ expr }) => ({ class: id, expr }));
+}
+
+const isSuperCall = (node: ts.Node): node is ts.CallExpression =>
+  ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword;
+
+export const hasBase = (cls: ts.ClassLikeDeclaration) =>
+  !!cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
+
+/**
+ * The call `super(...)` in the constructor of a class with a base class. It has to be the first statement and the only
+ * such call, so the base class makes the object before any other code runs. Its arguments cannot use `this`, which
+ * JavaScript does not allow before the call.
+ */
+export function superCall(constructor: ts.ConstructorDeclaration): ts.CallExpression {
+  const name = constructor.parent.name?.text ?? 'the class';
+  const [first] = constructor.body!.statements;
+  const call = first && ts.isExpressionStatement(first) && isSuperCall(first.expression) ? first.expression : undefined;
+  if (!call) throw new Error(`Expected super(...) as the first statement of the constructor of ${name}`);
+  const visit = (node: ts.Node, inCall: boolean): void => {
+    if (node !== call && isSuperCall(node))
+      throw new Error(`Expected one call of super(...) in the constructor of ${name}`);
+    const early = node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
+    if (inCall && early && node !== call.expression)
+      throw new Error(`The arguments of super(...) cannot use this. The object is not there before the call`);
+    ts.forEachChild(node, (child) => visit(child, inCall || node === call));
+  };
+  visit(constructor.body!, false);
+  return call;
+}
+
+/**
+ * The base class if `super()` only runs its field initializers: it has no constructor and no base class of its own, and
+ * it is in the file of the subclass, where its initializers mean the same.
+ */
+export function withoutConstructor(base: ts.ClassDeclaration, user: ts.ClassLikeDeclaration, call: ts.CallExpression) {
+  if (base.members.some(ts.isConstructorDeclaration)) return false;
+  const name = base.name?.text;
+  if (hasBase(base) || base.getSourceFile().fileName !== user.getSourceFile().fileName)
+    throw new Error(
+      `Expected a constructor in ${name}, the base class of ${user.name?.text}. Write it out` +
+        (hasBase(base) ? ', as in `constructor() { super(); }`' : ''),
+    );
+  if (call.arguments.length) throw new Error(`Unexpected argument of super(...): ${name} has no constructor`);
+  return true;
+}

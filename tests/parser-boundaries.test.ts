@@ -19,6 +19,7 @@ test.each([
   ['type Age = object where valid;', 'Expected type Name = scalar where predicate;'],
   ['type Age = number where valid; type Age = number where older;', 'Expected type Name = scalar where predicate;'],
   ['function f() ensures true; {}', 'Expected a function contract after an explicit return type'],
+  ['function f(): [int, int] ensures true; {}', 'Expected a function contract after an explicit return type'],
   ['function f(): void requires true; assert true; {}', 'Misplaced contract clause'],
   ['function f(): void requires true;', 'Expected a block following the contract'],
 ])('rejects invalid native syntax %s', (text, message) => {
@@ -30,7 +31,10 @@ test('does not rewrite a partial implication during parser recovery', () => {
 });
 
 test('distinguishes detached markers from text in comments and strings', () => {
-  expect(annotate('f.js', '// @requires false\n/* @ensures false */\nconst s = "@requires true";')).toBeUndefined();
+  expect(annotate('f.js', '// See @requires\nconst s = "// @requires true";')).toBeUndefined();
+  expect(annotate('f.js', '/* @ensures false */ function f() {}')).toMatchObject({
+    message: expect.stringContaining('ignored in an ordinary comment'),
+  });
   expect(annotate('f.js', '/** @requires true */')).toMatchObject({
     message: expect.stringContaining('top-level function'),
   });
@@ -72,8 +76,10 @@ test.each([
 ])('never replaces numeric names bound by %s', (input) => {
   const source = ts.createSourceFile('f.js', input, ts.ScriptTarget.ES2022, true);
   expect(withNumericTypes(source)).toBe(source);
-  expect(() => checkNumericBindings('/** @type {uint8} */', [source])).toThrow('Shadowed numeric type uint8');
-  expect(() => checkNumericBindings('/** @type {int} */', [source])).not.toThrow();
+  expect(() => checkNumericBindings('f.js', '/** @type {uint8} */ let x;', [source])).toThrow(
+    'Shadowed numeric type uint8',
+  );
+  expect(() => checkNumericBindings('f.js', '/** @type {int} */ let x;', [source])).not.toThrow();
 });
 
 test('runtime guards allow satisfied checks and flag broken invariants', () => {

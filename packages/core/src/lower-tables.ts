@@ -1,0 +1,175 @@
+import ts from 'typescript';
+import { builtIn } from './extensions.js';
+import { tableOf, unwrap, type Table } from './constant-tables.js';
+import { nullable, sortParts, type Expr, type Sort } from './ir.js';
+import type { Scope } from './loop-inference.js';
+import { sameValueZero } from './lower-arrays.js';
+import { convert, once, type Lowering, type Mode } from './lowering.js';
+import { constantTable, isModuleValue, moduleValue, resolveSymbol } from './module-scope.js';
+import { common, numeric, type Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+
+// Reads of a lookup table in a module constant. Its contents are known, so a read is a comparison with each entry.
+
+const supported = {
+  Set: 'has(value)',
+  Map: 'has(key) and get(key)',
+  array: 'includes(value), length and T[index]',
+  object: 'T.name, T[key], key in T and Object.hasOwn(T, key)',
+};
+
+const inherited = Object.getOwnPropertyNames(Object.prototype);
+
+/** The table that a whole expression names, or fail with what can be read from it. */
+export function wholeTable(lowering: Lowering, node: ts.Expression): void {
+  const table = constantTable(node, lowering.checker, lowering.constants);
+  if (table) misuse(node, table);
+}
+
+function misuse(node: ts.Expression, { kind }: Table): never {
+  const reads = supported[kind].replaceAll('T', () => node.getText());
+  return fail(node, `${node.getText()} is a lookup table. The supported reads are ${reads}`);
+}
+
+/** The value of a read of a constant table. It can be undefined if the key may be missing. */
+export function tableRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { checker, constants } = lowering;
+  const loc = location(node);
+  const literal = (value: string | number | boolean | null | undefined): Expr => ({ kind: 'literal', loc, value });
+  // A type assertion changes no value, and nothing here relies on the type.
+  const argumentOf = (at: ts.Expression) => lowering.expression(unwrap(at), scope, mode);
+  const tableIn = (given: ts.Expression) => {
+    const at = unwrap(given);
+    const table = constantTable(at, checker, constants);
+    const d = table ? undefined : resolveSymbol(at, checker)?.valueDeclaration;
+    // A method has no earlier check of the names that it uses.
+    if (d && ts.isVariableDeclaration(d) && isModuleValue(d) && !constants.has(d) && tableOf(d))
+      fail(at, moduleValue(at.getText(), d, false, checker, constants));
+    // The operands belong to the file of the constant, so they mean what they mean there.
+    return table && { ...table, at, value: (e: ts.Expression) => lowering.expression(e, new Map(), mode) };
+  };
+  type Found = NonNullable<ReturnType<typeof tableIn>>;
+
+  /** The last entry with a key is the one that counts. */
+  const lookup = ({ entries, value }: Found, missing: Typed, matches: (entry: Table['entries'][number]) => Expr) => {
+    const values = entries.map((entry) => [entry, value(entry.value)] as const);
+    const sort = values.reduce<Sort>((all, [{ value: at }, one]) => common(all, one.sort, at, fail), missing.sort);
+    return {
+      sort,
+      expr: values.reduce<Expr>(
+        (rest, [entry, one]) => ({
+          kind: 'conditional',
+          loc,
+          test: matches(entry),
+          yes: convert(one, sort, entry.value),
+          else: rest,
+        }),
+        convert(missing, sort, node),
+      ),
+    };
+  };
+  const any = (tests: Expr[]) =>
+    tests.length
+      ? tests.reduce((left, right): Expr => ({ kind: 'binary', op: '||', loc, left, right }))
+      : literal(false);
+  /** Whether a property key, which is a string or a number, is the name of a property. */
+  const isName = (name: string, [at, key]: [ts.Expression, Typed]): Expr => {
+    if (key.sort === 'string') return { kind: 'binary', op: '===', loc, left: key.expr, right: literal(name) };
+    const value = Number(name);
+    // A number becomes the shortest text that means it, so `T[1]` never reads `'01'`.
+    if (String(value) !== name || (key.sort === 'number' && !Number.isSafeInteger(value))) return literal(false);
+    const floating = key.sort !== 'number';
+    const found: Typed = { sort: floating ? 'float64' : 'number', expr: { kind: 'literal', loc, value, floating } };
+    return sameValueZero(lowering, node, [at, found], [at, key]);
+  };
+  const propertyKey = (at: ts.Expression) => {
+    const key = argumentOf(at);
+    if (key.sort !== 'string' && !numeric(key.sort)) fail(at, `Expected a string or number as a key, got ${key.sort}`);
+    return key;
+  };
+  const hasName = (found: Found, at: ts.Expression, prototype: boolean) => {
+    if (found.kind !== 'object') misuse(found.at, found);
+    const names = found.entries.map(({ name }) => name!);
+    return once(lowering, propertyKey(at), (key) => ({
+      sort: 'boolean',
+      expr: any(
+        [...new Set([...names, ...(prototype && key.sort === 'string' ? inherited : [])])].map((name) =>
+          isName(name, [at, key]),
+        ),
+      ),
+    }));
+  };
+  const missing: Typed = { sort: 'undefined', expr: literal(undefined) };
+
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
+    const table = tableIn(node.right);
+    return table && hasName(table, node.left, true);
+  }
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    if (!ts.isPropertyAccessExpression(callee)) return;
+    const method = callee.name.text;
+    const [argument] = node.arguments;
+    const plain = !node.questionDotToken && !callee.questionDotToken && !node.arguments.some(ts.isSpreadElement);
+    const hasOwn = callee.expression.getText() === 'Object' && argument && tableIn(argument);
+    if (hasOwn) {
+      const object = checker.getSymbolAtLocation(callee.expression)?.valueDeclaration;
+      if (method !== 'hasOwn' || !plain || node.arguments.length !== 2 || !builtIn(object)) misuse(hasOwn.at, hasOwn);
+      return hasName(hasOwn, node.arguments[1]!, false);
+    }
+    const table = tableIn(callee.expression);
+    if (!table) return;
+    const { kind, entries, value, at } = table;
+    const wanted = { Set: ['has'], Map: ['has', 'get'], array: ['includes'], object: [] }[kind] as string[];
+    if (!wanted.includes(method) || !plain || node.arguments.length !== 1) misuse(at, table);
+    return once(lowering, argumentOf(argument!), (key) => {
+      const matches = (entry: Table['entries'][number]) => {
+        const item = entry.key ?? entry.value;
+        return sameValueZero(lowering, node, [item, value(item)], [argument!, key]);
+      };
+      return method === 'get' ? lookup(table, missing, matches) : { sort: 'boolean', expr: any(entries.map(matches)) };
+    });
+  }
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+  const table = tableIn(node.expression);
+  if (!table) return;
+  const { kind, entries, value, at } = table;
+  if (node.questionDotToken || kind === 'Set' || kind === 'Map') misuse(at, table);
+  const named = ts.isPropertyAccessExpression(node);
+  const index = named ? node.name : node.argumentExpression;
+  if (kind === 'array') {
+    if (named && node.name.text === 'length') return { sort: 'number', expr: literal(entries.length) };
+    if (named) misuse(at, table);
+  }
+  const key: Typed = named ? { sort: 'string', expr: literal(node.name.text) } : propertyKey(index);
+  if (kind === 'array' && !numeric(key.sort)) misuse(at, table);
+  const fields = kind === 'object' ? entries : entries.map((entry, i) => ({ ...entry, name: String(i) }));
+  const { expr } = key;
+  // The fields can have different types if the name is written out.
+  if (expr.kind === 'literal' && (typeof expr.value === 'string' || typeof expr.value === 'number')) {
+    const name = String(expr.value);
+    const own = fields.findLast((entry) => entry.name === name);
+    if (own) return value(own.value);
+    if (inherited.includes(name)) fail(node, `${at.getText()} has no field ${name}, so this reads Object.prototype`);
+    return missing;
+  }
+  return once(lowering, key, (used) => {
+    const absent = lookup({ ...table, entries: fields }, missing, ({ name }) => isName(name!, [index, used]));
+    // No member of a prototype has a number as its name.
+    if (used.sort !== 'string') return absent;
+    // The read gives a member of Object.prototype for these names. It is null here, which the conversion refuses.
+    const own = new Set(fields.map(({ name }) => name));
+    const wide = nullable(sortParts(absent.sort).base, { null: true, undefined: true });
+    const test = any(inherited.filter((name) => !own.has(name)).map((name) => isName(name, [index, used])));
+    const operand: Expr = {
+      kind: 'conditional',
+      loc,
+      test,
+      yes: convert({ sort: 'null', expr: literal(null) }, wide, node),
+      else: convert(absent, wide, node),
+    };
+    const message = `${index.getText()} may be the name of a member of Object.prototype, such as toString. Test Object.hasOwn(${at.getText()}, ${index.getText()}) first`;
+    const sort = absent.sort as 'undefined';
+    return { sort, expr: { kind: 'convert', target: sort, operand, message, loc } };
+  });
+}

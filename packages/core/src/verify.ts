@@ -3,37 +3,18 @@ import { inspectProperties, type PropertySuggester } from './properties.js';
 export type { PropertyProposal, PropertySuggester, PropertySuggesterInput, PropertySuggestion } from './properties.js';
 export { writeSpanSuggester } from './properties.js';
 import { isDeepStrictEqual } from 'node:util';
-import type { MethodFields } from './field-access.js';
-import {
-  declarationIndex,
-  collectAssumptions,
-  numericAssumptions,
-  type Assumptions,
-  type NumericAssumptions,
-} from './assumptions.js';
+import type { Assumptions, NumericAssumptions } from './assumptions.js';
 import { ProofTape, type LinearProof } from './certificates.js';
 export type { LinearProof, LinearProofStep, LinearProofGoal } from './certificates.js';
 import { ProofPass } from './incremental.js';
 import { basename, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
-import { contractPath, loadLibraries, packForChecker } from './library.js';
-import { lower, type Signature } from './frontend.js';
-import type { Parsed } from './syntax.js';
-import { nativeSources } from './proof-imports.js';
-import { withNumericTypes } from './jsdoc-numeric.js';
-import { annotate } from './jsdoc.js';
-import { guardExports } from './guards.js';
-import { emit } from './emit.js';
-import { methodReplay } from './method-replay.js';
-import { regressionCase, replayPath } from './regression.js';
-import { solve, type GoalEvidence } from './engine.js';
-import { contractClass } from './methods.js';
-import { classesAsJavaScript } from './ts-classes.js';
+import type ts from 'typescript';
+import { declarationFile, javascriptFile } from './extensions.js';
+import { analyze } from './pipeline.js';
+import type { GoalEvidence } from './answer.js';
 import type { ReviewCase } from './review.js';
-import type { Diagnostic, Fn, Location, Report } from './ir.js';
-export type { GoalEvidence } from './engine.js';
-export { verifyAsync, type AsyncOutcome, type AsyncReport, type AsyncOptions } from './async.js';
+import type { Location, Report } from './ir.js';
+export type { GoalEvidence } from './answer.js';
 /** Proof inputs and successful solver queries for one verified function. */
 export type Evidence = Assumptions & {
   /** Queries in verification order. Several paths can lead to the same source position. */
@@ -41,67 +22,7 @@ export type Evidence = Assumptions & {
 };
 export type { Assumptions } from './assumptions.js';
 export type { ReviewCase } from './review.js';
-export { verifyCleanup } from './cleanup.js';
 export type { Diagnostic, Report } from './ir.js';
-
-function diagnostic(error: ts.Diagnostic): Diagnostic {
-  const position = error.file?.getLineAndCharacterOfPosition(error.start ?? 0);
-  return {
-    file: error.file?.fileName ?? '<program>',
-    line: (position?.line ?? 0) + 1,
-    column: (position?.character ?? 0) + 1,
-    message:
-      error.code === 2304 && error.file?.text.startsWith('old', error.start)
-        ? 'old() is available only in @ensures of class methods'
-        : 'TS' + error.code + ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'),
-  };
-}
-
-// Count declarations in a rejected group, including arrows that lowering does
-// not support. Nested functions and class methods have their own check paths.
-function topLevelFunctions(source: ts.SourceFile): number {
-  let count = 0;
-  for (const node of source.statements) {
-    if (ts.isFunctionDeclaration(node) && node.body) count++;
-    else if (ts.isVariableStatement(node))
-      count += node.declarationList.declarations.filter(
-        (d) => d.initializer && ts.isArrowFunction(d.initializer),
-      ).length;
-  }
-  return count;
-}
-
-// Group roots sharing a relative dependency. Every implementation in the
-// group is checked exactly once, including imports omitted from the CLI.
-function groups(program: ts.Program, files: string[]): string[][] {
-  const checker = program.getTypeChecker();
-  const edges = new Map<string, Set<string>>();
-  function visit(file: string) {
-    if (edges.has(file)) return;
-    const links = new Set<string>();
-    edges.set(file, links);
-    for (const node of program.getSourceFile(file)?.statements ?? []) {
-      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
-      if (!/^\.\.?\//.test(node.moduleSpecifier.text)) continue;
-      const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
-      if (!target) continue;
-      links.add(target.fileName);
-      visit(target.fileName);
-      edges.get(target.fileName)!.add(file);
-    }
-  }
-  for (const file of files) visit(file);
-  const components: string[][] = [];
-  for (const root of edges.keys()) {
-    const component = new Set([root]);
-    for (const file of component) {
-      for (const link of edges.get(file)!) component.add(link);
-      edges.delete(file);
-    }
-    components.push([...component]);
-  }
-  return components;
-}
 
 /** One attempt to resolve a proof query, reported through Options.onQuery. */
 export interface QueryTiming extends Location {
@@ -114,8 +35,12 @@ export interface QueryTiming extends Location {
   /** Description of the condition being checked. */
   message: string;
   /** Procedure used for this attempt. */
-  strategy: 'boolean' | 'sample' | 'solver' | 'retry';
-  /** Time budget in milliseconds. */
+  strategy: 'boolean' | 'sample' | 'solver' | 'retry' | 'simplify';
+  /** Deterministic limit in Z3 resource units. */
+  resourceLimit: number;
+  /** Z3 resource units used. Includes the work of other checks running in this process. */
+  resources: number;
+  /** Limit of processor time in milliseconds, a backstop for a solver that hangs. */
   timeoutMs: number;
   /** Elapsed time in milliseconds. */
   elapsedMs: number;
@@ -141,35 +66,18 @@ export interface ContractSummary extends Location, NumericAssumptions {
   requiresPostcondition: boolean;
 }
 
-function contractSummary(signature: Signature, parsed: Parsed | undefined, name: string): ContractSummary {
-  const { fn, returnsVoid } = signature;
-  const loc = parsed?.original({ ...fn.loc, message: '' }) ?? fn.loc;
-  const explicit = fn.ensures.filter((post) => !post.refinement);
-  const tags = parsed?.isolatedTags?.get(fn.name.replace(/\$\$(?:uint|scan)$/, ''));
-  // A construction check guarantees the class invariants.
-  const guarantees = tags?.filter((t) => t.tagName.text === 'ensures' || t.tagName.text === 'invariant');
-  return {
-    file: loc.file,
-    line: loc.line,
-    column: loc.column,
-    name,
-    ...numericAssumptions(signature.policy),
-    preconditions: tags?.filter((t) => t.tagName.text === 'requires').length ?? signature.preconditions,
-    postconditions: guarantees?.length ?? explicit.length,
-    trivialPostconditions: guarantees
-      ? guarantees.filter((t) =>
-          /^\s*(?:[\w$]+\s*:\s*)?(?:\(\s*)*true(?:\s*\))*\s*;?\s*$/.test(ts.getTextOfJSDocComment(t.comment) ?? ''),
-        ).length
-      : explicit.filter((post) => post.expr.kind === 'literal' && post.expr.value === true).length,
-    returnRefinements: fn.ensures.length - explicit.length,
-    safetyChecksPassed: true,
-    requiresPostcondition: !fn.spec && !fn.lemma && !returnsVoid,
-  };
-}
-
 /** Settings shared by verification and compilation. All options are optional. */
 export interface Options {
-  /** Millisecond limit per main solver query. Defaults to 3000 or 10000 in isolated mode. */
+  /**
+   * Limit per main solver query in Z3 resource units. Defaults to 8000000, or 12000000 in isolated mode. It counts
+   * solver steps, not time, so the same function always stops at the same point, whatever else is checked. Other Z3
+   * versions can change the count.
+   */
+  queryResourceLimit?: number;
+  /**
+   * Limit of processor time per solver attempt in milliseconds. Defaults to 60000. This is a backstop for a solver
+   * that hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
+   */
   queryTimeoutMs?: number;
   /** Optional solver attempt telemetry, including unsuccessful probes. */
   onQuery?: (timing: QueryTiming) => void;
@@ -179,16 +87,37 @@ export interface Options {
   requirePostconditions?: boolean;
   /** Require checked linear certificates for all unsatisfiability proofs. */
   requireCertificates?: boolean;
-  /** Trusted packs to load. Use `es`, `dom`, `node` or a path to a .d.ts pack. */
-  contracts?: string[];
-  /** Allow only these packs, including the implicit `es` pack in float64 mode. An empty list rejects all packs. */
+  /**
+   * Options that choose declarations and resolve imports, as for `ts.createProgram`. {@link loadProject} reads them
+   * from a tsconfig.json. `lib` and `types` also choose the bundled contracts. Checking is always strict.
+   */
+  compilerOptions?: ts.CompilerOptions;
+  /**
+   * Trust only these contracts: `es`, `dom`, `node`, the name of a package, the path of a .d.ts file or the path of a
+   * source file with `@trusted`. An empty list trusts none.
+   */
   approvedContracts?: string[];
-  /** Plain `number` defaults to binary64. Ordinary modules use `mixed` and isolated checks use `float64` by default. */
+  /**
+   * Plain `number` defaults to binary64. Ordinary modules use `mixed` by default. Isolated checks use `float64`,
+   * except for top-level functions with readonly array parameters or results, which use `mixed`.
+   */
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
   /** Verify only JSDoc annotated JavaScript functions and instance methods. */
   isolated?: boolean;
+  /**
+   * Check only the functions with a contract, and every function that these use. The report counts the others in
+   * `withoutContract`. Code in them that can make a proof wrong, such as a write to a built-in object, still stops it.
+   */
+  contractsOnly?: boolean;
+  /**
+   * Files of the same program that are not checked, such as `skipped` of {@link loadProject}. Code in them that can make
+   * a proof wrong stops it, such as a subclass that overrides a method or a write to a field that an invariant reads.
+   */
+  otherFiles?: string[];
+  /** List each declaration of code with a contract that has the type `number` instead of a numeric type in `warnings`. */
+  warnNumberTypes?: boolean;
   /**
    * Stop checking a module group at the first unsupported function or declaration.
    * By default other functions are still checked; the report fails either way.
@@ -214,8 +143,8 @@ export interface Options {
  * ```
  */
 export async function verify(paths: string[], config: Options = {}): Promise<Report> {
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config);
-  return { verified, diagnostics, ...(unchecked && { unchecked }) };
+  const { outputs: _, ...report } = await analyze(paths, false, config);
+  return report;
 }
 
 /** Result of {@link verifyWithAssumptions}. */
@@ -234,8 +163,8 @@ export interface AssumptionReport extends Report {
  */
 export async function verifyWithAssumptions(paths: string[], config: Options = {}): Promise<AssumptionReport> {
   const assumptions: Assumptions[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { assumptions });
-  return { verified, diagnostics, ...(unchecked && { unchecked }), assumptions };
+  const { outputs: _, ...report } = await analyze(paths, false, config, { assumptions });
+  return { ...report, assumptions };
 }
 
 /** Result of {@link verifyWithEvidence}. */
@@ -263,8 +192,8 @@ export interface EvidenceReport extends Report {
  */
 export async function verifyWithEvidence(paths: string[], config: Options = {}): Promise<EvidenceReport> {
   const evidence: Evidence[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { evidence });
-  return { verified, diagnostics, ...(unchecked && { unchecked }), evidence };
+  const { outputs: _, ...report } = await analyze(paths, false, config, { evidence });
+  return { ...report, evidence };
 }
 
 /** Verification results with optional replay evidence. */
@@ -276,17 +205,10 @@ export interface LinearProofReport extends Report {
 /** Record exact integer weights for each branch. Publish only complete proofs. */
 export async function generateLinearProof(paths: string[], config: Options = {}): Promise<LinearProofReport> {
   const tape = new ProofTape();
-  const { verified, diagnostics, unchecked } = await analyze(
-    paths,
-    false,
-    { ...config, requireCertificates: true },
-    { tape },
-  );
+  const { outputs: _, ...report } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
   return {
-    verified,
-    diagnostics,
-    ...(unchecked && { unchecked }),
-    proof: diagnostics.length ? undefined : tape.recording,
+    ...report,
+    proof: report.diagnostics.length ? undefined : tape.recording,
   };
 }
 
@@ -306,15 +228,10 @@ export async function replayLinearProof(paths: string[], input: unknown, config:
   )
     return invalid('Unsupported linear proof format');
   const tape = new ProofTape({ format: input.format, steps: input.steps });
-  const { verified, diagnostics, unchecked } = await analyze(
-    paths,
-    false,
-    { ...config, requireCertificates: true },
-    { tape },
-  );
-  if (diagnostics.length) return { verified: [], diagnostics, ...(unchecked && { unchecked }) };
+  const { outputs: _, ...report } = await analyze(paths, false, { ...config, requireCertificates: true }, { tape });
+  if (report.diagnostics.length) return { ...report, verified: [], mayThrow: undefined };
   if (tape.remaining) return invalid('Stale proof contains unused steps');
-  return { verified, diagnostics, ...(unchecked && { unchecked }) };
+  return report;
 }
 
 /** Result of checking a project with {@link createVerificationSession}. */
@@ -323,6 +240,8 @@ export interface SessionReport extends Report {
   checked: number;
   /** Number of successful proofs carried over from the previous call. */
   reused: number;
+  /** Declaration files that the check read, without those of the platform. */
+  declarations: string[];
 }
 
 /**
@@ -352,27 +271,33 @@ export function createVerificationSession() {
     async verify(paths: string[], config: Options = {}): Promise<SessionReport> {
       // Capture the settings before the first await, including the pack list.
       const options: Options = {
+        queryResourceLimit: config.queryResourceLimit,
         queryTimeoutMs: config.queryTimeoutMs,
         numericMode: config.numericMode,
         isolated: config.isolated,
+        contractsOnly: config.contractsOnly,
+        warnNumberTypes: config.warnNumberTypes,
         inlineCalls: config.inlineCalls,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
         requirePostconditions: config.requirePostconditions,
-        contracts: config.contracts?.slice(),
+        compilerOptions: { ...config.compilerOptions },
         approvedContracts: config.approvedContracts?.slice(),
       };
+      // They only decide what is proved, so a new file keeps the proofs.
+      const otherFiles = config.otherFiles?.slice();
       const pass = new ProofPass(
         previous && isDeepStrictEqual(options, previous.options) ? previous.proofs : undefined,
       );
-      const { verified, diagnostics, unchecked } = await analyze(
+      const { outputs: _, ...report } = await analyze(
         paths,
         false,
-        { ...options, onQuery: config.onQuery, onSummary: config.onSummary },
+        { ...options, otherFiles, onQuery: config.onQuery, onSummary: config.onSummary },
         { pass },
       );
       previous = { options, proofs: pass.next };
-      return { verified, diagnostics, ...(unchecked && { unchecked }), reused: pass.reused, checked: pass.checked };
+      const { reused, checked, declarations } = pass;
+      return { ...report, reused, checked, declarations };
     },
   };
 }
@@ -393,8 +318,8 @@ export interface ReviewReport extends Report {
  */
 export async function reviewContracts(paths: string[], config: Options = {}): Promise<ReviewReport> {
   const review: ReviewCase[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, { review });
-  return { verified, diagnostics, ...(unchecked && { unchecked }), review };
+  const { outputs: _, ...report } = await analyze(paths, false, config, { review });
+  return { ...report, review };
 }
 
 /** Result of {@link verifyWithTests}. */
@@ -434,52 +359,73 @@ export async function verifyWithTests(
 ): Promise<TestGenerationReport> {
   const cases: string[] = [];
   const reasons: { diagnostic: number; reason: string }[] = [];
-  const { verified, diagnostics, unchecked } = await analyze(paths, false, config, {
+  const { outputs: _, ...report } = await analyze(paths, false, config, {
     tests: { file: testFile, cases, reasons },
   });
   const tests = cases.length
     ? "import test from 'node:test';\nimport assert from 'node:assert/strict';\n\n" + cases.join('\n')
     : undefined;
   return {
-    verified,
-    diagnostics,
-    ...(unchecked && { unchecked }),
+    ...report,
     tests,
     generation: { generated: cases.length, skipped: reasons.length, reasons },
   };
 }
 
-/** One native module emitted by {@link compile}. */
+/** One module emitted by {@link compile}. */
 export type Output = {
-  /** Source basename without the .rts extension. */
+  /** Absolute path of the source. */
+  source: string;
+  /**
+   * Source basename without the extension. The names of .ts and .js modules start with their folder, if they come
+   * from several folders.
+   */
   name: string;
-  /** Executable ES module source. */
+  /** Executable ES module source. Empty for a module that the others only import types from, which is not checked. */
   javascript: string;
   /** TypeScript declaration file contents. */
   declarations: string;
-  /** Checked exports that scan a complete array, in function.parameter form. */
+  /** Checked exports that scan a complete array, in function.parameter form, or function.result for a result. */
   arrayScans?: string[];
 };
 
-/** Verification options for building native modules. */
+/** Verification options for building modules. */
 export interface CompileOptions extends Options {
-  /** Emit runtime checks for exported arguments and preconditions. Defaults to false. */
+  /**
+   * Emit runtime checks for exported arguments and preconditions, and in .ts and .js modules also for results and
+   * postconditions. Defaults to false.
+   */
   checkedExports?: boolean;
 }
 
 /** Result of compiling all requested modules together. */
 export interface CompileReport extends Report {
-  /** One output per requested module, or an empty array on failure. */
+  /**
+   * One output per requested module, one per .rts module whose types it imports, and one per .ts or .js module that it
+   * imports. An empty array on failure.
+   */
   outputs: Output[];
 }
 
+function distinct(outputs: { name: string; source: string }[]) {
+  const sources = new Map<string, string>();
+  for (const { name, source } of outputs) {
+    const other = sources.get(name.toLowerCase());
+    if (other)
+      throw new Error(
+        `Duplicate output file names: ${other} and ${source} both compile to ${name}.js. Rename one, or build them separately into different folders`,
+      );
+    sources.set(name.toLowerCase(), source);
+  }
+}
+
 /**
- * Verify native modules and compile the requested roots in memory.
+ * Verify modules and compile them in memory.
  *
- * @param paths - One or more .rts files with distinct output basenames.
+ * @param paths - One or more .rts files with distinct output basenames. With `checkedExports`, also .ts and .js files.
  * @param config - Verification settings and optional runtime argument checks.
  * @returns The verification report and compiled outputs. Any diagnostic leaves the output list empty.
- * @throws Error for invalid configuration, non-native inputs or colliding output names.
+ * @throws Error for invalid configuration, other inputs or colliding output names.
  * @example
  * ```ts
  * import { compile } from '@rattlescript/core';
@@ -491,10 +437,14 @@ export interface CompileReport extends Report {
  * ```
  */
 export async function compile(paths: string[], config: CompileOptions = {}): Promise<CompileReport> {
-  if (paths.some((file) => !file.endsWith('.rts'))) throw new Error('Build expects .rts source files');
-  if (new Set(paths.map((path) => basename(path).toLowerCase())).size !== paths.length)
-    throw new Error('Duplicate output file names');
-  return analyze(paths, true, config);
+  const sources = paths.filter((file) => !declarationFile.test(file));
+  const native = sources.filter((file) => file.endsWith('.rts'));
+  if (native.length < sources.length && !config.checkedExports)
+    throw new Error('Build expects .rts source files. Other files need checked exports');
+  distinct(native.map((source) => ({ name: basename(source, '.rts'), source })));
+  const report = await analyze(paths, true, config);
+  distinct(report.outputs);
+  return report;
 }
 
 /** Options for {@link suggestProperties}. */
@@ -523,378 +473,13 @@ export interface SuggestPropertiesOptions {
  */
 export async function suggestProperties(path: string, options: SuggestPropertiesOptions = {}) {
   const file = resolve(path);
-  if (!file.endsWith('.js')) throw new Error('Property suggestions require JavaScript');
+  if (!javascriptFile.test(file)) throw new Error('Property suggestions require JavaScript');
   return inspectProperties(
     file,
     readFileSync(file, 'utf8'),
-    (source) => analyze([file], false, { isolated: true, numericMode: 'float64' }, { source }),
+    (source) => analyze([file], false, { isolated: true, numericMode: 'float64' }, { source, kinds: true }),
     options.suggesters,
   );
-}
-
-async function analyze(
-  paths: string[],
-  build: boolean,
-  config: CompileOptions,
-  {
-    tape,
-    source: proposal,
-    tests,
-    pass,
-    review,
-    assumptions,
-    evidence,
-  }: {
-    tape?: ProofTape;
-    source?: string;
-    evidence?: Evidence[];
-    assumptions?: Assumptions[];
-    tests?: { file: string; cases: string[]; reasons: { diagnostic: number; reason: string }[] };
-    pass?: ProofPass;
-    review?: ReviewCase[];
-  } = {},
-  // Set for the pass that checks the classes of an ordinary run with the
-  // isolated method checker. It maps generated .js paths to rewritten TypeScript classes.
-  classes?: Map<string, { text: string }>,
-): Promise<CompileReport> {
-  const timeout = config.queryTimeoutMs;
-  if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647))
-    throw new Error('Expected queryTimeoutMs in the range 1 to 2147483647');
-  const mode = config.numericMode ?? (config.isolated ? 'float64' : 'mixed');
-  if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
-  const float64 = mode === 'float64';
-  const report: Report = { verified: [], diagnostics: [] };
-  const roots = [...new Set(paths.map((path) => resolve(path)))];
-  if (config.isolated && (build || roots.some((file) => !file.endsWith('.js'))))
-    throw new Error('Isolated verification requires JavaScript inputs');
-  if (!roots.length) throw new Error('Provide at least one source file');
-  const { files, native } = nativeSources(roots, report.diagnostics);
-  const contracts = fileURLToPath(new URL('./annotations', import.meta.url));
-  const options: ts.CompilerOptions = {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    paths: { '@rattlescript/core': [contracts] },
-    strict: true,
-    allowJs: true,
-    checkJs: true,
-    noEmit: true,
-    skipLibCheck: true,
-    types: [],
-    lib: ['lib.es2022.d.ts'],
-    moduleDetection: ts.ModuleDetectionKind.Force,
-  };
-  const packs = config.contracts ?? [];
-  const definitions = [...new Set((float64 ? ['es', ...packs] : packs).map(contractPath))];
-  const host = ts.createCompilerHost(options, true);
-  host.fileExists = (path) => native.has(path) || !!classes?.has(path) || ts.sys.fileExists(path);
-  const read = host.getSourceFile.bind(host);
-  const originals = new Map<string, string>();
-  const targets = new Map<Diagnostic, Fn[]>();
-  const usage = (assumptions || evidence || pass) && config.isolated ? new Map<string, MethodFields>() : undefined;
-  const packSources = new Map<string, ts.SourceFile>();
-  // Project classes from the original source before inserting function contracts.
-  const classFiles = new Map<string, ts.SourceFile>();
-  const annotations = new Map<string, Parsed>();
-  const annotationErrors = new Map<string, Diagnostic>();
-  host.getSourceFile = (path, ...args) => {
-    let parsed = native.get(path);
-    if (!parsed) {
-      const generated = classes?.get(path)?.text;
-      const original =
-        generated === undefined
-          ? read(path, ...args)
-          : ts.createSourceFile(path, generated, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-      if (original && definitions.includes(path)) {
-        packSources.set(path, original);
-        return packForChecker(original);
-      }
-      if (!config.isolated && original && /(?<!\.d)\.[jt]s$/.test(path) && original.statements.some(contractClass))
-        classFiles.set(path, original);
-      if (!original || original.isDeclarationFile || !/\.[jt]s$/.test(path)) return original;
-      if (config.isolated && !path.endsWith('.js')) return original;
-      if (tests && config.isolated) originals.set(path, original.text);
-      const fields: MethodFields | undefined = usage && new Map();
-      const annotated = annotate(
-        path,
-        proposal !== undefined && path === roots[0] ? proposal : original.text,
-        classes ? 'classes' : config.isolated,
-        float64,
-        fields,
-      );
-      if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
-      if (!annotated) return path.endsWith('.js') ? withNumericTypes(original) : original;
-      if ('message' in annotated) {
-        annotationErrors.set(path, annotated);
-        if (config.isolated) return ts.createSourceFile(path, '', ts.ScriptTarget.ES2022, true);
-        return original;
-      }
-      annotations.set(path, annotated);
-      parsed = annotated;
-    }
-    const ast = ts.createSourceFile(path, parsed.text, ts.ScriptTarget.ES2022, true);
-    const source = path.endsWith('.js') ? withNumericTypes(ast) : ast;
-    parsed.bind(source);
-    return source;
-  };
-  if (config.approvedContracts !== undefined) {
-    const approved = new Set(config.approvedContracts.map(contractPath));
-    for (const file of definitions) {
-      if (!approved.has(file))
-        report.diagnostics.push({ file, line: 1, column: 1, message: 'Unapproved contract pack' });
-    }
-    if (report.diagnostics.length) return { ...report, outputs: [] };
-  }
-  const program = ts.createProgram([...files, ...definitions], options, host);
-  // Bind declarations before reading JSDoc contract tags.
-  const checker = program.getTypeChecker();
-  const declarations = definitions.map((path) => {
-    const source = program.getSourceFile(path);
-    if (!source) throw new Error('Cannot read contract pack ' + path);
-    const problem = program.getSyntacticDiagnostics(source)[0];
-    if (problem) throw new Error(path + ' ' + diagnostic(problem).message);
-    return packSources.get(path) ?? source;
-  });
-  const libs = loadLibraries(declarations);
-  const trustedIndex = (assumptions || evidence) && declarationIndex(declarations);
-  const guarded = new Map<string, Fn[]>();
-  for (const group of groups(program, files)) {
-    const skipped = () => {
-      const count = group.reduce((sum, file) => {
-        const source = program.getSourceFile(file);
-        return sum + (source ? topLevelFunctions(source) : 0);
-      }, 0);
-      if (count) report.unchecked = (report.unchecked ?? 0) + count;
-    };
-    const sources: ts.SourceFile[] = [];
-    for (const file of group) {
-      const source = program.getSourceFile(file);
-      const reject = (message: string) => report.diagnostics.push({ file, line: 1, column: 1, message });
-      if (!source || (!native.has(file) && !classes?.has(file) && !ts.sys.fileExists(file))) {
-        reject('Cannot read input file');
-        continue;
-      }
-      if (!/\.[jt]s$/.test(file) || source.isDeclarationFile) {
-        reject('Expected a .ts or .js implementation file');
-        continue;
-      }
-      if (/@ts-(?:ignore|nocheck|expect-error)/i.test(source.text)) {
-        reject('TypeScript diagnostic suppressions are unsupported');
-        continue;
-      }
-      if (native.has(file)) {
-        const rts = file.slice(0, -3);
-        const text = ts.sys.readFile(rts) ?? '';
-        const tag = /@(?:requires|ensures|decreases|invariant)\b/;
-        const ignored = [...text.matchAll(/\/\*\*[\s\S]*?\*\//g)].find((m) => tag.test(m[0]));
-        if (ignored) {
-          const before = text.slice(0, ignored.index + ignored[0].search(tag));
-          report.diagnostics.push({
-            file: rts,
-            line: before.split('\n').length,
-            column: before.length - before.lastIndexOf('\n'),
-            message:
-              'JSDoc contract tags are not checked in .rts files. Write requires, ensures and decreases clauses before the body',
-          });
-          continue;
-        }
-      }
-      const annotationError = annotationErrors.get(file);
-      if (annotationError) {
-        report.diagnostics.push(annotationError);
-        continue;
-      }
-      const errors = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
-      if (errors.length) {
-        report.diagnostics.push(...errors.map(diagnostic));
-        continue;
-      }
-      sources.push(source);
-    }
-    if (sources.length !== group.length) {
-      skipped();
-      continue;
-    }
-    const { functions, diagnostics, signatures, unsupported } = lower(
-      sources,
-      checker,
-      libs,
-      float64,
-      mode === 'mixed',
-    );
-    report.diagnostics.push(...diagnostics);
-    if (diagnostics.length && (config.failFast || !functions.length)) {
-      skipped();
-      continue;
-    }
-    if (pass && usage)
-      for (const fn of functions) {
-        const effects = usage.get(fn.loc.file);
-        if (effects)
-          fn.effectKey = JSON.stringify([
-            effects.get(fn.name),
-            effects.permissions?.get(fn.name),
-            effects.dependencies?.get(fn.name),
-          ]);
-      }
-    const goals = evidence && new Map<string, GoalEvidence[]>();
-    const display = (name: string) =>
-      config.isolated ? name.replace(/\$\$(?:uint|scan)$/, '').replaceAll('$', '.') : name;
-    const summarize = (fn: Fn) =>
-      contractSummary(
-        signatures.get(fn.name)!,
-        native.get(fn.loc.file) ?? annotations.get(fn.loc.file),
-        display(fn.name),
-      );
-    const policy = (fn: Fn) => {
-      const summary = summarize(fn);
-      if (summary.requiresPostcondition && summary.postconditions === summary.trivialPostconditions)
-        return 'Expected an explicit postcondition other than true for ' + summary.name;
-    };
-    const checked = await solve(functions, config, {
-      pass,
-      review,
-      evidence: goals,
-      tape,
-      policy: config.requirePostconditions ? policy : undefined,
-      unsupported,
-    });
-    if (build && config.checkedExports) for (const file of group) guarded.set(file, functions);
-    report.verified.push(...checked.verified.map(display));
-    for (const name of checked.verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
-    if (trustedIndex) {
-      for (const item of collectAssumptions(
-        checked.verified,
-        signatures,
-        libs,
-        trustedIndex,
-        !!config.isolated,
-        usage,
-      )) {
-        const parsed = native.get(item.file) ?? annotations.get(item.file);
-        const loc = parsed?.original({ ...item, message: '' }) ?? item;
-        const inputs = {
-          ...item,
-          file: loc.file,
-          line: loc.line,
-          column: loc.column,
-          name: display(item.name),
-          callees: item.callees.map(display),
-        };
-        assumptions?.push(inputs);
-        evidence?.push({
-          ...inputs,
-          goals: goals!.get(item.name)!.map((goal) => {
-            const source = native.get(goal.file) ?? annotations.get(goal.file);
-            if (!source) return goal;
-            const { file, line, column, clause } = source.original({ ...goal, message: goal.violation });
-            return { ...goal, file, line, column, ...(clause && { clause }) };
-          }),
-        });
-      }
-    }
-    report.diagnostics.push(...checked.diagnostics);
-    if (tests) for (const d of checked.diagnostics) targets.set(d, functions);
-  }
-  report.diagnostics = report.diagnostics.map((d, index) => {
-    const mapped = (native.get(d.file) ?? annotations.get(d.file))?.original(d) ?? d;
-    if (!tests) return mapped;
-    const skip = (reason: string) => tests.reasons.push({ diagnostic: index, reason });
-    const functions = targets.get(d);
-    if (native.has(d.file)) skip('native-module');
-    else if (!functions || mapped.message !== 'Postcondition failed') skip('not-postcondition');
-    else if (mapped.abstract) skip('abstract-model');
-    else if (!mapped.counterexample) skip('missing-model');
-    else if (config.isolated) {
-      // Mutation checks are assertions in the projection. Replay needs the
-      // original method, mapped property names and the failing JSDoc tag.
-      const specifier = replayPath(tests.file, d.file);
-      const code = specifier && methodReplay(originals.get(d.file)!, mapped, specifier, tests.cases.length);
-      if (code) tests.cases.push(code);
-      else skip('unsupported-isolated-method');
-    } else {
-      const replay = regressionCase(tests.file, program.getSourceFile(d.file)!, functions, d, tests.cases.length);
-      if (replay.reason !== undefined) skip(replay.reason);
-      else tests.cases.push(replay.code);
-    }
-    return mapped;
-  });
-  if (review) {
-    for (const item of review) {
-      if (native.has(item.file)) item.file = item.file.slice(0, -3);
-    }
-  }
-  // Classes with contracts run through the isolated method checker. The
-  // ordinary pass skips them, so their methods are reported only here.
-  const generated = new Map<string, { text: string; origin: (offset: number) => number; file: string }>();
-  const classRoots: string[] = [];
-  for (const [file, source] of classFiles) {
-    if (!file.endsWith('.ts')) {
-      classRoots.push(file);
-      continue;
-    }
-    const rewritten = classesAsJavaScript(source);
-    if ('unsupported' in rewritten) {
-      const { line, character } = source.getLineAndCharacterOfPosition(rewritten.unsupported.getStart());
-      const message = 'Optional members and parameter properties are unsupported in checked classes';
-      report.diagnostics.push({ file, line: line + 1, column: character + 1, message });
-      continue;
-    }
-    generated.set(file + '.js', { ...rewritten, file });
-    classRoots.push(file + '.js');
-  }
-  if (classRoots.length) {
-    const replay = tests && { ...tests, reasons: [] as typeof tests.reasons };
-    const before = { assumptions: assumptions?.length ?? 0, evidence: evidence?.length ?? 0 };
-    const methods = await analyze(
-      classRoots,
-      false,
-      { ...config, isolated: true, numericMode: config.numericMode === 'safe-integer' ? 'safe-integer' : 'float64' },
-      { tape, tests: replay, pass, review, assumptions, evidence },
-      generated,
-    );
-    // Report positions in the TypeScript source, not the generated JavaScript.
-    const lines = new Map<string, ts.SourceFile>();
-    const locate = <T extends Location>(loc: T): T => {
-      const entry = generated.get(loc.file);
-      if (!entry) return loc;
-      let text = lines.get(loc.file);
-      if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
-      const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);
-      const position = classFiles.get(entry.file)!.getLineAndCharacterOfPosition(entry.origin(offset));
-      return { ...loc, file: entry.file, line: position.line + 1, column: position.character + 1 };
-    };
-    methods.diagnostics = methods.diagnostics.map(locate);
-    if (assumptions)
-      assumptions.splice(before.assumptions, Infinity, ...assumptions.slice(before.assumptions).map(locate));
-    if (evidence)
-      evidence.splice(
-        before.evidence,
-        Infinity,
-        ...evidence.slice(before.evidence).map((item) => ({ ...locate(item), goals: item.goals.map(locate) })),
-      );
-    for (const { diagnostic: index, reason } of replay?.reasons ?? [])
-      tests!.reasons.push({ diagnostic: index + report.diagnostics.length, reason });
-    report.verified.push(...methods.verified);
-    report.diagnostics.push(...methods.diagnostics);
-    if (methods.unchecked) report.unchecked = (report.unchecked ?? 0) + methods.unchecked;
-  }
-  const outputs: Output[] = [];
-  if (build && !report.diagnostics.length) {
-    for (const path of files) {
-      const source = program.getSourceFile(path)!;
-      const output: Output = { name: basename(path, '.rts.ts'), ...emit(source, checker) };
-      const functions = guarded.get(path);
-      if (functions) {
-        const result = guardExports(output.javascript, functions, native.get(path)!);
-        output.javascript = result.javascript;
-        output.arrayScans = result.scans;
-        report.diagnostics.push(...result.diagnostics);
-      }
-      outputs.push(output);
-    }
-  }
-  return { ...report, outputs: report.diagnostics.length ? [] : outputs };
 }
 
 export {

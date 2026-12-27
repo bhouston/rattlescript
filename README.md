@@ -3,74 +3,138 @@
 [![Tests](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml/badge.svg)](https://github.com/bhouston/rattlescript/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-RattleScript is an experimental static contract verifier for a subset of JavaScript and TypeScript, inspired by [Anthropic’s Rattle](https://github.com/anthropics/rattle). It uses Z3 locally to look for inputs that break a guarantee.
-
-Write contracts in **JSDoc** on existing JavaScript or TypeScript, or write **RattleScript modules** (`.rts`) that compile to JavaScript. RattleScript checks the source and trusts the JavaScript emitter and runtime. [Compare this with Rattle’s backend theorem](packages/docs/docs/verification.md#how-it-compares-with-rattle).
-
-[Documentation](https://bhouston.github.io/rattlescript/) · [JSDoc guide](packages/docs/docs/jsdoc.md) · [RattleScript guide](packages/docs/docs/rts.md) · [CLI reference](https://bhouston.github.io/rattlescript/docs/cli)
-
-## Try it
-
-From a checkout with the Node.js version in `.nvmrc` (26) and pnpm 12.16.1, run `pnpm install --frozen-lockfile` and `pnpm build`. The published packages run on Node.js 22.12 or later.
-
-Both examples apply a coupon to a price in cents. The caller supplies nonnegative values (`requires`). The function promises to subtract the exact coupon amount when it is smaller than the price and return zero when it covers the price (`ensures`).
-
-## JavaScript with JSDoc
-
-For TypeScript, keep the types in the signature and use the same contract tags. See [change.ts](examples/change.ts) and the [TypeScript guide](packages/docs/docs/jsdoc.md#check-a-typescript-function).
-
-Add tags to [discount.js](examples/discount.js). The comments leave runtime behavior unchanged and require no imports.
+Write a contract in a comment on a JavaScript function, and get an input that breaks it. For example, `checkout.js`:
 
 ```js
 /**
- * Apply a fixed discount to a price in cents.
  * @param {bigint} price
  * @param {bigint} coupon
+ * @param {bigint} credit
  * @returns {bigint}
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
+ */
+export function amountDue(price, coupon, credit) {
+  return price - coupon - credit;
+}
+```
+
+```console
+$ npm install -g @rattlescript/cli
+$ rts check checkout.js
+checkout.js:8:13  Postcondition failed
+  8 |  * @ensures result >= 0n
+    |             ^
+  Counterexample  price = 1, coupon = 1, credit = 1, $result = -1
+0 verified, 1 diagnostics
+```
+
+`@requires` limits the coupon and the credit to the price, so each is valid alone. Used together, they make the shop owe the customer. Stop at zero instead:
+
+```js
+export function amountDue(price, coupon, credit) {
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}
+```
+
+```console
+$ rts check checkout.js
+✓ amountDue
+  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
+1 verified, 0 diagnostics
+```
+
+RattleScript is an **experimental** static verifier for a subset of JavaScript and TypeScript. It runs the [Z3](https://github.com/Z3Prover/z3) solver locally, and `rts check` does not execute your code. JSDoc contracts are comments, so they add no runtime cost. It needs Node.js 22.12 or later.
+
+You can also install it in a project and add it to the `package.json` scripts:
+
+```sh
+npm install --save-dev @rattlescript/cli
+npm pkg set scripts.verify="rts check"
+npm run verify -- checkout.js
+```
+
+[Playground](https://bhouston.github.io/rattlescript/playground) · [Tutorial](packages/docs/docs/tutorial.md) · [Case studies](packages/docs/docs/case-studies/index.md) · [Documentation](https://bhouston.github.io/rattlescript/) · [FAQ](packages/docs/docs/faq.md)
+
+## How it differs from tests and types
+
+- **Tests** run your code on the inputs you thought of. RattleScript considers every input the contract permits, within its [model of JavaScript](packages/docs/docs/verification.md). Tests run the code you ship, so keep them.
+- **TypeScript types** describe the shape of values. The buggy `amountDue` passes strict type checking. A contract can describe the values themselves, such as `result >= 0n` or `coupon <= price`.
+
+A contract is also shorter than most implementations. When an AI agent writes the function, you can review the contract and let the checker look for inputs that break it. See [using RattleScript with AI agents](packages/docs/docs/ai-agents.md).
+
+## Write contracts
+
+| Tag         | Meaning                                                     |
+| ----------- | ----------------------------------------------------------- |
+| `@requires` | What callers must provide. Checked at calls it can see.     |
+| `@ensures`  | What the function guarantees. `result` is the return value. |
+
+The same tags work in TypeScript, with types taken from the signature:
+
+```ts
+/**
+ * Apply a fixed discount to a price in cents.
  * @requires price >= 0n && coupon >= 0n
  * @ensures result >= 0n && result <= price
  * @ensures coupon >= price || result + coupon === price
  * @ensures coupon < price || result === 0n
  */
-export function discount(price, coupon) {
+export function discount(price: bigint, coupon: bigint): bigint {
   return coupon >= price ? 0n : price - coupon;
 }
 ```
 
-```sh
-pnpm rts check examples/discount.js
-```
+Plain `number` means a real JavaScript number, including fractions, NaN and infinities. Declare the [narrowest type](packages/docs/docs/numbers.md#narrow-your-numbers) that is true, such as `int` for safe integers or `uint8` for bytes. Built-in checks cover array bounds, safe integer overflow and `bigint` division by zero, even when a function has no `@ensures`.
 
-A passing check covers the contracts RattleScript recognizes and its built-in safety checks under the [selected model and assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). These examples use `bigint`. Plain `number` follows JavaScript binary64 semantics by default. Use [`int`](packages/docs/docs/numbers.md) for safe integers. External callers must supply inputs of the declared types and satisfy `requires`.
+In an existing JavaScript file, `rts check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `rts check` without files uses your [`tsconfig.json`](https://bhouston.github.io/rattlescript/docs/tsconfig) and checks the functions with contracts and the code that their proofs use. Add `--watch` to check again whenever a file changes, or [see failures in your editor](packages/docs/docs/editor.md). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
-Without the final `@ensures`, returning the full price for a coupon worth exactly that price would pass the other checks. [Try that change](packages/docs/docs/jsdoc.md#check-a-discount) and keep a regression test for the expected result.
+## Or write a `.rts` module
 
-## RattleScript modules (`.rts`)
-
-Write clauses directly before the function body in [discount.rts](examples/native/discount.rts). By default, a successful build emits JavaScript and TypeScript declarations with proof clauses erased. The emitted code performs no runtime checks for those clauses. Use [checked exports](packages/docs/docs/rts.md#validate-callers-of-a-native-module) to validate arguments and preconditions at runtime.
+RattleScript modules put the clauses in the syntax. `rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.
 
 ```ts
-export function discount(price: bigint, coupon: bigint): bigint
-  requires price >= 0n && coupon >= 0n;
-  ensures result >= 0n && result <= price;
-  ensures coupon >= price || result + coupon === price;
-  ensures coupon < price || result === 0n;
+export function amountDue(
+  price: bigint,
+  coupon: bigint,
+  credit: bigint,
+): bigint
+  requires coupon >= 0n && coupon <= price;
+  requires credit >= 0n && credit <= price;
+  ensures result >= 0n;
 {
-  return coupon >= price ? 0n : price - coupon;
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
 }
 ```
 
-```sh
-pnpm rts check examples/native/discount.rts
-pnpm rts build examples/native/discount.rts
-```
+RattleScript also reads contracts from the type declarations of [packages you import](packages/docs/docs/contracts.md#contracts-of-packages), so a project that installs the built module gets checked calls. Other callers are not checked unless you turn on [runtime validation](packages/docs/docs/rts.md#validate-callers-of-a-native-module). See the [`.rts` guide](packages/docs/docs/rts.md).
 
-## Packages
+## What it can check today
 
-Use [`@rattlescript/core`](packages/core) to call `verify` and `compile` directly from Node.js. [`@rattlescript/cli`](packages/cli) provides the `rts` command. [`@rattlescript/docs`](packages/docs) builds the documentation site.
+- **Works on:** synchronous functions using numbers, bigints, booleans, strings, records, arrays that the function only reads, and local `Map` and `Set` values, and [async functions](packages/docs/docs/supported.md#async-functions) that hold only numbers, bigints, booleans and strings. Branches, loops, recursion and calls between checked functions are supported. Some loops need an invariant that you write, in a [comment before the loop](packages/docs/docs/jsdoc.md#loop-invariants-and-assertions).
+- **Does not work on:** most async code, JSDoc functions that return objects (TypeScript ones can), most mutation of shared objects, calls to libraries without contracts, and much of everyday application code. Unsupported code is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](SECURITY.md).
+- **Can give up:** hard arithmetic, especially floating point, can exhaust the solver's budget. That is reported as inconclusive and fails the check.
 
-## See a failure
+[Supported JavaScript](packages/docs/docs/supported.md) has the full list. The [Three.js case study](packages/docs/docs/case-studies/threejs.md) shows what happens on a large codebase.
 
-Run `pnpm rts check examples/failing/broken.rts`. The absolute-value function returns `-1n` for `-1n`. Changing its condition from `x < -1n` to `x < 0n` fixes the counterexample.
+## What "verified" means
 
-Explore the [examples](examples/README.md), [TypeScript API](packages/docs/docs/api.md) or [contributing guide](CONTRIBUTING.md). [MIT license](LICENSE).
+It means the solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](packages/docs/docs/verification.md#what-you-still-have-to-trust). It does not mean the contract says everything you want. An `amountDue` that always returned `0n` would pass the contract above. Adding `@ensures coupon + credit > price || result === price - coupon - credit` rules that out.
+
+You are trusting RattleScript's translation of your code, Z3, any library contracts used, the JavaScript emitter for `.rts` files, and the JavaScript runtime. A wrong "verified" result is a serious bug. Please [report it](SECURITY.md).
+
+## Relationship to Rattle
+
+RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. RattleScript is an independent project, not affiliated with or endorsed by Anthropic. It borrows the idea of contracts beside code and has no verified backend. See the [detailed comparison](packages/docs/docs/verification.md#how-it-compares-with-rattle).
+
+## Packages and contributing
+
+- [`@rattlescript/cli`](packages/cli) provides the `rts` command ([reference](https://bhouston.github.io/rattlescript/docs/cli)).
+- [`@rattlescript/core`](packages/core) provides `verify` and `compile` for Node.js ([API guide](packages/docs/docs/api.md)).
+
+Browse the [examples](examples/README.md), or read [CONTRIBUTING.md](CONTRIBUTING.md) and [ARCHITECTURE.md](ARCHITECTURE.md) to work on the verifier. Reports of [unsupported syntax](https://github.com/bhouston/rattlescript/issues/new/choose) you need are useful too.
+
+[MIT license](LICENSE)

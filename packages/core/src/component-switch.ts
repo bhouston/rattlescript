@@ -1,9 +1,7 @@
 import { jsdocNumericName } from './jsdoc-numeric.js';
 import ts from 'typescript';
 
-type Arm = { label: string; field: string; value?: string };
-
-function field(expr: ts.Expression) {
+function checkField(expr: ts.Expression) {
   if (
     !ts.isPropertyAccessExpression(expr) ||
     expr.questionDotToken ||
@@ -11,7 +9,6 @@ function field(expr: ts.Expression) {
     !ts.isIdentifier(expr.name)
   )
     throw new Error('Expected a direct field of this');
-  return expr.name.text;
 }
 
 // A switch reading or assigning a single field per case. Its default must
@@ -27,7 +24,7 @@ export function componentSwitch(method: ts.MethodDeclaration) {
     (body.length !== 2 || !end || !ts.isReturnStatement(end) || end.expression?.kind !== ts.SyntaxKind.ThisKeyword)
   )
     throw new Error('Expected return this after a writing switch');
-  function parameter(expr: ts.Expression) {
+  function checkParameter(expr: ts.Expression) {
     if (
       !ts.isIdentifier(expr) ||
       !method.parameters.some(
@@ -37,9 +34,8 @@ export function componentSwitch(method: ts.MethodDeclaration) {
       )
     )
       throw new Error('Expected a numeric parameter');
-    return expr.text;
   }
-  const index = parameter(first.expression);
+  checkParameter(first.expression);
   const clauses = first.caseBlock.clauses;
   const fallback = clauses.at(-1);
   if (
@@ -50,7 +46,6 @@ export function componentSwitch(method: ts.MethodDeclaration) {
     !ts.isThrowStatement(fallback.statements[0]!)
   )
     throw new Error('Expected a throwing default clause');
-  const arms: Arm[] = [];
   const seen = new Set<number>();
   for (const clause of clauses.slice(0, -1)) {
     if (!ts.isCaseClause(clause) || !ts.isNumericLiteral(clause.expression))
@@ -61,7 +56,7 @@ export function componentSwitch(method: ts.MethodDeclaration) {
     const [statement, stop] = clause.statements;
     if (!statement) throw new Error('Switch fallthrough is unsupported');
     if (read && !stop && ts.isReturnStatement(statement) && statement.expression) {
-      arms.push({ label: String(label), field: field(statement.expression) });
+      checkField(statement.expression);
       continue;
     }
     if (
@@ -75,11 +70,8 @@ export function componentSwitch(method: ts.MethodDeclaration) {
       stop.label
     )
       throw new Error('Expected one field assignment and a break');
-    arms.push({
-      label: String(label),
-      field: field(statement.expression.left),
-      value: parameter(statement.expression.right),
-    });
+    checkField(statement.expression.left);
+    checkParameter(statement.expression.right);
   }
-  return { index, arms, read };
+  return true;
 }

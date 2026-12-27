@@ -16,6 +16,7 @@ function fixture(name: string, text: string) {
 const vector = `
 throw new Error('source must not execute');
 export class Vector {
+  x = 0;
   /** @param {Vector} other */
   copy(other) { this.x = other.x; return this; }
   /** @param {number} x */
@@ -60,7 +61,7 @@ test('follows imported chains and detects an overwritten argument without assumi
   const broken = await run('return this.first(target).scale(2).add(this.b);');
   expect(broken.diagnostics[0]).toMatchObject({
     message: 'Postcondition failed',
-    counterexample: { 'alias.this.b.target': 'true' },
+    counterexample: { 'alias.target.this.b': 'true' },
   });
   expect(await run('const b = this.b.x; return this.first(target).scale(2).set(target.x + b);')).toEqual({
     verified: ['Segment.combine'],
@@ -98,6 +99,8 @@ test('preserves evaluated arguments and the most recent write through any alias'
     'ordered',
     `
     class Pair {
+      x = 0;
+      y = 0;
       /** @param {number} x
        * @param {number} y
        */

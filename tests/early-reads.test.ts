@@ -1,0 +1,1042 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+// A constructor that reads a field before it sets it gives `y` the value undefined in Node. The method promises a number.
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-early-reads-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+let count = 0;
+async function check(source: string, { isolated = false, ext = 'js' } = {}) {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const file = join(folder, 'm.' + ext);
+  writeFileSync(file, source + '\n');
+  return verify([file], { isolated });
+}
+const js = (body: string, members = '', before = '', after = '') => `${before}
+export class C {
+  constructor(/** @type {number} */ a) { ${body} }
+  ${members}
+  /** @returns {number}
+   * @ensures result !== result || result <= 0 || result > 0 */
+  read() { return this.y; }
+}
+${after}`;
+const early = /`\w+` is read before the constructor sets it/;
+
+const get = 'get() { return this.x; }';
+const wrong: [name: string, source: string][] = [
+  ['a direct read', js('this.y = this.x; this.x = a;')],
+  ['a read through a local', js('const t = this.x; this.y = t; this.x = a;')],
+  ['a field only set in an if', js('if (a > 5) this.x = 1; this.y = this.x; this.x = a;')],
+  [
+    'a loop that can stop early',
+    js('do { if (a > 0) continue; this.x = a; } while (a > 5); this.y = this.x; this.x = a;'),
+  ],
+  ['an alias', js('const s = this; this.y = s.x; this.x = a;')],
+  ['a pattern', js('const { x } = this; this.y = x; this.x = a;')],
+  ['a method', js('this.y = this.get(); this.x = a;', get)],
+  ['a bound method', js('const g = this.get.bind(this); this.y = g(); this.x = a;', get)],
+  ['a getter', js('this.y = this.v; this.x = a;', 'get v() { return this.x; }')],
+  ['an arrow function', js('const g = () => this.x; this.y = g(); this.x = a;')],
+  ['a callback', js('this.y = 0; [1].forEach(() => { this.y = this.x; }); this.x = a;')],
+  [
+    'a function that gets the object',
+    js('this.y = take(this); this.x = a;', '', 'const take = (/** @type {C} */ c) => c.x;'),
+  ],
+  ['an object that holds the object', js('const o = { c: this }; this.y = o.c.x; this.x = a;')],
+  ['a calculated key', js("const k = 'x'; this.y = this[k]; this.x = a;")],
+  [
+    'the order of class fields',
+    'export class C {\n  y = this.x;\n  x = 1;\n  /** @returns {number}\n   * @ensures result !== result || result <= 0 || result > 0 */\n  read() { return this.y; }\n}',
+  ],
+  [
+    'a method of a subclass that super() calls',
+    js(
+      'this.x = a; this.y = 2; this.init();',
+      'init() {}',
+      '',
+      'export class D extends C {\n  z = 1;\n  init() { this.y = this.z; }\n}',
+    ),
+  ],
+  [
+    'a subclass in an expression',
+    js(
+      'this.x = a; this.y = 2; this.init();',
+      'init() {}',
+      '',
+      'export const D = class extends C {\n  z = 1;\n  init() { this.y = this.z; }\n};',
+    ),
+  ],
+];
+
+describe.each([false, true])('isolated: %s', (isolated) => {
+  test.each(wrong)('rejects %s', async (_, source) => {
+    const report = await check(source, { isolated });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  });
+
+  test.each([
+    ['the field is set first', js('this.x = a; this.y = this.x;')],
+    ['each branch sets it', js('if (a > 5) this.x = 1; else this.x = 2; this.y = this.x;')],
+    ['the other branch throws', js('if (a > 5) throw new Error("a"); this.x = a; this.y = this.x;')],
+    [
+      'a method sets it',
+      js('this.init(a); this.y = this.x;', 'init(/** @type {number} */ a) { this.x = a; }', '').replace(
+        'class C {',
+        'class C {\n  x = 0;',
+      ),
+    ],
+    ['a function runs later', js('const g = () => this.x; this.x = a; this.y = g();')],
+    [
+      'a parameter of the same class',
+      js('this.y = a; if (b) this.x = b.x; else this.x = 0;').replace('*/ a)', '*/ a, /** @type {C | undefined} */ b)'),
+    ],
+    [
+      'an object of the class that knows this one',
+      js(
+        'this.p = b; b.list.push(this); this.y = b.x; this.x = a; this.list = [];',
+        '/** @type {C[]} */\nlist;\n/** @type {C} */\np;\n/** @type {number} */\nx;\n/** @type {number} */\ny;',
+      ).replace('*/ a)', '*/ a, /** @type {C} */ b)'),
+    ],
+  ])('accepts the read if %s', async (_, source) => {
+    const report = await check(source, { isolated });
+    expect(report.diagnostics.map((d) => d.message).join('\n')).not.toMatch(early);
+    expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['C.read']);
+  });
+});
+
+// Each verifies if `x` is set at the top.
+const S = 'const s = this;';
+const some =
+  '/** @returns {{ x?: number }} */ function some(/** @type {number} */ a) { return a > 5 ? { x: a } : {}; }';
+const twins: [name: string, body: string, members?: string, before?: string][] = [
+  ['an object method that returns', `${S} const o = { m() { return 1; } }; this.y = s.x; o.m(); this.x = a;`],
+  ['an object method that sets it later', `${S} const o = { m() { s.x = 1; } }; this.y = s.x; o.m(); this.x = a;`],
+  [
+    'a setter after its getter',
+    'this.y = 0; this.v = 1; this.x = a;',
+    'get v() { return 1; } set v(/** @type {number} */ n) { this.y = this.x; }',
+  ],
+  [
+    'a getter after its setter',
+    'this.y = this.v; this.x = a;',
+    'set v(/** @type {number} */ n) {} get v() { return this.x; }',
+  ],
+  ['a switch without default', `${S} let t = 0; switch (a) { case 1: t = s.x; } this.y = t; this.x = a;`],
+  ['finally', `${S} let t = 0; try { t = s.x; } finally { a++; } this.y = t; this.x = a;`],
+  [
+    'the second round of a loop',
+    `${S} let t = 0; this.y = 0; for (let i = 0; i < 2; i++) { this.y = t; t = s.x; } this.x = a;`,
+  ],
+  [
+    'the second round after continue',
+    `${S} let t = 0; this.y = 0; for (let i = 0; i < 2; i++) { this.y = t; t = s.x; if (a) continue; } this.x = a;`,
+  ],
+  [
+    'a function that runs again',
+    `${S} let t = 0; this.y = 0; const g = () => { this.y = t; }; g(); t = s.x; g(); this.x = a;`,
+  ],
+  [
+    'a function that runs when each field is set',
+    `${S} this.y = 0; const t = s.x; this.x = a; const g = () => { this.y = t; }; g();`,
+  ],
+  ['an async method', 'this.init(); this.y = this.x; this.x = a;', 'async init() { await null; this.x = 1; }'],
+  ['a generator', 'this.init(); this.y = this.x; this.x = a;', '*init() { this.x = 1; }'],
+  [
+    'a tagged template',
+    'this.y = tag`${this}`; this.x = a;',
+    '',
+    '/** @param {TemplateStringsArray} _ @param {C} c */ function tag(_, c) { return c.x; }',
+  ],
+  ['Object.assign with an optional field', 'Object.assign(this, some(a)); this.y = this.x; this.x = a;', '', some],
+  [
+    'a local that gets another object',
+    `${S} let o = /** @type {C | D} */ (this); o = new D(); o.x = 1; this.y = s.x; this.x = a;`,
+    '',
+    'class D { x = 5; }',
+  ],
+  [
+    'a local that is the object in one branch',
+    `${S} let o = /** @type {C | D} */ (new D()); if (a > 5) o = this; o.x = 1; this.y = s.x; this.x = a;`,
+    '',
+    'class D { x = 5; }',
+  ],
+  ['one of two functions', `${S} const g = a > 5 ? () => 0 : () => s.x; this.y = g(); this.x = a;`],
+  [
+    'a function that a variable gets later',
+    `${S} let g = () => s.x; if (a > 5) g = () => 0; this.y = g(); this.x = a;`,
+  ],
+  [
+    'a store in one of two functions',
+    `${S} const g = a > 5 ? () => { s.x = 1; } : () => {}; g(); this.y = s.x; this.x = a;`,
+  ],
+  [
+    'import * as',
+    'this.y = ns.take(this); this.x = a;',
+    '',
+    `import * as ns from './m.js';\nexport /** @param {C} c */ function take(c) { return c.x; }`,
+  ],
+  [
+    'a shorthand member',
+    'this.y = U.take(this); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }\nconst U = { take };',
+  ],
+  [
+    'a static arrow function',
+    'this.y = U.take(this); this.x = a;',
+    '',
+    'class U { static take = (/** @type {C} */ c) => c.x; }',
+  ],
+  [
+    'a second name of a function',
+    'this.y = take2(this); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }\nconst take2 = take;',
+  ],
+  [
+    'a function from a pattern',
+    'this.y = take3(this); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }\nconst { take: take3 } = { take };',
+  ],
+  [
+    'a spread argument',
+    'this.y = take(...[this]); this.x = a;',
+    '',
+    '/** @param {C} c */ function take(c) { return c.x; }',
+  ],
+  [
+    'a rest parameter',
+    'this.y = first(this); this.x = a;',
+    '',
+    '/** @param {...C} cs */ function first(...cs) { return cs[0].x; }',
+  ],
+  ['a default parameter', 'this.y = this.d(); this.x = a;', 'd(c = this) { return c.x; }'],
+  ['a pattern as a default parameter', 'this.y = this.d(); this.x = a;', 'd({ x } = this) { return x; }'],
+  ['a function in a list', `${S} const fs = [() => s.x]; this.y = fs[0](); this.x = a;`],
+  ['a function that a function returns', `${S} const make = () => () => s.x; this.y = make()(); this.x = a;`],
+  ['the object as a result', 'const me = () => this; this.y = me().x; this.x = a;'],
+  ['the object from a getter', 'this.y = this.me.x; this.x = a;', '/** @returns {C} */\n get me() { return this; }'],
+  [
+    'an inherited constructor',
+    'this.y = new H(this).v; this.x = a;',
+    '',
+    'class G { constructor(/** @type {C} */ c) { /** @type {number} */\n this.v = c.x; } } class H extends G {}',
+  ],
+  [
+    'super() of another class',
+    'this.y = new H(this).v; this.x = a;',
+    '',
+    'class G { constructor(/** @type {C} */ c) { /** @type {number} */\n this.v = c.x; } } class H extends G { constructor(/** @type {C} */ c) { super(c); } }',
+  ],
+  [
+    'a class in a constant',
+    'this.y = new H(this).v; this.x = a;',
+    '',
+    'const H = class G { constructor(/** @type {C} */ c) { /** @type {number} */\n this.v = c.x; } };',
+  ],
+  ['a local class', `${S} class H { v = s.x; } this.y = new H().v; this.x = a;`],
+  ['a static field of a local class', `${S} class H { static v = s.x; } this.y = H.v; this.x = a;`],
+  ['a pattern in an assignment', 'let x = 0; ({ x } = this); this.y = x; this.x = a;'],
+  ['a constant key in a pattern', 'const { [K]: q } = this; this.y = q; this.x = a;', '', `const K = 'x';`],
+  ['a store in the default of a pattern', `${S} const { q = (this.x = 1) } = { q: a }; this.y = s.x; this.x = a;`],
+  [
+    'a shorthand property',
+    `${S} this.y = f({ s }); this.x = a;`,
+    '',
+    '/** @param {{ s: C }} o */ function f(o) { return o.s.x; }',
+  ],
+  [
+    'a type with the same members',
+    'this.y = f({ c: this }); this.x = a;',
+    '',
+    '/** @param {{ c: { x: number } }} o */ function f(o) { return o.c.x; }',
+  ],
+  ['a list', '\n /** @type {C[]} */\n const l = []; l.push(this); this.y = l[0].x; this.x = a;'],
+  [
+    'a map',
+    `\n /** @type {Map<string, C>} */\n const m = new Map(); m.set('a', this); this.y = /** @type {C} */ (m.get('a')).x; this.x = a;`,
+  ],
+  [
+    'a variable of the module',
+    'current = this; this.y = now(); this.x = a;',
+    '',
+    '/** @type {C} */\n let current; const now = () => current.x;',
+  ],
+  ['a static field', 'C.last = this; this.y = C.last.x; this.x = a;', '/** @type {C} */\n static last;'],
+];
+
+describe.each([false, true])('with a twin that sets the field first, isolated: %s', (isolated) => {
+  test.each(twins)('%s', async (_, body, members, before) => {
+    const bad = await check(js(body, members, before), { isolated });
+    expect(bad.verified).not.toContain('C.read');
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+    const good = await check(js('this.x = a; ' + body, members, before), { isolated });
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
+  });
+
+  const fields = '/** @type {number} */\nx;\n/** @type {number} */\ny;';
+  // The second constructor differs only in a read that can give undefined.
+  test.each<[name: string, good: string, bad: string, members?: string, before?: string]>([
+    [
+      'an object method that runs later',
+      `${S} const o = { m() { return s.x; } }; this.x = a; this.y = o.m();`,
+      `${S} const o = { m() { return s.x; } }; this.y = o.m(); this.x = a;`,
+    ],
+    [
+      'a setter that returns early for the same value',
+      'this.v = a; this.y = this.x;',
+      'this.y = this.x; this.v = a;',
+      'get v() { return this.x; } set v(/** @type {number} */ n) { if (this.x === n) return; this.x = n; }',
+    ],
+    [
+      'a setter that reads the old value first',
+      'this.v = a; this.y = this.x;',
+      'this.y = this.x; this.v = a;',
+      'get v() { return this.x; } set v(/** @type {number} */ n) { const old = this.x; if (old === n) return; this.x = n; }',
+    ],
+    ['??=', 'this.x ??= a; this.y = this.x;', 'this.x &&= a; this.y = this.x;'],
+    ['||=', 'this.x ||= a; this.y = this.x;', 'this.y = this.x; this.x ||= a;'],
+    [
+      'Object.assign with a typed object',
+      'Object.assign(this, some(a)); this.y = this.x;',
+      'this.y = this.x; Object.assign(this, some(a));',
+      '',
+      'const some = (/** @type {number} */ x) => ({ x });',
+    ],
+    [
+      'Object.assign with options of any type',
+      'Object.assign(this, some); this.y = this.x;',
+      'this.y = this.x; Object.assign(this, some);',
+      '',
+      '/** @type {any} */\nconst some = JSON.parse(\'{"x":1}\');',
+    ],
+  ])('accepts %s', async (_, good, bad, members = '', before = '') => {
+    const report = await check(js(good, `${fields} ${members}`, before), { isolated });
+    expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['C.read']);
+    const rejected = await check(js(bad, `${fields} ${members}`, before), { isolated });
+    expect(rejected.verified).toEqual([]);
+    expect(rejected.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  });
+});
+
+test('trusts the fields of a class without a source, and follows a store through super', async () => {
+  const contract = '/** @ensures result === true */';
+  const source = (base: string, body: string) => `${base}
+export class C extends B {
+  y: number;
+  constructor() { super(); ${body} }
+}
+${contract}
+export function f(c: C): boolean { return typeof c.y === 'number'; }`;
+  const read = 'this.y = this.x;';
+  const declared = await check(source('declare class B { x: number; constructor(); }', read), { ext: 'ts' });
+  expect(declared.verified, JSON.stringify(declared.diagnostics)).toEqual(['f']);
+  const written = 'class B { x!: number; set v(n: number) { this.x = n; } }';
+  const missing = await check(source(written, `const s = this; this.y = s.x;`), { ext: 'ts' });
+  expect(missing.verified).toEqual([]);
+  expect(missing.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  const stored = await check(source(written, `super.v = 1; const s = this; this.y = s.x;`), { ext: 'ts' });
+  expect(stored.verified, JSON.stringify(stored.diagnostics)).toEqual(['f']);
+});
+
+const inTypeScript = (body: string) => `export class C {
+  x: number;
+  y: number;
+  constructor(a: number) { const s = this; ${body} }
+}
+/** @ensures result === true */
+export function f(c: C): boolean { return typeof c.y === 'number'; }
+export class User {
+  n = 0;
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(c: C): number { return c.y; }
+}
+/** @ensures Object.is(result, n) */
+export function other(n: number): number { return n; }`;
+
+test('rejects a function and a class that read such an object in TypeScript', async () => {
+  const bad = await check(inTypeScript('this.y = s.x; this.x = a;'), { ext: 'ts' });
+  expect(bad.verified).toEqual(['other']);
+  expect(bad.diagnostics[0]).toMatchObject({ message: expect.stringMatching(early), line: 4 });
+  const good = await check(inTypeScript('this.x = a; this.y = s.x;'), { ext: 'ts' });
+  expect(good.verified.toSorted()).toEqual(['User.read', 'f', 'other']);
+});
+
+test('an augmentation that names such a class spares other code', async () => {
+  const source = (hidden: string) => `export class C {
+  x: number;
+  y: number;
+  constructor(a: number) { const s = this; this.y = s.x; this.x = a; }
+}
+declare global {
+  interface Registry {
+    c: C;
+    ${hidden}
+    n: number;
+  }
+}
+/** @ensures result === true */
+export function f(r: Registry): boolean { return typeof r.c.y === 'number'; }
+/** @ensures Object.is(result, n) */
+export function other(n: number): number { return n; }`;
+  const report = await check(source(''), { ext: 'ts' });
+  expect(report.verified).toEqual(['other']);
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  // A hidden error there can change the types of all code.
+  const hidden = await check(source('// @ts-ignore\n    m: Missing;'), { ext: 'ts' });
+  expect(hidden.verified).toEqual([]);
+  expect(hidden.diagnostics.map((d) => d.message).join('\n')).toMatch(/suppressions are unsupported/);
+});
+
+const unset = /^y can be undefined in a new /;
+const number = '@ensures result !== result || result <= 0 || result > 0';
+const jsReads = (constructor: string, members = '', after = '') => `export class C {
+  constructor(/** @type {number} */ a) { this.x = 1; ${constructor} }
+  ${members}
+  /** @returns {number}
+   * ${number} */
+  read() { return this.y; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.x) */
+  other() { return this.x; }
+  /** @param {number} v
+   * @ensures Object.is(this.x, old(this.x)) */
+  put(v) { this.y = v; }
+}
+${after}`;
+
+describe.each([false, true])('a field that the constructor can leave without a value, isolated: %s', (isolated) => {
+  test.each([
+    ['is only set in an if', jsReads('if (a > 0) this.y = a;')],
+    ['is set after a return', jsReads('if (a > 0) return; this.y = a;')],
+    ['is set in all but the last arm', jsReads('if (a > 0) this.y = 1; else if (a < 0) this.y = 2;')],
+    ['is set in one arm, and another field in the other', jsReads('if (a > 0) this.y = 1; else this.x = 2;')],
+    ['is set in a switch without a default', jsReads('switch (a) { case 1: this.y = 1; break; case 2: this.y = 2; }')],
+    ['is not set in one case', jsReads('switch (a) { case 1: break; default: this.y = 2; }')],
+    ['is only set by another method', jsReads('', 'init() { this.y = 1; }')],
+    ['is declared without a value', jsReads('', '/** @type {number} */\n  y;')],
+    [
+      'is declared again in a subclass',
+      jsReads('this.y = a;', '', 'export class D extends C {\n  /** @type {number} */\n  y;\n}'),
+    ],
+  ])('is rejected in a method that reads it if it %s', async (_, source) => {
+    const { verified, diagnostics } = await check(source, { isolated });
+    expect(verified).toEqual(['C.other', 'C.put']);
+    expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(unset));
+  });
+
+  test.each([
+    ['both branches', jsReads('if (a > 0) this.y = a; else this.y = 0;')],
+    ['every arm', jsReads('if (a > 0) this.y = 1; else if (a < 0) { this.y = 2; } else this.y = 3;')],
+    ['every case', jsReads('switch (a) { case 1: this.y = 1; break; case 2: default: this.y = 2; }')],
+    ['a method that it calls', jsReads('this.init();', 'init() { this.y = 1; }')],
+    ['every path that does not throw', jsReads("if (a > 0) this.y = a; else throw new Error('a');")],
+  ])('is read if the constructor sets it in %s', async (_, source) => {
+    const { verified } = await check(source, { isolated });
+    expect(verified.toSorted()).toEqual(['C.other', 'C.put', 'C.read']);
+    const wrong = await check(source.replace(number, '@ensures result > 5'), { isolated });
+    expect(wrong.verified.toSorted()).toEqual(['C.other', 'C.put']);
+    expect(wrong.diagnostics.map((d) => d.message).join('\n')).not.toMatch(/can be undefined/);
+  });
+});
+
+// Node leaves `y` without a value for some argument in each of these.
+test.each([
+  ['a store in one arm', 'a > 0 ? (this.y = 1) : 0;'],
+  ['a default of a pattern', 'const { q = (this.y = 1) } = { q: a };'],
+  ['a pattern without a value', '({ q: this.y } = {});'],
+  ['a store in a loop', 'for (let i = 0; i < a; i++) this.y = 1;'],
+  ['a function that is not called', 'const f = () => { this.y = 1; };'],
+  ['one of two functions', 'const f = a > 0 ? () => { this.y = 1; } : () => {}; f();'],
+  ['an early return in a function', 'const f = () => { if (a > 0) return; this.y = 1; }; f();'],
+  ['an early return in a method', 'this.init(a);', 'init(k) { if (k > 0) return; this.y = 1; }'],
+  ['a function that always throws', 'const f = a > 9 ? () => { throw a; } : () => {}; f();'],
+  ['another object in a variable', 'let s = this; s = { y: 0 }; s.y = 1;'],
+  ['a method on another object', 'this.init.call({});', 'init() { this.y = 1; }'],
+  ['a method that a field replaces', 'this.init = () => {}; this.init();', 'init() { this.y = 1; }'],
+  ['a method that a subclass replaces', 'this.init();', 'init() { this.y = 1; }', 'class D extends C { init() {} }'],
+  ['an async method', 'this.init();', 'async init() { await 0; this.y = 1; }'],
+  ['a generator', 'this.init();', '*init() { this.y = 1; }'],
+  ['a delete', "this.y = 1; Reflect.deleteProperty(this, 'y');"],
+  ['a property without a value', "Object.defineProperty(this, 'y', {});"],
+  ['a property that can be undefined', "Object.defineProperty(this, 'y', { value: [a].at(9) });"],
+  ['a value that a property replaces', "this.y = 1; Object.defineProperty(this, 'y', { value: [a].at(9) });"],
+  [
+    'a delete in a method, after every field is set',
+    'this.y = 1; this.wipe();',
+    "wipe() { Reflect.deleteProperty(this, 'y'); }",
+  ],
+  // Another function runs in place of the one that throws, so the constructor goes on.
+  ['a call of a function that can be another one', 'const f = a > 9 ? () => { throw a; } : () => {}; f.call(this);'],
+  ['a method that throws and that a field replaces', 'this.m = () => {}; this.m();', 'm() { throw 1; }'],
+  [
+    'a method that throws in the base class of a parameter',
+    'reg.add(this);',
+    '',
+    `class Reg { add(/** @type {C} */ c) { throw new Error('abstract'); } }
+class Mem extends Reg { add(/** @type {C} */ c) {} }
+/** @type {Reg} */
+const reg = new Mem();`,
+  ],
+  [
+    'a method that a subclass replaces, with another name for the class',
+    'this.init();',
+    'init() { this.y = 1; }',
+    'const X = C;\nclass D extends X { init() {} }',
+  ],
+  [
+    'a method that a subclass replaces, with the class in an object',
+    'this.init();',
+    'init() { this.y = 1; }',
+    'const N = { C };\nclass D extends N.C { init() {} }',
+  ],
+])('does not count %s as a value', async (_, constructor, members = '', after = '') => {
+  const source = jsReads(constructor, '/** @type {number} */\n  y;\n  ' + members, after);
+  const { verified, diagnostics } = await check(source, { isolated: true });
+  expect(verified).not.toContain('C.read');
+  expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(unset));
+});
+
+test('a postcondition can read what the method stores', async () => {
+  const source = (body: string, claim = 'Object.is(this.y, v)') => `export class C {
+  /** @param {number} v
+   * @ensures ${claim} */
+  put(v) { ${body} }
+}`;
+  const verified = async (...args: [string, string?]) => (await check(source(...args), { isolated: true })).verified;
+  expect(await verified('this.y = v;')).toEqual(['C.put']);
+  expect(await verified('this.y = v + 1;')).toEqual([]);
+  expect(await verified('if (v > 0) this.y = v;', 'v > 0 ? this.y === v : true')).toEqual([]);
+  expect(await verified('if (v > 0) return; this.y = v;', 'this.y <= 0 || this.y > 0 || this.y !== this.y')).toEqual(
+    [],
+  );
+  expect(await verified('this.y = v;', 'old(this.y) <= 0 || old(this.y) > 0 || old(this.y) !== old(this.y)')).toEqual(
+    [],
+  );
+});
+
+test('a method can read a field after a statement that stores it', async () => {
+  const run = async (body: string, claim = 'Object.is(result, v + 1)') => {
+    const source = `export class C {
+  /** @param {number} v
+   * @param {C} c
+   * @returns {number}
+   * @ensures ${claim} */
+  put(v, c) { ${body} }
+  get got() { return this.y; }
+}`;
+    const { verified, diagnostics } = await check(source, { isolated: true });
+    return verified.length ? 'verified' : diagnostics.map((d) => d.message.replace(/ in a new .*/, ''));
+  };
+  expect(await run('this.y = v; return this.y + 1;')).toBe('verified');
+  expect(await run('this.y = v; if (v > 0) { return this.y + 1; } return v + 1;')).toBe('verified');
+  expect(await run('this.y = v; return this.y;')).toEqual(['Postcondition failed']);
+  for (const body of [
+    'const o = this.y; this.y = v; return o;',
+    'if (v > 0) this.y = v; return this.y;',
+    'if (v > 0) { this.y = v; return this.y; } return 1;',
+    'this.y = v; return c.y;',
+    'this.y = this.y + 1; return 1;',
+    // The getter comes later in the file, but it runs first.
+    'const o = this.got; this.y = v; return o;',
+  ])
+    expect([body, await run(body, number.replace('@ensures ', ''))]).toEqual([body, ['y can be undefined']]);
+});
+
+test('a field without a type that gets an optional parameter can be undefined', async () => {
+  const source = (parameter: string) => `export class C {
+  /** @param {number} ${parameter} */
+  constructor(b) { this.y = b; }
+  /** @returns {number}
+   * ${number} */
+  read() { return this.y; }
+}`;
+  expect((await check(source('b'), { isolated: true })).verified).toEqual(['C.read']);
+  const { verified, diagnostics } = await check(source('[b]'), { isolated: true });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(unset));
+});
+
+test.each([
+  ['a private field', 'this.#y = b;', '#y'],
+  ['a field that the class declares', 'this.y = b;', 'y'],
+  ['a logical assignment', 'this.y = 1; this.y &&= b;', 'y', ''],
+  ['a logical assignment to a string key', "this.y = 1; this['y'] &&= b;", 'y', ''],
+  ['one arm of a conditional', 'this.y = b > 5 ? 1 : b;', 'y', ''],
+])(
+  'counts an optional parameter in %s as a value that can be undefined',
+  async (_, store, field, head = field + ';') => {
+    const source = (parameter: string) => `export class C {
+  ${head}
+  /** @param {number} ${parameter} */
+  constructor(b) { ${store} }
+  /** @returns {number}
+   * ${number} */
+  read() { return this.${field}; }
+}`;
+    expect((await check(source('b'), { isolated: true })).verified).toEqual(['C.read']);
+    expect((await check(source('[b]'), { isolated: true })).verified).toEqual([]);
+  },
+);
+
+test('defineProperty with a shorthand value sets a field if the value cannot be undefined', async () => {
+  const source = (value: string) =>
+    jsReads(
+      `const value = ${value}; Object.defineProperty(this, 'y', { value, writable: true });`,
+      '/** @type {number} */\n  y;\n',
+    );
+  expect((await check(source('a'), { isolated: true })).verified).toContain('C.read');
+  expect((await check(source('[a].at(9)'), { isolated: true })).verified).not.toContain('C.read');
+});
+
+test('a field without a type that copies a field of another object is as certain as that field', async () => {
+  const source = (store: string, from: string, a: string) => `export class C {
+  /**
+   * @param {C | null} o
+   * @param {number} v
+   * @param {number} [b]
+   */
+  constructor(o, v, b) {
+    this.a = ${a};
+    ${store.replace('from', from)}
+  }
+  /** @returns {number}
+   * ${number} */
+  read() { return this.y; }
+}`;
+  for (const store of ['if (o) { this.y = o.from; } else { this.y = v; }', 'this.y = o ? o.from : v;']) {
+    const run = async (from: string, a: string) => (await check(source(store, from, a), { isolated: true })).verified;
+    expect(await run('y', 'b')).toEqual(['C.read']);
+    expect(await run('a', 'v')).toEqual(['C.read']);
+    expect(await run('a', 'b')).toEqual([]);
+  }
+});
+
+test('a loop invariant can read a field below a statement that stores it', async () => {
+  const source = (first: string, claim: string, last = '') => `export class C {
+  /** @param {number} v
+   * @returns {number}
+   * @ensures Object.is(result, v) */
+  put(v) {
+    ${first}
+    let i = 0;
+    /** @invariant ${claim}
+     * @invariant i >= 0 && i <= 2
+     * @decreases 2 - i */
+    while (i < 2) { i++; }
+    ${last}
+    return this.y;
+  }
+}`;
+  const run = async (...args: [string, string, string?]) => {
+    const { verified, diagnostics } = await check(source(...args), { isolated: true });
+    return verified.length ? 'verified' : diagnostics[0]!.message;
+  };
+  expect(await run('this.y = v;', 'Object.is(this.y, v)')).toBe('verified');
+  expect(await run('this.y = v;', 'this.y === 1')).not.toMatch(unset);
+  expect(await run('this.y = v;', 'this.y === 1')).not.toBe('verified');
+  expect(await run('', 'this.y <= 0 || this.y > 0 || this.y !== this.y', 'this.y = v;')).toMatch(unset);
+});
+
+test('a field that the class neither declares nor sets is an input of an isolated check', async () => {
+  const source = jsReads('').replace(/ {2}\/\*\* @param \{number\} v[^]*?\n {2}put.*\n/, '');
+  expect((await check(source, { isolated: true })).verified).toEqual(['C.read', 'C.other']);
+});
+
+test.each([
+  ['a read of this', 'read(): number { return this.y; }'],
+  ['a read of a parameter', 'read(c: C): number { return c.y; }'],
+  ['a getter', 'read(): number { return this.got; }'],
+  ['a method', 'read(): number { return this.get(); }'],
+  ['an assignment that calculates', 'read(): number { this.y += 1; return 1; }'],
+  ['a value of a field without a type', 'read(): number { return this.part.y; }'],
+])('rejects %s of a field that ! declares and nothing sets', async (_, read) => {
+  const source = (field: string) => `export class Part { ${field} }
+export class C {
+  ${field}
+  part = new Part();
+  get got(): number { return this.y; }
+  get(): number { return this.y; }
+  /** ${number} */
+  ${read}
+}`;
+  const bad = await check(source('y!: number;'), { ext: 'ts' });
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(unset));
+  expect((await check(source('y: number = 1;'), { ext: 'ts' })).verified).toEqual(['C.read']);
+});
+
+test.each([
+  ['@requires this.y >= 0', '@ensures result === 1', '1'],
+  // Both sides of the comparison are false for undefined.
+  ['@requires !(this.y <= 0 || this.y > 0) && this.y === this.y', '@ensures result === 1', '2'],
+  ['@requires true', '@ensures this.y <= 0 || this.y > 0 || this.y !== this.y', '1'],
+])('rejects a contract that reads such a field: %s', async (requires, ensures, value) => {
+  const source = `export class C {
+  y!: number;
+  /** ${requires}
+   * ${ensures} */
+  read(): number { return ${value}; }
+}`;
+  const { verified, diagnostics } = await check(source, { ext: 'ts' });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(unset));
+});
+
+test('trusts an abstract field, and looks at the class that declares it', async () => {
+  const source = (field: string) => `export abstract class C {
+  abstract y: number;
+  /** ${number} */
+  read(): number { return this.y; }
+}
+export class D extends C { ${field} }`;
+  expect((await check(source('y = 1;'), { ext: 'ts' })).verified).toEqual(['C.read']);
+  expect((await check(source('y!: number;'), { ext: 'ts' })).verified).toEqual([]);
+});
+
+describe('a method and a class with an early read in a namespace', () => {
+  const files = {
+    'early.ts': `export class Early {
+  width!: number;
+  constructor(options: { width?: number }) { this.update(options); }
+  update(options: { width?: number }) { this.width = options.width ?? this.width; }
+}`,
+    'mixins.d.ts': `declare global {
+  namespace Mix {
+    interface Other { early: import('./early.ts').Early }
+    interface Point {}
+    interface Chained extends Other {}
+    type Alias = Other['early'];
+    interface Free { free: number }
+    namespace Inner { interface Deep { early: Alias } interface Clear { free: number } }
+    const table: { early: import('./early.ts').Early };
+    const count: number;
+  }
+}
+export {};`,
+  };
+  async function run(point: string, more: Record<string, string> = {}) {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const all: Record<string, string> = { ...files, 'point.ts': point, ...more };
+    for (const [name, text] of Object.entries(all)) writeFileSync(join(folder, name), text + '\n');
+    const report = await verify(Object.keys(all).map((name) => join(folder, name)));
+    const messages = report.diagnostics.map((d) => d.message);
+    return {
+      verified: report.verified,
+      messages: messages.filter((m) => !m.startsWith('Unsupported top-level class')),
+    };
+  }
+  const point = (parameter: string, body = 'return 1;', before = '') => `${before}
+export class Point {
+  x = 0;
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+}
+/** ${number} */
+export function read(${parameter}): number { ${body} }`;
+
+  test.each([
+    [
+      'an empty interface that the class extends',
+      point('a: number', 'return a;', 'export interface Point extends Mix.Point {}'),
+    ],
+    ['a parameter', point('o: Mix.Free', 'return o.free;')],
+    ['a namespace in a namespace', point('o: Mix.Inner.Clear', 'return o.free;')],
+    ['an indexed access type', point("o: Mix.Free['free']", 'return o;')],
+  ])('does not connect them through another interface: %s', async (_, source) => {
+    const { verified, messages } = await run(source);
+    expect(messages).toEqual([]);
+    expect(verified).toEqual(expect.arrayContaining(['Point.one', 'read']));
+  });
+
+  const w = 'return o.early.width;';
+  test.each([
+    ['an interface', point('o: Mix.Other', w), {}],
+    ['an interface that extends it', point('o: Mix.Chained', w), {}],
+    ['an interface of the file that extends it', point('o: Own', w, 'interface Own extends Mix.Other {}'), {}],
+    ['a namespace in a namespace', point('o: Mix.Inner.Deep', w), {}],
+    ['an indexed access type', point("o: Mix.Other['early']", 'return o.width;'), {}],
+    ['a type alias', point('o: Mix.Alias', 'return o.width;'), {}],
+    ['an intersection', point('o: Mix.Point & Mix.Other', w), {}],
+    ['a mapped type', point("o: Pick<Mix.Other, 'early'>", w), {}],
+    ['typeof a constant', point('o: typeof Mix.table', w), {}],
+    ['typeof the namespace', point('o: typeof Mix', 'return o.table.early.width;'), {}],
+    ['an alias of the interface', point('o: Short', w, 'import Short = Mix.Other;'), {}],
+    ['a pattern', point('{ early }: Mix.Other', 'return early.width;'), {}],
+    [
+      'an interface merged in the same namespace',
+      point('o: Mix.Point', w),
+      { 'more.d.ts': "declare global { namespace Mix { interface Point { early: Other['early'] } } }\nexport {};" },
+    ],
+    [
+      'an interface that a file adds to another module',
+      point('o: Holder', w, "import type { Holder } from './holder.ts';"),
+      {
+        'holder.ts': 'export interface Holder { free: number }',
+        'more.d.ts': "declare module './holder.ts' { interface Holder extends Mix.Other {} }\nexport {};",
+      },
+    ],
+    [
+      'an interface merged with a namespace',
+      point('o: Both.Part', w),
+      {
+        'more.d.ts':
+          'declare interface Both { free: number }\ndeclare namespace Both { interface Part extends Mix.Other {} }',
+      },
+    ],
+    ['an interface merged with a class', point('o: Point', w, 'export interface Point extends Mix.Other {}'), {}],
+  ])('stops a function that reads the field: %s', async (_, source, more) => {
+    const { verified, messages } = await run(source, more);
+    expect(verified).not.toContain('read');
+    expect(messages).toEqual(expect.arrayContaining([expect.stringMatching(early)]));
+  });
+});
+
+describe('a value that TypeScript does not see is missing', () => {
+  const claim = '/** @ensures result !== result || result <= 0 || result > 0 */\n';
+  const member = claim + 'read(): number { return this.y; }\n';
+  const reader = claim + 'export function get(c: C): number { return c.y; }\n';
+  const cls = (code: string) => `export class C { ${code}\n${member}}\n${reader}`;
+  test.each([
+    ['undefined!', cls('y: number = undefined!;')],
+    ['undefined as any', cls('y: number = undefined as any;')],
+    ['null!', cls('y: number = null!;')],
+    ['two casts', cls('y: number = undefined as unknown as number;')],
+    ['void 0', cls('y: number = void 0 as any;')],
+    ['a store in the constructor', cls('y: number; constructor() { this.y = undefined!; }')],
+    ['one arm', cls('y: number; constructor(a: boolean) { this.y = a ? 1 : undefined!; }')],
+    ['a later store in the constructor', cls('y: number = 1; constructor() { this.y = undefined!; }')],
+    ['a field that the constructor deletes', cls('y: number = 1; constructor() { delete (this as any).y; }')],
+  ])('rejects %s', async (_, source) => {
+    const { verified, diagnostics } = await check(source, { ext: 'ts' });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/hides that the value is missing|y can be undefined in a new C/),
+    );
+  });
+
+  test.each([
+    ['a store that follows', cls('y: number = undefined!; constructor() { this.y = 1; }')],
+    ['another field', cls('y: number = 1; z: number = undefined!;')],
+  ])('accepts %s', async (_, source) => {
+    expect((await check(source, { ext: 'ts' })).verified.toSorted()).toEqual(['C.read', 'get']);
+  });
+
+  test('rejects a method after a store in another method, and not one that reads another field', async () => {
+    const other = claim + 'other(): number { return this.z; }\n';
+    const code = (value: string) => `export class C { y: number = 1; z: number = 1; stop() { this.y = ${value}; }
+${member}${other}}\n`;
+    expect((await check(code('undefined!'), { ext: 'ts' })).verified).toEqual(['C.other']);
+    expect((await check(code('2'), { ext: 'ts' })).verified).toEqual(['C.read', 'C.other']);
+    const outside = (await check(code('2') + 'class D { constructor(c: C) { c.y = null!; } }', { ext: 'ts' })).verified;
+    expect(outside).toEqual(['C.other']);
+  });
+
+  const shape = 'export interface S { y: number }\n';
+  const get = claim + 'export function get(s: S): number { return s.y; }\n';
+  const box = 'export class Box { s: S = new C();\n' + claim + 'read(): number { return this.s.y; } }\n';
+  const uses: [name: string, code: string, name: string][] = [
+    ['an argument', shape + get + 'export const v = get(new C());\n', 'get'],
+    ['a field of a class', shape + box, 'Box.read'],
+    ['an alias of a type', 'type S = { y: number };\n' + box, 'Box.read'],
+    [
+      'a type without a name',
+      claim + 'export function get(s: { y: number }): number { return s.y; }\nexport const v = get(new C());\n',
+      'get',
+    ],
+    ['a result', shape + get + 'export const make = (): S => new C();\n', 'get'],
+    ['an array', shape + get + 'const all: C[] = [];\nexport const v = (f: (s: S[]) => void) => f(all);\n', 'get'],
+    ['a cast', shape + get + 'export const v = (c: C) => c as S;\n', 'get'],
+    [
+      'two steps',
+      shape +
+        'interface T { y: number; z: number }\nexport const t: T = new C();\n' +
+        get +
+        'export const v = get(t);\n',
+      'get',
+    ],
+    [
+      'an interface that extends it',
+      shape + 'interface T extends S { z: number }\nexport const t: T = new C();\n' + get,
+      'get',
+    ],
+  ];
+  test.each(uses)('an object behind an interface: %s', async (_, code, name) => {
+    const verdict = async (field: string) =>
+      (await check(`class C { ${field}; z: number = 1 }\n${code}`, { ext: 'ts' })).verified;
+    expect(await verdict('y!: number')).toEqual([]);
+    expect(await verdict('y: number = 1')).toEqual([name]);
+  });
+
+  test('an interface that no such object gets', async () => {
+    const code = `class C { y!: number }\nexport const c = new C();\n${shape}${get}export const v = get({ y: 1 });\n`;
+    expect((await check(code, { ext: 'ts' })).verified).toEqual(['get']);
+  });
+
+  test('an imported interface', async () => {
+    const verdict = async (field: string) => {
+      const folder = join(directory, String(++count));
+      mkdirSync(folder);
+      writeFileSync(join(folder, 's.ts'), shape);
+      writeFileSync(
+        join(folder, 'm.ts'),
+        `import type { S as T } from './s.js';\nclass C { ${field} }\n${box.replace('s: S', 's: T')}`,
+      );
+      return (await verify([join(folder, 'm.ts')])).verified;
+    };
+    expect(await verdict('y!: number')).toEqual([]);
+    expect(await verdict('y: number = 1')).toEqual(['Box.read']);
+  });
+});
+
+describe('a member without a contract that only tests a field', () => {
+  const late = '\n /** @type {Root} */\n this.late = new Root();';
+  const classes = (init: string, body: string, use = 'e.init();') => `export class Root {
+  constructor() {
+    /** @type {number} */
+    this.n = 0; }
+}
+export class Early extends Root {
+  constructor() { super(); ${body} }
+  ${init}
+}
+export class Other {
+  constructor() {
+    /** @type {number} */
+    this.q = 1; }
+  /** @param {Early} e
+   * @returns {void}
+   * @requires e.n === 0
+   * @ensures e.n === 0 */
+  use(e) { ${use} }
+}`;
+  const testsLate = 'init() { if (this.late === undefined) this.n = 3; }';
+  const call = 'new Other().use(this);';
+  describe.each([false, true])('isolated: %s', (isolated) => {
+    test.each([
+      ['=== undefined', testsLate],
+      ['== null', 'init() { if (this.late == null) this.n = 3; }'],
+      ['!', 'init() { if (!this.late) this.n = 3; }'],
+      ['another member', 'init() { this.more(); }\n more() { if (this.late === undefined) this.n = 3; }'],
+    ])('rejects a proof that takes it in: %s', async (_, init) => {
+      const { verified, diagnostics } = await check(classes(init, call + late), { isolated });
+      expect(verified).toEqual([]);
+      expect(diagnostics.map(({ message }) => message)).toContainEqual(expect.stringMatching(early));
+      expect((await check(classes(init, late + call), { isolated })).verified).toEqual(['Other.use']);
+    });
+
+    test('accepts one that only the constructor calls', async () => {
+      expect((await check(classes(testsLate, 'this.init();' + late), { isolated })).verified).toEqual(['Other.use']);
+      // The first call has a contract around it, and the second does not.
+      expect((await check(classes(testsLate, 'this.init();' + call + late), { isolated })).verified).toEqual([]);
+    });
+  });
+
+  test('rejects one that has to keep the invariant of its class', async () => {
+    const code = (body: string) => `/** @invariant this.n >= 0 */
+export class A {
+  constructor() {
+    /** @type {number} */
+    this.n = 0;
+    ${body} }
+  /** @returns {number}
+   * @ensures result >= 0 */
+  get() { return this.n; }
+  init() { if (this.late === undefined) this.n = -1; }
+}
+export class Root { constructor() {
+    /** @type {number} */
+    this.z = 1; } }`;
+    expect((await check(code('this.init();' + late))).verified).toEqual([]);
+    expect((await check(code(late))).verified).toEqual(['A.constructor', 'A.get', 'A.init']);
+  });
+});
+
+// What the walk finds only by its type can be other code, or not run at all. So a store in it does not count.
+test.each([
+  ['a default that takes the place of a field', `${S} const { x = (s.x = 1) } = this; this.y = s.x; this.x = a;`, ''],
+  ['a test with typeof', `if (typeof (this.y && this.x) !== 'number') this.x = 1; this.y = this.x;`, ''],
+  [
+    'the object as a result',
+    `${S} const pick = () => (a > 5 ? s : new D()); pick().x = 1; this.y = s.x; this.x = a;`,
+    'class D { x = 5; }',
+  ],
+  [
+    'a function that a function returns',
+    `${S} const make = () => (a > 5 ? () => { s.x = 1; } : () => {}); make()(); this.y = s.x; this.x = a;`,
+    '',
+  ],
+  [
+    'another class',
+    `${S} const make = (/** @type {new () => object} */ K) => new K(); make(class { constructor() { s.x = 1; } }); this.y = s.x; this.x = a;`,
+    '',
+  ],
+  ['the default of a parameter', `${S} const f = (b = (s.x = 1)) => b; f(2); this.y = s.x; this.x = a;`, ''],
+  [
+    'a default in the pattern of a parameter',
+    `${S} const f = ({ b = (s.x = 1) }) => b; f({ b: 2 }); this.y = s.x; this.x = a;`,
+    '',
+  ],
+])('does not count a store in %s', async (_, body, before) => {
+  const report = await check(js(body, '/** @type {number} */\nx;\n/** @type {number} */\ny;', before));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+});
+
+test('takes no longer for a chain of calls', async () => {
+  const report = await check(js(`const t = 'a'${'.trim()'.repeat(40)}; this.x = a; this.y = this.x;`));
+  expect(report.verified).toEqual(['C.read']);
+});
+
+test.each([
+  ['a variable without a first value', 'let self; self = this; self.x = a; this.y = this.x;'],
+  [
+    'a store in each of two functions',
+    `${S} const g = a > 5 ? () => { s.x = 1; } : () => { s.x = 2; }; g(); this.y = s.x;`,
+  ],
+  [
+    'a list that gets the object',
+    'registry.push(this); this.y = a; this.x = a;',
+    '/** @type {C[]} */\n const registry = [];',
+  ],
+])('accepts %s', async (_, body, before = '') => {
+  const report = await check(js(body, '/** @type {number} */\nx;\n/** @type {number} */\ny;', before));
+  expect(report.verified, JSON.stringify(report.diagnostics)).toEqual(['C.read']);
+});
+
+test('a class that is refused because of another file has its problem there', async () => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const cls = (name: string) => `export class ${name} {
+  constructor() { this.n = 0; }
+  /** @returns {number}
+   * @ensures Object.is(result, this.n) */
+  get() { return this.n; }
+}
+`;
+  const derived = `import { Root } from './root.js';
+export class Early extends Root {
+  constructor() {
+    super();
+    this.m = this.late;
+    this.late = 1;
+  }
+}
+`;
+  const files = ['root.js', 'main.js'].map((name) => join(folder, name));
+  writeFileSync(files[0]!, cls('Root'));
+  // The rewritten main.js has fewer lines than the read has in the original.
+  writeFileSync(files[1]!, `import './root.js';\n${'//\n'.repeat(20)}${derived}${cls('Other')}`);
+  for (const isolated of [true, false]) {
+    const { verified, diagnostics } = await verify(files, { isolated });
+    expect(verified).toEqual(['Other.get']);
+    expect(diagnostics.filter((d) => early.test(d.message))).toMatchObject([{ file: files[1], line: 26 }]);
+  }
+});

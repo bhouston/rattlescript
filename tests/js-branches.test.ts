@@ -59,7 +59,7 @@ test.skipIf(!existsSync(math))('exercises the original Box3.getBoundingSphere ca
   */
  sphere(b,target){return b.getBoundingSphere(target);}
  }`);
-  expect(result.diagnostics[0]?.message).toMatch(/assignment/);
+  expect(result.diagnostics[0]?.message).toBe("Unknown or unsupported variable '_vector'");
 });
 test.skipIf(!existsSync(math))('follows Vector3 clone and the two-coordinate set overload', async () => {
   const result = await check(`${imported('Vector3')}
@@ -75,6 +75,7 @@ test.skipIf(!existsSync(math))('follows Vector3 clone and the two-coordinate set
 });
 const example = `
 class Point {
+ x=0;
  /** @param {number} x
   * @param {boolean} [double=true]
   * @param {number} [shift=3]
@@ -107,7 +108,7 @@ test('rejects unsupported defaults, missing required arguments and unresolved di
     /parameter default/,
   );
   expect((await check(example.replace('this.x,false', 'undefined,false'))).diagnostics[0]?.message).toMatch(
-    /Missing required/,
+    /Expected every argument of out\.set/,
   );
   expect((await check(example.replace('out.set', 'out.unknown'))).diagnostics[0]?.message).toMatch(
     /unique synchronous instance method/,

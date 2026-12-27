@@ -1,16 +1,47 @@
 import { dirname, relative, sep, isAbsolute } from 'node:path';
 import ts from 'typescript';
-import type { Diagnostic, Expr, Fn } from './ir.js';
+import { mayThrow } from './engine.js';
+import {
+  declaredName,
+  elementSort,
+  isArray,
+  isConversion,
+  isGeneric,
+  isNullable,
+  sortParts,
+  type ArraySort,
+  type Diagnostic,
+  type Expr,
+  type Fn,
+  type Param,
+  type Sort,
+} from './ir.js';
 
 // Substitute concrete literals so parameter names cannot shadow the test harness.
 function render(expr: Expr, bindings: Map<string, string>): string | undefined {
   const print = (e: Expr) => render(e, bindings);
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (expr.kind) {
     case 'literal':
       if (typeof expr.value === 'string') return JSON.stringify(expr.value);
       return String(expr.value) + (typeof expr.value === 'bigint' ? 'n' : '');
     case 'convert':
       return print(expr.operand);
+    case 'test': {
+      const operand = expr.operand && print(expr.operand);
+      if (!operand) return;
+      if (expr.test === 'typeof') return `(typeof ${operand} === ${JSON.stringify(expr.of)})`;
+      return expr.test === 'isArray' ? `Array.isArray(${operand})` : `(${operand} instanceof ${expr.of})`;
+    }
+    case 'lengthOf': {
+      const operand = print(expr.operand);
+      return operand && `(${operand}).length`;
+    }
+    case 'date': {
+      if (expr.of !== 'time' && expr.of !== 'new') return;
+      const operand = print(expr.operand);
+      return operand && `new Date(${operand}).getTime()`;
+    }
     case 'var':
       return bindings.get(expr.name);
     case 'unary': {
@@ -26,11 +57,21 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
     case 'string': {
       const [receiver, ...args] = expr.args.map(print);
       if (!receiver || args.includes(undefined)) return;
+      if (expr.method === 'test') return `${expr.regex}.test(${receiver})`;
+      // A replacement with a callback, whose text is not here.
+      if (args.length > 2) return;
+      if (expr.regex) args[0] = expr.regex + (expr.method === 'replaceAll' ? 'g' : '');
       if (expr.method === 'String') return `String(${receiver})`;
       if (expr.method === 'length') return `${receiver}.length`;
       if (expr.method === 'index') return `${receiver}[${args[0]}]`;
-      if (expr.regex) return `${expr.regex}.test(${receiver})`;
+      if (expr.method === 'split')
+        return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
+      if (expr.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${expr.method}(${args.join(', ')})`;
+    }
+    case 'math': {
+      const x = isConversion(expr.method) && print(expr.args[0]!);
+      return x ? `${expr.method}(${x})` : undefined;
     }
     case 'conditional': {
       const test = print(expr.test);
@@ -43,11 +84,28 @@ function render(expr: Expr, bindings: Map<string, string>): string | undefined {
 
 export function literal(sort: string, value: string): string | undefined {
   if (typeof value !== 'string') return;
-  if (sort.endsWith('[]')) {
+  const parameter = sortParts(sort as Sort).base;
+  if (isGeneric(parameter)) {
+    if (/^(?:null|undefined|NaN|-?0)$/.test(value)) return value;
+    // Any other value will do, and a constraint can ask for a certain one.
+    return parameter.includes(' ') ? undefined : JSON.stringify(value);
+  }
+  if (sort === 'unknown') {
+    if (/^(?:null|undefined|true|false|-?\d+n)$/.test(value)) return value;
+    // The model does not say which symbol, function or object it needs.
+    return literal(value.startsWith('"') ? 'string' : 'float64', value);
+  }
+  if (isNullable(sort)) {
+    // A string prints with quotes, so these are never one.
+    const { base, ...nil } = sortParts(sort);
+    if (value === 'null' || value === 'undefined') return nil[value] ? value : undefined;
+    return base && literal(base, value);
+  }
+  if (isArray(sort as Param['sort'])) {
     // Counterexamples print short arrays in full, as `[1, 2]`.
     if (!value.startsWith('[') || !value.endsWith(']')) return;
     const inner = value.slice(1, -1);
-    const items = inner ? inner.split(', ').map((item) => literal(sort.slice(0, -2), item)) : [];
+    const items = inner ? inner.split(', ').map((item) => literal(elementSort(sort as ArraySort), item)) : [];
     return items.includes(undefined) ? undefined : '[' + items.join(', ') + ']';
   }
   if (sort === 'boolean') return /^(true|false)$/.test(value) ? value : undefined;
@@ -75,15 +133,18 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
   if (!d.counterexample) return { reason: 'missing-model' };
   for (const fn of functions) {
     if (fn.loc.file !== d.file) continue;
+    const name = declaredName(fn.name);
     const post = fn.ensures.find(({ expr: { loc } }) => loc.line === d.line && loc.column === d.column);
     if (!post) continue;
     const declaration = source.statements.find(
-      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === fn.name,
+      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name,
     );
     if (!declaration) return { reason: 'unsupported-declaration' };
     const flags = ts.getCombinedModifierFlags(declaration);
     if (!(flags & ts.ModifierFlags.Export) || flags & ts.ModifierFlags.Default) return { reason: 'not-named-export' };
-    if (fn.records) return { reason: 'unsupported-input' };
+    // The result is a promise, and the test reads the value at once.
+    if (flags & ts.ModifierFlags.Async) return { reason: 'unsupported-declaration' };
+    if (fn.records || fn.params.length !== declaration.parameters.length) return { reason: 'unsupported-input' };
     const inputs = new Map<string, string>();
     for (const param of fn.params) {
       const value = literal(param.sort, d.counterexample[param.name]);
@@ -95,10 +156,22 @@ export function regressionCase(file: string, source: ts.SourceFile, functions: F
     if (!check) return { reason: 'unsupported-predicate' };
     const specifier = replayPath(file, d.file);
     if (!specifier) return { reason: 'unreachable-module' };
+    // The postcondition says nothing about an input that throws, so a fix may add one.
+    const [context, call] = mayThrow(functions).has(fn.name)
+      ? [
+          't',
+          `let result;
+  try {
+    result = subject${index}(${args});
+  } catch (error) {
+    return t.skip(String(error));
+  }`,
+        ]
+      : ['', `const result = subject${index}(${args});`];
     return {
-      code: `import { ${JSON.stringify(fn.name)} as subject${index} } from ${JSON.stringify(specifier)};
-test(${JSON.stringify(fn.name + '(' + args + ')')}, () => {
-  const result = subject${index}(${args});
+      code: `import { ${JSON.stringify(name)} as subject${index} } from ${JSON.stringify(specifier)};
+test(${JSON.stringify(name + '(' + args + ')')}, (${context}) => {
+  ${call}
   assert.ok(${check});
 });
 `,

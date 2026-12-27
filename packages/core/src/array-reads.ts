@@ -1,0 +1,125 @@
+import ts from 'typescript';
+import { arrayType } from './declared-sorts.js';
+import type { Param } from './ir.js';
+import type { CheckedFunction } from './module-scope.js';
+import { fail } from './unsupported.js';
+
+export const unsupportedMethod = (method: string) =>
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, includes, indexOf, map, filter, slice or reduce`;
+
+/** The element type of a parameter written without `readonly`, such as number[]. */
+function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const array = arrayType(param.type ?? ts.getJSDocType(param), checker);
+  return array && !array.readonly ? array.element : undefined;
+}
+
+// Lowering models all but the last two and explains how to replace those.
+const reads = new Set([
+  'every',
+  'some',
+  'find',
+  'findIndex',
+  'map',
+  'filter',
+  'reduce',
+  'includes',
+  'indexOf',
+  'slice',
+  'entries',
+  'reduceRight',
+]);
+const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
+
+// Whether an assignment, ++, -- or delete changes this expression.
+export function written(node: ts.Expression): boolean {
+  const { parent } = node;
+  return (
+    ts.isDeleteExpression(parent) ||
+    ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+      (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)) ||
+    (ts.isBinaryExpression(parent) &&
+      parent.left === node &&
+      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
+  );
+}
+
+/** Whether an expression is only compared or tested, as in `xs == null` and `xs && xs.length`. Nothing keeps the value. */
+function tested(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent)) return tested(parent);
+  if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isConditionalExpression(parent) || ts.isForStatement(parent)) return parent.condition === node;
+  if (ts.isIfStatement(parent) || ts.isWhileStatement(parent)) return true;
+  if (!ts.isBinaryExpression(parent)) return false;
+  const operator = parent.operatorToken.getText();
+  // An array is true, so it is never the value of `xs && y`.
+  if (/^[!=]==?$/.test(operator) || (operator === '&&' && parent.left === node)) return true;
+  return (operator === '&&' || operator === '||') && tested(parent);
+}
+
+// A parameter typed number[] is modeled exactly like readonly number[], as one
+// unchanging sequence. TypeScript does not enforce that for a mutable type, so
+// accept only uses listed here. Lowering still checks each of them, including
+// that a callee is a checked function. Its own array parameters are either
+// readonly or limited to the same uses.
+export function checkArrayReads(
+  declaration: CheckedFunction | ts.MethodDeclaration | ts.AccessorDeclaration | ts.ConstructorDeclaration,
+  checker: ts.TypeChecker,
+  functions: ReadonlyMap<ts.Node, string>,
+  params: readonly Param[],
+) {
+  for (const param of declaration.parameters) {
+    const element = plainElement(param, checker);
+    const name = param.name.getText();
+    // A method can write to an array that it takes as an object.
+    if (!element || params.some((p) => p.name === name && p.sort === 'object')) continue;
+    const symbol = checker.getSymbolAtLocation(param.name);
+    const changed = (node: ts.Node): never =>
+      fail(
+        node,
+        `Array parameter ${name} is changed here, but a checked function can only read it. Build a new array with map or push instead`,
+      );
+    const visit = (node: ts.Node) => {
+      if (ts.isTypeNode(node)) return;
+      ts.forEachChild(node, visit);
+      if (!ts.isIdentifier(node)) return;
+      const use = node.parent;
+      const target = ts.isShorthandPropertyAssignment(use)
+        ? checker.getShorthandAssignmentValueSymbol(use)
+        : checker.getSymbolAtLocation(node);
+      if (target !== symbol) return;
+      if ((ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use)) && use.expression === node) {
+        if (written(use)) changed(use);
+        if (ts.isElementAccessExpression(use) || use.name.text === 'length') return;
+        if (ts.isCallExpression(use.parent) && use.parent.expression === use) {
+          const method = use.name.text;
+          if (reads.has(method)) return;
+          if (writes.has(method)) changed(use.parent);
+          fail(use.parent, unsupportedMethod(method));
+        }
+      }
+      if (written(node)) changed(node);
+      if (ts.isForOfStatement(use) && use.expression === node) return;
+      if (tested(node)) return;
+      if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;
+      if (
+        ts.isCallExpression(use) &&
+        (ts.isIdentifier(use.expression) || functions.has(use.expression)) &&
+        use.expression !== node
+      )
+        return;
+      // Lowering accepts it only as a field that the called function cannot read.
+      if ((ts.isPropertyAssignment(use) && use.initializer === node) || ts.isShorthandPropertyAssignment(use)) {
+        let argument: ts.Node = use.parent;
+        while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+        if (ts.isCallExpression(argument.parent) && argument.parent.expression !== argument) return;
+      }
+      fail(
+        node,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare it as readonly ${ts.isUnionTypeNode(element) ? `(${element.getText()})` : element.getText()}[]`,
+      );
+    };
+    visit(declaration.body!);
+  }
+}

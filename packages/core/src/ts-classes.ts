@@ -1,28 +1,240 @@
 import ts from 'typescript';
-import { contractClass } from './methods.js';
+import { arrayType } from './declared-sorts.js';
+import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
+import { hasContractTag } from './contract-expression.js';
+import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
+import { memberKey, moduleWrites, storing } from './module-writes.js';
+import { resolveSymbol } from './module-scope.js';
+import { mayDerive } from './patches.js';
+import { enumValue } from './refused-features.js';
 
 // The isolated method checker reads JavaScript with JSDoc types. Rewrite the
 // contract classes of a TypeScript module into that form: move each type
-// annotation into JSDoc and drop TypeScript-only modifiers. Everything else in
-// the module is omitted, so methods can only use these classes. `origin` maps an
-// offset in the generated text back to the TypeScript source.
+// annotation into JSDoc and drop TypeScript-only modifiers. Other plain classes
+// are kept so that their accessors are known. The rest of the module is omitted
+// except for the facts in `context`. `origin` maps an offset in the generated
+// text back to the TypeScript source.
 const type = (node: ts.TypeNode) => node.getText().replace(/\s+/g, ' ');
+
+/** Whether a type means the same in every file. */
+const universal = (node: ts.TypeNode): boolean =>
+  ts.isToken(node) || ts.isLiteralTypeNode(node) || (ts.isUnionTypeNode(node) && node.types.every(universal));
+
+const numberLike = (t: ts.Type): boolean =>
+  t.isUnion() ? t.types.every(numberLike) : !!(t.flags & ts.TypeFlags.NumberLike);
+
+// The members of an interface or object type as a class of data fields. The
+// `structural` tag records that any object of that shape may be passed.
+function structural(name: string, node: ts.Declaration, local: boolean): string | undefined {
+  const members = ts.isInterfaceDeclaration(node)
+    ? !node.heritageClauses && !node.typeParameters && node.members
+    : ts.isTypeAliasDeclaration(node) && !node.typeParameters && ts.isTypeLiteralNode(node.type) && node.type.members;
+  if (!members) return;
+  const simple = (t: ts.TypeNode): boolean =>
+    local ||
+    ts.isToken(t) ||
+    ts.isLiteralTypeNode(t) ||
+    (ts.isUnionTypeNode(t) && t.types.every(simple)) ||
+    (ts.isTypeReferenceNode(t) && !!knownNumericType(t.getText()));
+  let text = '';
+  for (const m of members) {
+    if (!ts.isPropertySignature(m) || !ts.isIdentifier(m.name) || !m.type || !simple(m.type)) return;
+    text += '/** @type {' + type(m.type) + (m.questionToken ? '|undefined' : '') + '} */ ' + m.name.text + ';\n';
+  }
+  return '/** @structural */\nclass ' + name + ' {\n' + text + '}\n';
+}
+
+/**
+ * Whether the type checker finds the same errors in a field without this `!`, which does nothing at run time. A method
+ * must prove that the value is there either way. An element of an array is never undefined for the type checker.
+ */
+function idle(node: ts.NonNullExpression): boolean {
+  const { expression, parent } = node;
+  if (ts.isElementAccessExpression(expression)) return true;
+  if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) return true;
+  if (ts.isCallExpression(parent)) return parent.expression === node;
+  // These give the value itself, which can still be stored.
+  const passesOn = [...storing, '??', '||', '&&', ','];
+  return ts.isBinaryExpression(parent) && !passesOn.includes(parent.operatorToken.getText());
+}
+
+// Derived classes by the names of their members, which may override those of a
+// contract class. The suffix keeps the name apart from the type of that name.
+function derived(source: ts.SourceFile, kept: readonly ts.ClassDeclaration[]) {
+  let text = '';
+  const visit = (node: ts.Node): void => {
+    const base =
+      ts.isClassLike(node) && node.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+    // A class that is kept is there itself.
+    if (base && !(node.parent === source && kept.includes(node as ts.ClassDeclaration))) {
+      const members = (node as ts.ClassLikeDeclaration).members
+        .filter((m) => m.name && !ts.isPrivateIdentifier(m.name) && !isStaticMember(m))
+        .map((m) => {
+          const key = memberKey(m.name!);
+          return (
+            (key === undefined ? '[this.key]' : JSON.stringify(key)) + (ts.isPropertyDeclaration(m) ? ';' : '() {}')
+          );
+        });
+      const cls =
+        'class ' +
+        ((node as ts.ClassLikeDeclaration).name?.text ?? 'Anonymous') +
+        '$ extends ' +
+        (ts.isIdentifier(base.expression) ? base.expression.text : 'this.base') +
+        ' {\n' +
+        members.join('\n') +
+        '\n}\n';
+      text += node.parent === source && ts.isClassDeclaration(node) ? cls : '{\n' + cls + '}\n';
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return text;
+}
+
+// An optional field may be undefined, unlike its JSDoc type, and a parameter
+// property declares a field that JavaScript would not.
+function optionalMember(cls: ts.ClassDeclaration): ts.Node | undefined {
+  for (const member of cls.members) {
+    const optional = [member, ...(ts.isFunctionLike(member) ? member.parameters : [])].find(
+      (node) =>
+        (ts.isPropertyDeclaration(node) && node.questionToken) || ts.isParameterPropertyDeclaration(node, member),
+    );
+    if (optional) return optional;
+  }
+}
+
+/** The classes that the JavaScript form of a file has. A checked class must be one of them, or there is no such form. */
+export const keptClasses = (source: ts.SourceFile): ts.ClassDeclaration[] =>
+  source.statements.some((s) => contractClass(s) && optionalMember(s))
+    ? []
+    : source.statements.filter((s): s is ts.ClassDeclaration => plainClass(s) && !optionalMember(s));
+
+/** Says how to import a class of another file, or nothing if that file has no JavaScript form with the class. */
+export type ImportClass = (cls: ts.ClassDeclaration) => { from: string; name: string } | undefined;
+
+// What the omitted code means for the classes: the types it declares, names
+// that would otherwise be read as numeric types, and members it replaces.
+function context(
+  source: ts.SourceFile,
+  program: ts.SourceFile,
+  checker: ts.TypeChecker,
+  kept: ReadonlySet<string>,
+  importClass: ImportClass,
+) {
+  let text = '';
+  const unresolved = new Set<string>();
+  const others = new Set<string>();
+  // The classes that the methods can use, by their names in this file.
+  const classes = new Map<string, ts.ClassDeclaration>();
+  // An enum or a namespace has a value. A method that uses it gets the message of `refuseFeatures`.
+  function named(name: string, d: ts.Declaration | undefined) {
+    if (d && ts.isEnumDeclaration(d)) text += enumValue(name);
+    else if (d && ts.isModuleDeclaration(d) && !d.getSourceFile().isDeclarationFile)
+      text += 'namespace ' + name + ' { 0; }\n';
+  }
+  function declare(id: ts.Identifier) {
+    if (knownNumericType(id.text)) {
+      text += '/** @typedef {unknown} ' + id.text + ' */\n';
+      return;
+    }
+    const symbol = checker.getSymbolAtLocation(id);
+    const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const [declaration, ...rest] = target?.declarations ?? [];
+    named(id.text, target?.valueDeclaration);
+    const shape = declaration && !rest.length && structural(id.text, declaration, declaration.parent === program);
+    if (shape) text += shape;
+    // An alias or an enum that can be something else can still be a number too, which `===` does not compare by identity.
+    else if (declaration && (ts.isTypeAliasDeclaration(declaration) || ts.isEnumDeclaration(declaration))) {
+      const number = numberLike(checker.getDeclaredTypeOfSymbol(target!));
+      // The value of an enum shows that its name is a number.
+      if (number && ts.isEnumDeclaration(declaration)) unresolved.add(id.text);
+      else text += '/** @typedef {' + (number ? 'number' : 'number|unknown') + '} ' + id.text + ' */\n';
+    } else if (
+      declaration &&
+      // An interface of the same name can add members that the class does not show.
+      !rest.length &&
+      ts.isClassDeclaration(declaration) &&
+      !declaration.getSourceFile().isDeclarationFile
+    ) {
+      const imported = declaration.getSourceFile() !== program && importClass(declaration);
+      if (!imported) others.add(id.text);
+      else {
+        classes.set(id.text, declaration);
+        text += `import { ${imported.name} as ${id.text} } from ${JSON.stringify(imported.from)};\n`;
+      }
+    } else unresolved.add(id.text);
+  }
+  // Only the program has symbols. Contracts on functions add an import of their helpers after the user's statements.
+  for (const s of program.statements.slice(0, source.statements.length)) {
+    if (ts.isImportDeclaration(s)) {
+      const core = ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === '@rattlescript/core';
+      const bindings = s.importClause?.namedBindings;
+      if (s.importClause?.name) declare(s.importClause.name);
+      if (bindings && ts.isNamespaceImport(bindings)) declare(bindings.name);
+      else
+        for (const e of bindings?.elements ?? [])
+          if (!core || e.propertyName) declare(e.name);
+          // The annotations of a loop are calls in the body of a method.
+          else if (['invariant', 'decreases'].includes(e.name.text))
+            text += 'import { ' + e.name.text + " } from '@rattlescript/core';\n";
+    } else if (
+      (ts.isClassDeclaration(s) && s.name && !kept.has(s.name.text)) ||
+      ts.isInterfaceDeclaration(s) ||
+      ts.isTypeAliasDeclaration(s) ||
+      ts.isEnumDeclaration(s)
+    )
+      declare(s.name!);
+    else if (ts.isModuleDeclaration(s) && ts.isIdentifier(s.name) && !(s.flags & ts.NodeFlags.GlobalAugmentation))
+      named(s.name.text, checker.getSymbolAtLocation(s.name)?.valueDeclaration);
+  }
+  if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
+  if (others.size) text += `import { ${[...others].join(', ')} } from '${otherClass}';\n`;
+  text += derived(source, keptClasses(source));
+  // Restate the writes of the omitted code in a form the checker reads.
+  const { bindings, properties, accessors, redefined } = moduleWrites(source);
+  for (const c of program.statements)
+    if (ts.isClassDeclaration(c) && c.name && kept.has(c.name.text)) classes.set(c.name.text, c);
+  const writes = [
+    ...[...accessors.keys()].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', exports.key)'),
+    ...[...redefined.keys()].map(
+      (name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', { value: 0 })',
+    ),
+    ...[...properties].map((name) => 'exports[' + JSON.stringify(name) + '] = 0'),
+    ...moduleWrites(program).classes.flatMap(({ name, key, accessors }) => {
+      const cls = resolveSymbol(name, checker)?.valueDeclaration;
+      return [...classes]
+        .filter(([found, c]) =>
+          cls ? cls === c || (ts.isClassLike(cls) && mayDerive(cls, c, checker)) : found === name.text,
+        )
+        .map(([found]) =>
+          key === undefined
+            ? `Object.${accessors ? 'setPrototypeOf' : 'assign'}(${found}, exports.key)`
+            : `Object.defineProperty(${found}.prototype, ${JSON.stringify(key)}, ${accessors ? 'exports.key' : '{ value: 0 }'})`,
+        );
+    }),
+    ...[...bindings].filter((name) => kept.has(name)).map((name) => name + ' = 0'),
+  ];
+  return text + writes.map((line) => line + ';\n').join('');
+}
 
 export function classesAsJavaScript(
   source: ts.SourceFile,
-): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node } {
-  const classes = source.statements.filter(contractClass);
-  // An optional field or parameter may be undefined, unlike its JSDoc type, and
-  // a parameter property declares a field that JavaScript would not.
-  for (const cls of classes)
-    for (const member of cls.members) {
-      const optional = [member, ...(ts.isFunctionLike(member) ? member.parameters : [])].find(
-        (node) =>
-          ((ts.isPropertyDeclaration(node) || ts.isParameter(node)) && node.questionToken) ||
-          ts.isParameterPropertyDeclaration(node, member),
-      );
-      if (optional) return { unsupported: optional };
-    }
+  // The same module as the type checker sees it.
+  program: ts.SourceFile,
+  checker: ts.TypeChecker,
+  importClass: ImportClass,
+): { text: string; origin: (offset: number) => number } | { unsupported: ts.Node; message: string } {
+  for (const cls of source.statements.filter(contractClass)) {
+    const optional = optionalMember(cls);
+    if (optional)
+      return {
+        unsupported: optional,
+        message: ts.isParameterPropertyDeclaration(optional, optional.parent)
+          ? 'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor'
+          : 'Optional members are unsupported in checked classes',
+      };
+  }
+  const classes = keptClasses(source);
   // Sorted edits on the original text: replace [start, end) with text.
   const edits: { start: number; end: number; text: string }[] = [];
   const remove = (node: ts.Node, from = node.getStart()) => edits.push({ start: from, end: node.end, text: '' });
@@ -31,7 +243,21 @@ export function classesAsJavaScript(
     const doc = ts.getJSDocCommentsAndTags(node).filter(ts.isJSDoc).at(-1);
     const lines = tags.map((t) => ' * ' + t + '\n').join('');
     if (doc) edits.push({ start: doc.end - 2, end: doc.end - 2, text: '\n' + lines + ' ' });
-    else edits.push({ start: node.getStart(), end: node.getStart(), text: '/**\n' + lines + ' */\n' });
+    else edits.push({ start: node.getStart(), end: node.getStart(), text: '\n/**\n' + lines + ' */\n' });
+  }
+  // The names of the program have symbols. The numeric types mean the same in every file.
+  function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    const array = arrayType(same, checker);
+    if (!array || array.type === same) return type(node);
+    const { element, readonly } = array;
+    // A class in another file or in a namespace can share the name of one here.
+    const alias = ts.findAncestor(element, ts.isTypeAliasDeclaration);
+    const here = alias ? alias.parent === program : element.getSourceFile() === program;
+    const known = universal(element) || (ts.isTypeReferenceNode(element) && here);
+    const name = numericAnnotationName(element, checker) ?? (known ? type(element) : undefined);
+    if (!name) return type(node);
+    if (ts.isUnionTypeNode(element)) return `${readonly ? 'Readonly' : ''}Array<${name}>`;
+    return readonly ? `readonly ${name}[]` : ts.isArrayTypeNode(array.type) ? `${name}[]` : `Array<${name}>`;
   }
   const typeOnly = new Set([
     ts.SyntaxKind.PublicKeyword,
@@ -45,11 +271,42 @@ export function classesAsJavaScript(
     for (const m of ts.getModifiers(node as ts.HasModifiers) ?? [])
       if (typeOnly.has(m.kind)) edits.push({ start: m.getStart(), end: m.end, text: '' });
   }
+  // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
+  function typeSyntax(node: ts.Node) {
+    if (ts.isNonNullExpression(node) && idle(node)) remove(node, node.expression.end);
+    if (
+      (ts.isCallOrNewExpression(node) ||
+        ts.isTaggedTemplateExpression(node) ||
+        ts.isExpressionWithTypeArguments(node)) &&
+      node.typeArguments
+    ) {
+      const tokens = node.getChildren();
+      const open = tokens.find((t) => t.kind === ts.SyntaxKind.LessThanToken)!;
+      remove(
+        tokens.find((t) => t.kind === ts.SyntaxKind.GreaterThanToken)!,
+        open.getStart(),
+      );
+    }
+    ts.forEachChild(node, typeSyntax);
+  }
   for (const cls of classes) {
     modifiers(cls);
+    // `implements` has no effect at run time. The base class keeps its name, without type arguments.
+    for (const clause of cls.heritageClauses ?? [])
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause);
+      else remove(clause);
     for (const member of cls.members) {
       modifiers(member);
+      // The value of a static field is code of the module, which `context` restates.
+      const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
+      if (dropped && hasContractTag(dropped))
+        return { unsupported: dropped, message: 'Contracts are unsupported in the value of a static field' };
+      if (!dropped) typeSyntax(member);
       if (ts.isPropertyDeclaration(member)) {
+        const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
+        const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
+        // Without it, a field named `get` or `set` would join the next member.
+        edits.push({ start, end: member.end, text: ';' });
         if (member.exclamationToken) remove(member.exclamationToken);
         if (member.type) {
           document(member, ['@type {' + type(member.type) + '}']);
@@ -57,16 +314,22 @@ export function classesAsJavaScript(
         }
         continue;
       }
-      // An inert class has only fields, methods, constructors and accessors.
+      // A plain class has only fields, methods, constructors and accessors.
       const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
       const tags: string[] = [];
-      for (const param of method.parameters) {
+      const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
+        cls.members.indexOf(member)
+      ] as typeof method;
+      for (const [i, param] of method.parameters.entries()) {
+        const optional = param.questionToken;
+        if (optional) remove(optional);
         if (!param.type) continue;
-        tags.push('@param {' + type(param.type) + '} ' + param.name.getText());
+        const given = annotation(param.type, same.parameters[i]!.type);
+        tags.push('@param {' + (optional ? `(${given})|undefined` : given) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        tags.push('@returns {' + type(method.type) + '}');
+        tags.push('@returns {' + annotation(method.type, same.type) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(method, tags);
@@ -76,6 +339,7 @@ export function classesAsJavaScript(
   // Copied text maps offset by offset; inserted text maps to where it was inserted.
   const segments: { from: number; origin: number; span: number }[] = [];
   let text = '';
+  const kept = new Set<string>();
   for (const cls of classes) {
     let cursor = cls.getFullStart();
     const append = (chunk: string, origin: number, copied: boolean) => {
@@ -89,7 +353,12 @@ export function classesAsJavaScript(
       cursor = edit.end;
     }
     append(source.text.slice(cursor, cls.end) + '\n', cursor, true);
+    if (cls.name) kept.add(cls.name.text);
   }
+  segments.push({ from: text.length, origin: source.getStart(), span: 0 });
+  // Another file imports each class by its own name.
+  if (kept.size) text += `export { ${[...kept].join(', ')} };\n`;
+  text += context(source, program, checker, kept, importClass);
   return {
     text,
     origin(offset: number) {

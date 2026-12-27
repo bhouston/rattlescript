@@ -49,14 +49,14 @@ test('unrolls a fixed scan over typed object references and checks every element
     diagnostics: [],
   });
   expect((await check(contract, scan(1))).diagnostics[0]?.message).toBe('Postcondition failed');
-  expect((await check(contract, scan(3))).diagnostics[0]?.message).toMatch(/out of bounds/);
+  expect((await check(contract, scan(3))).diagnostics[0]?.message).toMatch(/constant index below a length/);
 });
 
 test.each(['', '@requires this.points.length === 1', '@requires this.points.length === 2 && true'])(
   'requires an explicit sufficient array length %s',
   async (req) => {
     const report = await check(req + '\n * @ensures true', 'return this.points[1].negative();');
-    expect(report.verified).toEqual([]);
+    expect(report.verified).toEqual(['Point.valid']);
     expect(report.diagnostics.length).toBeGreaterThan(0);
   },
 );
@@ -87,10 +87,10 @@ test('a bounded search ignores inactive entries and rejects a stale pool scan', 
   expect((await check(contract, body)).diagnostics).toEqual([]);
   expect((await check(contract, body.replace('this.count', '2'))).diagnostics[0]?.message).toBe('Postcondition failed');
   expect((await check(contract.replace('this.count <= 2', 'true'), body)).diagnostics[0]?.message).toMatch(
-    /upper bound/,
+    /constant index below a length/,
   );
   expect((await check(contract.replace('this.count <= 2', 'this.count <= 3'), body)).diagnostics[0]?.message).toMatch(
-    /out of bounds/,
+    /constant index below a length/,
   );
 });
 

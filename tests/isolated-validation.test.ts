@@ -2,11 +2,22 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { annotate } from '../packages/core/src/jsdoc.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-isolated-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+let index = 0;
+/** The first problem of a file, or what verifies. */
+async function check(source: string, float64 = false) {
+  const path = join(dir, `case${++index}.js`);
+  writeFileSync(path, source);
+  const { verified, diagnostics } = await verify([path], {
+    isolated: true,
+    numericMode: float64 ? 'float64' : 'safe-integer',
+  });
+  return diagnostics[0] ?? { verified };
+}
 
 // Reduced from getLengthFromType in three.js NodeUtils.js.
 test.each([
@@ -15,7 +26,7 @@ test.each([
   [
     'throw new Error( message );',
     9,
-    { verified: [], diagnostics: [{ message: expect.stringContaining('Unsupported statement: ThrowStatement') }] },
+    { verified: ['getLengthFromType'], mayThrow: ['getLengthFromType'], diagnostics: [] },
   ],
 ])(
   'checks a template substitution in an isolated function ending in %s for length %i',
@@ -41,123 +52,121 @@ function getLengthFromType( type ) {
 );
 
 test.each([
-  ['static get(){return 0}', 'Expected a simple instance method without $ or escapes'],
-  ['get(x){return 0}', 'Expected a required parameter with a JSDoc type'],
-  ['get(){return this .x}', 'Expected a simple numeric field path'],
-  ['get(){return this === null}', 'Object inputs may only be used in numeric field reads'],
+  ['static get(){return 0}', 'Expected a unique synchronous instance method A.get'],
+  ['get(x){return 0}', 'Expected a parameter with a supported JSDoc type'],
   ['get(){return 0} get(){return 1}', 'Duplicate or potentially shadowed method in isolated class'],
-])('rejects ambiguous or unsupported isolated method %s', (method, message) => {
-  expect(annotate('example.js', 'class A {\n/** @ensures true */\n' + method + '\n}', true)).toMatchObject({
+])('rejects ambiguous or unsupported isolated method %s', async (method, message) => {
+  expect(await check('class A {\n/** @ensures true */\n' + method + '\n}', true)).toMatchObject({
     line: 3,
     message,
   });
 });
 
 test.each([
-  ['@numeric float64', 'get(){return 0}', 'Use the numeric mode option for isolated methods'],
+  ['@numeric float64', 'get(){return 0}', 'Expected a unique synchronous instance method A.get'],
   ['@numeric float64', 'get x(){return 0}', 'Expected a plain accessor without a numeric mode override'],
-  ['@returns {string}', 'get(){return 0}', 'Expected a scalar method result'],
-  ['@param {number} x', 'get(x=Math.random()){return x}', 'Unsupported method parameter default'],
-  ['@param {number} x @param {number} y', 'get(x=y,y=1){return x}', 'Unsupported method parameter default'],
-  ['@param {number} x', 'get(x=x){return x}', 'Unsupported method parameter default'],
-  ['@param {number} x @param {number} y', 'get(x,y=x++){return y}', 'Unsupported method parameter default'],
-  ['@param {number} x @param {number} y', 'get(x,y=this.next(x)){return y}', 'Unsupported method parameter default'],
-  ['@param {boolean} x @param {number} y', 'get(x,y=x*2){return y}', 'Unsupported method parameter default'],
-  ['@param {number} x', 'get(x,x){return x}', 'Duplicate method parameter'],
-  ['@param {number[]} x', 'get(x){return 0}', 'Unsupported isolated method parameter type'],
+  ['@returns {string}', 'get(){return 0}', 'Expected string, got number'],
+  ['@param {number} x', 'get(x=Math.random()){return x}', 'Unsupported parameter default'],
+  ['@param {number} x @param {number} y', 'get(x=y,y=1){return x}', 'Unsupported parameter default'],
+  ['@param {number} x', 'get(x=x){return x}', 'Unsupported parameter default'],
+  ['@param {number} x @param {number} y', 'get(x,y=x++){return y}', 'Unsupported parameter default'],
+  ['@param {number} x @param {number} y', 'get(x,y=this.next(x)){return y}', 'Unsupported parameter default'],
+  ['@param {boolean} x @param {number} y', 'get(x,y=x*2){return y}', 'Unsupported parameter default'],
+  ['@param {number} x', 'get(x,x){return x}', 'Expected valid declarations'],
   ['@param {Float64Array} x', 'get(x){return 0}', 'Float64Array contracts require float64 mode'],
-  ['@requires stridedFloat64(x)', 'get(){return 0}', 'Strided stores require float64 mode'],
-  ['@requires writableRanges(this.list)', 'get(){return 0}', 'Range lists require float64 mode'],
+  ['@requires stridedFloat64(x)', 'get(){return 0}', 'Float64Array contracts require float64 mode'],
   ['@reads this', 'get(){return 0}', 'Expected field paths in reads'],
   ['@reads none @reads none', 'get(){return 0}', 'Expected one reads list'],
-])('checks isolated method tags: %s on %s', (tag, method, message) => {
+])('checks isolated method tags: %s on %s', async (tag, method, message) => {
   const source = `class A {
     /** ${tag}
      * @ensures true
      */
     ${method}
   }`;
-  expect(annotate('example.js', source, true)).toMatchObject({ file: 'example.js', message });
+  expect(await check(source)).toMatchObject({ message });
 });
 
 test.each([
-  ['const Math = {};', 'Shadowed intrinsics are unsupported in isolated mode'],
+  ['const Math = {};', 'Shadowed intrinsics are unsupported. Rename the variable Math'],
   ['function f(){}', 'Expected a JSDoc contract in isolated mode'],
-  ['/** @ensures true */ function f$(){return 1}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `$${ 1 }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `${ 1 }$`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `\\u0024{ 1 }`}', 'Reserved $ or escape in isolated function'],
-  ['/** @ensures true */ function f(){return `${ 1 }\\n`}', 'Reserved $ or escape in isolated function'],
+  [
+    '/** @ensures true */ function f$(){return 1}',
+    'Names and comments in an isolated function cannot contain $ or an escape',
+  ],
+  [
+    '/** @ensures true */ function f(){return `a${ y$ }b${ 1 }`}',
+    'Names and comments in an isolated function cannot contain $ or an escape',
+  ],
+  [
+    '/** @ensures true */ function f(){return `${ 1 }${ `${ y$ }` }`}',
+    'Names and comments in an isolated function cannot contain $ or an escape',
+  ],
   [
     '/** @ensures true */ function f(){const \\u0061 = 1; return `${ a }`}',
-    'Reserved $ or escape in isolated function',
+    'Names and comments in an isolated function cannot contain $ or an escape',
   ],
-  ['/** @requires uintRange(x) */ function f(x){return x}', 'uintRange requires float64 mode'],
   ['/** @snapshot before */ function f(){return 0}', 'Snapshots require an instance method'],
   ['/** @reads none */ function f(){return 0}', 'Expected a contract on a function or instance method'],
   ['class A {\n/** @writes none */ get(){return 0}}', 'Field permissions require a method contract'],
-])('fails closed when isolation cannot safely project %s', (source, message) => {
-  expect(annotate('example.js', source, true)).toMatchObject({ file: 'example.js', message });
+])('fails closed when isolation cannot safely project %s', async (source, message) => {
+  expect(await check(source)).toMatchObject({ message });
 });
 
-test.each([
-  ['@param {uint8|Other} x', 'x', 'Unsupported numeric union'],
-  ['@requires stridedFloat64(this.data) @returns {float64}', 'x', 'Expected the receiver as the strided store result'],
-  ['@returns {float64}', 'this.x | 0', 'Unsupported numeric result in specialized projection'],
-  ['@requires writableRanges(other.list) @ensures appended(this.list)', '0', 'Expected a writable sequence'],
-])('prevents specialized projections from dropping constraints: %s', (tag, expr, message) => {
-  const source = `class A {
+test.each([['@param {uint8|Other} x', 'x', 'Expected the declared class']])(
+  'prevents specialized projections from dropping constraints: %s',
+  async (tag, expr, message) => {
+    const source = `class A {
     /** ${tag}
      * @ensures true
      */
     get(${tag.includes('@param') ? 'x' : ''}){return ${expr}}
   }`;
-  expect(annotate('example.js', source, true, true)).toMatchObject({ message });
-});
+    expect(await check(source)).toMatchObject({ message });
+  },
+);
 
-test.each([
-  ['/** @invariant this.x >= 0 */ class B {}', 'Ambiguous type invariant on union parameter'],
-  ['class B {\n/** @type {string} */ label; }', 'Ambiguous string fields on a union parameter'],
-])('rejects a union with incompatible receiver assumptions: %s', (declaration, message) => {
-  const source = `${declaration}
+test.each([['/** @invariant this.x >= 0 */ class B {}', 'Expected a parameter with a supported JSDoc type']])(
+  'rejects a union with incompatible receiver assumptions: %s',
+  async (declaration, message) => {
+    const source = `${declaration}
   class A {
     /** @param {B|C} arg
      * @ensures true
      */
     get(arg){return arg.x}
   }`;
-  expect(annotate('example.js', source, true, true)).toMatchObject({ message });
-});
+    expect(await check(source, true)).toMatchObject({ message });
+  },
+);
 
-test('rejects field paths continuing through a numeric scalar', () => {
+test('rejects field paths continuing through a numeric scalar', async () => {
   const source = `class A {
-    /** @type {int} */ x;
+    /** @type {int} */ x = 0;
     /** @ensures true */
     get(){return this.x.y}
   }`;
-  expect(annotate('example.js', source, true, true)).toMatchObject({ message: 'Cannot read a field on a scalar' });
+  expect(await check(source, true)).toMatchObject({ message: 'Expected an object' });
 });
 
-test('projects only referenced closed numeric expressions', () => {
-  const source = `const factor=(1+2)*3, unused=4, unsafe=compute();
-  /** @ensures result === 9 */
-  function get(){return factor}`;
-  const parsed = annotate('example.js', source, true);
-  expect(parsed).toMatchObject({ text: expect.stringContaining('const factor=(1+2)*3;') });
-  expect(parsed).toMatchObject({ text: expect.not.stringMatching(/unused|compute/) });
+test('uses closed numeric constants and leaves out the others', async () => {
+  const source = (value: number, body = 'factor') => `const factor=(1+2)*3, unused=4, unsafe=compute();
+  /** @ensures result === ${value} */
+  function get(){return ${body}}`;
+  expect(await check(source(9))).toEqual({ verified: ['get'] });
+  expect(await check(source(8))).toMatchObject({ message: 'Postcondition failed' });
+  expect(await check(source(9, 'unsafe'))).toHaveProperty('message');
 });
 
 test.each(["'magnitude'", "['magnitude']", '[key]', 'magn\\u0069tude', "get 'magnitude'"])(
   'rejects a method overwritten by %s',
-  (key) => {
+  async (key) => {
     const source = `class Box {
     /** @ensures result === 1 */
     magnitude() { return 1; }
     ${key}() { return -1; }
   }`;
-    expect(annotate('box.js', source, true, true)).toMatchObject({
+    expect(await check(source)).toMatchObject({
       message: 'Duplicate or potentially shadowed method in isolated class',
     });
   },

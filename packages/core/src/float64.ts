@@ -1,6 +1,20 @@
+import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
 import { Z3_decl_kind as Op, type Expr, type Arith, type Bool, type Context, type FP, type Model } from 'z3-solver';
+import { maxTime } from './dates.js';
+import { corners, hull, operations, type Binary64Range } from './bounds.js';
+import type { Word } from './int32.js';
 
-export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP };
+export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
+/**
+ * A sum or a difference of two safe integers, or a sum of more that are not negative. If its size is at most 2^53, every
+ * rounded step is exact. Otherwise the rounded value also has at least that size, with the same sign, because rounding is
+ * monotone. So it compares with a safe integer as the exact sum does. Two such sums can round to the same value.
+ */
+export interface Sum {
+  z: Arith;
+  nonnegative: boolean;
+}
+
 export interface FloatTerm {
   sort: 'float64';
   z: FP;
@@ -9,11 +23,68 @@ export interface FloatTerm {
   atLeastMinusOneOrNaN?: boolean;
   nanCondition?: Bool;
   finiteCondition?: Bool;
+  /** Whether the value is 0 or -0. */
+  zeroCondition?: Bool;
   integer?: IntegerTerm;
+  /** The operands of a division of two safe integers. */
+  quotient?: { dividend: IntegerTerm; divisor: IntegerTerm };
   /** The exact value base * 2^exponent of a scaled safe integer. */
   scaled?: { base: IntegerTerm; exponent: number };
+  /** The exact sum or difference of safe integers, of which the value is the rounded one. */
+  sum?: Sum;
   /** The value is a binary32 value, so Math.fround returns it unchanged. */
   binary32?: boolean;
+  /** A product of a floating factor and a safe-integer term. */
+  product?: { factor: FloatTerm; bound: IntegerTerm };
+  /** Math.floor applied to such a product. */
+  floorProduct?: { factor: FloatTerm; bound: IntegerTerm };
+  /** The value is that of the first test that holds, and NaN if none does. */
+  choices?: { test: Bool; value: number }[];
+  /** The value as an integer, for a time value and what is calculated from one. */
+  whole?: Whole;
+  /** The value is this one % 1. */
+  fractionOf?: FP;
+  /** The value is a time value. The engine finds its integer when it needs it. */
+  time?: boolean;
+  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1. */
+  scaledUnit?: { unit: FP; range: Binary64Range };
+}
+
+/**
+ * A value that is `z` if it is valid, and NaN if it is not. It is -0 only where `minusZero` holds. If `z` can pass
+ * 2^53, the value is `z` after one rounding, so it compares with a safe integer as `z` does. See `Sum`.
+ */
+export interface Whole {
+  valid: Bool;
+  z: Arith;
+  /** The largest size of `z`. */
+  limit: number;
+  minusZero?: Bool;
+}
+/** What is known without an assumption: a value of this kind, a literal or a safe integer. */
+export function wholeOf(x: FloatTerm): Whole | undefined {
+  if (x.whole) return x.whole;
+  const { ctx } = x.z;
+  const valid = ctx.Bool.val(true);
+  const literal = constant(x.z);
+  if (literal !== undefined)
+    return Number.isSafeInteger(literal) && !Object.is(literal, -0)
+      ? { valid, z: ctx.Int.val(literal), limit: Math.abs(literal) }
+      : undefined;
+  if (x.integer) return { valid, z: x.integer.z, limit: Number.MAX_SAFE_INTEGER, minusZero: x.integer.negativeZero };
+}
+export function fromWhole(whole: Omit<Whole, 'minusZero'>): FloatTerm {
+  const { valid, z } = whole;
+  const { ctx } = z;
+  const value = ctx.If(valid, promote(z), ctx.Float.NaN(ctx.Float.sort64()));
+  return { ...floating(value), nanCondition: valid.not(), finiteCondition: valid, whole };
+}
+
+/** A safe integer as a sum of one part. */
+export function part(z: Arith): Sum {
+  const { ctx } = z;
+  const length = ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_LENGTH;
+  return { z, nonnegative: length || (ctx.isIntVal(z) && z.value() >= 0n) };
 }
 
 export function floating(z: FP): FloatTerm {
@@ -54,6 +125,56 @@ export function compare(op: string, a: FP, b: FP): Bool | undefined {
   }
 }
 
+// isFPVal also accepts compound terms, whose value() is 0. Only a literal is
+// identical to the numeral rebuilt from its value.
+export function constant(x: FP): number | undefined {
+  const ctx = x.ctx;
+  if (ctx.isFPVal(x) && ctx.Float.val(x.value(), ctx.Float.sort64()).eqIdentity(x)) return x.value();
+  if (!ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_FPA_NEG) return;
+  const value = constant(x.arg(0) as FP);
+  return value === undefined ? undefined : -value;
+}
+
+// Bound constant * unit and later operations with constants. The product can
+// round up to the constant itself, as 5e-324 * (1 - 2^-53) does, so evaluate
+// the rounded operations at the corners of the input range. The largest double
+// below 1 is 1 - 2^-53, and -0 satisfies 0 <= unit.
+export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatTerm['scaledUnit'] {
+  const apply = operations.get(op)!;
+  const a = constant(left.z);
+  const b = constant(right.z);
+  if ((a === undefined) === (b === undefined)) return;
+  const term = a === undefined ? left : right;
+  const input =
+    term.scaledUnit ??
+    (op === '*' && !term.integer ? { unit: term.z, range: hull([-0, 1 - Number.EPSILON / 2]) } : undefined);
+  if (!input) return;
+  const results = corners(input.range).map((x) => (a === undefined ? apply(x, b!) : apply(a, x)));
+  return { unit: input.unit, range: hull(results) };
+}
+
+// These functions are monotone, including the order of the two zeros.
+export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', term: FloatTerm) {
+  const { scaledUnit } = term;
+  return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
+}
+
+// A sufficient condition for the comparison. The caller must keep the original
+// test for every other input, so this never depends on who established it.
+export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
+  const [term, other] = a.scaledUnit ? [a, b] : [b, a];
+  const bound = constant(other.z);
+  if (!term.scaledUnit || bound === undefined) return;
+  const { unit, range } = term.scaledUnit;
+  const holds = (value: number) => {
+    const [x, y] = term === a ? [value, bound] : [bound, value];
+    return op === '<' ? x < y : op === '<=' ? x <= y : op === '>' ? x > y : op === '>=' && x >= y;
+  };
+  if (range.mayNaN || !holds(range.min) || !holds(range.max)) return;
+  const sort = unit.ctx.Float.sort64();
+  return unit.ctx.Float.val(0, sort).le(unit).and(unit.lt(1));
+}
+
 // Multiplying or dividing by 1 returns every binary64 value unchanged,
 // including NaN, infinities and both zeros. Apply that only to float32,
 // integer and scaled values: rewriting a general product would break the
@@ -79,15 +200,57 @@ export function scale(
   return { ...floating(result.z), scaled: { base, exponent } };
 }
 
+/** A choice between a few numbers. Calculating with each of them spares the solver the rounding. */
+export function choose(ctx: Context, choices: NonNullable<FloatTerm['choices']>, f = (x: number) => x): FloatTerm {
+  const val = (x: number) => ctx.Float.val(x, ctx.Float.sort64());
+  const made = choices.map(({ test, value }) => ({ test, value: f(value) }));
+  const z = made.reduceRight((other, { test, value }) => ctx.If(test, val(value), other), val(NaN) as FP);
+  return { ...floating(z), choices: made };
+}
+
+/** The test and the two values of a conditional. */
+export function arms(x: FP): [Bool, FP, FP] | undefined {
+  return x.ctx.isApp(x) && x.decl().kind() === Op.Z3_OP_ITE ? (x.children() as [Bool, FP, FP]) : undefined;
+}
+
+/** `f` of a value, applied to the arms of a conditional. The depth is limited, because arms can share terms. */
+export function each<T extends Arith | Bool>(x: FP, f: (x: FP) => T, depth = 4): T {
+  const found = depth ? arms(x) : undefined;
+  if (!found) return f(x);
+  const [test, yes, no] = found;
+  return x.ctx.If(test, each(yes, f, depth - 1), each(no, f, depth - 1)) as T;
+}
+
+/** The values of an integer that a conditional picks from literals, as in `x < 0 ? -1 : 1`. The arms can share terms. */
+export function literals(x: Arith, depth = 4): FloatTerm['choices'] {
+  const { ctx } = x;
+  if (!depth || !ctx.isApp(x) || x.decl().kind() !== Op.Z3_OP_ITE) return;
+  const [test, ...arms] = x.children() as [Bool, Arith, Arith];
+  const [yes, no] = arms.map((arm) => {
+    const minus = ctx.isApp(arm) && arm.decl().kind() === Op.Z3_OP_UMINUS;
+    const z = minus ? (arm.arg(0) as Arith) : arm;
+    if (!ctx.isIntVal(z)) return literals(arm, depth - 1);
+    return [{ test: ctx.Bool.val(true), value: Number(minus ? -z.value() : z.value()) }];
+  });
+  return yes && no && [...yes.map((choice) => ({ ...choice, test: test.and(choice.test) })), ...no];
+}
+
 export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: FloatTerm): FloatTerm | undefined {
   const a = left.z;
   const b = right.z;
+  const calculate = operations.get(op);
+  const [x, y] = [left.choices && constant(b), right.choices && constant(a)];
+  if (calculate && x !== undefined) return choose(ctx, left.choices!, (value) => calculate(value, x));
+  if (calculate && y !== undefined) return choose(ctx, right.choices!, (value) => calculate(y, value));
   const rounding = ctx.FloatRM.RNE();
-  // Lift a conditional unit factor or divisor out of the arithmetic.
   // Multiplication and division by +1 preserve both zero signs and NaN.
+  const one = ctx.Float.val(1, ctx.Float.sort64());
+  if ((op === '*' || op === '/') && b.eqIdentity(one)) return left;
+  if (op === '*' && a.eqIdentity(one)) return right;
+  // Lift a conditional unit factor or divisor out of the arithmetic.
   if ((op === '*' || op === '/') && ctx.isApp(b) && b.decl().kind() === Op.Z3_OP_ITE) {
     const [condition, factor, other] = b.children();
-    if (ctx.isBool(condition) && ctx.isFP(factor) && other.eqIdentity(ctx.Float.val(1, ctx.Float.sort64()))) {
+    if (ctx.isBool(condition) && ctx.isFP(factor) && other.eqIdentity(one)) {
       const scaled = op === '*' ? a.mul(rounding, factor) : a.div(rounding, factor);
       return floating(ctx.If(condition, scaled, a));
     }
@@ -104,8 +267,16 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
         };
       return floating(a.add(rounding, b));
     case '-':
+      // x % 1 is exact, so x - x % 1 is the integral part of x. A zero is never -0, because x - x is 0.
+      if (right.fractionOf?.eqIdentity(a)) {
+        const whole = math(ctx, 'trunc', [a])!;
+        const sort = ctx.Float.sort64();
+        const finite = classify('isFinite', left);
+        const value = ctx.If(finite, ctx.If(whole.isZero(), ctx.Float.zero(sort), whole), ctx.Float.NaN(sort));
+        return { ...floating(value), nanCondition: finite.not(), finiteCondition: finite };
+      }
       // Correct rounding is monotone and +1 is exactly representable.
-      if (right.atMostOneOrNaN && a.eqIdentity(ctx.Float.val(1, ctx.Float.sort64())))
+      if (right.atMostOneOrNaN && a.eqIdentity(one))
         return { ...floating(a.sub(rounding, b)), nonnegativeOrNaN: true, nanCondition: classify('isNaN', right) };
       return {
         ...floating(a.sub(rounding, b)),
@@ -135,6 +306,24 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
           .or(a.isZero().and(b.isZero()))
           .or(a.isInf().and(b.isInf())),
       };
+    case '%': {
+      if (!b.eqIdentity(one)) return;
+      // Subtracting the integral part is exact, and an infinity minus itself is NaN. A zero has the sign of a.
+      const whole = classify('isInteger', left);
+      const finite = classify('isFinite', left);
+      const sort = ctx.Float.sort64();
+      const zero = ctx.If(a.isNegative(), ctx.Float.zero(sort, true), ctx.Float.zero(sort));
+      const rest = a.sub(rounding, math(ctx, 'trunc', [a])!);
+      // This holds for every finite a that is not whole. Restating it spares the solver the subtraction
+      // where only the range matters, as in 0 <= x % 1 && x % 1 < 1.
+      const inRange = rest.abs().lt(1).and(rest.isNegative().eq(a.isNegative()));
+      return {
+        ...floating(ctx.If(whole.or(finite.and(inRange.not())), zero, rest)),
+        nanCondition: finite.not(),
+        zeroCondition: whole,
+        fractionOf: a,
+      };
+    }
   }
 }
 
@@ -153,6 +342,14 @@ function integer(x: FP): Bool {
 export function classify(method: string, term: FloatTerm): Bool {
   const x = term.z;
   if (term.integer) return x.ctx.Bool.val(method !== 'isNaN');
+  if (term.whole && term.whole.limit <= Number.MAX_SAFE_INTEGER)
+    return method === 'isNaN' ? term.whole.valid.not() : term.whole.valid;
+  if (term.sum) {
+    // The rounded sum is a whole number, and a safe one exactly where the sum is.
+    const { z } = term.sum;
+    if (method !== 'isSafeInteger') return x.ctx.Bool.val(method !== 'isNaN');
+    return z.ge(Number.MIN_SAFE_INTEGER).and(z.le(Number.MAX_SAFE_INTEGER));
+  }
   if (term.scaled) {
     const { base, exponent } = term.scaled;
     if (method === 'isNaN' || method === 'isFinite') return x.ctx.Bool.val(method === 'isFinite');
@@ -218,7 +415,8 @@ export function math(ctx: Context, method: string, args: FP[]): FP | undefined {
 export function displayFloat(ctx: Context, model: Model, x: FP): string {
   if (ctx.isTrue(model.eval(x.isNaN(), true))) return 'NaN';
   const bits = model.eval(x.toIEEEBV(), true);
-  if (!ctx.isBitVecVal(bits)) throw new Error('Expected a binary64 model value');
+  // The value can depend on a quantifier, such as whether an array includes it.
+  if (!ctx.isBitVecVal(bits)) return 'unknown';
   const bytes = new DataView(new ArrayBuffer(8));
   bytes.setBigUint64(0, bits.value());
   const value = bytes.getFloat64(0);
@@ -259,6 +457,20 @@ export function promote(x: Arith, negativeZero?: Bool): FP {
     ? ctx.Float.val(Number(x.value()), sort)
     : (ctx.substitute(conversions(ctx).promote, [ctx.Int.const('value'), x]) as FP);
   return negativeZero ? ctx.If(negativeZero, ctx.Float.zero(sort, true), value) : value;
+}
+
+/** Any binary64 value as a time value, which is NaN or an integer in range and not -0. */
+export function dateTime(x: FP): FloatTerm {
+  const { ctx } = x;
+  const valid = x.abs().le(maxTime).and(integer(x)).and(x.isZero().and(x.isNegative()).not());
+  return { ...floating(ctx.If(valid, x, ctx.Float.NaN(ctx.Float.sort64()))), time: true };
+}
+/** The time value of `new Date(x)` for a number, as TimeClip gives it (ECMA-262 §21.4.1.31). */
+export function timeClip(x: FP): FP {
+  const { ctx } = x;
+  const whole = math(ctx, 'trunc', [x])!;
+  const zero = ctx.Float.val(0, ctx.Float.sort64());
+  return ctx.If(x.abs().le(maxTime), ctx.If(whole.isZero(), zero, whole), ctx.Float.NaN(ctx.Float.sort64()));
 }
 
 export function fround(x: FP): FP {
@@ -302,7 +514,8 @@ export function specialize(test: Bool, variable: FP, value: 0 | 1): Bool {
           }
         }
       }
-      result ??= term.decl().call(...args);
+      // `call` takes as many arguments as the declaration has, but `and`, `or`, `+` and others can have more.
+      result ??= ctx.substitute(term, ...term.children().map((child, i): [Expr, Expr] => [child, args[i]!]));
       cache.set(term.id(), result);
       return result;
     }
@@ -352,9 +565,30 @@ export function unitBounds(ctx: Context, op: 'min' | 'max' | 'select', terms: Fl
 // A guard and its negation can share a costly square root. Treat every
 // non-propositional predicate as an independent Boolean. Unsat of this
 // relaxation proves unsat of the original, but a model proves nothing.
-export async function booleanContradiction(formula: Bool) {
+// Two branches with equal results show it only arm by arm, so split on the
+// tests inside the arithmetic. The first arm with a model ends the search, and
+// so does the resource limit, which all arms share from the count `start` on.
+export async function booleanContradiction(
+  formula: Bool,
+  timeoutMs?: number,
+  splits = 16,
+  start?: number,
+): Promise<boolean> {
   const ctx = formula.ctx;
   const cache = new Map<number, Bool>();
+  // A substitution can change the ids by which `arithmetic` orders two factors, so equal products need one name.
+  const names = new Map<number | string, number>();
+  function name(t: Expr): number {
+    let known = names.get(t.id());
+    if (known === undefined) {
+      const args = ctx.isApp(t) ? t.children().map(name) : [];
+      if (args.length && t.decl().kind() === Op.Z3_OP_FPA_MUL) args.sort((a, b) => a - b);
+      const shape = args.length ? [t.decl().id(), ...args].join() : 't' + t.id();
+      known = names.get(shape) ?? t.id();
+      names.set(shape, known).set(t.id(), known);
+    }
+    return known;
+  }
   function relax(t: Expr): Bool {
     const previous = cache.get(t.id());
     if (previous) return previous;
@@ -378,22 +612,58 @@ export async function booleanContradiction(formula: Bool) {
         result = ctx.If(relax(t.arg(0)), relax(t.arg(1)), relax(t.arg(2)));
         break;
       default:
-        result = ctx.Bool.const('atom' + t.id());
+        // The comparison of an integer constant with a literal costs nothing and decides the paths of an unrolled loop.
+        result =
+          (op === Op.Z3_OP_LE || op === Op.Z3_OP_GE) && ctx.isIntVal(t.arg(1)) && ctx.isConst(t.arg(0))
+            ? (t as Bool)
+            : op === Op.Z3_OP_EQ && name(t.arg(0)) === name(t.arg(1))
+              ? ctx.Bool.val(true)
+              : ctx.Bool.const('atom' + name(t));
     }
     cache.set(t.id(), result);
     return result;
   }
-  const test = relax(await ctx.simplify(formula));
-  if (ctx.isFalse(test)) return true;
-  if (ctx.isTrue(test)) return false;
   const solver = new ctx.Solver();
   try {
-    solver.set('timeout', 100);
+    const from = start ?? resourceCount(solver);
+    const left = () => resourceLimits.boolean - ((resourceCount(solver) - from) >>> 0);
+    const simple = (await ctx.simplify(formula)) as Bool;
+    const test = relax(simple);
+    if (ctx.isFalse(test)) return true;
+    // Zero would mean no limit to Z3.
+    if (ctx.isTrue(test) || left() <= 0) return false;
+    limitSolver(solver, left(), timeoutMs);
     solver.add(test);
-    return (await solver.check()) === 'unsat';
+    if ((await solver.check()) === 'unsat') return true;
+    const choice = splits && innerTest(simple);
+    if (!choice) return false;
+    for (const value of [true, false]) {
+      const arm = ctx.substitute(simple, [choice, ctx.Bool.val(value)]) as Bool;
+      if (left() <= 0 || !(await booleanContradiction(arm, timeoutMs, splits - 1, from))) return false;
+    }
+    return true;
   } finally {
     solver.release();
   }
+}
+
+// A comparison that chooses between two numbers and does not itself depend on such a choice.
+function innerTest(formula: Expr): Bool | undefined {
+  const { ctx } = formula;
+  const seen = new Set<number>();
+  function find(t: Expr): Bool | undefined {
+    if (seen.has(t.id()) || !ctx.isApp(t)) return;
+    seen.add(t.id());
+    for (const child of t.children()) {
+      const found = find(child);
+      if (found) return found;
+    }
+    if (t.decl().kind() !== Op.Z3_OP_ITE || ctx.isBool(t)) return;
+    let test = t.arg(0);
+    while ([Op.Z3_OP_NOT, Op.Z3_OP_AND, Op.Z3_OP_OR].includes((test as Bool).decl().kind())) test = test.arg(0);
+    return test as Bool;
+  }
+  return find(formula);
 }
 
 // Arithmetic here describes the contract, independently of the rounded

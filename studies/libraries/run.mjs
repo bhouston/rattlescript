@@ -42,10 +42,13 @@ const cases = {
   ],
 };
 const edits = {
+  linear: ['=> +t', '=> -t'],
   quadIn: ['t * t', 't'],
   quadOut: ['t * (2 - t)', 't * t'],
+  sign: ['x < 0', 'x > 0'],
   identity: ['return value;', 'return !value;'],
   eq: ['value === other', 'value !== other'],
+  defaultTo: ['? defaultValue : value', '? value : defaultValue'],
 };
 
 async function replay(name, source, witness) {
@@ -53,12 +56,13 @@ async function replay(name, source, witness) {
   const code = source + '\nexport default ' + name + ';';
   const { default: fn } = await import('data:text/javascript,' + encodeURIComponent(code));
   if (witness) {
-    // All four mutants have Boolean or finite numeric inputs and scalar results.
-    const args = [...source.matchAll(/@param \{\w+\} (\w+)/g)].map(([, key]) => JSON.parse(witness[key]));
+    // All mutants have Boolean or numeric inputs and scalar results.
+    const read = (text) => (text === 'NaN' ? NaN : JSON.parse(text));
+    const args = [...source.matchAll(/@param \{\w+\} (\w+)/g)].map(([, key]) => read(witness[key]));
     const row = cases[name].find(([inputs]) => inputs.every((x, i) => Object.is(x, args[i])));
     assert.ok(row, 'No independent expected result for ' + JSON.stringify(witness));
     const actual = fn(...args);
-    assert.equal(actual, JSON.parse(witness.$result));
+    assert.equal(actual, read(witness.$result));
     assert.notEqual(actual, row[1]);
   }
   return cases[name].filter(([args, expected]) => !Object.is(fn(...args), expected)).length;

@@ -1,62 +1,6 @@
 [
   {
     "key": "core/src/verified-arithmetic.js",
-    "name": "safeInterval",
-    "clauses": ["complete", "safe"],
-    "requires": ["min <= max"],
-    "mode": "safe-integer",
-    "trusted": [],
-    "certified": true,
-    "checks": {
-      "linear": 3,
-      "replayedSat": 1,
-      "solverOnly": 0
-    }
-  },
-  {
-    "key": "core/src/verified-arithmetic.js",
-    "name": "minimumProduct",
-    "clauses": ["attained", "lower"],
-    "requires": [],
-    "mode": "safe-integer",
-    "trusted": [],
-    "certified": true,
-    "checks": {
-      "linear": 3,
-      "replayedSat": 0,
-      "solverOnly": 0
-    }
-  },
-  {
-    "key": "core/src/verified-arithmetic.js",
-    "name": "maximumProduct",
-    "clauses": ["attained", "upper"],
-    "requires": [],
-    "mode": "safe-integer",
-    "trusted": [],
-    "certified": true,
-    "checks": {
-      "linear": 3,
-      "replayedSat": 0,
-      "solverOnly": 0
-    }
-  },
-  {
-    "key": "core/src/verified-arithmetic.js",
-    "name": "remainderLower",
-    "clauses": ["negative", "nonnegative", "range"],
-    "requires": ["divisor > 0n"],
-    "mode": "safe-integer",
-    "trusted": [],
-    "certified": true,
-    "checks": {
-      "linear": 4,
-      "replayedSat": 1,
-      "solverOnly": 0
-    }
-  },
-  {
-    "key": "core/src/verified-arithmetic.js",
     "name": "matchesEncodingRange",
     "clauses": ["origin", "signed", "unsigned", "width"],
     "requires": ["half === 128 || half === 32768 || half === 2147483648"],

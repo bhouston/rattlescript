@@ -13,11 +13,8 @@ import {
 
 test('checks binary64 decisions against the ES intrinsics used in implementations and contracts', async () => {
   const report = await verifyWithEvidence(['packages/core/src/verified-es.js'], {
-    contracts: ['es'],
     approvedContracts: ['es'],
     numericMode: 'float64',
-    // Same budget as `pnpm check:core`; these proofs are slow under load (#214).
-    queryTimeoutMs: 60000,
   });
   expect(report.diagnostics).toEqual([]);
   expect(report.evidence).toHaveLength(8);

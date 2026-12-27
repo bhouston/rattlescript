@@ -1,15 +1,20 @@
 import type { Permissions, FieldAccess, MethodFields } from './field-access.js';
+import { resolve } from 'node:path';
 import ts from 'typescript';
 import { dependencies } from './engine.js';
-import type { Signature } from './frontend.js';
-import { isArray, type Location } from './ir.js';
+import { sourceOfMethod } from './extensions.js';
+import type { CheckedSignature, Signature } from './lowering.js';
+import { declaredName, isArray, type Location } from './ir.js';
 import type { Libraries } from './library.js';
+import { tagValues } from './tagged-unions.js';
 
-/** An external declaration the verifier relied on without checking its implementation. */
+/** A declaration the verifier relied on without checking its implementation. */
 export interface TrustedDeclaration extends Location {
-  /** Qualified name of the declaration in its pack. */
+  /** The package that a library function comes from, with its version if known. Absent for a contract pack and for `@trusted`. */
+  package?: string;
+  /** Qualified name of the declaration in its pack or module. */
   name: string;
-  /** Declaration text captured from the pack. */
+  /** Declaration text captured from the pack, the package or the file. */
   declaration: string;
 }
 
@@ -41,6 +46,8 @@ export interface Assumptions extends Location, NumericAssumptions {
     sort: string;
     /** Additional type predicate required on entry. */
     refinement?: string;
+    /** For a field that only some members of a union have: when it exists. */
+    when?: string;
     /** Array indices must all be present. */
     dense?: true;
     /** Array contents must remain unchanged during the call. */
@@ -52,7 +59,7 @@ export interface Assumptions extends Location, NumericAssumptions {
   permissions?: Permissions;
   /** Reachable function names, including indirect dependencies. */
   callees: string[];
-  /** External declarations used by this function or its callees. */
+  /** External declarations and functions with `@trusted` used by this function or its callees. */
   trusted: TrustedDeclaration[];
 }
 
@@ -90,25 +97,33 @@ export function declarationIndex(sources: ts.SourceFile[]) {
 
 export function collectAssumptions(
   verified: string[],
-  signatures: Map<string, Signature>,
+  signatures: Map<string, CheckedSignature>,
   libs: Libraries,
   index: ReturnType<typeof declarationIndex>,
-  isolated: boolean,
+  projected: boolean,
   usage?: Map<string, MethodFields>,
 ): Assumptions[] {
   const types = new Map([...libs].map(([name, lib]) => [lib, name]));
   const direct = new Map<string, { trusted: Set<string>; calls: string[] }>();
-  for (const name of verified) {
+  // The methods that no pack declares, such as the `parse` of a schema.
+  const others = new Map<string, TrustedDeclaration>();
+  // A verified method runs the bodies of its expanded callees, so their inputs are its inputs too.
+  const expanded = [...signatures].filter(([, { fn }]) => fn.expanded).map(([name]) => name);
+  for (const name of [...verified, ...expanded]) {
     const { fn, objects } = signatures.get(name)!;
     const trusted = new Set<string>();
     // Every range becomes a premise at function entry, even for a field
     // that the implementation never reads explicitly.
-    for (const lib of objects.values()) {
+    for (const [path, lib] of objects) {
       for (const field of lib.fields.keys()) trusted.add(types.get(lib) + '.' + field);
+      // The field that holds a nested object also states its type.
+      const dot = path.lastIndexOf('.');
+      if (dot > 0) trusted.add(types.get(objects.get(path.slice(0, dot))!) + path.slice(dot));
     }
     const calls = dependencies(fn, (expr) => {
       if (expr.kind === 'literal' && expr.intrinsic) trusted.add(expr.intrinsic);
       if (expr.kind === 'external') trusted.add(expr.spec.name);
+      if (expr.kind === 'external' && expr.spec.declaration) others.set(expr.spec.name, expr.spec.declaration);
       if (expr.kind === 'read') {
         const lib = objects.get(expr.name)!;
         const owner = types.get(lib);
@@ -120,7 +135,11 @@ export function collectAssumptions(
         if (libs.get(owner)?.intrinsics?.has(expr.method)) trusted.add(owner + '.' + expr.method);
       }
     });
-    direct.set(name, { trusted, calls: [...calls.keys()] });
+    const own = [];
+    for (const callee of calls.keys())
+      if (signatures.get(callee)!.trusted) trusted.add(callee);
+      else own.push(callee);
+    direct.set(name, { trusted, calls: own });
   }
 
   return verified.map((name) => {
@@ -133,30 +152,39 @@ export function collectAssumptions(
       for (const callee of use.calls) reachable.add(callee);
     }
     reachable.delete(name);
-    const fields = usage?.get(fn.loc.file)?.get(name);
-    const permissions = usage?.get(fn.loc.file)?.permissions?.get(name);
+    const used = usage?.get(resolve(sourceOfMethod(fn.loc.file) ?? fn.loc.file));
+    const fields = used?.get(declaredName(name));
+    const permissions = used?.permissions?.get(declaredName(name));
     return {
       ...fn.loc,
       ...(fields && { fields }),
       ...(permissions && { permissions }),
       name,
-      scope: isolated ? 'isolated' : 'module',
+      scope: projected ? 'isolated' : 'module',
       ...numericAssumptions(policy),
       parameters: [
         ...(fn.callback
           ? [{ name: fn.callback, sort: fn.callbackContext ? 'GrowingStep<T>' : 'IncreasingBigInt' }]
           : []),
-        ...fn.params.map(({ name: parameter, sort, refinement }) => ({
+        ...Object.entries(fn.functions ?? {}).map(([parameter, { promise }]) => ({
+          name: parameter,
+          sort: promise ? 'promise' : 'pure function',
+        })),
+        ...fn.params.map(({ name: parameter, sort, refinement, when, cases }) => ({
           name: parameter,
           ...(refinement && { refinement }),
+          ...(cases && {
+            refinement: cases.map((one) => `${one.refinement} if ${one.when.tag} is ${tagValues(one.when)}`).join(', '),
+          }),
+          ...(when && { when: `${when.tag} is ${tagValues(when)}` }),
           sort,
           ...(isArray(sort) && { dense: true as const, stable: true as const }),
         })),
         ...(fn.callbackContext ? [{ name: fn.callbackContext, sort: 'T' }] : []),
       ],
-      callees: [...reachable].toSorted(),
+      callees: [...reachable].filter((callee) => !signatures.get(callee)!.fn.expanded).toSorted(),
       trusted: [...trusted].toSorted().map((key) => {
-        const entry = index.get(key);
+        const entry = index.get(key) ?? signatures.get(key)?.trusted ?? others.get(key);
         if (!entry) throw new Error('Missing trusted declaration ' + key);
         return entry;
       }),

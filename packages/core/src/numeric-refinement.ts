@@ -1,13 +1,29 @@
-import type { Expr, Location } from './ir.js';
+import { isNullable, sortParts, type Expr, type Location, type Scalar, type Sort } from './ir.js';
 
 // These are restrictions on JavaScript numbers. They never coerce or wrap values.
 // The underlying integer sort already enforces integrality and safe range.
-export function numericRefinement(type: string, name: string, loc: Location, array: boolean): Expr | undefined {
-  if (!array) return predicate(type, { kind: 'var', name, loc });
+// `sort` is that of the value, or of each element. It says nothing about null and undefined.
+export function numericRefinement(
+  type: string,
+  name: string,
+  loc: Location,
+  array: boolean,
+  sort?: Sort,
+): Expr | undefined {
+  const admitted = (operand: Expr): Expr | undefined => {
+    const base = sort && sortParts(sort).base;
+    if (!isNullable(sort)) return predicate(type, operand, base);
+    const test = predicate(type, { kind: 'convert', target: base as Scalar, operand, loc }, base);
+    if (!test) return;
+    const nothing: Expr = { kind: 'literal', value: null, loc };
+    const missing: Expr = { kind: 'binary', op: '==', left: operand, right: nothing, loc };
+    return { kind: 'conditional', test: missing, yes: { kind: 'literal', value: true, loc }, else: test, loc };
+  };
+  if (!array) return admitted({ kind: 'var', name, loc });
   // Quantify only over actual elements. The same obligation is checked at calls
   // where the caller may have a wider array type.
   const index: Expr = { kind: 'var', name: '#element', loc };
-  const body = predicate(type, { kind: 'index', name, index, loc });
+  const body = admitted({ kind: 'index', name, index, loc });
   if (!body) return;
   return {
     kind: 'quantifier',
@@ -20,8 +36,58 @@ export function numericRefinement(type: string, name: string, loc: Location, arr
   };
 }
 
-function predicate(type: string, value: Expr): Expr | undefined {
+const membersOf = (type: string) => type.match(/"(?:[^"\\]|\\.)*"|[^"|]+/g) ?? [];
+/** The values of a literal union, from listedValues or literalValues. */
+export function listed(type: string) {
+  const members = membersOf(type);
+  if (!members.every((text) => /^(?:["\d-]|true$|false$)/.test(text))) return;
+  return members.map((text) =>
+    text.endsWith('n') ? BigInt(text.slice(0, -1)) : (JSON.parse(text) as string | number | boolean),
+  );
+}
+
+/** Whether a value that can be anything has one of the kinds or values of a scalar union. See `scalarUnion`. */
+function oneOf(type: string, value: Expr): Expr | undefined {
   const { loc } = value;
+  const tests = membersOf(type).map((text): Expr | undefined => {
+    if (/^(?:number|string|bigint|boolean)$/.test(text))
+      return { kind: 'test', test: 'typeof', of: text, operand: value, loc };
+    if (text === 'Date') {
+      const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
+      const right: Expr = { kind: 'test', test: 'instanceof', of: text, operand: value, loc };
+      return { kind: 'binary', op: '&&', left: object, right, loc };
+    }
+    const values = text === 'null' ? [null] : text === 'undefined' ? [undefined] : listed(text);
+    if (!values) return;
+    const right: Expr = { kind: 'literal', value: values[0], floating: typeof values[0] === 'number', loc };
+    return { kind: 'binary', op: '===', left: value, right, loc };
+  });
+  if (tests.every((test) => test !== undefined))
+    return tests.reduce((left, right) => ({ kind: 'binary', op: '||', left, right, loc }));
+}
+
+/** Whether a value is one that the type admits. */
+export function predicate(type: string, value: Expr, sort: Sort | undefined): Expr | undefined {
+  const { loc } = value;
+  if (sort === 'unknown') return oneOf(type, value);
+  const values = listed(type);
+  if (values) {
+    const integer = sort === 'number';
+    const kind = sort && ['string', 'boolean', 'bigint'].includes(sort) ? sort : 'number';
+    // Not every value has the sort, as with 'a' | 1 for a type parameter or 0.5 | 1 for an integer.
+    if (sort && !values.every((one) => typeof one === kind && (!integer || Number.isSafeInteger(one)))) return;
+    return values
+      .map((one): Expr => {
+        const right: Expr = {
+          kind: 'literal',
+          value: one,
+          ...(typeof one === 'number' && { floating: !integer }),
+          loc,
+        };
+        return { kind: 'binary', op: '===', left: value, right, loc };
+      })
+      .reduce((left, right) => ({ kind: 'binary', op: '||', left, right, loc }));
+  }
   if (type === 'FiniteNumber') return { kind: 'math', method: 'isFinite', args: [value], loc };
   const floating = type === 'NormalizedFloat';
   function bound(limit: number): Expr {
@@ -36,6 +102,7 @@ function predicate(type: string, value: Expr): Expr | undefined {
 }
 
 export function numericSort(name: string | undefined) {
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (name) {
     case 'int':
     case 'uint8':

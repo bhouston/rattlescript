@@ -54,7 +54,7 @@ export function inventory(path: string, text: string, proofs: Proof[], diagnosti
       const start = line(node.getStart());
       const errors = diagnostics.filter((d) => d.line >= line(node.getStart(source, true)) && d.line <= line(node.end));
       const blockers = [...new Set(errors.map(blocker))];
-      const verified = proofs.some((p) => p.name === name);
+      const verified = proofs.some((p) => p.name.split(' (')[0] === name);
       const status =
         kind === 'constructor' || isStatic || !node.name || !ts.isIdentifier(node.name)
           ? 'EXCLUDED'
@@ -92,6 +92,8 @@ function counts(rows: Row[], key: (row: Row) => string) {
   return result;
 }
 
+const rejectedPrefix = 'rejected: ';
+
 export function publish(root: string, paths: string[], proofs: Proof[], diagnostics: Diagnostic[]) {
   const hash = createHash('sha256');
   const rows = paths.flatMap((path) => {
@@ -110,7 +112,17 @@ export function publish(root: string, paths: string[], proofs: Proof[], diagnost
   const [revision, expected, ...previous] = readFileSync(new URL('./three-baseline.txt', import.meta.url), 'utf8')
     .trim()
     .split(/\r?\n/);
-  const changes = compare(previous, rows);
+  // Tagged declarations the checker currently rejects are listed with a prefix,
+  // so a newly rejected one still fails the check.
+  const rejected = rows
+    .filter((r) => !['VERIFIED', 'EXCLUDED', 'MISSING_CONTRACT'].includes(r.status))
+    .map((r) => rejectedPrefix + r.id)
+    .toSorted();
+  const newlyRejected = rejected.filter((line) => !previous.includes(line));
+  const changes = compare(
+    previous.filter((line) => !line.startsWith(rejectedPrefix)),
+    rows,
+  );
   const byDirectory = counts(rows, (r) => dirname(r.path));
   const byFile = counts(rows, (r) => r.path);
   const out = 'coverage/three';
@@ -119,7 +131,7 @@ export function publish(root: string, paths: string[], proofs: Proof[], diagnost
     .filter((r) => r.status === 'VERIFIED')
     .map((r) => r.id)
     .toSorted();
-  writeFileSync(out + '/baseline.txt', [revision, digest, ...verified, ''].join('\n'));
+  writeFileSync(out + '/baseline.txt', [revision, digest, ...verified, ...rejected, ''].join('\n'));
   const results = { revision: digest === expected ? revision : null, digest, byDirectory, byFile, changes, rows };
   writeFileSync(out + '/results.json', JSON.stringify(results, null, 2));
   // Keep local reports usable without a server. Escape markup from the source
@@ -149,7 +161,8 @@ export function publish(root: string, paths: string[], proofs: Proof[], diagnost
   writeFileSync(out + '/changes.md', report);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
   console.log(report.slice(0, 400));
-  if (expected !== digest || changes.regressed.length || rows.some((r) => r.status === 'UNCHECKED')) {
+  if (expected !== digest || changes.regressed.length || newlyRejected.length) {
+    for (const line of newlyRejected) console.error('Newly ' + line);
     console.error('Review coverage/three/changes.md and the source pin before updating the baseline.');
     process.exitCode = 1;
   }

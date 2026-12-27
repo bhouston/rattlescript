@@ -87,6 +87,14 @@ test('a default is checked even when no verified caller omits it', async () => {
   ).toEqual({ verified: ['f', 'g'], messages: ['Postcondition failed'] });
 });
 
+test('a default replaces the argument undefined', async () => {
+  const source = (value: number) => `
+    export function f(b = 1): number { ensures((r: number) => r === b); return b; }
+    export function g(): number { ensures((r: number) => r === ${value}); return f(undefined); }`;
+  expect(await check(source(1))).toEqual({ verified: ['f', 'g'], messages: [] });
+  expect(await check(source(2))).toEqual({ verified: ['f'], messages: ['Postcondition failed'] });
+});
+
 test('checked exports apply defaults before the argument guards', async () => {
   const file = join(dir, 'defaults.rts');
   writeFileSync(
@@ -103,17 +111,16 @@ test('checked exports apply defaults before the argument guards', async () => {
 });
 
 test.each([
-  ['export function f(a: number, b?: number): number { return a; }', 'Optional parameters without a default'],
+  [
+    'export function f(a: number, b?: readonly number[]): number { return a; }',
+    'Only a bigint, number, boolean, string or plain object parameter can be optional',
+  ],
   ['export function f(a: number, b = a): number { return b; }', 'Parameter defaults must be closed constant'],
   [
     'function g(): number { return 1; }\nexport function f(a: number, b = g()): number { return b; }',
     'Parameter defaults must be closed constant',
   ],
   ['export function f(...xs: number[]): number { return 0; }', 'Only simple required parameters'],
-  [
-    'export function f(a: number, b = 1): number { return a; }\nexport function g(): number { return f(1, undefined); }',
-    "Unknown or unsupported variable 'undefined'",
-  ],
 ])('rejects %s', async (body, message) => {
   const { messages } = await check(body);
   expect(
@@ -132,9 +139,6 @@ test('nullish coalescing on a non-nullable value is that value', async () => {
     await check(`
       export function same(a: number): number { requires(a >= 0 && a <= 9); ensures((r: number) => r === a + 7); return (a ?? 0) + 7; }`),
   ).toEqual({ verified: ['same'], messages: [] });
-  expect(
-    (await check('export function f(a: number): number { return (a > 0 ? a : undefined) ?? 0; }')).messages,
-  ).toEqual(['Nullish coalescing needs a left operand whose type excludes null and undefined']);
 });
 
 test('top-level constants inline their closed initializer in each numeric mode', async () => {
@@ -165,14 +169,20 @@ test('top-level constants inline their closed initializer in each numeric mode',
 });
 
 test.each([
-  ['const K = 4n / 0n;', 'Top-level constants need a closed initializer'],
-  ['const K = Math.random();', 'Top-level constants need a closed initializer'],
-  ['const K = [1];', 'Top-level constants need a closed initializer'],
-  ['function g(): number { return 1; }\nconst K = g();', 'Top-level constants need a closed initializer'],
-  ['const K: Uint8Array = new Uint8Array(1);', 'Top-level constants need a closed initializer'],
-])('rejects the top-level %s', async (decl, message) => {
-  const { messages } = await check(decl + '\nexport function f(a: number): number { return a; }');
-  expect(messages[0]).toContain(message);
+  'const K = 4n / 0n;',
+  'const K = Math.random();',
+  'const K = [Math.random()];',
+  'function g(): number { return 1; }\nconst K = g();',
+  'const K: Uint8Array = new Uint8Array(1);',
+])('only a function that uses it depends on the top-level %s', async (decl) => {
+  const { verified, messages } = await check(
+    decl + '\nexport function f(a: number): number { return a; }\nexport function use(): boolean { return K === K; }',
+  );
+  expect(verified).toContain('f');
+  expect(verified).not.toContain('use');
+  expect(messages).toEqual([
+    expect.stringMatching(/^K is a module constant whose (value is|contents are) unknown here/),
+  ]);
 });
 
 test('module let bindings only prevent checking functions that use them', async () => {
@@ -191,8 +201,8 @@ test('module let bindings only prevent checking functions that use them', async 
   ).toEqual({
     verified: ['clamp', 'shadow'],
     messages: [
-      "Unknown or unsupported variable 'calls'",
-      'Assignment only supported for let locals and parameters',
+      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
+      'calls is a module variable that can change. Declare it with const, or pass its value as a parameter',
       'Postcondition failed',
     ],
   });
@@ -204,10 +214,10 @@ test.each([
   'let ignored = 1n / 0n;',
   'let first = 0, ignored = ++first;',
   'let { value } = { get value() { throw new Error(); } };',
-])('rejects potentially effectful module let: %s', async (declaration) => {
+])('a module let with effects does not stop the other functions: %s', async (declaration) => {
   const report = await check(`${declaration}\nexport function independent(): number { return 1; }`);
-  expect(report.verified).toEqual([]);
-  expect(report.messages[0]).toContain('Top-level let bindings need an initializer without effects or exceptions');
+  expect(report.verified).toContain('independent');
+  expect(report.messages).toEqual([]);
 });
 
 test('the safe integer bounds and Math.abs/sign/min/max need no contract pack', async () => {
@@ -298,39 +308,61 @@ test('a block-scoped local can shadow an outer local, which stays unchanged', as
   ).toEqual({ verified: ['outer', 'inner', 'param'], messages: ['Postcondition failed'] });
 });
 
-test('defaults on proof-only functions and record shadowing stay rejected', async () => {
+test('defaults on proof-only functions are rejected', async () => {
   const spec = join(dir, 'spec.rts');
   writeFileSync(spec, 'spec function valid(x: number, y: number = 1): boolean { return x >= y; }\n');
   expect((await verify([spec], { numericMode: 'safe-integer' })).diagnostics.map((d) => d.message)).toEqual([
     'Defaults are supported only on parameters of first-order executable functions',
   ]);
-  expect(
-    (
-      await check(`
-        function pair(): { readonly a: number; readonly b: number } { return { a: 1, b: 2 }; }
-        export function f(r: number): number { { const r = pair(); return r.a; } }`)
-    ).messages,
-  ).toEqual(['Shadowing is supported only for scalar locals']);
 });
 
-test('shadowing arrays and loop variables stays rejected', async () => {
-  expect(
-    (await check('export function f(xs: readonly number[]): number { { const xs = [1]; return xs[0]; } }')).messages,
-  ).toEqual(['Shadowing is supported only for scalar locals']);
-  expect((await check('export function f(x: number): number { { const x = [1]; return x[0]; } }')).messages).toEqual([
-    'Shadowing is supported only for scalar locals',
-  ]);
-  expect(
-    (await check('export function f(x: number): number { { const x: number[] = []; x.push(1); return x[0]; } }'))
-      .messages,
-  ).toEqual(['Shadowing is supported only for scalar locals']);
-  expect(
-    (
-      await check(
-        'export function f(xs: readonly number[]): number { const x = 1; { const x = 2; for (const x of xs) { return x; } } return 0; }',
-      )
-    ).messages,
-  ).toEqual(['Shadowing is unsupported']);
+// Each body returns 5 when every name means what JavaScript resolves it to.
+test.each([
+  ['a record', 'r: number', '{ const r = pair(); const s = r.a; { const r = 4; return r + s; } }'],
+  ['an array by an array', 'xs: readonly number[]', '{ const xs = [5]; return xs[0]; }'],
+  ['a number by an array', 'x: number', '{ const x = [5]; return x[0]; }'],
+  ['a number by a mutable array', 'x: number', '{ const x: number[] = []; x.push(5); return x[0]; }'],
+  [
+    'a mutable array by a mutable array',
+    'x: number',
+    'const xs: number[] = [5]; { const xs: number[] = [7]; xs.push(8); xs[0] = 9; } return xs[0];',
+  ],
+  ['a mutable array by a number', 'x: number', 'const xs: number[] = [5]; { let xs = 7; xs = 8; } return xs[0];'],
+  [
+    'a mutable array after a number of the same name',
+    'x: number',
+    '{ let y = 7; y = 8; } const y: number[] = [5]; return y[0];',
+  ],
+  [
+    'a number after a mutable array of the same name',
+    'x: number',
+    '{ const y: number[] = [7]; y.push(8); } let y = 4; y = y + 1; return y;',
+  ],
+  ['a parameter by a Map', 'm: number', 'const n = 5; { const m = new Map<number, number>(); m.set(1, 7); } return n;'],
+  [
+    'loop variables',
+    'xs: readonly number[]',
+    'requires(xs.every((x) => x === 5)); const x = 1; { const x = 2; for (const x of xs) { return x; } } return 5;',
+  ],
+  [
+    'a loop variable by a local of the loop',
+    'x: number',
+    'let n = 0; for (let i = 0; i < 5; i++) { invariant(0 <= i && i <= 5 && n === i); { let i = 7; i = 8; } n = n + 1; } return n;',
+  ],
+  [
+    'a reducer',
+    'xs: readonly number[]',
+    'requires(xs.length === 5); return xs.reduce((xs, x) => { invariant(xs === 5); return x - x + xs; }, 5);',
+  ],
+])('shadows %s like JavaScript', async (_name, parameter, body) => {
+  const source = (result: number) => `
+    function pair(): { readonly a: number; readonly b: number } {
+      ensures((r: { readonly a: number; readonly b: number }) => r.a === 1);
+      return { a: 1, b: 2 };
+    }
+    export function f(${parameter}): number { ${body.startsWith('requires') ? body.replace(';', `; ensures((r: number) => r === ${result});`) : `ensures((r: number) => r === ${result}); ${body}`} }`;
+  expect(await check(source(5))).toEqual({ verified: ['pair', 'f'], messages: [] });
+  expect((await check(source(6))).verified).toEqual(['pair']);
 });
 
 test('JSDoc optional parameters with a default check like TypeScript defaults', async () => {
@@ -430,7 +462,7 @@ test('const arrows check concise returns, leading contracts and calls through th
 test('async arrows are unsupported', async () => {
   const report = await check('export const f = async (n: number) => n;');
   expect(report.verified).toEqual([]);
-  expect(report.messages[0]).toContain('synchronous function');
+  expect(report.messages[0]).toContain('an async arrow function. Declare it as async function with a name');
 });
 
 test('a concise arrow checks the return expression for overflow', async () => {

@@ -1,0 +1,33 @@
+name: Bug
+description: A crash, a wrong counterexample, a confusing message or incorrect output
+labels: [bug]
+body:
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: The smallest file that shows the problem.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: The exact command and everything it printed.
+      render: console
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Output of `rts --version` and `node --version`, and your operating system.
+    validations:
+      required: true

@@ -1,6 +1,6 @@
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
 import { pathToFileURL } from 'node:url';
 import { assertDataFields, suggestProperties, verify, verifyWithAssumptions } from '@rattlescript/core';
@@ -10,6 +10,12 @@ const mathModule = (name: string) => import(pathToFileURL('submodules/three.js/s
 
 function close(x: number, y: number, tolerance: number) {
   if (!(Math.abs(x - y) <= tolerance)) throw new Error(`Expected ${x} within ${tolerance} of ${y}`);
+}
+
+// A copy of a module must still find its imports, since base classes are read.
+function writeCopy(file: string, text: string, original: string) {
+  const imports = relative(dirname(file), resolve(dirname(original))) + '/';
+  writeFileSync(file, text.replace(/(?<= from ')(?=\.\.?\/)/g, imports));
 }
 
 // Replace the formula contract with independent expected values. Separate
@@ -175,14 +181,15 @@ try {
       contract,
     );
     if (annotated === source) throw new Error('Missing LinearInterpolant contract');
-    writeFileSync(file, annotated);
+    writeCopy(file, annotated, path);
     const report = await verify([file], { isolated: true, numericMode: 'float64' });
     if (report.diagnostics.length || !report.verified.includes('LinearInterpolant.interpolate_'))
       throw new Error(`Interpolation at ${time} failed: ${JSON.stringify(report)}`);
     console.log(`✓ LinearInterpolant.interpolate_ at ${time} yields ${expected} in component zero`);
   }
 
-  const light = readFileSync('submodules/three.js/src/lights/RectAreaLight.js', 'utf8');
+  const lightPath = 'submodules/three.js/src/lights/RectAreaLight.js';
+  const light = readFileSync(lightPath, 'utf8');
   const getter = light.replace(
     /\* @snapshot\b(?:(?!\*\/)[^])*(?=\*\/\s*get power\s*\()/,
     `* @requires Object.is( this.intensity, 1e308 )
@@ -201,7 +208,7 @@ try {
   );
   if (getter === light || both === getter) throw new Error('Missing RectAreaLight power contract');
   const file = join(dir, 'RectAreaLight.js');
-  writeFileSync(file, both);
+  writeCopy(file, both, lightPath);
   const report = await verify([file], { isolated: true, numericMode: 'float64' });
   if (
     report.diagnostics.length ||

@@ -156,3 +156,77 @@ test('a generic callback helper can summarize its record with an imported predic
   expect(output.javascript).not.toContain('grew');
   expect((await load(output.javascript)).run(7n)).toBe(12n);
 });
+
+test('numeric type names in a record result are proved on construction and assumed by callers', async () => {
+  const path = join(dir, 'numeric.ts');
+  writeFileSync(
+    path,
+    `import type { int, uint8, float32, FiniteNumber } from '@rattlescript/core';
+/**
+ * @requires page >= 1 && page <= 10000 && size >= 1 && size <= 100 && total >= 0 && total <= 1000000
+ * @ensures result.start <= result.end && result.end <= total
+ */
+export function range(page: int, size: int, total: int): { readonly start: int; readonly end: int } {
+  const start = Math.min((page - 1) * size, total);
+  return { start, end: Math.min(start + size, total) };
+}
+export function byte(x: int): { readonly value: uint8; readonly half: float32 } {
+  return { value: Math.max(0, Math.min(255, x)), half: Math.fround(x / 2) };
+}
+/** @ensures result >= 0 && result <= 255 */
+export function read(x: int): int { const b = byte(x); return b.value; }
+export function half(x: int): float32 { const b = byte(x); return b.half; }
+export function finite(x: number): { readonly ok: true; readonly value: FiniteNumber; readonly near: float32 } | { readonly ok: false } {
+  if (Number.isFinite(x)) return { ok: true, value: x, near: Math.fround(x) };
+  return { ok: false };
+}
+/** @ensures Number.isFinite(result) */
+export function orZero(x: number): number { const f = finite(x); return f.ok ? f.value : 0; }
+`,
+  );
+  const report = await verify([path]);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['range', 'byte', 'read', 'half', 'finite', 'orZero']);
+});
+
+test.each([
+  ['x: number', 'int', 'x', 'Conversion to int requires a safe integer'],
+  ['x: int', 'int', 'x + 1', 'Unsafe integer arithmetic'],
+  ['x: number', 'float32', 'x', 'Conversion to float32 loses precision'],
+  ['x: int', 'uint8', 'x', 'Return type invariant failed: uint8'],
+  ['x: int', 'uint32', 'x', 'Return type invariant failed: uint32'],
+  ['x: int', 'NonNegativeInteger', 'x', 'Return type invariant failed: NonNegativeInteger'],
+  ['x: number', 'FiniteNumber', 'x', 'Return type invariant failed: FiniteNumber'],
+  ['x: number', 'NormalizedFloat', 'x', 'Return type invariant failed: NormalizedFloat'],
+])('rejects a record built from %s with a %s field set to %s', async (param, type, value, message) => {
+  const path = join(dir, 'built.ts');
+  writeFileSync(
+    path,
+    `import type { ${[...new Set(['int', type])].join(', ')} } from '@rattlescript/core';
+export function f(${param}): { readonly ok: true; readonly v: ${type} } | { readonly ok: false } {
+  if (x > 300 || x < -300) return { ok: true, v: ${value} };
+  return { ok: false };
+}`,
+  );
+  const report = await verify([path]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics).toHaveLength(1);
+  expect(report.diagnostics[0]!.message).toContain(message);
+  expect(report.diagnostics[0]!.counterexample).toBeDefined();
+});
+
+test.each(['string', 'Alias', 'int | uint8', 'readonly int[]'])(
+  'rejects a record result field of type %s',
+  async (type) => {
+    const path = join(dir, 'unsupported.ts');
+    writeFileSync(
+      path,
+      `import type { int, uint8 } from '@rattlescript/core';
+type Alias = int;
+export function f(x: uint8): { readonly v: ${type} } { return { v: x } as never; }`,
+    );
+    const report = await verify([path]);
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toContain('Expected a scalar field type');
+  },
+);

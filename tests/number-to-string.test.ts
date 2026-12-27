@@ -17,10 +17,8 @@ function fixture(text: string, ext = 'ts') {
 }
 const prelude =
   "import { ensures, requires } from '@rattlescript/core';\nimport type { int } from '@rattlescript/core';\n";
-// A generous budget keeps these semantic tests stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
 async function check(body: string, numericMode?: 'safe-integer' | 'float64' | 'mixed') {
-  const report = await verify([fixture(prelude + body)], { ...budget, ...(numericMode && { numericMode }) });
+  const report = await verify([fixture(prelude + body)], { ...(numericMode && { numericMode }) });
   return {
     verified: report.verified,
     messages: report.diagnostics.map((d) => d.message),
@@ -73,7 +71,7 @@ test('the model agrees with Node on boundary and random integers and bigints', a
   };
   for (const n of ints) add('int', Object.is(n, -0) ? '-0' : String(n), String(n));
   for (const n of bigints) add('bigint', `${n}n`, String(n));
-  const report = await verify([fixture(prelude + lines.join('\n'))], budget);
+  const report = await verify([fixture(prelude + lines.join('\n'))]);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual(names.toSorted());
 }, 120_000);
@@ -150,16 +148,63 @@ test('binary64 numbers must be proved safe integers', async () => {
   expect(float64.messages).toEqual(['Number to string conversion requires a safe integer']);
 });
 
+const optional = 'Optional chaining on toString() is unsupported. Compare the value with null or undefined first';
 test.each([
-  ['String(true)', 'Boolean to string conversion is unsupported'],
-  ['`${s.length > 0}`', 'Boolean to string conversion is unsupported'],
-  ["s + (s === '')", 'Boolean to string conversion is unsupported'],
   ['String()', 'Expected String(x) with the global String and one argument'],
-  ['s.length.toString()', 'toString() is unsupported. Use String(x)'],
+  ['s.length.toString(10)', 'Only toString() of a number, bigint, boolean or string is supported, without a radix'],
+  ['s.length?.toString()', optional],
+  ['s?.length.toString()', optional],
 ])('rejects %s', async (expr, message) => {
   const result = await check(`export function f(s: string): string { return ${expr}; }`);
   expect(result.verified).toEqual([]);
   expect(result.messages).toEqual([message]);
+});
+
+test('toString() and booleans print as in Node, and any other text fails', async () => {
+  const values = ['0', '-0', '7', '-12', '9007199254740991', '30n', '-30n', '0n', 'true', 'false', "''", "'a\\u2028'"];
+  // oxlint-disable-next-line no-eval -- the values are the literals above
+  const inputs = values.map((text) => ({ text, value: (0, eval)(text) as number | bigint | boolean | string }));
+  const forms = ['x.toString()', "'' + x"];
+  const source = (wrong: string) =>
+    inputs
+      .flatMap(({ text, value }, i) =>
+        forms.map(
+          (form, j) => `export function f${i}_${j}(): string {
+  ensures((r: string) => r === ${JSON.stringify(String(value) + wrong)});
+  const x: ${typeof value} = ${text};
+  return ${form};
+}`,
+        ),
+      )
+      .join('\n');
+  const right = await check(source(''));
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toHaveLength(inputs.length * forms.length);
+  expect((await check(source(' '))).verified).toEqual([]);
+}, 120_000);
+
+test.each([
+  ['a record with its own', 'x: { a: number; toString(): string }', 'x.toString()', 'Only toString() of'],
+  ['a record without one', 'x: { a: number }', 'x.toString()', 'Pass a record directly'],
+  ['an array', 'x: readonly number[]', 'x.toString()', 'Arrays support only'],
+  ['a nullable value', 'x: int | null', 'x!.toString()', 'x can be null'],
+  ['an optional call', 'x: number | undefined', "x?.toString() ?? ''", 'Optional chaining on toString()'],
+  ['a type parameter', 'x: T', 'x.toString()', 'Conversion to string is unsupported'],
+  ['a fraction', 'x: number', 'x.toString()', 'requires a safe integer'],
+])('rejects toString() of %s', async (_, param, body, message) => {
+  const generic = param === 'x: T' ? '<T extends {}>' : '';
+  const result = await check(`export function f${generic}(${param}): string { return ${body}; }`);
+  expect(result.verified).toEqual([]);
+  expect(result.messages.join()).toContain(message);
+});
+
+test('a declared or replaced toString is not the built-in one', async () => {
+  const f = `export function f(x: boolean): string { ensures((r: string) => r === String(x)); return x.toString(); }`;
+  expect((await check(f)).verified).toEqual(['f']);
+  const declared = await check(`declare global { interface Boolean { toString(): string } }\n${f}`);
+  expect(declared.verified).toEqual([]);
+  const replaced = await check(`Boolean.prototype.toString = () => 'x';\n${f}`);
+  expect(replaced.verified).toEqual([]);
 });
 
 test('checked exports convert integers at runtime', async () => {
@@ -173,7 +218,7 @@ test('checked exports convert integers at runtime', async () => {
 `,
     'rts',
   );
-  const { diagnostics, outputs } = await compile([file], { ...budget, checkedExports: true });
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
   const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
   expect(module.label(42)).toBe('#42');
@@ -185,7 +230,7 @@ test('generated regression tests print String(n)', async () => {
   const file = fixture(
     prelude + `export function f(n: int): string { ensures((r: string) => r === String(n)); return '0'; }`,
   );
-  const { tests, diagnostics } = await verifyWithTests([file], join(dir, 'regression.test.mjs'), budget);
+  const { tests, diagnostics } = await verifyWithTests([file], join(dir, 'regression.test.mjs'));
   expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   expect(tests).toContain('(result === String(');
 });

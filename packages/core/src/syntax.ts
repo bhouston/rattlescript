@@ -1,6 +1,9 @@
-import { contractEdits } from './contract-expression.js';
+import { declaredNames, entryDeclaration } from './entry-value.js';
+import { confusedLimit, contractEdits } from './contract-expression.js';
+import { ownLimit } from './module-writes.js';
 import ts from 'typescript';
-import type { Diagnostic } from './ir.js';
+import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import type { LoweredMethod } from './method-lowering.js';
 
 interface Token {
   start: number;
@@ -23,21 +26,78 @@ const modifiers = new WeakMap<ts.SourceFile, Map<number, string>>();
 export function isNative(source: ts.SourceFile) {
   return modifiers.has(source);
 }
+/**
+ * The `@lemma` tag that makes a function of a TypeScript or JavaScript file a lemma. A use in a body has a call.
+ * A declaration file has no proof to check, so its functions are no lemmas.
+ */
+export const lemmaTag = (node: ts.Node): ts.JSDocTag | undefined =>
+  ts.isFunctionDeclaration(node) &&
+  ts.isSourceFile(node.parent) &&
+  !node.parent.isDeclarationFile &&
+  !isNative(node.parent)
+    ? ts.getJSDocTags(node).find(({ tagName }) => tagName.text === 'lemma')
+    : undefined;
 export function isLemma(node: ts.Node): boolean {
-  return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma';
+  return modifiers.get(node.getSourceFile())?.get(node.getStart()) === 'lemma' || !!lemmaTag(node);
 }
 export function proofOnly(node: ts.Node): boolean {
-  return modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false;
+  return (modifiers.get(node.getSourceFile())?.has(node.getStart()) ?? false) || !!lemmaTag(node);
 }
 export interface Parsed {
   imports?: string[];
   isolatedTags?: Map<string, ts.JSDocTag[]>;
-  bind(file: ts.SourceFile): void;
+  /** Names that the file imports, if the rewritten text leaves its imports out. */
+  imported?: ReadonlySet<string>;
+  /** Functions that the contracts of files read outside the program call by name. */
+  dependencyCalls?: string[];
+  /** Methods lowered from the source itself, which the rewritten text leaves out. */
+  methods?: LoweredMethod[];
+  /** Declarations that could not be checked, and those that call them. They reject nothing else. */
+  problems?: Diagnostic[];
+  /** Restore the label of a failure at a position of the source itself. */
+  labeled?: (d: ProofDiagnostic) => ProofDiagnostic;
+  bind: (file: ts.SourceFile) => void;
   text: string;
-  original(d: Diagnostic): Diagnostic;
+  original(d: ProofDiagnostic): ProofDiagnostic;
+  /** The label and native text of the clause between two positions of the rewritten text. */
+  written?(start: number, end: number): { clause?: string; text: string };
 }
 const clauses = new Set(['requires', 'ensures', 'invariant', 'decreases', 'assert']);
+const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u;
 const prefix = '__rattlescript_';
+
+/**
+ * Clauses are moved into the body, where a local could hide the name that a clause means. The body then needs a
+ * block of its own, and this returns its closing brace. A local that repeats a parameter stays an error.
+ */
+function hidingBlock(tokens: Token[], clause: Token, open: number, loop: boolean): Token | undefined {
+  const start = tokens.indexOf(clause);
+  let header = start;
+  while (header > 0 && tokens[header]!.text !== 'function') header--;
+  const params = new Set(loop ? [] : tokens.slice(header + 2, start).map((t) => t.text));
+  const names = new Set(tokens.slice(start, open).flatMap((t, i, all) => (all[i - 1]?.text === '.' ? [] : t.text)));
+  // The result is a parameter of its clause.
+  if (!loop) names.delete('result');
+  let hidden = false;
+  let braces = 0;
+  let nested = 0;
+  let declaring = false;
+  for (let i = open; i < tokens.length; i++) {
+    const { text } = tokens[i]!;
+    if (text === '}' && --braces === 0) return hidden ? tokens[i] : undefined;
+    if (text === '{') braces++;
+    if (text === '(' || text === '[') nested++;
+    if (text === ')' || text === ']') nested--;
+    if (braces !== 1 || nested) continue;
+    if (text === ';') declaring = false;
+    if (text === 'const' || text === 'let') declaring = true;
+    if (!declaring || !['const', 'let', ','].includes(text)) continue;
+    const name = tokens[i + 1]?.text ?? '';
+    if (params.has(name)) return;
+    hidden ||= names.has(name);
+  }
+  return;
+}
 
 // Read native contract clauses at token boundaries. Keep expressions in
 // TypeScript's grammar and track each edit for diagnostics in the original file.
@@ -46,6 +106,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   const scanner = ts.createScanner(ts.ScriptTarget.ES2022, true, ts.LanguageVariant.Standard, input);
   const tokens: Token[] = [];
   const edits: Edit[] = [];
+  const closing: Edit[] = [];
   const erased = new Map<number, string>();
   const aliases = new Map<string, string>();
   const error = (offset: number, message: string): Diagnostic => {
@@ -78,17 +139,20 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       kind = scanner.reScanSlashToken();
     previous = kind;
     const text = scanner.getTokenText();
-    const start = scanner.getTokenPos();
+    const start = scanner.getTokenStart();
     const literal =
       kind === ts.SyntaxKind.RegularExpressionLiteral ||
       kind === ts.SyntaxKind.StringLiteral ||
       (kind >= ts.SyntaxKind.FirstTemplateToken && kind <= ts.SyntaxKind.LastTemplateToken);
     if ((!literal && text.includes('\\')) || text.startsWith(prefix))
       return error(start, 'Reserved or escaped identifier');
-    tokens.push({ start, end: scanner.getTextPos(), text });
+    tokens.push({ start, end: scanner.getTokenEnd(), text });
   }
-  // A pre-existing specification or helper named implies keeps its own semantics.
-  const declaresImplies = tokens.some((token, i) => token.text === 'function' && tokens[i + 1]?.text === 'implies');
+  // A binding named implies, such as a function, import, const or parameter, keeps
+  // its own semantics. Every mention other than a plain call counts as a binding.
+  const declaresImplies = tokens.some(
+    (token, i) => token.text === 'implies' && (tokens[i + 1]?.text !== '(' || tokens[i - 1]?.text === 'function'),
+  );
   for (let i = 0; i < tokens.length; i++) {
     const first = tokens[i]!;
     if (first.text === 'type' && tokens[i + 2]?.text === '=' && tokens[i + 4]?.text === 'where') {
@@ -97,7 +161,7 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       if (
         !['bigint', 'number', 'boolean', 'string'].includes(tokens[i + 3].text) ||
         !predicate ||
-        !/^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(predicate.text) ||
+        !identifier.test(predicate.text) ||
         tokens[i + 6]?.text !== ';' ||
         aliases.has(name)
       )
@@ -145,26 +209,35 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
         record = true;
       }
     }
-    // A readonly array result such as `: readonly bigint[]`.
-    if (
-      !assertion &&
-      !loop &&
-      !record &&
-      resultType === ']' &&
-      tokens[i - 2]?.text === '[' &&
-      tokens[i - 4]?.text === 'readonly' &&
-      tokens[i - 5]?.text === ':'
-    ) {
-      resultType = input.slice(tokens[i - 4].start, tokens[i - 1].end);
-      record = true;
+    // An array result such as `: bigint[]`, `: readonly (bigint | null)[]` or `: Array<bigint>`.
+    const generic = resultType === '>';
+    if (!assertion && !loop && !record && (generic || (resultType === ']' && tokens[i - 2]?.text === '['))) {
+      let start = generic ? i - 1 : i - 3;
+      const opener = generic ? '<' : tokens[start]?.text === ')' ? '(' : undefined;
+      if (opener) while (start > 0 && tokens[start]!.text !== opener) start--;
+      if (generic) start--;
+      if (!generic && tokens[start - 1]?.text === 'readonly') start--;
+      if (tokens[start - 1]?.text === ':') {
+        resultType = input.slice(tokens[start]!.start, tokens[i - 1].end);
+        record = true;
+      }
+    }
+    // A type that can also be null or undefined, such as `: int | null`.
+    if (!assertion && !loop && !record && tokens[i - 2]?.text === '|') {
+      let start = i - 1;
+      while (tokens[start - 1]?.text === '|') start -= 2;
+      const members = tokens.slice(start, i).filter((_, k) => k % 2 === 0);
+      if (tokens[start - 1]?.text === ':' && members.every(({ text }) => identifier.test(text))) {
+        resultType = input.slice(tokens[start]!.start, tokens[i - 1].end);
+        record = true;
+      }
     }
     if (
       !assertion &&
       !loop &&
       !record &&
-      ((!['bigint', 'boolean', 'number', 'string', 'int', 'float64', 'float32', 'void'].includes(resultType) &&
-        !aliases.has(resultType)) ||
-        tokens[i - 2]?.text !== ':')
+      // The checker rejects a type that does not exist or that is unsupported.
+      (!identifier.test(resultType) || tokens[i - 2]?.text !== ':')
     ) {
       return error(first.start, 'Expected a function contract after an explicit return type');
     }
@@ -229,9 +302,13 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     }
     const brace = tokens[i];
     if (brace?.text !== '{') return error(first.start, 'Expected a block following the contract');
-    edits.push({ start: brace.start, end: brace.end, text: ' ' });
+    const end = hidingBlock(tokens, first, i, loop);
+    edits.push({ start: brace.start, end: brace.end, text: end ? ' { ' : ' ' });
+    if (end) closing.push({ start: end.start, end: end.start, text: '} ' });
   }
 
+  edits.push(...closing);
+  edits.sort((a, b) => a.start - b.start);
   let text = '';
   let cursor = 0;
   const offsets: number[] = [];
@@ -247,18 +324,55 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
     '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
     [...clauses].map((name) => name + ' as ' + prefix + name).join(', ') +
     " } from '@rattlescript/core';\n";
-  const generated = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  const reparse = () => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+  let generated = reparse();
+  // A module's own `old` wins, as in `annotate`.
+  if (/\bold\(/.test(input) && !generated.statements.some((s) => declaredNames(s).has('old'))) {
+    text += entryDeclaration(file);
+    generated = reparse();
+  }
   const imports: string[] = [];
   for (const node of generated.statements) {
     if (!ts.isImportDeclaration(node) || node.getStart(generated) >= end) continue;
     const specifier = node.moduleSpecifier;
-    if (!ts.isStringLiteral(specifier) || !/^\.\.?\/.+\.rts$/.test(specifier.text))
-      return error(0, 'Expected a relative .rts proof import');
-    imports.push(specifier.text);
+    const path = ts.isStringLiteral(specifier) ? specifier.text : '';
+    // A package has contracts in its declarations. See library-imports.ts.
+    if (/^[^./]/.test(path) && path !== '@rattlescript/core') continue;
+    if (!/^\.\.?\/.+\.rts$/.test(path)) {
+      const at = specifier.getStart(generated);
+      return error(origin(at)?.start ?? at, 'Expected an import from a package or a relative .rts file');
+    }
+    imports.push(path);
   }
-  return {
+  // The edit before a rewritten position, and the position in the input.
+  function origin(offset: number) {
+    for (let i = edits.length - 1; i >= 0; i--) {
+      const edit = edits[i]!;
+      const delta = offset - offsets[i]!;
+      if (delta < 0) continue;
+      const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
+      return { edit, start: Math.min(input.length, start) };
+    }
+  }
+  const importType = (node: ts.Node): ts.Node | undefined =>
+    ts.isImportTypeNode(node) && /^'\.|^"\./.test(node.argument.getText(generated))
+      ? node
+      : ts.forEachChild(node, importType);
+  const inline = importType(generated);
+  if (inline) {
+    const at = inline.getStart(generated);
+    return error(
+      origin(at)?.start ?? at,
+      "Import the type at the top of the file, as in import type { T } from './file.rts'",
+    );
+  }
+  const parsed: Parsed = {
     imports,
     text,
+    written: (start, end) => {
+      const from = origin(start)!;
+      return { clause: from.edit.clause, text: input.slice(from.start, origin(end)!.start) };
+    },
     bind(source) {
       let delta = 0,
         index = 0;
@@ -274,19 +388,14 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
       refinements.set(source, aliases);
     },
     original(d) {
-      const offset = generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
-      for (let i = edits.length - 1; i >= 0; i--) {
-        const edit = edits[i]!;
-        const delta = offset - offsets[i]!;
-        if (delta < 0) continue;
-        const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
-        return {
-          ...d,
-          ...error(Math.min(input.length, start), d.message),
-          ...(edit.clause && { clause: edit.clause }),
-        };
-      }
-      return { ...d, file };
+      const from = origin(generated.getPositionOfLineAndCharacter(d.line - 1, d.column - 1));
+      if (!from) return { ...d, file };
+      return { ...d, ...error(from.start, d.message), ...(from.edit.clause && { clause: from.edit.clause }) };
     },
   };
+  // Clauses no longer mention the limits here, so look for them in the input.
+  const limit = ownLimit(generated, input);
+  if (!limit) return parsed;
+  const { line, character } = generated.getLineAndCharacterOfPosition(limit.getStart());
+  return parsed.original({ file, line: line + 1, column: character + 1, message: confusedLimit(limit.text) });
 }

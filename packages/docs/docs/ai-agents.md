@@ -1,0 +1,227 @@
+# Use it with AI agents
+
+When an agent writes a function, someone has to decide whether it is right. A contract is usually shorter than the code and says what the function is for, so it is easier to review. The checker then looks for inputs that break it and gives the agent something concrete to fix.
+
+This only works if the contract is honest. An agent that is told to make the check pass can weaken the promise instead of fixing the code. Review contract changes as carefully as code changes.
+
+## Install the skill
+
+The repository has a [skill file](https://github.com/bhouston/rattlescript/blob/main/skills/rattlescript/SKILL.md) that teaches an agent this workflow. For Claude Code, save it in your project:
+
+```sh
+mkdir -p .claude/skills/rattlescript
+curl -fsSL -o .claude/skills/rattlescript/SKILL.md https://raw.githubusercontent.com/bhouston/rattlescript/main/skills/rattlescript/SKILL.md
+```
+
+For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The agent needs the `rts` command [installed](tutorial.md#1-install).
+
+## The workflow
+
+1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
+2. **Write the function** and run the check with JSON output.
+3. **Run a `Counterexample` by hand** when one is reported. Decide whether the code or the contract is wrong.
+4. **Fix the code.** Change the contract only when it misstates the intent, and say so.
+5. **Review the contract** once it verifies, with `--review`.
+6. **Report** what was promised, what callers must provide, and what was not checked.
+
+## Read the JSON report
+
+```sh
+rts check --isolated --json pages.js
+```
+
+`--isolated` checks only functions with contracts, which is what you want in [existing files](supported.md#default-and-isolated-mode). A failure looks like this:
+
+```json
+{
+  "verified": [],
+  "diagnostics": [
+    {
+      "file": "/work/pages.js",
+      "line": 8,
+      "column": 28,
+      "message": "Postcondition failed",
+      "counterexample": {
+        "items": "4",
+        "perPage": "3",
+        "$result": "1"
+      },
+      "clause": "everyItemFits"
+    }
+  ],
+  "summaries": []
+}
+```
+
+The exit code is 0 when everything verifies, 1 when a check fails and 2 for a usage error. Counterexample values are strings and can differ between runs.
+
+| In the report                            | What it means                                                                     | What to do                                                                       |
+| ---------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `counterexample`, without `abstract`     | These inputs break the contract                                                   | Run the function on them, then fix the code or correct the contract              |
+| `counterexample` with `"abstract": true` | A state the model allows, perhaps unreachable                                     | Strengthen a loop invariant or a helper's contract, or find a real input         |
+| `hint`                                   | Only NaN, an infinity or a negative zero fails, or a narrower type would help     | Decide whether the hint is true for all callers, then follow it                  |
+| `irrelevant`                             | Inputs whose values do not affect the failure                                     | Ignore their values in `counterexample`                                          |
+| `Precondition failed calling ...`        | A caller does not guarantee what the helper requires                              | Handle the case in the caller                                                    |
+| `Inconclusive solver result for ...`     | No answer. Neither a proof nor a bug                                              | Simplify the function or tighten realistic bounds. A rerun gives the same answer |
+| `Unsupported ...` or `Expected ...`      | The code is outside the [subset](supported.md)                                    | Move the logic into a small pure function, or say it was not checked             |
+| `unchecked`                              | Number of functions that were not checked                                         | Never describe these as verified                                                 |
+| `trusted`                                | Functions with `@trusted`, whose contracts were assumed and not checked           | Never describe these as verified. Name them, and test them                       |
+| `typesOnly`                              | Files with contracts that were not checked, because only their types are imported | Check these files too, or say that they were not checked                         |
+| `typeErrors`                             | Type errors that contracts depend on, with the number of these contracts          | Fix the first ones first. Correct the type, without a cast or `!`                |
+| `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns            |
+
+## Do not weaken the contract to pass
+
+Here is a page count that rounds down, so it loses the last page. An agent could make the check pass by adding one line:
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @requires items % perPage === 0
+ * @ensures everyItemFits: result * perPage >= items
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies, and the bug is still there. The third `@requires` excludes the inputs that fail. Be suspicious of a change that adds a `@requires`, removes or loosens an `@ensures`, or narrows a type in the same edit that makes a failing check pass. A new precondition is fine when callers really do guarantee it.
+
+## Do not repeat the implementation
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @ensures result === Math.floor(items / perPage)
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies too. The contract copies the mistake, so it cannot catch it. `--review` does not flag it either. Describe what a caller can rely on: every item fits, and no page is empty.
+
+## Contract patterns
+
+Each function below verifies, and the change described after it makes the check fail.
+
+### Stay in range, and leave good input alone
+
+```js
+/**
+ * @param {number} x
+ * @param {number} low
+ * @param {number} high
+ * @returns {number}
+ * @requires low <= high && !Number.isNaN(x)
+ * @ensures inRange: low <= result && result <= high
+ * @ensures unchanged: implies(low <= x && x <= high, result === x)
+ */
+export function clamp(x, low, high) {
+  return Math.min(high, Math.max(low, x));
+}
+```
+
+`inRange` alone would accept a function that always returns `low`. Returning `x <= low ? low : high` breaks `unchanged`. Without the NaN precondition, `inRange` fails for `x = NaN`.
+
+### Bound a rounded amount from both sides
+
+```js
+/**
+ * @param {bigint} cents
+ * @param {bigint} percent
+ * @returns {bigint}
+ * @requires cents >= 0n && 0n <= percent && percent <= 100n
+ * @ensures neverMoreThanPaid: 0n <= result && result <= cents
+ * @ensures roundsDown: result * 100n <= cents * percent && cents * percent < (result + 1n) * 100n
+ */
+export function refund(cents, percent) {
+  return (cents * percent) / 100n;
+}
+```
+
+Dividing first, as in `(cents / 100n) * percent`, breaks `roundsDown`. One run reported 1 cent at 100 percent, which refunds nothing.
+
+### Say what "found" and "not found" mean
+
+```js
+/**
+ * @param {readonly int[]} ids
+ * @param {int} id
+ * @returns {int}
+ * @ensures inBounds: -1 <= result && result < ids.length
+ * @ensures found: implies(result >= 0, ids[result] === id)
+ * @ensures missing: implies(result === -1, ids.every((x) => x !== id))
+ */
+export function indexOfId(ids, id) {
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i] === id) return i;
+  }
+  return -1;
+}
+```
+
+Without `missing`, a function that always returns `-1` passes. Starting the loop at 1 fails the check.
+
+### Wrap around without leaving the range
+
+```js
+/**
+ * @param {int} index
+ * @param {int} step
+ * @param {int} count
+ * @returns {int}
+ * @requires 0 <= index && index < count && count <= 1000000
+ * @requires -count <= step && step <= count
+ * @ensures inRange: 0 <= result && result < count
+ * @ensures moved: result === index + step || result === index + step + count || result === index + step - count
+ */
+export function moveSelection(index, step, count) {
+  return (index + step + count) % count;
+}
+```
+
+The common mistake `(index + step) % count` returns a negative index when moving back from the start.
+
+### Keep only what qualifies
+
+```js
+/**
+ * @param {readonly int[]} scores
+ * @returns {readonly int[]}
+ * @ensures noExtras: result.length <= scores.length
+ * @ensures allPassing: result.every((s) => s >= 50)
+ */
+export function passing(scores) {
+  return scores.filter((s) => s >= 50);
+}
+```
+
+Changing the filter to `s >= 49` breaks `allPassing`. This contract is still weak, because returning an empty array would satisfy it. Say so in a review, or add a test for what must be kept.
+
+## Review the contract
+
+```sh
+rts check --isolated --review pages.js
+```
+
+`--review` tries a few trivial replacements, such as returning a constant or one of the parameters. A line marked `allowed` means the contract would accept that replacement. It covers functions that return a number, bigint, boolean or string. It misses many weak contracts, including the restated formula above.
+
+For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
+
+## What to ask an agent to report
+
+- The contract, in plain words
+- New or changed `@requires` clauses, and who guarantees them
+- Functions that were unsupported, inconclusive or unchecked
+- Whether the check verified the final version of the code
+
+"Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust). It does not replace running the tests.

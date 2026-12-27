@@ -1,274 +1,43 @@
-import { checkNumericBindings, jsdocNumericName } from './jsdoc-numeric.js';
-import { sequenceClass, sequenceMethod } from './sequence.js';
-import { checkPermissions, type Permissions, FieldUsage, type MethodFields } from './field-access.js';
-import { arrayReduction } from './array-reductions.js';
-import { boundedIntegers } from './bounded-integers.js';
-import { guardedArraySource } from './array-stability.js';
-import { rangeListSource } from './range-list.js';
-import { accessorParameters } from './accessors.js';
-import { bitwiseSource, maskMethod, maskInputs } from './bitwise.js';
-import { stringDefault } from './string-tokens.js';
-import ts from 'typescript';
-import { stridedStore } from './strided-store.js';
-import { bufferSource } from './buffers.js';
+import { resolve } from 'node:path';
+import { methodFile } from './extensions.js';
+// oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
+import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
+import type { MethodSources } from './method-source.js';
 import {
-  rejectNumericProjection,
-  methodConflict,
-  Methods,
-  scalarDefault,
-  hasMethodCall,
-  checkBindings,
-  namedType,
-} from './methods.js';
-import { mutationSource, type Piece } from './mutation.js';
-import type { Diagnostic } from './ir.js';
+  bindingName,
+  boundNames,
+  checkNumericBindings,
+  constantClaim,
+  jsdocNumericName,
+  lostSignature,
+  lostType,
+} from './jsdoc-numeric.js';
+import { sequenceClause } from './lower-sequences.js';
+import type { Permissions, MethodFields } from './field-access.js';
+import ts from 'typescript';
+import { tableOf, tableProblem } from './constant-tables.js';
+import { viewClause } from './lower-views.js';
+import { Methods, reserved, stable, isStaticMember } from './methods.js';
+import { contractCalls, isAccess, moduleWrites, refuseTrustedCode, wrapper } from './module-writes.js';
+import { fieldChanges } from './field-types.js';
+import { bodyClause, bodyComments, bodyTags, strayTag, trustedBody, hasContractTag } from './contract-expression.js';
+import type { Diagnostic, ProofDiagnostic } from './ir.js';
+import { constArrow, type CheckedFunction } from './module-scope.js';
 import type { Parsed } from './syntax.js';
-import { errorChecks } from './error-budget.js';
+import { bindingsOf } from './scopes.js';
+import { topLevel } from './untrusted.js';
+import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
 
+const reservedNames = 'Names and comments in an isolated function cannot contain $ or an escape';
+
+/** Text of the projection, and where it comes from. */
+type Piece = {
+  origin: number;
+  text: string;
+  /** An invariant checked against the field initializers of a new instance. */
+  construction?: boolean;
+};
 type ErrorAt = (offset: number, message: string) => Diagnostic;
-
-// In isolated mode a method is checked as a pure function of the numeric
-// fields it reads. Encode paths with $ so even nested reads retain their
-// exact source width. Only simple paths are accepted.
-function readsCell(node: ts.Node): boolean {
-  return ts.isElementAccessExpression(node) || !!ts.forEachChild(node, readsCell);
-}
-
-// An assignment to a property, such as `this.count += step`, needs the mutation
-// model. The pure projection only reads fields.
-function writesField(node: ts.Node): boolean {
-  if (
-    ts.isBinaryExpression(node) &&
-    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-    ts.isPropertyAccessExpression(node.left)
-  )
-    return true;
-  return !!ts.forEachChild(node, writesField);
-}
-
-function isStridedLayout(tag: ts.JSDocTag) {
-  return (
-    tag.tagName.text === 'requires' && typeof tag.comment === 'string' && tag.comment.startsWith('stridedFloat64(')
-  );
-}
-
-function methodSource(
-  method: ts.MethodDeclaration,
-  owner: string,
-  tags: readonly ts.JSDocTag[],
-  error: ErrorAt,
-  methods: Methods,
-  float64: boolean,
-  usage?: MethodFields,
-) {
-  const source = method.getSourceFile();
-  const body = method.body!;
-  const start = tags[0]!.parent.getStart();
-  const raw = source.text.slice(start, body.end);
-  if (!ts.isIdentifier(method.name) || method.modifiers?.length || method.asteriskToken || /[$\\]/.test(raw + owner))
-    return error(method.getStart(), 'Expected a simple instance method without $ or escapes');
-  const name = owner + '$' + method.name.text;
-  if (ts.getJSDocTags(method).some((tag) => tag.tagName.text === 'numeric'))
-    return error(method.getStart(), 'Use the numeric mode option for isolated methods');
-  if (tags.some(isStridedLayout)) {
-    if (!float64) return error(method.getStart(), 'Strided stores require float64 mode');
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
-    if (jsdocNumericName(ts.getJSDocReturnType(method)))
-      return error(method.getStart(), 'Expected the receiver as the strided store result');
-    return stridedStore(method, name, tags, usage);
-  }
-  if (
-    tags.some(
-      (t) =>
-        t.tagName.text === 'requires' && typeof t.comment === 'string' && /^(denseArray|typedView)\(/.test(t.comment),
-    )
-  ) {
-    rejectNumericProjection(method);
-    return guardedArraySource(method, name, tags, methods);
-  }
-  const tokens = methods.stringFields({ file: source, name: owner }) ?? new Set<string>();
-  let useTokens = tokens.size > 0;
-  let invariant = methods.invariants({ file: source, name: owner }).length > 0;
-  const objects = new Set(['this']);
-  const params = new Map<string, string>();
-  let readonlyArray = false;
-  for (const param of method.parameters) {
-    const type = ts.getJSDocType(param);
-    // Method contracts describe parameter values after defaults have been applied.
-    const init = param.initializer;
-    if (
-      init &&
-      !scalarDefault(param) &&
-      !stringDefault(param, tokens) &&
-      !(
-        readsCell(body) &&
-        ((type?.kind === ts.SyntaxKind.NumberKeyword && init.getText() === '0') ||
-          (type?.getText() === 'Array<number>' && ts.isArrayLiteralExpression(init) && !init.elements.length))
-      )
-    )
-      return error(init.getStart(), 'Unsupported method parameter default');
-    if (!ts.isIdentifier(param.name) || param.dotDotDotToken || !type)
-      return error(param.getStart(), 'Expected a required parameter with a JSDoc type');
-    const id = param.name.text;
-    const types = ts.isUnionTypeNode(type) ? type.types : [type];
-    if (params.has(id) || objects.has(id)) return error(param.getStart(), 'Duplicate method parameter');
-    const numeric = jsdocNumericName(type);
-    if (numeric) params.set(id, numeric);
-    else if (
-      ts.isTypeOperatorNode(type) &&
-      type.operator === ts.SyntaxKind.ReadonlyKeyword &&
-      ts.isArrayTypeNode(type.type)
-    ) {
-      readonlyArray = true;
-      params.set(id, type.getText());
-    } else if (types.some((t) => jsdocNumericName(t))) return error(param.getStart(), 'Unsupported numeric union');
-    else if (types.every((t) => ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName))) {
-      objects.add(id);
-      for (const member of types) {
-        const ref = namedType(member);
-        if (ref && methods.invariants(ref).length) {
-          if (types.length > 1) return error(param.getStart(), 'Ambiguous type invariant on union parameter');
-          invariant = true;
-        }
-        if (ref && methods.stringFields(ref)?.size) {
-          if (types.length > 1) return error(param.getStart(), 'Ambiguous string fields on a union parameter');
-          useTokens = true;
-        }
-      }
-    } else if (type.kind === ts.SyntaxKind.StringKeyword) {
-      useTokens = true;
-      params.set(id, 'bigint');
-    } else if (['number', 'boolean', 'bigint'].includes(type.getText())) params.set(id, type.getText());
-    else return error(param.getStart(), 'Unsupported isolated method parameter type');
-  }
-  if (invariant || ts.getJSDocTags(method).some((t) => t.tagName.text === 'preserves'))
-    return mutationSource(method, name, tags, objects, params, error, methods, usage);
-  if (
-    method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array') ||
-    tags.some(
-      (t) =>
-        t.tagName.text === 'requires' &&
-        typeof t.comment === 'string' &&
-        /^(disjointFloat64|float64View)\(/.test(t.comment),
-    )
-  ) {
-    if (!float64) return error(method.getStart(), 'Float64Array contracts require float64 mode');
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
-    return bufferSource(method, name, tags, params, error, methods, tokens);
-  }
-  if (
-    tags.some(
-      (t) => t.tagName.text === 'requires' && typeof t.comment === 'string' && t.comment.startsWith('writableRanges('),
-    )
-  ) {
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: true });
-    if (jsdocNumericName(ts.getJSDocReturnType(method)))
-      return error(method.getStart(), 'Range lists require void results');
-    if (!float64) return error(method.getStart(), 'Range lists require float64 mode');
-    if (
-      tags.some(
-        (t) => t.tagName.text === 'ensures' && typeof t.comment === 'string' && /^appended\s*\(/.test(t.comment),
-      )
-    ) {
-      const field =
-        typeof tags[0]?.comment === 'string' &&
-        /^writableRanges\(\s*this\.([A-Za-z_]\w*)\s*\)$/.exec(tags[0].comment.trim())?.[1];
-      if (!field || tokens.has(field)) return error(method.getStart(), 'Expected a writable sequence');
-      return sequenceMethod(method, name, tags.slice(1), 'this.' + field);
-    }
-    return rangeListSource(method, name, tags, params, tokens);
-  }
-  if (!useTokens && maskMethod(body, tags)) {
-    rejectNumericProjection(method, { allowParams: true, allowFloat64: float64 });
-    if (jsdocNumericName(ts.getJSDocReturnType(method)))
-      return error(method.getStart(), 'Unsupported numeric result in specialized projection');
-    return bitwiseSource(method, name, tags, objects, params);
-  }
-  const last = body.statements.at(-1);
-  if (
-    useTokens ||
-    ts.getJSDocReturnType(method)?.kind === ts.SyntaxKind.VoidKeyword ||
-    tags.some(
-      (t) =>
-        t.tagName.text === 'snapshot' ||
-        (t.tagName.text === 'ensures' &&
-          typeof t.comment === 'string' &&
-          errorChecks.some((check) => new RegExp('\\b' + check + '\\s*\\(').test(String(t.comment)))),
-    ) ||
-    body.statements.some(ts.isSwitchStatement) ||
-    (!readonlyArray && readsCell(body)) ||
-    hasMethodCall(body) ||
-    writesField(body) ||
-    tags.some((t) => typeof t.comment === 'string' && /\bold\s*\(/.test(t.comment)) ||
-    (last && ts.isReturnStatement(last) && last.expression?.kind === ts.SyntaxKind.ThisKeyword)
-  )
-    return mutationSource(method, name, tags, objects, params, error, methods, usage);
-  const accesses = usage && new FieldUsage();
-  const chars = raw.split('');
-  let problem: Diagnostic | undefined;
-  function visit(node: ts.Node, base: number) {
-    if (ts.isPropertyAccessExpression(node)) {
-      let root: ts.Expression = node;
-      while (ts.isPropertyAccessExpression(root)) root = root.expression;
-      if (objects.has(root.getText())) {
-        const path = node.getText();
-        if (!/^\w+(?:\.\w+)+$/.test(path)) {
-          problem = error(base + node.getStart(), 'Expected a simple numeric field path');
-          return;
-        }
-        if (accesses && base === 0) {
-          const [first, ...keys] = path.split('.');
-          let parent = first!;
-          for (const key of keys) {
-            accesses.add(parent, key, 'read');
-            parent += '.' + key;
-          }
-        }
-        const field = path.replaceAll('.', '$');
-        const [head, ...keys] = path.split('.');
-        let ref =
-          head === 'this'
-            ? { file: source, name: owner }
-            : namedType(ts.getJSDocType(method.parameters.find((p) => p.name.getText() === head)!));
-        let numeric: string | undefined;
-        for (const key of keys) {
-          if (numeric) throw new Error('Cannot read a field on a scalar');
-          const member = ref && methods.field(ref, key);
-          if (typeof member === 'string') numeric = member;
-          else ref = member;
-        }
-        params.set(field, numeric ?? 'number');
-        const offset = base + node.getStart() - start;
-        chars.splice(offset, field.length, ...field);
-        return;
-      }
-    }
-    if ((ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword) && objects.has(node.getText()))
-      problem = error(base + node.getStart(), 'Object inputs may only be used in numeric field reads');
-    ts.forEachChild(node, (child) => visit(child, base));
-  }
-  visit(body, 0);
-  for (const tag of tags) {
-    const text = source.text.slice(tag.tagName.end, tag.end);
-    const expr = ts.createSourceFile('contract.js', text, ts.ScriptTarget.ES2022, true);
-    visit(expr, tag.tagName.end);
-  }
-  if (problem) return problem;
-  if (usage) accesses?.save(usage, name);
-  const type = ts.getJSDocReturnType(method);
-  if (type && !jsdocNumericName(type) && !['number', 'boolean', 'bigint'].includes(type.getText()))
-    return error(type.getStart(), 'Expected a scalar method result');
-  const header = ['/**', ...Array.from(params, ([id, t]) => ' * @param {' + t + '} ' + id)];
-  if (type) header.push(' * @return {' + (jsdocNumericName(type) ?? type.getText()) + '}');
-  const slice = (from: number, to: number) => chars.slice(from - start, to - start).join('');
-  return [
-    { origin: start, text: header.join('\n') + '\n' },
-    ...tags.map((tag) => ({ origin: tag.getStart(), text: slice(tag.getStart(), tag.end) + '\n' })),
-    { origin: method.getStart(), text: '*/\nfunction ' + name + '(' + [...params.keys()].join(',') + ') ' },
-    { origin: body.getStart(), text: slice(body.getStart(), body.end) + '\n' },
-  ];
-}
 
 function closedNumericExpression(node: ts.Expression): boolean {
   if (ts.isNumericLiteral(node) || node.getText() === 'Math.PI') return true;
@@ -291,7 +60,7 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   for (const member of cls.members)
     if (
       ts.isPropertyDeclaration(member) &&
-      ts.isIdentifier(member.name) &&
+      (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) &&
       !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)
     )
       fields.set(member.name.text, member);
@@ -311,7 +80,10 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
           return;
         }
         used.add(access.name.text);
-        chars.splice(access.getStart(), 5, ...'this$');
+        // A private name gets a local of its own: `this.#n` becomes `this$$n`.
+        const dot = access.name.text.startsWith('#') ? 6 : 5;
+        // oxlint-disable-next-line typescript/no-misused-spread -- code points, as before this rule; changing it changes offsets for astral names
+        chars.splice(access.getStart(), dot, ...'this$'.padEnd(dot, '$'));
         return;
       }
       ts.forEachChild(node, visit);
@@ -328,7 +100,7 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
       text:
         (type ? '/** @type {' + type + '} */ ' : '') +
         'const this$' +
-        field +
+        field.replace('#', '$') +
         ' = ' +
         declaration.initializer!.getText() +
         ';\n',
@@ -342,30 +114,49 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   ];
 }
 
+const copied = (d: ts.Node) => 'const ' + d.getText() + ';\n';
+
+/** Why the contents of a lookup table are unknown here. This reads the original file, since a projection leaves out code. */
+function tableUnknown(d: ts.VariableDeclaration): string | undefined {
+  const table = tableOf(d);
+  if (!table) return;
+  const literal = (node: ts.Expression) =>
+    closedNumericExpression(node) ||
+    ts.isStringLiteralLike(node) ||
+    ts.isBigIntLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword;
+  const problem = typeof table === 'string' ? table : tableProblem(d, table, literal);
+  // The names that a projection adds contain $.
+  return problem ?? (/[$\\]/.test(d.getText()) ? 'It has a $ or an escape, which isolated mode reserves' : undefined);
+}
+
 // Copy only closed numeric initializers, including those of imported consts.
-// A single return has no local declarations, and a parameter with the same
-// name takes precedence.
-function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
+// A parameter or a local with the same name takes precedence.
+function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   const body = fn.body;
-  if (
-    !body ||
-    body.statements.length !== 1 ||
-    !ts.isReturnStatement(body.statements[0]!) ||
-    fn.parameters.some((p) => !ts.isIdentifier(p.name))
-  )
-    return [];
-  const names = new Map<string, ts.Identifier>();
-  function visit(node: ts.Node) {
+  if (!body) return [];
+  // Each name, and the node of this file that uses it.
+  const names = new Map<string, [id: ts.Identifier, at: ts.Node]>();
+  const own = new Set(fn.parameters.flatMap((p) => boundNames(p.name).map(({ text }) => text)));
+  function visit(node: ts.Node, at?: ts.Node) {
+    if (ts.isIdentifier(node) && !at && bindingName(node)) own.add(node.text);
     if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
-      names.set(node.text, node);
-    ts.forEachChild(node, visit);
+      names.set(node.text, [node, at ?? node]);
+    ts.forEachChild(node, (child) => visit(child, at));
   }
+  for (const { node, tags } of bodyComments(ts.isArrowFunction(fn) ? fn.parent.parent.parent : fn))
+    for (const tag of tags)
+      visit(ts.createSourceFile('clause.js', '(' + bodyClause(tag) + ')', ts.ScriptTarget.ES2022, true), node);
   visit(body);
-  for (const param of fn.parameters) names.delete(param.name.getText());
+  for (const name of own) names.delete(name);
   const parts: Piece[] = [];
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
     for (const d of stmt.declarationList.declarations) {
+      const problem = names.has(d.name.getText()) && tableUnknown(d);
+      if (problem)
+        throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
       if (
         !ts.isIdentifier(d.name) ||
         !names.has(d.name.text) ||
@@ -374,28 +165,42 @@ function constants(fn: ts.FunctionDeclaration, methods: Methods): Piece[] {
         /[$\\]/.test(d.getText())
       )
         continue;
-      parts.push({ origin: d.getStart(), text: 'const ' + d.getText() + ';\n' });
+      const claim = constantClaim(d, d.initializer.getText());
+      if (claim) throw new Error(claim);
+      parts.push({ origin: d.getStart(), text: copied(d) });
     }
   }
-  for (const [name, id] of names) {
-    const value = methods.numericImport(id);
-    if (value !== undefined) parts.push({ origin: id.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
+  for (const [name, [id, at]] of names) {
+    const value = methods.numericImport(id, at);
+    if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
   return parts;
 }
 
-// Generated names contain $, so no source text may spell one, directly or
-// with an escape. The `${` that opens a template substitution is punctuation.
-function reserved(fn: ts.FunctionDeclaration): boolean {
-  const start = fn.getStart();
-  const chars = fn.getText().split('');
-  function visit(node: ts.Node) {
-    if (node.kind === ts.SyntaxKind.TemplateHead || node.kind === ts.SyntaxKind.TemplateMiddle)
-      chars[node.end - 2 - start] = '';
-    ts.forEachChild(node, visit);
-  }
-  visit(fn);
-  return /[$\\]/.test(chars.join(''));
+// What a regular expression matches is decided by its `exec`.
+const callsExec = new Set(['test', 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split']);
+
+// The checker gives `xs.every(...)` its standard meaning. A file that writes a
+// property of that name may have replaced it on a built-in prototype.
+// `own` has the members of imported namespaces, which no code can replace.
+export function standardCalls(
+  node: ts.Node,
+  written: ReadonlySet<string>,
+  own?: { has(node: ts.PropertyAccessExpression): boolean },
+  where = 'in this file',
+): void {
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !['Math', 'Number', 'Object'].includes(node.expression.expression.getText()) &&
+    (written.has(node.expression.name.text) || (written.has('exec') && callsExec.has(node.expression.name.text))) &&
+    !own?.has(node.expression)
+  )
+    throw new Error('The method ' + node.expression.name.text + ' may be replaced ' + where);
+  // Code can also reach the class under another name, so the name of the symbol is enough.
+  if (node.kind === ts.SyntaxKind.InstanceOfKeyword && node.getSourceFile().text.includes('hasInstance'))
+    throw new Error('Symbol.hasInstance may replace instanceof in this file');
+  ts.forEachChild(node, (child) => standardCalls(child, written, own, where));
 }
 
 // A shadowed numeric type is reported where a projection reads it, which
@@ -405,15 +210,110 @@ export function isolate(
   unbound: Set<number>,
   error: ErrorAt,
   annotate: (input: string) => Parsed | Diagnostic | undefined,
-  float64 = false,
-  usage?: MethodFields,
-  classesOnly = false,
+  float64: boolean,
+  usage: MethodFields | undefined,
+  classesOnly: boolean,
+  packTypes: ReadonlySet<string>,
+  untrusted: ReadonlySet<string>,
+  methodSources: MethodSources,
 ): Parsed | Diagnostic {
   try {
-    return project(source, unbound, error, annotate, float64, usage, classesOnly);
+    return project(source, unbound, error, annotate, float64, usage, classesOnly, packTypes, untrusted, methodSources);
   } catch (e) {
     return error(0, (e as Error).message);
   }
+}
+
+export const commonJsUnsupported = 'CommonJS require and module.exports are unsupported. Use import and export';
+
+// A .cjs file states its exports and imports in code that the projection leaves out.
+export function commonJs(node: ts.Node): ts.Node | undefined {
+  if (
+    ts.isIdentifier(node) &&
+    ['require', 'module', 'exports'].includes(node.text) &&
+    !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
+  )
+    return node;
+  return ts.forEachChild(node, commonJs);
+}
+
+/**
+ * Code in a file with `import` or `export` that names the exports of CommonJS. Compiled to CommonJS, it can replace an
+ * export. TypeScript does not report it there, and it can be in a function that no check reads.
+ */
+export function replacedExports(node: ts.Node, checker: ts.TypeChecker): ts.Node | undefined {
+  if (ts.isIdentifier(node) && (node.text === 'exports' || node.text === 'module')) {
+    const { parent } = node;
+    const property =
+      (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+      (ts.isBindingElement(parent) && parent.propertyName === node);
+    let use = parent;
+    while (wrapper(use)) use = use.parent;
+    // Such as module.hot of a bundler.
+    const other = node.text === 'module' && ts.isPropertyAccessExpression(use) && use.name.text !== 'exports';
+    const local = checker
+      .getSymbolAtLocation(node)
+      ?.declarations?.some(
+        (d) => !d.getSourceFile().isDeclarationFile && !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient),
+      );
+    if (!property && !other && !local && !tested(node)) return node;
+  }
+  return ts.forEachChild(node, (child) => replacedExports(child, checker));
+}
+
+/** Whether code only asks for CommonJS, as in `const free = typeof module == 'object' && module && !module.nodeType && module`. */
+function tested(name: ts.Identifier) {
+  let use: ts.Node = name;
+  while (wrapper(use.parent) || (isAccess(use.parent) && use.parent.expression === use)) use = use.parent;
+  const { parent } = use;
+  if (ts.isTypeOfExpression(parent)) return true;
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  const reads = (node: ts.Node) =>
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind < ts.SyntaxKind.FirstAssignment || node.operatorToken.kind > ts.SyntaxKind.LastAssignment);
+  if (!reads(parent)) return false;
+  while (reads(use.parent) || wrapper(use.parent)) use = use.parent;
+  const { parent: holder } = use;
+  if (!ts.isVariableDeclaration(holder) || !ts.isIdentifier(holder.name)) return false;
+  const held = holder.name.text;
+  return !fieldChanges(name.getSourceFile()).some(({ object }) => {
+    let root: ts.Node = object;
+    while (wrapper(root) || isAccess(root)) root = root.expression;
+    return ts.isIdentifier(root) && root.text === held;
+  });
+}
+
+// A declaration whose body a method can run.
+const isCallee = (node: ts.Node) =>
+  (ts.isClassElement(node) && ts.isClassLike(node.parent)) ||
+  (ts.isFunctionDeclaration(node) && ts.isSourceFile(node.parent));
+
+function calleeName(node: ts.Node) {
+  const { name } = node as ts.NamedDeclaration;
+  const cls = ts.isClassLike(node.parent) ? (node.parent.name?.text ?? 'class') + '.' : '';
+  return cls + (name?.getText() ?? 'constructor');
+}
+
+/** A use of a declaration of the file for which `test` holds. */
+function useOf(node: ts.Node, test: (statement: ts.Node) => boolean): ts.Identifier | undefined {
+  const property = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
+  if (ts.isIdentifier(node) && !property && bindingsOf(node).some((name) => test(topLevel(name)))) return node;
+  const body = trustedBody(node);
+  return ts.forEachChild(node, (child) => (child === body ? undefined : useOf(child, test)));
+}
+
+/** Leave out the statements that use one that is left out, directly or through others. */
+export function leaveCallers(
+  statements: readonly ts.Statement[],
+  isLeft: (statement: ts.Node) => boolean,
+  leaveOut: (statement: ts.Statement, problem: Unsupported) => void,
+): void {
+  const callers = statements.filter((statement) => {
+    const use = isLeft(statement) ? undefined : useOf(statement, isLeft);
+    if (use) leaveOut(statement, new Unsupported(use, 'Unverified callee ' + use.text));
+    return use;
+  });
+  if (callers.length) leaveCallers(statements, isLeft, leaveOut);
 }
 
 function project(
@@ -424,20 +324,119 @@ function project(
   float64: boolean,
   usage: MethodFields | undefined,
   classesOnly: boolean,
+  packTypes: ReadonlySet<string>,
+  untrusted: ReadonlySet<string>,
+  methodSources: MethodSources,
 ): Parsed | Diagnostic {
-  const methods = new Methods();
+  const methods = new Methods([source], methodSources);
   try {
-    checkBindings(source);
+    refuseTrustedCode(source);
   } catch (e) {
-    return error(0, (e as Error).message);
+    return stopped(source, e);
   }
+  // The ordinary checker reports these in a class-only pass.
+  const form = !classesOnly && source.fileName.endsWith('.cjs') && commonJs(source);
+  if (form) return error(form.getStart(), commonJsUnsupported);
   const pieces: Piece[] = [];
-  // Some projections turn postconditions into assertions. Retain the source
-  // tags so reporting counts clauses, even for methods with several exits.
+  const lowered: LoweredMethod[] = [];
+  const direct = new Methods([source], methodSources);
+  const problems: Diagnostic[] = [];
+  // A position in the source, not in the projection. A called method of another file can have the problem.
+  const inSource = (d: Diagnostic) => ({ ...d, file: methodFile(d.file) });
+  /**
+   * The declarations that are left out, by their place. This file is read again if another module leads back to it, so
+   * a node is no key. `callee` names the code with the problem, which can be another declaration.
+   */
+  const left = new Map<string, { node: ts.Node; problem: Diagnostic; callee: string }>();
+  const place = (node: ts.Node) => resolve(node.getSourceFile().fileName) + ':' + node.pos;
+  /** Leave out one declaration, and later whatever calls it. The others are checked. */
+  function leaveOut(node: ts.Node, e: unknown, prefix = '') {
+    const { message, ...at } = inSource(stopped(node, e));
+    const callee = (e instanceof Unsupported && ts.findAncestor(e.node, isCallee)) || node;
+    left.set(place(node), { node, problem: { ...at, message: prefix + message }, callee: calleeName(callee) });
+  }
+  /** Without a method, lower the constructor. */
+  function lower(cls: ts.Identifier, method?: ts.MethodDeclaration | ts.AccessorDeclaration) {
+    const kind = !method || ts.isMethodDeclaration(method) ? '' : ts.isGetAccessorDeclaration(method) ? 'get$' : 'set$';
+    const name = cls.text + '.' + kind + (method?.name.getText() ?? 'constructor');
+    const jsx = method && findJsx(method);
+    if (jsx) fail(jsx, jsxUnsupported);
+    const result = lowerMethod(source, name, methodSources, direct, method && usage, !float64);
+    const read = new Set([source, ...direct.sources()]);
+    checkNumericBindings(source.fileName, result.texts.join('\n'), read, packTypes);
+    lowered.push(result);
+    return result;
+  }
+  /** The problem that stops a check, at the code that has it. */
+  function stopped(node: ts.Node, e: unknown): Diagnostic {
+    if (e instanceof Unsupported) methodSources.reject(e.node);
+    return e instanceof Unsupported
+      ? { ...location(e.node), message: e.message }
+      : error(node.getStart(), (e as Error).message);
+  }
+  /** The text of a trusted function without the code in its body, which can use anything. */
+  function trustedPieces(statement: ts.Statement, fn: CheckedFunction, body: ts.ConciseBody): Piece[] {
+    if (ts.isFunctionDeclaration(statement)) stable(statement);
+    const lost = lostSignature(fn);
+    if (lost) fail(fn, lost);
+    const origin = statement.getFullStart();
+    const text = source.text.slice(origin, body.getStart());
+    const rest = '{ throw 0; }' + source.text.slice(body.end, statement.end) + '\n';
+    const [read] = ts.createSourceFile(source.fileName, text + rest, ts.ScriptTarget.ES2022, true).statements;
+    if (reserved(read!)) throw new Error(reservedNames);
+    checkNumericBindings(source.fileName, text, [source, ...methods.sources()], packTypes);
+    return [
+      { origin, text },
+      { origin: body.getStart(), text: rest },
+    ];
+  }
+  /** The text of a function, with the constants that it uses. */
+  function functionPieces(statement: ts.Statement, arrow: ts.ArrowFunction | undefined): Piece[] {
+    const body = trustedBody(statement);
+    if (body) return trustedPieces(statement, arrow ?? (statement as ts.FunctionDeclaration), body);
+    const fn = arrow ?? (statement as ts.FunctionDeclaration);
+    const jsx = findJsx(statement);
+    if (jsx) fail(jsx, jsxUnsupported);
+    // A const arrow cannot be reassigned or redeclared.
+    if (ts.isFunctionDeclaration(statement)) stable(statement);
+    standardCalls(statement, moduleWrites(source).properties);
+    const lost = lostType(fn);
+    if (lost) fail(lost.node, lost.message);
+    if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
+      throw new Error('Snapshots require an instance method');
+    if (reserved(statement)) throw new Error(reservedNames);
+    const origin = statement.getFullStart();
+    const bindings = constants(fn, methods);
+    checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
+    if (!bindings.length) return [{ origin, text: statement.getFullText() + '\n' }];
+    if (arrow && !ts.isBlock(arrow.body)) {
+      const { body } = arrow;
+      const split = body.getStart();
+      return [
+        { origin, text: source.text.slice(origin, split) },
+        { origin: split, text: '{\n' },
+        ...bindings,
+        { origin: split, text: 'return ' },
+        { origin: split, text: source.text.slice(split, body.end) },
+        { origin: body.end, text: ';}\n' },
+        { origin: body.end, text: source.text.slice(body.end, statement.end) + '\n' },
+      ];
+    }
+    const split = fn.body!.getStart() + 1;
+    return [
+      { origin, text: source.text.slice(origin, split) + '\n' },
+      ...bindings,
+      { origin: split, text: source.text.slice(split, statement.end) + '\n' },
+    ];
+  }
+  // Reporting counts the clauses of the source.
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
-  function contracts(node: ts.Node) {
+  // Set `checked` for a function that is checked even without tags of its own.
+  function contracts(node: ts.Node, checked = false) {
     const tags = ts.getJSDocTags(node).filter((tag) => unbound.has(tag.getStart()));
-    if (ts.isFunctionDeclaration(node) && node.name) isolatedTags.set(node.name.text, tags);
+    if (tags.length || checked) for (const tag of bodyTags(node)) unbound.delete(tag.getStart());
+    const name = ts.isVariableStatement(node) ? constArrow(node)?.name : ts.isFunctionDeclaration(node) && node.name;
+    if (name) isolatedTags.set(name.text, tags);
     if (ts.isClassDeclaration(node.parent) && node.parent.name && ts.isClassElement(node)) {
       const prefix = ts.isGetAccessorDeclaration(node) ? 'get$' : ts.isSetAccessorDeclaration(node) ? 'set$' : '';
       isolatedTags.set(node.parent.name.text + '$' + prefix + (node.name?.getText() ?? 'constructor'), tags);
@@ -448,74 +447,70 @@ function project(
     }
     return tags;
   }
+  const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
+  // The members of a class with an invariant about an array, by their place.
+  const sequenceMembers = new Set<string>();
   for (const statement of source.statements) {
-    if (ts.isFunctionDeclaration(statement)) {
+    const arrow = constArrow(statement)?.fn;
+    const cls = ts.isClassDeclaration(statement) ? statement : undefined;
+    const name = constArrow(statement)?.name ?? (ts.isFunctionDeclaration(statement) ? statement.name : cls?.name);
+    if (name && untrusted.has(name.text)) {
+      for (const node of [statement, ...(cls?.members ?? [])]) contracts(node);
+      continue;
+    }
+    if (arrow || ts.isFunctionDeclaration(statement)) {
       const tags = contracts(statement);
       // The ordinary checker owns top-level functions in a class-only pass.
       if (!tags.length || classesOnly) continue;
-      if (
-        tags.some(
-          (t) => typeof t.comment === 'string' && /\b(?:someAtLeast|firstMinimum|firstMaximum)\s*\(/.test(t.comment),
-        )
-      ) {
-        try {
-          rejectNumericProjection(statement, { allowParams: true, allowFloat64: float64 });
-        } catch (e) {
-          return error(statement.getStart(), (e as Error).message);
-        }
-        const parts = arrayReduction(statement, tags, float64, error);
-        if (!Array.isArray(parts)) return parts;
-        pieces.push(...parts);
-        continue;
-      }
-      if (ts.getJSDocTags(statement).some((tag) => tag.tagName.text === 'snapshot'))
-        return error(statement.getStart(), 'Snapshots require an instance method');
-      if (reserved(statement)) return error(statement.getStart(), 'Reserved $ or escape in isolated function');
-      if (tags.some((t) => typeof t.comment === 'string' && t.comment.startsWith('uintRange('))) {
-        if (!float64) return error(statement.getStart(), 'uintRange requires float64 mode');
-        try {
-          pieces.push(...boundedIntegers(statement, tags, methods));
-        } catch (e) {
-          return error(statement.getStart(), (e as Error).message);
-        }
-        continue;
-      }
-      const origin = statement.getFullStart();
-      let bindings: Piece[];
       try {
-        bindings = constants(statement, methods);
+        functions.push({ statement, pieces: functionPieces(statement, arrow) });
       } catch (e) {
-        return error(statement.getStart(), (e as Error).message);
-      }
-      if (!bindings.length) pieces.push({ origin, text: statement.getFullText() + '\n' });
-      else {
-        const split = statement.body!.getStart() + 1;
-        pieces.push({ origin, text: source.text.slice(origin, split) + '\n' }, ...bindings, {
-          origin: split,
-          text: source.text.slice(split, statement.end) + '\n',
-        });
+        leaveOut(statement, e);
       }
     }
     if (!ts.isClassDeclaration(statement) || !statement.name) continue;
     const classTags = contracts(statement);
-    if (
-      classTags.length &&
-      !classTags.every(
-        (t) =>
-          t.tagName.text === 'invariant' && typeof t.comment === 'string' && !t.comment.startsWith('boundedSequence('),
-      )
-    ) {
+    if (classTags.length || statement.members.some((m) => ts.getJSDocTags(m).some((t) => unbound.has(t.getStart())))) {
       try {
-        rejectNumericProjection(statement);
-        pieces.push(...sequenceClass(statement, classTags, contracts));
+        stable(statement);
+        methodSources.read(source);
       } catch (e) {
-        return error(statement.getStart(), (e as Error).message);
+        return stopped(statement, e);
       }
-      continue;
+    }
+    const invalid = classTags.find((tag) => tag.tagName.text !== 'invariant' || typeof tag.comment !== 'string');
+    if (invalid) return error(invalid.getStart(), 'Expected a class invariant');
+    const sequences = (tags: readonly ts.JSDocTag[]) =>
+      [...classTags, ...tags].some((tag) => sequenceClause.test(String(tag.comment)));
+    // Unlike a range of numbers, the state of an array is easy to break from a member that nobody checks.
+    if (sequences([])) {
+      const checked = (member: ts.ClassElement) =>
+        (ts.isMethodDeclaration(member) || ts.isConstructorDeclaration(member)) && hasContractTag(member);
+      const unchecked = statement.members.find((member) => !checked(member));
+      if (unchecked || !statement.members.some(ts.isConstructorDeclaration))
+        return error(
+          (unchecked ?? statement).getStart(),
+          'An invariant about an array of records needs a constructor and a contract on every member',
+        );
+      for (const member of statement.members) sequenceMembers.add(place(member));
     }
     // With --isolated, existing instances are assumed to satisfy invariants.
     const invariants = classesOnly ? methods.invariants({ file: source, name: statement.name.text }) : [];
-    if (invariants.length && !statement.heritageClauses && !statement.members.some(ts.isConstructorDeclaration)) {
+    const constructor = statement.members.find(ts.isConstructorDeclaration);
+    const own = constructor ? contracts(constructor, invariants.length > 0) : [];
+    if (own.length || (invariants.length && (constructor || statement.heritageClauses))) {
+      try {
+        lower(statement.name);
+      } catch (e) {
+        const message = 'Cannot check the constructor. ' + (e as Error).message;
+        // An inherited invariant can stand in another file.
+        const at = (classTags[0] ?? own[0] ?? constructor ?? statement).getStart();
+        const problem = inSource(error(at, message));
+        const node = constructor ?? statement;
+        left.set(place(node), { node, problem, callee: calleeName(node) });
+      }
+      isolatedTags.set(statement.name.text + '$constructor', [...own, ...classTags]);
+    } else if (invariants.length) {
       try {
         pieces.push(...construction(statement, invariants));
       } catch (e) {
@@ -523,38 +518,29 @@ function project(
       }
       isolatedTags.set(statement.name.text + '$constructor', invariants);
     }
+    // Such a member is checked only because of the invariant.
+    const unkept = 'Cannot check that this member keeps the class invariant. ';
     for (const method of statement.members) {
       if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
-        const tags = contracts(method);
-        if (!tags.length) continue;
+        const kept = invariants.length > 0 && !isStaticMember(method);
+        const tags = contracts(method, kept);
+        // The other members rely on the invariant, so every member must keep it.
+        if (!tags.length && !kept) continue;
         try {
           if (statement.name.text.includes('$') || ts.getJSDocTags(method).some((t) => t.tagName.text === 'numeric'))
             throw new Error('Expected a plain accessor without a numeric mode override');
-          const name =
-            statement.name.text + (ts.isGetAccessorDeclaration(method) ? '$get$' : '$set$') + method.name.getText();
-          const parts = mutationSource(
-            method,
-            name,
-            tags,
-            new Set(['this']),
-            accessorParameters(method, methods),
-            error,
-            methods,
-            usage,
-          );
-          if (!Array.isArray(parts)) return parts;
-          pieces.push(...parts);
+          lower(statement.name, method);
         } catch (e) {
-          return error(method.getStart(), (e as Error).message);
+          leaveOut(method, e, tags.length ? '' : unkept);
         }
         continue;
       }
       if (!ts.isMethodDeclaration(method) || !method.body) continue;
-      const tags = contracts(method);
-      if (!tags.length) continue;
-      if (methodConflict(statement, method))
-        return error(method.getStart(), 'Duplicate or potentially shadowed method in isolated class');
+      const kept = invariants.length > 0 && !isStaticMember(method);
+      const tags = contracts(method, kept);
+      if (!tags.length && !kept) continue;
       try {
+        methods.checkMember(statement, method);
         const permissions: Permissions = {};
         const clauses = tags.filter((tag) => {
           const kind = tag.tagName.text;
@@ -566,75 +552,93 @@ function project(
             permissions.notification = tag.comment;
           if (kind !== 'reads' && kind !== 'writes' && kind !== 'preserves') return true;
           if (permissions[kind] || typeof tag.comment !== 'string') throw new Error('Expected one ' + kind + ' list');
-          const paths = tag.comment.trim() === 'none' ? [] : tag.comment.split(',').map((p) => p.trim());
+          const paths = permittedPaths(tag.comment);
           if (paths.some((p) => !/^\w+(?:\.\w+)+$/.test(p))) throw new Error('Expected field paths in ' + kind);
           permissions[kind] = paths;
           return false;
         });
-        if (!clauses.length) throw new Error('Field permissions require a method contract');
-        if (clauses.some(isStridedLayout))
+        if (!clauses.length && tags.length) throw new Error('Field permissions require a method contract');
+        const views =
+          clauses.some((tag) => viewClause.test(String(tag.comment))) ||
+          method.parameters.some((p) => ts.getJSDocType(p)?.getText() === 'Float64Array');
+        if (views && !float64) throw new Error('Float64Array contracts require float64 mode');
+        if (views && permissions.preserves) throw new Error('Float64Array contracts do not support @preserves');
+        const { functions } = lower(statement.name, method);
+        if (clauses.some((tag) => /\bstridedFloat64\s*\(/.test(String(tag.comment))))
           permissions.ranges = clauses.map((t) => '@' + t.tagName.text + ' ' + t.comment);
-        const summary = usage ?? new Map();
-        const parts = methodSource(method, statement.name.text, clauses, error, methods, float64, summary);
-        if (Array.isArray(parts) && Object.keys(permissions).length)
-          checkPermissions(summary, statement.name.text + '$' + method.name.getText(), permissions);
-        if (!Array.isArray(parts)) return parts;
-        pieces.push(...parts);
-      } catch (err) {
-        return error(method.getStart(), (err as Error).message);
+        if (usage && Object.keys(permissions).length)
+          (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
+      } catch (e) {
+        leaveOut(method, e, tags.length ? '' : unkept);
       }
     }
   }
+  const isLeft = (node: ts.Node) => left.has(place(node));
+  leaveCallers(
+    functions.map(({ statement }) => statement),
+    isLeft,
+    leaveOut,
+  );
+  pieces.push(...functions.flatMap((fn) => (isLeft(fn.statement) ? [] : fn.pieces)));
+  const reported = new Set<string>();
+  // Two methods that call each other have no problem of their own.
+  const names = new Set([...left.values()].flatMap(({ node, callee }) => (callee === calleeName(node) ? callee : [])));
+  for (const { node, problem, callee } of left.values()) {
+    const { file, line, column } = problem;
+    const at = [file, line, column].join(':');
+    // Report a problem once, where it is.
+    const elsewhere =
+      callee !== calleeName(node) && (reported.has(at) || (names.has(callee) && file === methodFile(source.fileName)));
+    problems.push(elsewhere ? inSource(error(node.getStart(), 'Unverified callee ' + callee)) : problem);
+    reported.add(at);
+  }
+  // A method runs the bodies of its callees, also of those that they call.
+  let broken = [...left.values()].find(({ node }) => sequenceMembers.has(place(node)))?.problem;
+  const checked = lowered.filter(({ declaration, callees }) => {
+    const callee = callees.find(isLeft);
+    if (callee) {
+      const problem = inSource(error(declaration.getStart(), 'Unverified callee ' + calleeName(callee)));
+      problems.push(problem);
+      if (sequenceMembers.has(place(declaration))) broken ??= problem;
+    }
+    return !callee;
+  });
+  // The other members rely on the array, so none is checked if one of them is not.
+  if (broken) return broken;
   for (const offset of unbound)
     if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return error(offset, 'Expected a contract on a function or instance method');
-  if (pieces.some((piece) => piece.postcondition || piece.precondition || piece.construction))
+      return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));
+  if (pieces.some((piece) => piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@rattlescript/core';\n" });
-  const imports = errorChecks.filter((check) =>
-    pieces.some((piece) => piece.postcondition && piece.text.includes('post$$' + check)),
-  );
-  if (imports.length)
-    pieces.push({
-      origin: 0,
-      text:
-        '\nimport { ' +
-        imports.map((check) => check + ' as post$$' + check).join(', ') +
-        " } from '@rattlescript/core';\n",
-    });
+  // The functions share a lookup table, so it stays outside them.
+  const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
+  for (const { declarationList } of source.statements.filter(ts.isVariableStatement))
+    for (const d of declarationList.declarations)
+      if (words.has(d.name.getText()) && tableOf(d) && !tableUnknown(d)) {
+        const type = ts.getJSDocType(d);
+        const text = (type ? `/** @type {${type.getText()}} */ ` : '') + copied(d);
+        pieces.push({ origin: d.getStart(), text });
+      }
   const input = pieces.map((p) => p.text).join('');
-  // ponytail: a textual match also rejects a shadowed name that the projection
-  // only mentions in a comment or as a value. Resolve identifiers if that bites.
-  checkNumericBindings(input, [source, ...methods.sources()]);
-  const parsed = annotate(input);
+  const parsed: ReturnType<typeof annotate> =
+    pieces.length || !(checked.length || problems.length)
+      ? annotate(input)
+      : { text: '', bind() {}, original: (d) => d };
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
-  function original(d: Diagnostic) {
+  // The projection holds only checked functions, so an import is out of scope.
+  const imported = new Set(
+    source.statements
+      .filter(ts.isImportDeclaration)
+      .flatMap(({ importClause }) => importClause?.getText().match(/\w+/g) ?? []),
+  );
+  function original(d: ProofDiagnostic): ProofDiagnostic {
     let offset = projected.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
     for (const piece of pieces) {
       if (offset < piece.text.length) {
         const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
-        if (piece.abstract) mapped.abstract = true;
-        if (piece.generatedPostOrigin !== undefined && d.message.endsWith('Postcondition failed'))
-          Object.assign(mapped, error(piece.generatedPostOrigin, d.message));
-        if (piece.precondition)
-          Object.assign(
-            mapped,
-            error(
-              piece.origin,
-              d.message.replace('Assertion failed', 'Precondition failed calling ' + piece.precondition),
-            ),
-          );
-        if (piece.postcondition)
-          Object.assign(mapped, error(piece.origin, d.message.replace('Assertion failed', 'Postcondition failed')));
-        if (piece.construction && d.message.endsWith('Assertion failed'))
+        if (piece.construction && d.kind === 'assertion')
           Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
-        if (d.counterexample)
-          mapped.counterexample = Object.fromEntries(
-            Object.entries(maskInputs(d.counterexample)).map(([k, v]) => [
-              k.startsWith('$') ? k : k.replaceAll('$', '.'),
-              piece.stringInputs?.has(k) ? JSON.stringify('token' + v) : v,
-            ]),
-          );
         return mapped;
       }
       offset -= piece.text.length;
@@ -642,5 +646,16 @@ function project(
     return d;
   }
   if ('message' in parsed) return original(parsed);
-  return { ...parsed, isolatedTags, original: (d) => original(parsed.original(d)) };
+  checkNumericBindings(source.fileName, parsed.text, [source, ...methods.sources()], packTypes);
+  const read = new Map([...methods.sources(), ...(checked.length ? direct.sources() : [])].map((f) => [f.fileName, f]));
+  const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
+  return {
+    ...parsed,
+    methods: checked,
+    problems,
+    isolatedTags,
+    imported,
+    dependencyCalls,
+    original: (d) => original(parsed.original(d)),
+  };
 }

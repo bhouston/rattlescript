@@ -1,0 +1,167 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/index.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-types-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let count = 0;
+type Files = Record<string, string>;
+async function check(files: Files) {
+  const dir = join(root, String(++count));
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  const report = await verify([join(dir, Object.keys(files)[0]!)]);
+  return { verified: report.verified.toSorted(), messages: report.diagnostics.map((d) => d.message) };
+}
+
+const example = `import type { Kind } from './b.js';
+
+/** @ensures implies(kind === 'a', result) */
+export function isA(kind: Kind): boolean {
+  return kind === 'a';
+}`;
+const kind = "export type Kind = 'a' | 'b';";
+test('the example of issue 385', async () => {
+  expect(await check({ 'a.ts': example, 'b.ts': kind })).toEqual({ verified: ['isA'], messages: [] });
+  const wrong = example.replace('result', '!result');
+  expect(await check({ 'a.ts': wrong, 'b.ts': kind })).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test.each<[string, string, string, Files]>([
+  ['an inline type import', "import { type Kind } from './b.js';", 'Kind', {}],
+  ['a renamed import', "import type { Kind as K } from './b.js';", 'K', {}],
+  ['a namespace', "import type * as m from './b.js';", 'm.Kind', {}],
+  ['a default import', "import type K from './c.js';", 'K', { 'c.ts': `${kind}\nexport default Kind;` }],
+  ['a re-export', "import type { Kind } from './c.js';", 'Kind', { 'c.ts': "export * from './b.js';" }],
+  [
+    'a renamed re-export',
+    "import type { K } from './c.js';",
+    'K',
+    { 'c.ts': "export type { Kind as K } from './b.js';" },
+  ],
+  [
+    'an alias of an imported alias',
+    "import type { K } from './c.js';",
+    'K',
+    { 'c.ts': "import type { Kind } from './b.js';\nexport type K = Kind;" },
+  ],
+  [
+    'a package',
+    "import type { K } from 'acme';",
+    'K',
+    { 'node_modules/acme/index.d.ts': "export type K = 'a' | 'b';" },
+  ],
+  [
+    'an alias with the name of a constant',
+    "import type { A } from './c.js';",
+    'A',
+    { 'c.ts': "export const A = 'a';\nexport type A = typeof A | 'b';" },
+  ],
+])('an alias through %s', async (_, statement, type, files) => {
+  const main = `${statement}
+/** @ensures result === k */
+export function f(k: ${type}): ${type} { const x: ${type} = k; return x; }`;
+  expect(await check({ 'a.ts': main, 'b.ts': kind, ...files })).toEqual({ verified: ['f'], messages: [] });
+  const wrong = main.replace('result === k', "result === 'a'");
+  expect((await check({ 'a.ts': wrong, 'b.ts': kind, ...files })).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  ['number', 'x + 0.5', 'result > 0.25', 'result > 1'],
+  ['1 | 2 | 3', 'x', 'result === x', 'result === 1'],
+  ['bigint', 'x + 1n', 'result === x + 1n', 'result === x'],
+  ['boolean', '!x', 'result !== x', 'result'],
+  [
+    'string | number',
+    "typeof x === 'number'",
+    "result === (typeof x !== 'string')",
+    "result === (typeof x === 'string')",
+  ],
+  ['string', "x + 'a'", 'result.length === x.length + 1', "result === 'a'"],
+])('an alias of %s keeps the meaning of the type', async (type, body, right, wrong) => {
+  const base = /\d/.test(type) ? 'number' : type.includes('|') ? 'boolean' : type;
+  const main = (ensures: string) =>
+    `import type { T } from './b.js';\n/** ${base === 'number' ? '@requires x >= 0\n * ' : ''}@ensures ${ensures} */\nexport function f(x: T): ${base} { return ${body}; }`;
+  const b = { 'b.ts': `export type T = ${type};` };
+  expect(await check({ 'a.ts': main(right), ...b })).toEqual({ verified: ['f'], messages: [] });
+  expect(await check({ 'a.ts': main(wrong), ...b })).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+// Each name has a meaning of its own to the checker. The alias must not get it.
+test.each([
+  ['int', 'number', '0.5'],
+  ['uint8', 'number', '300'],
+  ['NonNegativeInteger', 'number', '-1'],
+  ['Uint8Array', 'number', '-1'],
+  ['Date', 'number', '-1'],
+  ['Set', 'number', '-1'],
+])('an alias called %s is a plain %s', async (name, type, value) => {
+  const b = `export type ${name} = ${type};`;
+  const main = (ensures: string) => `import type { ${name} } from './b.js';
+/** @ensures ${ensures} */
+export function f(x: ${name}): boolean { return x === ${value}; }
+export function g(): ${name} { return ${value}; }`;
+  // The parameter can have the value, so a proof that it cannot is false.
+  expect(await check({ 'a.ts': main('true'), 'b.ts': b })).toEqual({ verified: ['f', 'g'], messages: [] });
+  expect(await check({ 'a.ts': main('!result'), 'b.ts': b })).toEqual({
+    verified: ['g'],
+    messages: ['Postcondition failed'],
+  });
+});
+
+test.each<[string, string, Files]>([
+  ['an alias', "import type { Count } from './b.js';", { 'b.ts': 'export type Count = int;' }],
+  ['a union', "import type { Count } from './b.js';", { 'b.ts': 'export type Count = int | 0.25;' }],
+  [
+    'two aliases',
+    "import type { Count } from './c.js';",
+    { 'c.ts': "import type { N } from './b.js';\nexport type Count = N;", 'b.ts': 'export type N = int;' },
+  ],
+  [
+    'an alias with the name of a constant',
+    "import type { Count } from './b.js';",
+    { 'b.ts': 'export const Count = 1;\nexport type Count = int;' },
+  ],
+  [
+    'a member of another type',
+    "import type { Pixel } from './b.js';\ntype Count = Pixel['n'];",
+    { 'b.ts': 'export interface Pixel { readonly n: int }' },
+  ],
+])('%s cannot hide the obligation of a numeric type', async (_, statement, givenFiles) => {
+  let files = givenFiles;
+  files = { ...files, 'b.ts': "import type { int } from '@rattlescript/core';\n" + files['b.ts'] };
+  for (const code of ['f(): Count { return 0.5; }', 'f(): number { const x: Count = 0.5; return x; }']) {
+    const report = await check({ 'a.ts': `${statement}\nexport function ${code}`, ...files });
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain('Use a numeric annotation directly, without aliases or unions');
+  }
+});
+
+test('an imported alias can name an object type beside undefined', async () => {
+  const main = `import { ensures } from '@rattlescript/core';
+import type { Item, Match } from './b.js';
+export function f(xs: readonly Item[]): Match { ensures((r: Match) => r === undefined || r.n > 1); return xs.find((x) => x.n > 1); }
+export function g(x: Match): number { ensures((r: number) => r > 1); return x === undefined ? 2 : x.n; }`;
+  const b = 'export interface Item { readonly n: number }\nexport type Match = Item | undefined;';
+  expect(await check({ 'a.ts': main, 'b.ts': b })).toEqual({ verified: ['f'], messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['a union with a RegExp', 'export type T = string | RegExp;', 'Expected bigint, number, boolean or string'],
+  ['a tuple', 'export type T = readonly [number, number];', 'Expected bigint, number, boolean or string'],
+  [
+    'a class with an unknown base class',
+    'const X: any = Object;\nexport class T extends X { x = 1; }',
+    'The base class of T cannot be told',
+  ],
+  ['an enum', 'export enum T { A }', 'Numeric enums are unsupported'],
+])('%s is rejected', async (_, declaration, message) => {
+  const main = "import type { T } from './b.js';\nexport function f(x: T): number { return 1; }";
+  const report = await check({ 'a.ts': main, 'b.ts': declaration });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join('\n')).toContain(message);
+});

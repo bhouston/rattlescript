@@ -14,8 +14,8 @@ function fixture(source: string, extension = 'rts') {
   writeFileSync(file, source);
   return file;
 }
-async function check(source: string, queryTimeoutMs?: number) {
-  return verify([fixture(source)], { ...options, queryTimeoutMs });
+async function check(source: string) {
+  return verify([fixture(source)], options);
 }
 
 test('verifies the example and executes its emitted JavaScript at the boundaries', async () => {
@@ -434,7 +434,6 @@ test('square root guards can discharge repeated predicates but still expose real
       ensures result > 0;
     { return Math.sqrt(x); }
   `,
-    15000,
   );
   expect(report.verified).toEqual(['guarded']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
@@ -449,7 +448,6 @@ test('absolute value preserves a two-sided unit bound but requires both sides', 
     { return Math.acos(Math.abs(Math.max(-1, Math.min(1, a * b + c * d)))); }
     function wrong(): number ensures result <= 1; { return Math.abs(Math.min(1, -2)); }
   `,
-    60000,
   );
   expect(report.verified).toEqual(['angle']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { $result: '2' } }]);

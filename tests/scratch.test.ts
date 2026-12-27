@@ -14,6 +14,7 @@ function check(body: string, contract = 'result === this.x', declaration = temp)
     path,
     `
     class Point {
+      x = 0;
       /** @param {number} x */
       set(x){this.x = x;return this;}
       /** @param {Point} p */
@@ -59,11 +60,16 @@ test.each([
   ['return tmp.set(1).x;', temp.replace('const', 'let')],
   ['return tmp.set(1).x;', temp.replace('@scratch', 'unmarked')],
   ['const n = tmp.set(1).x; const tmp = this; return n;', temp],
-  ['return this.x === 0 && tmp.set(1).x === 1;', temp],
 ])('rejects unsupported temporary use %s %s', async (body, decl) => {
   const report = await check(body, 'true', decl);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('writes a temporary only when the operand of && runs', async () => {
+  const body = 'tmp.set(2); const c = this.x === 0 && tmp.set(1).x === 1; return tmp.x;';
+  expect((await check(body, 'result === (this.x === 0 ? 1 : 2)')).diagnostics).toEqual([]);
+  expect((await check(body, 'result === 1')).diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('folds identity comparisons between private scratch objects and the receiver', async () => {

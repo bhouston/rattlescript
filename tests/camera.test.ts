@@ -41,7 +41,7 @@ test('rejects a reference before a local declaration shadows the imported value'
         source.replace('return Math.tan(scale * this.angle);', 'const a = scale; const scale = 1; return a;'),
       )
     ).diagnostics[0]?.message,
-  ).toContain('Shadowed numeric import');
+  ).toContain("Unknown or unsupported variable 'scale'");
 });
 test('atan is congruent without assuming an inverse identity', async () => {
   const contract = `class Lens {

@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, createVerificationSession, verify } from '../packages/core/src/verify.js';
 
@@ -8,6 +9,7 @@ const dir = mkdtempSync(join(tmpdir(), 'rattlescript-imports-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function save(name: string, source: string) {
   const path = join(dir, name + '.rts');
+  mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, source);
   return path;
 }
@@ -106,7 +108,6 @@ test('proof imports cannot be circular', async () => {
 
 test.each([
   "import {run} from './lib.rts';",
-  "import {p as q} from './lib.rts';",
   "import {p} from './lib.rts'; function leak():boolean{return p();}",
   "import {p} from './lib.js';",
   "import {p} from './missing.rts';",
@@ -114,4 +115,137 @@ test.each([
   save('lib', 'export function run():bigint{return 1n;} export spec function p():boolean{return true;}');
   const r = await verify([save('unsupported', source)]);
   expect(r.diagnostics.length).toBeGreaterThan(0);
+});
+
+// Type check a TypeScript file that uses the outputs as a package.
+function consumer(outputs: { name: string; javascript: string; declarations: string }[], text: string) {
+  const app = mkdtempSync(join(dir, 'consumer-'));
+  const built = join(app, 'node_modules/built');
+  mkdirSync(built, { recursive: true });
+  writeFileSync(join(app, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(built, 'package.json'), '{"type":"module"}');
+  for (const { name, javascript, declarations } of outputs) {
+    writeFileSync(join(built, name + '.js'), javascript);
+    writeFileSync(join(built, name + '.d.ts'), declarations);
+  }
+  const main = join(app, 'main.ts');
+  writeFileSync(main, text);
+  const messages = [ts.ModuleKind.NodeNext, ts.ModuleKind.Preserve].map((module) => {
+    const program = ts.createProgram([main], { module, strict: true, noEmit: true, types: [] });
+    return ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, ' '));
+  });
+  expect(messages[1]).toEqual(messages[0]);
+  return { built, main, messages: messages[0] };
+}
+
+const point = `import type { Unit } from './deep/unit.rts';
+export type Point = { readonly x: int; readonly unit: Unit };
+export spec function low(x: int): boolean { return x < 9; }
+export function origin(): int ensures result === 0; { return 0; }`;
+const unit = "export type Unit = 'm' | 'ft';";
+
+test.each([
+  ['a type import', "import type { Point } from '../types/point.rts';", 'Point'],
+  ['an inline type import', "import { type Point } from '../types/point.rts';", 'Point'],
+  ['a renamed import', "import type { Point as P } from '../types/point.rts';", 'P'],
+  ['an import with a specification', "import { low, type Point as P } from '../types/point.rts';", 'P'],
+])('builds %s from another folder', async (_, statement, type) => {
+  save('types/deep/unit', unit);
+  const types = save('types/point', point);
+  const proof = statement.includes('low') ? 'assert low(p.x); ' : '';
+  const use = save(
+    'app/use',
+    `${statement}
+export type Line = { readonly from: ${type}; readonly size: int };
+export function next(p: ${type}): int
+  requires p.x < 9;
+  ensures result === p.x + 1;
+{ ${proof}return p.x + 1; }
+export function size(line: Line): int ensures result === line.size; { return line.size; }`,
+  );
+  const report = await compile([use]);
+  expect(report.diagnostics).toEqual([]);
+  // The modules of the types are written too, so that the import in the declarations resolves.
+  expect(report.outputs.map(({ name }) => name)).toEqual(['use', 'point', 'unit']);
+  const [{ javascript, declarations }] = report.outputs;
+  expect(javascript).not.toMatch(/import|low/);
+  expect(declarations).toContain(` } from './point.js';`);
+  expect(declarations).toContain("@param {{ readonly x: int; readonly unit: 'm' | 'ft' }} p");
+  expect(declarations).not.toMatch(/low|\.rts/);
+
+  const call = (value: string) => `import { next, type Line } from 'built/use.js';
+import { origin, type Point } from 'built/point.js';
+const p: Point = { x: origin(), unit: 'm' };
+export const line: Line = { from: p, size: 1 };
+export const n: number = next(${value});`;
+  const { built, messages } = consumer(report.outputs, call('p'));
+  expect(messages).toEqual([]);
+  expect(consumer(report.outputs, call("{ x: 1, unit: 'kg' }")).messages).toEqual([
+    `Type '"kg"' is not assignable to type 'Unit'.`,
+  ]);
+  const module = await import(/* @vite-ignore */ join(built, 'use.js'));
+  expect(module.next({ x: 1, unit: 'm' })).toBe(2);
+  expect(module.size({ from: { x: 1, unit: 'm' }, size: 3 })).toBe(3);
+
+  // Naming both modules still writes each of them once.
+  expect((await compile([types, use])).outputs.map(({ name }) => name)).toEqual(['point', 'use', 'unit']);
+  const guarded = await compile([use], { checkedExports: true });
+  expect(guarded.diagnostics).toEqual([]);
+  const checked = await import(/* @vite-ignore */ join(consumer(guarded.outputs, '').built, 'use.js'));
+  expect(checked.next({ x: 1, unit: 'm' })).toBe(2);
+  expect(() => checked.next({ x: 9, unit: 'm' })).toThrow();
+  expect(() => checked.next({ x: 0.5, unit: 'm' })).toThrow(TypeError);
+});
+
+test('the contract of an imported refined type stays in the output', async () => {
+  save('nat', 'spec function isNat(x: bigint): boolean { return x >= 0n; }\nexport type Nat = bigint where isNat;');
+  const use = save(
+    'root',
+    `import type { Nat } from './nat.rts';
+export function same(x: Nat): bigint ensures result >= 0n; { return x; }`,
+  );
+  const { outputs, diagnostics } = await compile([use]);
+  expect(diagnostics).toEqual([]);
+  for (const text of [outputs[0].javascript, outputs[0].declarations]) expect(text).toContain('@requires (x >= 0n)');
+  const call = (n: string) =>
+    `import { same } from 'built/root.js';\nexport function f(): bigint { return same(${n}); }`;
+  expect((await verify([consumer(outputs, call('1n')).main])).diagnostics).toEqual([]);
+  expect((await verify([consumer(outputs, call('-1n')).main])).diagnostics).toHaveLength(1);
+});
+
+test('a type that a build cannot write is reported where it is', async () => {
+  save('list', '// A list.\nexport interface List { readonly v: int; readonly next: List | null }');
+  const use = save(
+    'head',
+    `import type { List } from './list.rts';
+export function head(l: List): int ensures result === l.v; { return l.v; }`,
+  );
+  expect(await compile([use])).toMatchObject({
+    outputs: [],
+    diagnostics: [{ file: join(dir, 'list.rts'), line: 2, message: 'A recursive type has no JSDoc form' }],
+  });
+});
+
+test.each([
+  ["import type { Point } from './point.ts';", 'Expected an import from a package or a relative .rts file'],
+  ["import type { Point } from './point';", 'Expected an import from a package or a relative .rts file'],
+  ["import type * as m from './types/point.rts';", 'Only named value imports are supported'],
+  ["import { type Point, origin } from './types/point.rts';", 'Native imports require a specification or lemma'],
+  ["export type { Point } from './types/point.rts';", 'Unsupported top-level statement: ExportDeclaration'],
+])('reports %s at its place', async (statement, message) => {
+  save('types/deep/unit', unit);
+  save('types/point', point);
+  // A clause above the import moves the text that TypeScript reads.
+  const head = 'export function one(): int\n  ensures result === 1;\n{ return 1; }\n';
+  for (const [before, offset] of [
+    ['', 0],
+    [head, 3],
+  ] as const) {
+    const file = save('refused', before + statement);
+    const report = await compile([file]);
+    expect(report.outputs).toEqual([]);
+    expect(report.diagnostics).toContainEqual(
+      expect.objectContaining({ file, line: 1 + offset, message: expect.stringContaining(message) }),
+    );
+  }
 });

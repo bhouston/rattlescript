@@ -12,7 +12,7 @@ async function build(text: string) {
   return compile([file]);
 }
 
-test('emits executable modules with no proof annotations or dependencies', async () => {
+test('emits executable modules with contracts only in comments and no dependencies', async () => {
   const report = await compile([
     'examples/native/clamp.rts',
     'examples/native/scan.rts',
@@ -21,9 +21,12 @@ test('emits executable modules with no proof annotations or dependencies', async
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(3);
   for (const output of report.outputs) {
-    expect(output.javascript).not.toMatch(/import|rattlescript|assert|requires|ensures|invariant|decreases/);
+    expect(output.javascript).toMatch(/\* @(?:requires|ensures) /);
+    expect(output.javascript.replace(/\/\*\*.*?\*\//gs, '')).not.toMatch(
+      /import|rattlescript|assert|requires|ensures|invariant|decreases/,
+    );
     expect(output.declarations).toContain('export declare function');
-    expect(output.declarations).not.toMatch(/import|rattlescript/);
+    expect(output.declarations).not.toMatch(/import|rattlescript|invariant/);
     const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(output.javascript));
     if (output.name === 'clamp') {
       expect(module.clamp(-4n, 0n, 3n)).toBe(0n);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
-import { Methods, rejectNumericProjection, scalarDefault, overloadDefault } from '../packages/core/src/methods.js';
+import { Methods, scalarDefault, overloadDefault } from '../packages/core/src/methods.js';
 import { methodReplay } from '../packages/core/src/method-replay.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'method-boundaries-'));
@@ -42,14 +42,16 @@ test('folds parenthesized imported constants only inside a function', () => {
   expect(folded).toEqual([undefined, '(2 + 3)']);
 });
 
-test.each(['async function f(){return 1;}', 'function f(){return new Date();}', 'function f(){let x=0;return x;}'])(
-  'rejects impure helper %s',
-  (text) => {
-    expect(() => new Methods().helper({ file: source(text), name: 'f' })).toThrow(
-      'Expected a pure single-return helper: f',
-    );
-  },
-);
+test.each([
+  'async function f(){return 1;}',
+  'function* f(){return 1;}',
+  'const f = () => 1;',
+  'function f(){} function f(){return 1;}',
+])('rejects helper %s', (text) => {
+  expect(() => new Methods().helper({ file: source(text), name: 'f' })).toThrow(
+    'Expected a synchronous top-level function: f',
+  );
+});
 
 test('accepts only scalar defaults of the declared kind over earlier numeric parameters', () => {
   const file = source(`
@@ -92,19 +94,6 @@ function method(body: string) {
 test('only folds a strict undefined test into an overload default', () => {
   expect(overloadDefault(method('set(x){if(x == undefined)x=this.x;}'), 'x')).toBeUndefined();
   expect(overloadDefault(method('set(x){if(x === undefined)x=this.x;}'), 'x')?.getText()).toBe('this.x');
-});
-
-test.each([
-  ['this.x=0;', true],
-  ['Object.defineProperty(this,"x",{value:0});', true],
-  ['Object.defineProperty(other,"x",{value:0});', false],
-  ['other.x=0;', false],
-  ['const x=0;', false],
-])('checks explicit float64 declarations in constructors: %s', (statement, accepted) => {
-  const target = method('constructor(){\n/** @type {float64} */\n' + statement + '}\nrun(){}');
-  const run = () => rejectNumericProjection(target, { allowFloat64: true });
-  if (accepted) expect(run).not.toThrow();
-  else expect(run).toThrow('Numeric annotations are unsupported');
 });
 
 function replay(condition: string, model: Record<string, string>, body = 'this.x += n;', type = 'number') {

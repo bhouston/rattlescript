@@ -1,0 +1,50 @@
+{
+  "name": "@rattlescript/typescript-plugin",
+  "version": "0.1.0",
+  "description": "Show failed RattleScript contracts, with a counterexample, next to the code in VS Code, WebStorm and other editors that use the TypeScript language service. Experimental.",
+  "keywords": [
+    "contracts",
+    "counterexample",
+    "design-by-contract",
+    "editor",
+    "formal-verification",
+    "javascript",
+    "language-service",
+    "rattlescript",
+    "static-analysis",
+    "tsserver-plugin",
+    "typescript",
+    "verifier",
+    "vscode"
+  ],
+  "homepage": "https://bhouston.github.io/rattlescript/docs/editor",
+  "bugs": {
+    "url": "https://github.com/bhouston/rattlescript/issues"
+  },
+  "license": "MIT",
+  "author": "Ben Houston",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bhouston/rattlescript.git",
+    "directory": "packages/typescript-plugin"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "tsc": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@rattlescript/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

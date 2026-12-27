@@ -6,6 +6,9 @@ import { suggestProperties, verify } from '../../core/src/verify.js';
 import { threeSuggesters } from '../src/suggesters.js';
 
 const box = `class Vector3 {
+  x = 0;
+  y = 0;
+  z = 0;
   /** @param {Vector3} v
    * @return {Vector3}
    * @ensures result === this
@@ -123,7 +126,10 @@ test('matrix storage does not depend on the field name elements', async () => {
 
 test('a renamed storage field still rejects out-of-width writes', async () => {
   const bad = renameMatrix(matrix).replace('mine[3] = theirs[3];', 'mine[4] = theirs[3];');
-  expect(await verifySource(bad)).toEqual({ verified: [], messages: ['Matrix element index out of bounds'] });
+  expect(await verifySource(bad)).toEqual({
+    verified: [],
+    messages: ['Expected a constant index below a length that a precondition states'],
+  });
 });
 
 test('a field declared as another type is not matrix storage', async () => {

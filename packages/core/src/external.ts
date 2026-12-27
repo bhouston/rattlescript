@@ -2,18 +2,21 @@ import { packType } from './jsdoc-numeric.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { expandLimits } from './numeric-limits.js';
 import ts from 'typescript';
-import { scalar, type Typed } from './scalar.js';
+import { convert, scalar, type Typed } from './scalar.js';
 import type { Expr, Location, Sort } from './ir.js';
 import type { Library } from './library.js';
+import type { TrustedDeclaration } from './assumptions.js';
 
 export interface ExternalMethod {
   name: string;
-  params: { name: string; sort: Sort }[];
+  params: { name: string; sort: Sort; optional?: boolean }[];
   fields: Set<string>;
   float64: boolean;
   sort: Sort | 'void';
   requires: Expr[];
   ensures: Expr[];
+  /** What the report of assumptions says of a method that no pack declares, such as the `parse` of a schema. */
+  declaration?: TrustedDeclaration;
 }
 
 type Reject = (node: ts.Node, message: string) => never;
@@ -21,6 +24,7 @@ type Reject = (node: ts.Node, message: string) => never;
 function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | undefined {
   const alias = numericSort(packType(node));
   if (alias) return alias;
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (node?.kind) {
     case ts.SyntaxKind.NumberKeyword:
       return float64 ? 'float64' : 'number';
@@ -28,21 +32,22 @@ function primitive(node: ts.TypeNode | undefined, float64: boolean): Sort | unde
       return 'boolean';
     case ts.SyntaxKind.BigIntKeyword:
       return 'bigint';
+    case ts.SyntaxKind.StringKeyword:
+      return 'string';
   }
 }
 
-function refine(node: ts.TypeNode | undefined, key: string, targets: Expr[]) {
+function refine(node: ts.TypeNode | undefined, key: string, targets: Expr[], optional?: boolean) {
   const type = packType(node);
   if (!node || !type) return;
   const source = node.getSourceFile();
   const pos = source.getLineAndCharacterOfPosition(node.getStart());
-  const expr = numericRefinement(
-    type,
-    key,
-    { file: source.fileName, line: pos.line + 1, column: pos.character + 1 },
-    false,
-  );
-  if (expr) targets.push(expr);
+  const loc = { file: source.fileName, line: pos.line + 1, column: pos.character + 1 };
+  const expr = numericRefinement(type, key, loc, false);
+  if (!expr) return;
+  const given: Expr = { kind: 'var', name: key + ' !== undefined', loc };
+  const omitted: Expr = { kind: 'unary', op: '!', operand: given, loc };
+  targets.push(optional ? { kind: 'binary', op: '||', left: omitted, right: expr, loc } : expr);
 }
 
 export function externalMethod(name: string, member: ts.MethodSignature, lib: Library, reject: Reject): ExternalMethod {
@@ -59,15 +64,15 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
   const scope = new Map<string, Sort>();
   const params = member.parameters.map((p) => {
     const type = primitive(p.type, modes.length === 1);
-    if (!type || !ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken || p.modifiers)
-      return reject(p, 'Expected a simple required scalar parameter');
+    if (!type || !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken || p.modifiers)
+      return reject(p, 'Expected a simple scalar parameter');
     const key = p.name.text;
     if (key === 'this' || key === 'result' || scope.has(key)) reject(p, 'Reserved or duplicate parameter ' + key);
     scope.set(key, type);
-    return { name: key, sort: type };
+    return { name: key, sort: type, ...(p.questionToken && { optional: true }) };
   });
   const spec: ExternalMethod = { name, params, sort, float64, fields: new Set(), requires: [], ensures: [] };
-  member.parameters.forEach((p, i) => refine(p.type, params[i].name, spec.requires));
+  member.parameters.forEach((p, i) => refine(p.type, params[i].name, spec.requires, params[i].optional));
   refine(member.type, 'result', spec.ensures);
   for (const tag of tags) {
     if (tag.tagName.text === 'float64') continue;
@@ -86,24 +91,48 @@ export function externalMethod(name: string, member: ts.MethodSignature, lib: Li
     const position = source.getLineAndCharacterOfPosition(tag.getStart());
     const loc: Location = { file: source.fileName, line: position.line + 1, column: position.character + 1 };
     function expression(node: ts.Expression): Typed {
-      const simple = scalar(node, loc, float64, mixed, expression, (_, message) => reject(tag, message));
+      if (
+        ts.isBinaryExpression(node) &&
+        /^[!=]==$/.test(node.operatorToken.getText()) &&
+        ts.isIdentifier(node.right) &&
+        node.right.text === 'undefined'
+      ) {
+        const key = ts.isIdentifier(node.left) ? node.left.text : '';
+        if (!params.some((p) => p.name === key && p.optional))
+          reject(tag, 'Expected an optional parameter before undefined');
+        const given: Expr = { kind: 'var', name: key + ' !== undefined', loc };
+        const omitted: Expr = { kind: 'unary', op: '!', operand: given, loc };
+        return { sort: 'boolean', expr: node.operatorToken.getText() === '!==' ? given : omitted };
+      }
+      const refuse = (_: ts.Node, message: string) => reject(tag, message);
+      const condition = (test: ts.Expression) => convert(expression(test), 'boolean', test, refuse);
+      const simple = scalar(node, loc, float64, mixed, expression, condition, refuse);
       if (simple) return simple;
+      if (ts.isStringLiteral(node)) return { sort: 'string', expr: { kind: 'literal', value: node.text, loc } };
       if (ts.isIdentifier(node)) {
         const key = node.text;
         const type = key === 'result' && kind === 'ensures' ? sort : scope.get(key);
-        if (type && type !== 'void') return { sort: type, expr: { kind: 'var', name: key, loc } };
+        const guard = params.some((p) => p.name === key && p.optional) && [key + ' !== undefined'];
+        if (type && type !== 'void')
+          return { sort: type, expr: { kind: 'var', name: key, loc, ...(guard && { guard }) } };
       }
       if (
         ts.isPropertyAccessExpression(node) &&
         !node.questionDotToken &&
         node.expression.kind === ts.SyntaxKind.ThisKeyword &&
-        lib.fields.has(node.name.text)
+        lib.fields.has(node.name.text) &&
+        !lib.fields.get(node.name.text)!.nullable
       ) {
         spec.fields.add(node.name.text);
         return {
           sort: lib.fields.get(node.name.text)!.sort,
           expr: { kind: 'var', name: 'this.' + node.name.text, loc },
         };
+      }
+      if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') {
+        const text = expression(node.expression);
+        if (text.sort === 'string')
+          return { sort: 'number', expr: { kind: 'string', method: 'length', args: [text.expr], loc } };
       }
       return reject(tag, 'Unsupported expression in @' + kind + ': ' + node.getText());
     }

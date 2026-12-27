@@ -6,8 +6,8 @@ import config from '../release.config.js';
 
 for (const [message, expected] of [
   ['fix: report missing files', 'patch'],
-  ['feat: add an annotation', 'minor'],
-  ['feat!: change the API', 'major'],
+  ['feat: add an annotation', 'patch'],
+  ['feat!: change the API', 'patch'],
   ['docs: clarify a contract', null],
 ]) {
   test(message, async () => {
@@ -20,12 +20,12 @@ for (const [message, expected] of [
   });
 }
 
-test('publish the two public packages in dependency order from main', () => {
+test('publish the public packages in dependency order from main', () => {
   assert.deepEqual(config.branches, ['main']);
   const roots = config.plugins
     .filter((plugin) => plugin[0] === '@anolilab/semantic-release-pnpm')
     .map(([, options]) => options.pkgRoot);
-  assert.deepEqual(roots, ['packages/core', 'packages/cli']);
+  assert.deepEqual(roots, ['packages/core', 'packages/cli', 'packages/typescript-plugin']);
   for (const path of ['.', 'packages/docs', ...roots]) {
     const pkg = JSON.parse(readFileSync(path + '/package.json', 'utf8'));
     if (roots.includes(path)) {

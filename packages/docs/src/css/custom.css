@@ -1,4 +1,4 @@
-/* Anthropic's palette, with higher-contrast variants for text on light surfaces. */
+/* Warm palette, with higher-contrast variants for text on light surfaces. */
 :root {
   --rattle-ink: #141413;
   --rattle-paper: #faf9f5;
@@ -24,6 +24,7 @@
   --ifm-menu-color: var(--ifm-font-color-base);
   --ifm-toc-link-color: var(--ifm-font-color-base);
   --ifm-code-background: var(--ifm-pre-background);
+  --docusaurus-highlighted-code-line-bg: #fbe6dc;
 }
 
 html[data-theme='dark'] {
@@ -41,6 +42,7 @@ html[data-theme='dark'] {
   --ifm-color-emphasis-300: #45443e;
   --ifm-color-emphasis-600: #b0aea5;
   --ifm-pre-background: #2c2b28;
+  --docusaurus-highlighted-code-line-bg: #4a2f25;
 }
 
 .navbar {
@@ -48,16 +50,20 @@ html[data-theme='dark'] {
   border-bottom: 1px solid var(--ifm-color-emphasis-300);
 }
 
-.button.button--primary {
+.button.button--primary:not(.button--outline) {
   --ifm-button-background-color: var(--rattle-clay);
   --ifm-button-border-color: var(--rattle-clay);
   --ifm-button-color: var(--rattle-ink);
 }
 
-.button.button--primary:hover {
+.button.button--primary:not(.button--outline):hover {
   --ifm-button-background-color: #e68a6b;
   --ifm-button-border-color: #e68a6b;
   color: var(--rattle-ink);
+}
+
+.button.button--outline:hover {
+  color: var(--ifm-background-color);
 }
 
 .footer {

@@ -36,7 +36,7 @@ test('Three.js clamp consumes a shared bounds proof and rejects a broken lemma',
       ensures bounded(result, min, max);
     ${body.replace('{', '{ boundClamp(value, min, max);')}`,
   );
-  const build = () => compile([client], { contracts: ['es'] });
+  const build = () => compile([client]);
   const ok = await build();
   expect(ok.diagnostics).toEqual([]);
   expect(ok.verified).toEqual(['bounded', 'boundClamp', 'clamp']);

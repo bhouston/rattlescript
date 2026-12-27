@@ -12,6 +12,8 @@ function check(body: string, ensures: string) {
   writeFileSync(
     path,
     `class Pair {
+    x = 0;
+    y = 0;
     /** @param {number} value */
     set(value) { this.x = value; return this; }
     /** @param {number} value
@@ -62,10 +64,10 @@ test('reports wrong results on an early return path', async () => {
   expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
-test('rejects inconsistent object identities on return paths', async () => {
+test('checks the identity of the result on every return path', async () => {
   const result = await check('if (s === 0) return p.set(1); this.x = 0;', 'true');
-  expect(result.verified).toEqual([]);
-  expect(result.diagnostics[0]?.message).toContain('same object identity');
+  expect(result.verified).toEqual(['Pair.positive']);
+  expect(result.diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('snapshots use entry values, allow earlier definitions and cannot hide an overwrite', async () => {
@@ -87,4 +89,45 @@ test.each([
   const report = await check('this.x = s;', 'true\n     * @snapshot ' + definition);
   expect(report.verified).not.toContain('Pair.change');
   expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+// Both arms leave the same value, which is not the one from before the branch.
+const same: [body: string, right: string, wrong: string][] = [
+  ['let x = 5; if (c > 1) { x = c; } else { x = c; } return x;', 'result === c', 'result === 5'],
+  ['if (c > 1) { d = c; } else { d = c; } return d;', 'result === c', 'result === d'],
+  ['let x = 5; if (c > 1) x = c; else if (c < 0) x = c; else x = c; return x;', 'result === c', 'result === 5'],
+  ['let x = 5; if (c > 1) { if (d > 1) x = c; else x = c; } return x;', 'result === (c > 1 ? c : 5)', 'result === 5'],
+  ['let x = 5; if (c > 1) { x = c; } else { x = c; } x = x + 1; return x;', 'result === c + 1', 'result === 6'],
+  [
+    'let x = 5; for (let i = 0; i < 3; i++) { if (d > i) { x = c; } else { x = c; } if (d > 7) break; }  return x;',
+    'result === c || result === 5',
+    'result === 5',
+  ],
+  ['let b = false; if (c > 1) { b = true; } else { b = true; } return b ? c : 0;', 'result === c', 'result === 0'],
+];
+test.each(same)('both arms can assign the same value: %s', async (body, right, wrong) => {
+  const verdict = async (ensures: string) => {
+    const path = join(directory, `same${++index}.ts`);
+    const requires = '@requires c > -100 && c < 100';
+    writeFileSync(
+      path,
+      `import type { int } from '@rattlescript/core';
+/** ${requires}
+ * @ensures ${ensures} */
+export function f(c: int, d: int): int { ${body} }`,
+    );
+    const { verified, diagnostics } = await verify([path]);
+    return [verified, diagnostics.map((d) => d.message)];
+  };
+  expect(await verdict(right)).toEqual([['f'], []]);
+  expect(await verdict(wrong)).toEqual([[], [expect.stringMatching(/^Postcondition failed/)]]);
+  // oxlint-disable-next-line no-new-func -- the wrong contract also fails when the code runs
+  const run = new Function('c', 'd', body) as (c: number, d: number) => number;
+  expect(run(7, 3)).toBe(body.includes('+ 1;') ? 8 : 7);
+});
+
+test('both arms can write the same value to a field', async () => {
+  const body = 'this.x = 5; if (s > 0) { this.x = s; } else { this.x = s; }';
+  expect((await check(body, 'Object.is(this.x, s)')).verified).toContain('Pair.change');
+  expect((await check(body, 'this.x === 5')).verified).not.toContain('Pair.change');
 });

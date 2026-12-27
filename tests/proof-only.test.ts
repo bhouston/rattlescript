@@ -13,11 +13,15 @@ function build(text: string) {
   return compile([file]);
 }
 
-test('the emitted first-match algorithm is independent of every proof construct', async () => {
+test('the emitted first-match code is independent of every proof construct', async () => {
   const { outputs, diagnostics } = await compile(['examples/native/first.rts']);
   expect(diagnostics).toEqual([]);
   const { javascript, declarations } = outputs[0];
-  expect(javascript + declarations).not.toMatch(/before|allZero|forall|exists|rattlescript|ghost/);
+  // Contracts stay in comments, without the specifications they use.
+  expect(javascript + declarations).not.toMatch(/before|allZero|rattlescript|ghost/);
+  expect((javascript + declarations).replace(/\/\*\*.*?\*\//gs, '')).not.toMatch(
+    /before|allZero|forall|exists|rattlescript|ghost/,
+  );
   const { firstNonzero } = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
   for (let length = 0; length <= 8; length++) {
     for (let bits = 0; bits < 1 << length; bits++) {

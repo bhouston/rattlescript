@@ -1,0 +1,24 @@
+name: Unsupported syntax
+description: Code you want to check that RattleScript rejects as unsupported
+labels: [enhancement]
+body:
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: A small function that uses the syntax, with the contract you want to check.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      render: console
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Where does this come up?
+      description: A link to real code helps decide what to support next.

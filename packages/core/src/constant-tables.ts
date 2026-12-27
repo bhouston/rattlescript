@@ -1,0 +1,180 @@
+import ts from 'typescript';
+import { memberKey, reflected, usesEval, wrapper } from './module-writes.js';
+import { bindingsOf, isGlobal, namesOf } from './scopes.js';
+import { assigned } from './untrusted.js';
+
+// Lookup tables in top-level constants: a Set, a Map, an array or an object whose contents the initializer lists.
+
+/** The contents of a table, in the order of the source. An entry of a Map or an object has a key. */
+export interface Table {
+  kind: 'Set' | 'Map' | 'array' | 'object';
+  entries: { name?: string; key?: ts.Expression; value: ts.Expression }[];
+  /** Whether `Object.freeze` protects the contents, which are scalars. */
+  frozen: boolean;
+}
+
+/** Each use of a table expands to one comparison for each entry. */
+const limit = 128;
+
+/** The expression without parentheses and type assertions. */
+export function unwrap(given: ts.Expression): ts.Expression {
+  let node = given;
+  while (wrapper(node)) node = node.expression;
+  return node;
+}
+
+const globalName = (node: ts.Expression) => (ts.isIdentifier(node) && isGlobal(node) ? node.text : undefined);
+const ofObject = (callee: ts.Expression) =>
+  (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+  globalName(callee.expression) === 'Object';
+
+/** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
+export function tableOf({ initializer }: ts.VariableDeclaration): Table | string | undefined {
+  let node = initializer && unwrap(initializer);
+  let frozen = false;
+  if (node && reflected(node) === 'freeze') {
+    const { expression, arguments: args } = node as ts.CallExpression;
+    const [value] = args;
+    if (!ofObject(expression) || args.length !== 1) return;
+    frozen = true;
+    node = unwrap(value!);
+  }
+  if (!node) return;
+  const elements = (list: ts.ArrayLiteralExpression) =>
+    list.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e)) ? undefined : list.elements;
+  const found = (kind: Table['kind'], entries: Table['entries'] | undefined): Table | string => {
+    if (!entries)
+      return {
+        Set: 'List the elements in the initializer, as in new Set([10, 13])',
+        Map: "List the entries in the initializer, as in new Map([['a', 1], ['b', 2]])",
+        array: 'List every element in the initializer, without a spread',
+        object: 'Give each field a plain name and a value, without a spread, a computed name, a method or __proto__',
+      }[kind];
+    if (entries.length > limit) return `It has ${entries.length} entries, and the limit is ${limit}`;
+    return { kind, entries, frozen: frozen && (kind === 'array' || kind === 'object') };
+  };
+  if (ts.isArrayLiteralExpression(node))
+    return found(
+      'array',
+      elements(node)?.map((value) => ({ value })),
+    );
+  if (ts.isObjectLiteralExpression(node)) {
+    const entries = node.properties.flatMap((field) => {
+      // `__proto__: x` sets the prototype.
+      if (!ts.isPropertyAssignment(field) || ts.isComputedPropertyName(field.name)) return [];
+      if (ts.isBigIntLiteral(field.name) || memberKey(field.name) === '__proto__') return [];
+      const { text } = field.name;
+      return [{ name: ts.isNumericLiteral(field.name) ? String(Number(text)) : text, value: field.initializer }];
+    });
+    return found('object', entries.length === node.properties.length ? entries : undefined);
+  }
+  if (!ts.isNewExpression(node)) return;
+  const kind = globalName(node.expression);
+  if (kind !== 'Set' && kind !== 'Map') return;
+  const [list, ...others] = node.arguments ?? [];
+  const items = list && unwrap(list);
+  const values = !items ? [] : ts.isArrayLiteralExpression(items) ? elements(items) : undefined;
+  if (others.length || !values) return found(kind, undefined);
+  if (kind === 'Set')
+    return found(
+      kind,
+      values.map((value) => ({ value })),
+    );
+  const pairs = values.map((pair) => {
+    const inner = unwrap(pair);
+    return ts.isArrayLiteralExpression(inner) && inner.elements.length === 2 ? elements(inner) : undefined;
+  });
+  return found(
+    kind,
+    pairs.includes(undefined) ? undefined : pairs.map((pair) => ({ key: pair![0]!, value: pair![1]! })),
+  );
+}
+
+/** Methods that only read a table. Another one can change it, return it or pass it on. */
+const reads = ['has', 'get', 'includes', 'indexOf', 'join', 'keys', 'values', 'entries', 'hasOwnProperty'];
+/** These pass the table itself to a callback, after the element and its position. */
+const callbacks = ['forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex'];
+
+const outside = (given: ts.Node) => {
+  let node = given;
+  while (wrapper(node.parent)) node = node.parent;
+  return node;
+};
+
+/** Whether a use of a table can neither change it nor give it to other code. */
+function onlyReads(id: ts.Identifier): boolean {
+  if (ts.findAncestor(id, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n))) return true;
+  const node = outside(id);
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
+    if (parent.expression !== node) return false;
+    const name = ts.isPropertyAccessExpression(parent)
+      ? parent.name.text
+      : ts.isStringLiteralLike(parent.argumentExpression)
+        ? parent.argumentExpression.text
+        : undefined;
+    if (name === '__proto__' || name === 'constructor') return false;
+    const access = outside(parent);
+    const use = access.parent;
+    if (assigned(access) || ts.isDeleteExpression(use)) return false;
+    if (ts.isTaggedTemplateExpression(use)) return false;
+    if (!(ts.isCallExpression(use) || ts.isNewExpression(use)) || use.expression !== access) return true;
+    return (
+      reads.includes(name ?? '') ||
+      (callbacks.includes(name ?? '') &&
+        use.arguments?.length === 1 &&
+        use.arguments.every(
+          (f) => ts.isArrowFunction(f) && f.parameters.length <= 2 && !f.parameters.some((p) => p.dotDotDotToken),
+        ))
+    );
+  }
+  if (ts.isBinaryExpression(parent)) {
+    const op = parent.operatorToken.getText();
+    return op === '===' || op === '!==' || (op === 'in' && parent.right === node);
+  }
+  if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) return parent.expression === node;
+  if (ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)) return !assigned(node);
+  return (
+    ts.isCallExpression(parent) &&
+    ['keys', 'values', 'entries', 'hasOwn'].includes(reflected(parent) ?? '') &&
+    ofObject(parent.expression) &&
+    parent.arguments[0] === node
+  );
+}
+
+/** Whether an identifier only names a member or a declaration. */
+function isLabel(id: ts.Identifier) {
+  const { parent } = id;
+  if (ts.isShorthandPropertyAssignment(parent)) return false;
+  if (ts.isExportSpecifier(parent)) return !!parent.propertyName && parent.name === id;
+  return (parent as ts.NamedDeclaration).name === id;
+}
+
+/** Why the contents of a table are unknown when a function runs. It reads the whole file, so pass the original. */
+export function tableProblem(
+  d: ts.VariableDeclaration,
+  { kind, entries, frozen }: Table,
+  known: (value: ts.Expression) => boolean,
+  /** A more exact reason why a value is unknown. */
+  reason: (value: ts.Expression) => string | undefined = () => undefined,
+): string | undefined {
+  const file = d.getSourceFile();
+  const unknown = entries.flatMap(({ key, value }) => (key ? [key, value] : [value])).find((value) => !known(value));
+  if (unknown)
+    return (
+      reason(unknown) ??
+      `The value ${unknown.getText().split('\n')[0]} is unknown. Use literals, operators, earlier constants of the file and Math or Number members`
+    );
+  if (!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const)) return 'Declare it with const';
+  const own = kind === 'array' || kind === 'object';
+  if (!frozen && ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export)
+    return `It is exported, so code in another file can change it. ${own ? 'Write Object.freeze(...) around its value' : 'Remove the export'}`;
+  if (!frozen && file.text.includes('eval') && usesEval(file)) return 'eval can change it';
+  if (frozen) return;
+  const use = namesOf(file)
+    .get(d.name.getText())!
+    .find((id) => id !== d.name && !isLabel(id) && bindingsOf(id).includes(d.name as ts.Identifier) && !onlyReads(id));
+  if (!use) return;
+  const { line } = file.getLineAndCharacterOfPosition(use.getStart());
+  return `The code ${use.parent.getText().split('\n')[0]} in line ${line + 1} can change it or pass it on. Remove that use${own ? ', or write Object.freeze(...) around the value' : ''}`;
+}

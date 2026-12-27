@@ -1,21 +1,26 @@
-import type { Arith, Bool, Context, IntNum, Model, Seq } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type IntNum, type Model, type Seq } from 'z3-solver';
 import type { StringMethod } from './ir.js';
+import { coversSet, parseMatch, parseRegex, regexTerm, without } from './regex.js';
+import {
+  cased,
+  firstMatch,
+  lastPart,
+  matchCount,
+  padding,
+  partCount,
+  replaced,
+  replacedMatches,
+  trimmed,
+} from './string-functions.js';
+import { slicePosition } from './terms.js';
 
 // A JS string is a Z3 string over the BMP alphabet (see getContext). One SMT
 // character is one UTF-16 code unit, never a code point.
 export type StringTerm = { sort: 'string'; z: Seq };
+/** The most copies that `repeat` writes out, for a string that is not constant. */
+export const maxRepeat = 100;
 type Operand = StringTerm | { sort: 'number'; z: Arith };
 type Result = Operand | { sort: 'boolean'; z: Bool };
-
-/** Encode the code units of a JS string, never its code points. */
-export function stringLiteral(ctx: Context, value: string): Seq {
-  let text = '';
-  for (let i = 0; i < value.length; i++) {
-    const c = value.charCodeAt(i);
-    text += c >= 0x20 && c <= 0x7e && c !== 0x5c && c !== 0x22 ? value[i] : '\\u{' + c.toString(16) + '}';
-  }
-  return ctx.String.val(text);
-}
 
 /** A JS string literal, with non-printable code units and surrogates as \uXXXX. */
 export function quote(units: number[]): string {
@@ -29,29 +34,82 @@ export function quote(units: number[]): string {
 }
 
 export function showString(ctx: Context, model: Model, z: Seq): string {
-  // Model completion makes every evaluated length and code an integer numeral.
-  const int = (x: Arith) => Number((model.eval(x, true) as IntNum).value());
+  // A term that depends on a quantifier can stay symbolic even with model completion.
+  const int = (x: Arith) => {
+    const value = model.eval(x, true);
+    return ctx.isIntVal(value) ? Number(value.value()) : NaN;
+  };
   const length = int(z.length());
+  if (Number.isNaN(length)) return '<string>';
   // ponytail: per-unit model evaluation; long witnesses print only their length.
   if (length > 4096) return '<string of length ' + length + '>';
   const units: number[] = [];
   for (let i = 0; i < length; i++) units.push(int(z.at(i).toCode()));
-  return quote(units);
+  return units.some(Number.isNaN) ? '<string of length ' + length + '>' : quote(units);
+}
+
+/** Whether no text around `value` can make an occurrence of `pattern` that has a character of `value`. */
+function apart(pattern: string, value: string): boolean {
+  // Z3 writes some characters as escapes, which are not text to compare.
+  if ((pattern + value).includes('\\') || pattern.includes(value) || value.includes(pattern)) return false;
+  return !Array.from(value).some(
+    (_, k) => pattern.endsWith(value.slice(0, k + 1)) || pattern.startsWith(value.slice(k)),
+  );
+}
+
+/** The text of a constant, or undefined for another term. */
+function constant(z: Seq): string | undefined {
+  try {
+    // Z3 writes some characters as escapes, and a backslash always.
+    return z.asString().replaceAll(/\\u\{([0-9a-f]+)\}/g, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the result of a replacement is known. A `$` in the replacement can stand for matched text, and more
+ * arguments are the text around the match in a callback.
+ */
+export function exactReplacement(method: StringMethod, args: Operand[], regex?: string): boolean {
+  const [, pattern, value] = (args as StringTerm[]).map(({ z }) => constant(z));
+  if (args.length > 3 || (value ?? '$').includes('$')) return false;
+  // SMT-LIB differs from JavaScript for an empty pattern of replaceAll.
+  return method === 'replace' || (!regex && !!pattern);
 }
 
 const num = (z: Arith): Result => ({ sort: 'number', z });
 const str = (z: Seq): Result => ({ sort: 'string', z });
 
+// A character of a concatenation comes from one of its parts. Under a quantifier, the solver does not always find out.
+function charAt(ctx: Context, s: Seq, i: Arith): Seq {
+  if (!ctx.isApp(s) || s.decl().kind() !== Op.Z3_OP_SEQ_CONCAT) return s.at(i);
+  const parts = s.children() as Seq[];
+  let start = i;
+  const starts = parts.map((part) => {
+    const own = start;
+    start = start.sub(part.length());
+    return own;
+  });
+  return parts
+    .map((part, k) => charAt(ctx, part, starts[k]!))
+    .reduceRight((rest, char, k) => ctx.If(starts[k]!.lt(parts[k]!.length()), char, rest));
+}
+
 /**
  * Exact String.prototype semantics (ECMA-262 §22.1.3) on safe-integer
  * arguments. `obligation` records a state in which the JS result would not be
  * the modeled value (undefined or NaN), so the caller must rule it out.
+ * `define` records a fact about a function that Z3 does not have. A `lemma` only helps the solver.
  */
 export function stringOperation(
   ctx: Context,
   method: StringMethod,
   args: Operand[],
   obligation: (message: string, violation: Bool) => void,
+  define: (fact: Bool) => void,
+  lemma: (fact: Bool) => void,
+  regex?: string,
 ): Result {
   // The frontend fixes the sort of every argument for each method.
   const text = (i: number) => (args[i] as StringTerm).z;
@@ -72,20 +130,36 @@ export function stringOperation(
     case 'index': {
       const i = int(1);
       obligation('String index out of bounds', i.lt(0).or(i.ge(n)));
-      return str(s.at(i));
+      return str(charAt(ctx, s, i));
+    }
+    case 'at': {
+      const i = int(1);
+      const at = ctx.If(i.lt(0), i.add(n), i);
+      obligation('the string has no code unit at this index (the result is undefined)', at.lt(0).or(at.ge(n)));
+      return str(charAt(ctx, s, at));
     }
     case 'charAt':
       // str.at is "" outside [0, length), exactly like charAt.
-      return str(s.at(int(1)));
+      return str(charAt(ctx, s, int(1)));
     case 'charCodeAt': {
       const i = int(1);
       obligation('String index out of bounds in charCodeAt (the result would be NaN)', i.lt(0).or(i.ge(n)));
-      return num(s.at(i).toCode());
+      return num(charAt(ctx, s, i).toCode());
     }
     case 'indexOf': {
       // §22.1.3.9: the start clamps to [0, length]; an empty needle matches there.
       const from = optional(2);
       return num(s.indexOf(text(1), from ? clamp(from) : 0));
+    }
+    case 'lastIndexOf': {
+      // §22.1.3.10: the last match that starts at or before the clamped position.
+      const t = text(1);
+      const from = optional(2);
+      const start = from ? clamp(from) : n;
+      const within = from ? s.extract(0, start.add(t.length())) : s;
+      const at = within.lastIndexOf(t);
+      lemma(at.eq(-1).or(at.ge(0).and(at.add(t.length()).le(n))));
+      return num(ctx.If(t.length().eq(0), start, at));
     }
     case 'includes': {
       const from = optional(2);
@@ -106,12 +180,9 @@ export function stringOperation(
       return { sort: 'boolean', z: start.ge(0).and(s.extract(start, t.length()).eq(t)) };
     }
     case 'slice': {
-      // §22.1.3.22: negative positions count from the end, then clamp.
-      const relative = (x: Arith) =>
-        ctx.If(x.lt(0), ctx.If(x.add(n).lt(0), ctx.Int.val(0), x.add(n)), ctx.If(x.gt(n), n, x));
-      const from = relative(int(1));
+      const from = slicePosition(int(1), n);
       const end = optional(2);
-      const to = end ? relative(end) : n;
+      const to = end ? slicePosition(end, n) : n;
       return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
     }
     case 'substring': {
@@ -123,11 +194,157 @@ export function stringOperation(
       const hi = ctx.If(a.lt(b), b, a);
       return str(s.extract(lo, hi.sub(lo)));
     }
-    case 'replace':
-      // Only the first occurrence. An empty pattern prepends the replacement,
-      // as in JS. The frontend admits only replacements without `$` patterns.
-      return str(s.replace(text(1), text(2)));
+    case 'replace': {
+      // Only the first occurrence. An empty pattern prepends the replacement, as in JS.
+      let value = text(2);
+      if (!exactReplacement(method, args, regex)) {
+        const unknown = replaced(ctx, method, args as StringTerm[], regex);
+        value = args.length > 3 ? unknown : ctx.If(value.contains('$'), unknown, value);
+      }
+      if (regex) {
+        const { found, before, after } = firstMatch(ctx, s, regex, define);
+        return str(before.concat(ctx.If(found, value, ctx.String.val(''))).concat(after));
+      }
+      return str(s.replace(text(1), value));
+    }
+    case 'replaceAll': {
+      // §22.1.3.20
+      const [pattern, value] = [text(1), text(2)];
+      if (!exactReplacement(method, args, regex)) {
+        const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
+        const result = replaced(ctx, method, args as StringTerm[], regex);
+        const literal = args.length > 3 ? undefined : constant(value);
+        if (regex && literal !== undefined && !literal.includes('$'))
+          for (const fact of replacedMatches(s, result, literal, regex)) lemma(found.implies(fact));
+        return str(ctx.If(found, result, s));
+      }
+      const result = s.replaceAll(pattern, value);
+      lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
+      if (apart(pattern.asString(), value.asString())) lemma(result.contains(pattern).not());
+      lemma(s.contains(pattern).or(result.eq(s)));
+      lemma(pattern.length().neq(value.length()).or(result.length().eq(n)));
+      return str(result);
+    }
+    case 'split': {
+      // §22.1.3.23: the part at a constant index, between the matches of a nonempty separator.
+      const separator = text(1);
+      const index = Number((int(2) as IntNum).value());
+      if (regex && index < 0) return str(lastPart(ctx, s, regex, define));
+      if (regex) {
+        let rest = s;
+        for (let k = index; k > 0; k--) {
+          const { found, after } = firstMatch(ctx, rest, regex, define);
+          obligation('split has no part at this index (the result is undefined)', found.not());
+          rest = after;
+        }
+        return str(firstMatch(ctx, rest, regex, define).before);
+      }
+      if (index < 0) {
+        // The frontend admits only a separator that cannot overlap itself, so split finds the last match too.
+        const at = s.lastIndexOf(separator);
+        const from = ctx.If(at.lt(0), ctx.Int.val(0), at.add(separator.length()));
+        const last = s.extract(from, n.sub(from));
+        lemma(last.contains(separator).not());
+        lemma(last.suffixOf(s).and(s.eq(s.extract(0, from).concat(last))));
+        return str(last);
+      }
+      let start: Arith = ctx.Int.val(0);
+      for (let k = index; k > 0; k--) {
+        const at = s.indexOf(separator, start);
+        obligation('split has no part at this index (the result is undefined)', at.lt(0));
+        start = at.add(separator.length());
+      }
+      const end = s.indexOf(separator, start);
+      const part = s.extract(start, ctx.If(end.lt(0), n, end).sub(start));
+      lemma(part.contains(separator).not());
+      // The solver needs the whole equation where the string is itself a part, as in `s.split('?')[0].split('/')[0]`.
+      // For a parameter it costs proofs that the shorter fact allows.
+      const rest = s.extract(part.length(), n.sub(part.length()));
+      if (!index) lemma(s.children().length ? s.eq(part.concat(rest)) : part.prefixOf(s));
+      return str(part);
+    }
+    case 'split().length':
+      return num(regex ? matchCount(ctx, s, regex, define) : partCount(ctx, s, text(1), define));
+    case 'repeat': {
+      // §22.1.3.18. The frontend admits a constant string or a constant count.
+      const count = int(1);
+      obligation('repeat throws a RangeError for a negative count', count.lt(0));
+      const times = ctx.isIntVal(count) ? Number(count.value()) : Infinity;
+      if (times > maxRepeat) return str(padding(ctx, s, count, define));
+      if (times <= 0) return str(ctx.String.val(''));
+      return str(Array.from({ length: times }, () => s).reduce((all, one) => all.concat(one)));
+    }
+    case 'padStart':
+    case 'padEnd': {
+      // §22.1.3.17. The frontend admits only a filler of one code unit.
+      const pad = padding(ctx, args.length > 2 ? text(2) : ctx.String.val(' '), int(1).sub(n), define);
+      return str(method === 'padStart' ? pad.concat(s) : s.concat(pad));
+    }
+    case 'trim':
+    case 'trimStart':
+    case 'trimEnd':
+      return str(trimmed(ctx, s, method, define));
+    case 'toLowerCase':
+      return str(cased(ctx, { source: s, to: 'Lower' }, define));
+    case 'toUpperCase':
+      return str(cased(ctx, { source: s, to: 'Upper' }, define));
     case 'test':
       throw new Error('The engine evaluates RegExp tests with regexTerm');
   }
+}
+
+/** Whether a string can start inside another occurrence of itself, as in `aa` or `aba`. */
+export const overlaps = (text: string) =>
+  Array.from({ length: text.length }, (_, k) => k).some((k) => k && text.startsWith(text.slice(k)));
+
+/**
+ * §22.1.3.23: the array of `s.split(separator)`. It is a function of the string. The first parts and the last one are
+ * those that a read with a literal index gives, and every part has the facts of a part.
+ */
+export function splitParts(
+  ctx: Context,
+  s: Seq,
+  { separator, regex }: { separator: string; regex?: string },
+  assume: (fact: Bool) => void,
+): { length: Arith; sort: 'string'; read: (index: Arith) => StringTerm } {
+  // The parts for an empty separator are the code units.
+  if (!separator)
+    return { length: s.length(), sort: 'string', read: (index) => ({ sort: 'string', z: charAt(ctx, s, index) }) };
+  const text = ctx.String.val(separator);
+  const operands: Operand[] = [
+    { sort: 'string', z: s },
+    { sort: 'string', z: text },
+  ];
+  const length = stringOperation(ctx, 'split().length', operands, () => {}, assume, assume, regex).z as Arith;
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const parts = ctx.Function.declare(`#string.part ${regex ?? JSON.stringify(separator)}`, string, int, string);
+  const at = (index: Arith) => parts.call(s, index) as Seq;
+  const set = regex && coversSet(parseMatch(regex)) ? parseMatch(regex).pivot[0]! : undefined;
+  const exact = (index: number, place: Arith) => {
+    const missing: Bool[] = [];
+    const operand: Operand = { sort: 'number', z: ctx.Int.val(index) };
+    const add = (_: string, violation: Bool) => missing.push(violation);
+    // The facts about every part say what the lemmas about the first ones do.
+    const lemma = index < 0 ? assume : () => {};
+    const { z } = stringOperation(ctx, 'split', [...operands, operand], add, assume, lemma, regex);
+    assume(ctx.Or(...missing, at(place).eq(z as Seq)));
+  };
+  for (const k of [0, 1, 2]) exact(k, ctx.Int.val(k));
+  if (regex ? set : !overlaps(separator)) exact(-1, length.sub(1));
+  const k = ctx.Int.const('#part');
+  const part = at(k);
+  const facts = [s.contains(part), part.length().le(s.length())];
+  if (!regex) facts.push(part.contains(text).not());
+  if (set) facts.push(ctx.InRe(part, regexTerm(ctx, without(set))));
+  assume(
+    ctx.ForAll(
+      [k],
+      k
+        .ge(0)
+        .and(k.lt(length))
+        .implies(ctx.And(...facts)),
+    ),
+  );
+  return { length, sort: 'string', read: (index) => ({ sort: 'string', z: at(index) }) };
 }

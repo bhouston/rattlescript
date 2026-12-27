@@ -1,0 +1,260 @@
+import type { Arith, Bool, Context, Re, Seq } from 'z3-solver';
+import {
+  anything,
+  anyUnit,
+  coversSet,
+  parseMatch,
+  parseRegex,
+  regexTerm,
+  runsRegex,
+  without,
+  type Regex,
+  type Run,
+} from './regex.js';
+
+// String methods that Z3 lacks. Each is an uninterpreted function with facts about this one application, so equal
+// arguments give equal results. Every fact holds for every string, so it can be assumed on every path.
+
+type Assume = (fact: Bool) => void;
+
+const matches = (z: Seq, pattern: string) => z.ctx.InRe(z, regexTerm(z.ctx, parseRegex(pattern)));
+
+// `\s` is WhiteSpace and LineTerminator, the characters that trimming removes. One expression for the whole string
+// is far easier for the solver than a test of its first or last character.
+const isTrimmed = {
+  trim: '/^(?:\\S|\\S[\\s\\S]*\\S)?$/',
+  trimStart: '/^(?:\\S[\\s\\S]*)?$/',
+  trimEnd: '/^(?:[\\s\\S]*\\S)?$/',
+};
+
+function declare(ctx: Context, name: string) {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const sort = ctx.String.sort();
+  const f = ctx.Function.declare('#string.' + name, sort, sort);
+  return (s: Seq) => f.call(s) as Seq;
+}
+
+/** §22.1.3.32 to §22.1.3.34. Only one string can remain, because it has no white space at a trimmed end. */
+export function trimmed(ctx: Context, s: Seq, method: keyof typeof isTrimmed, assume: Assume): Seq {
+  const trim = declare(ctx, method);
+  const rest = trim(s);
+  const start = declare(ctx, method + 'First')(s);
+  const end = declare(ctx, method + 'Last')(s);
+  const [first, last] = [method !== 'trimEnd', method !== 'trimStart'];
+  assume(s.eq(first ? start.concat(last ? rest.concat(end) : rest) : rest.concat(end)));
+  for (const removed of [...(first ? [start] : []), ...(last ? [end] : [])]) assume(matches(removed, '/^\\s*$/'));
+  assume(matches(rest, isTrimmed[method]));
+  // These follow from the definition, but the solver needs long to find out.
+  assume(matches(s, isTrimmed[method]).eq(rest.eq(s)));
+  assume(trim(rest).eq(rest));
+  return rest;
+}
+
+/** A string whose case changed. */
+export type Cased = { source: Seq; to: 'Lower' | 'Upper' };
+
+const ascii = (s: Seq) => matches(s, '/^[\\0-\\x7f]*$/');
+
+/**
+ * §22.1.3.28 and §22.1.3.30. The Unicode tables decide the result, and can change the length, so only facts that
+ * hold for every string are known. A test checks them for every code point.
+ */
+export function cased(ctx: Context, { source, to }: Cased, assume: Assume): Seq {
+  const change = declare(ctx, 'to' + to);
+  const result = change(source);
+  // The ASCII letters that the result cannot have.
+  const letters = to === 'Lower' ? 'A-Z' : 'a-z';
+  const plain = `/^[^${letters}]*$/`;
+  assume(matches(result, plain));
+  assume(change(result).eq(result));
+  assume(ascii(source).implies(result.length().eq(source.length()).and(ascii(result))));
+  assume(ascii(source).and(matches(source, plain)).implies(result.eq(source)));
+  assume(result.length().eq(0).eq(source.length().eq(0)));
+  // Neither end gets white space that it did not have. The converse holds too, but makes the solver slow.
+  for (const end of [isTrimmed.trimStart, isTrimmed.trimEnd])
+    assume(matches(source, end).implies(matches(result, end)));
+  return result;
+}
+
+/**
+ * What a test of a cased string with a regular expression says about an ASCII source: that it matches
+ * the expression in which each letter stands for both cases.
+ */
+export function casedTest(test: Bool, { source, to }: Cased, pattern: string): Bool {
+  const either = (regex: Regex): Regex => {
+    if (regex.kind === 'repeat') return { ...regex, body: either(regex.body) };
+    if (regex.kind !== 'units') return { ...regex, items: regex.items.map(either) };
+    const units = regex.units.slice();
+    for (let upper = 0x41; upper <= 0x5a; upper++)
+      units[upper] = units[upper + 32] = regex.units[to === 'Lower' ? upper + 32 : upper]!;
+    return { kind: 'units', units };
+  };
+  const { ctx } = source;
+  return ascii(source).implies(test.eq(ctx.InRe(source, regexTerm(ctx, either(parseRegex(pattern))))));
+}
+
+/** A pattern for exactly the code units of a string. */
+export const literalPattern = (text: string) =>
+  Array.from({ length: text.length }, (_, i) => '\\u' + text.charCodeAt(i).toString(16).padStart(4, '0')).join('');
+
+/** `count` copies of a constant string, or none if the count is negative. Only one string has this form and length. */
+export function padding(ctx: Context, filler: Seq, count: Arith, assume: Assume): Seq {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const result = ctx.Function.declare('#string.padding', string, int, string).call(filler, count) as Seq;
+  assume(ctx.InRe(result, ctx.Star(ctx.Re.toRe(filler) as Re)));
+  assume(result.length().eq(ctx.If(count.gt(0), count, ctx.Int.val(0)).mul(filler.length())));
+  return result;
+}
+
+/**
+ * §22.1.3.19.1: what a replacement gives whose text is unknown. For `replace` it is the text in place of the match, for
+ * `replaceAll` the whole result. Each argument that decides it is an argument here.
+ */
+export function replaced(ctx: Context, method: string, args: { z: Seq }[], regex = ''): Seq {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const string = ctx.String.sort();
+  const f = ctx.Function.declare(`#string.${method} ${regex}`, ...args.map(() => string), string);
+  return f.call(...args.map(({ z }) => z)) as Seq;
+}
+
+/** Which replacements in `z` with an unknown text cannot make it shorter. This makes the solver slow for other proofs. */
+export function replacedLengths(z: Seq, seen = new Set<number>()): Bool[] {
+  if (seen.has(z.id()) || !z.ctx.isApp(z)) return [];
+  seen.add(z.id());
+  const parts = z.children().filter((part) => z.ctx.isString(part));
+  const facts = parts.flatMap((part) => replacedLengths(part, seen));
+  const name = String(z.decl().name());
+  if (!name.startsWith('#string.replaceAll ')) return facts;
+  const [s, pattern, value, ...rest] = parts as [Seq, Seq, Seq, ...Seq[]];
+  const longer = z.length().ge(s.length());
+  // A callback has the whole match in its result. `aroundMatch` refuses others.
+  if (rest.length) facts.push(longer);
+  // A `$` can stand for an empty text.
+  else if (name === '#string.replaceAll ')
+    facts.push(value.contains('$').or(value.length().lt(pattern.length())).or(longer));
+  return facts;
+}
+
+/** What is known of `s` after each match of a regular expression, of which there is at least one, became `text`. */
+export function replacedMatches(s: Seq, result: Seq, text: string, literal: string): Bool[] {
+  const { ctx } = s;
+  const match = parseMatch(literal);
+  const [min, max] = [match.runs.reduce((n, run) => n + run.min, 0), match.runs.reduce((n, run) => n + run.max, 0)];
+  const facts: Bool[] = [];
+  // Each match changes the length in the same direction, or not at all.
+  if (text.length <= min) facts.push(result.length().le(s.length().add(text.length - min)));
+  if (text.length >= max) facts.push(result.length().ge(s.length().add(text.length - max)));
+  if (coversSet(match)) {
+    // Each unit of the set was in a match, so the others and those of the text are left.
+    const units = match.pivot[0]!.map((x) => 1 - x);
+    for (let i = 0; i < text.length; i++) units[text.charCodeAt(i)] = 1;
+    facts.push(
+      ctx.InRe(result, regexTerm(ctx, { kind: 'repeat', body: { kind: 'units', units }, min: 0, max: Infinity })),
+    );
+  }
+  return facts;
+}
+
+/** §22.1.3.23: the length of `s.split(separator)` for a nonempty constant separator. */
+export function partCount(ctx: Context, s: Seq, separator: Seq, assume: Assume): Arith {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const count = ctx.Function.declare('#string.parts', string, string, int).call(s, separator) as Arith;
+  const [n, width] = [s.length(), separator.length()];
+  // Without the matches, which do not overlap, the string is shorter by their length.
+  const rest = s.replaceAll(separator, ctx.String.val(''));
+  assume(count.sub(1).mul(width).eq(n.sub(rest.length())));
+  assume(count.ge(1));
+  assume(count.sub(1).mul(width).le(n));
+  // The solver knows little about replaceAll, so state how the first matches relate to the count.
+  let start: Arith = ctx.Int.val(0);
+  let found = ctx.Bool.val(true);
+  for (let k = 1; k <= 2; k++) {
+    const at = s.indexOf(separator, start);
+    found = found.and(at.ge(0));
+    assume(count.gt(k).eq(found));
+    start = at.add(width);
+  }
+  return count;
+}
+
+/** The first match of a regular expression, and the text on both sides. Without one, all of the string is before it. */
+export function firstMatch(ctx: Context, s: Seq, literal: string, assume: Assume) {
+  const { start, end, runs, lead, pivot, tail } = parseMatch(literal);
+  const none = ctx.String.val('');
+  const matching = (z: Seq, ...items: Regex[]) => ctx.InRe(z, regexTerm(ctx, { kind: 'seq', items }));
+  const join = (parts: Seq[]) => parts.reduce((all, next) => all.concat(next));
+  const part = (name: string) => declare(ctx, `${name} ${literal}`)(s);
+  const one = (units: Uint8Array): Regex => ({ kind: 'units', units });
+  // No length is -1.
+  const full = (z: Seq, { max }: Run) => z.length().eq(max === Infinity ? -1 : max);
+  if (start && end) {
+    const found = matching(s, runsRegex(runs));
+    return { found, before: ctx.If(found, none, s), after: none };
+  }
+  const before = part('before');
+  if (end) {
+    const found = matching(s, anything, runsRegex(runs));
+    const match = part('match');
+    assume(s.eq(before.concat(match)));
+    assume(ctx.If(found, matching(match, runsRegex(runs)), match.eq(none)));
+    // Every other pattern at the end has one place where it can start.
+    const [only, second] = runs;
+    if (only && !second) assume(found.implies(full(match, only).or(matching(before, anything, one(only.units)).not())));
+    return { found, before, after: none };
+  }
+  const fixed: Regex = { kind: 'seq', items: pivot.map(one) };
+  const first = lead && part('lead');
+  const upTo = first ? [before, first] : [before];
+  const middle = part('pivot');
+  const rest = tail.map((_, k) => part('tail' + k));
+  const after = part('after');
+  const found = start
+    ? matching(s, runsRegex(lead ? [lead] : []), fixed, anything)
+    : matching(s, anything, fixed, anything);
+  assume(s.eq(join([...upTo, middle, ...rest, after])));
+  assume(found.not().implies(before.eq(s)));
+  assume(found.implies(matching(middle, fixed)));
+  if (start) assume(found.implies(before.eq(none)));
+  // The pivot is where it can be for the first time.
+  else if (pivot.length === 1) assume(matching(before, without(pivot[0]!)).or(found.not()));
+  else assume(matching(join([...upTo, middle]), anything, fixed, anything, anyUnit).not());
+  if (lead) {
+    assume(matching(first!, runsRegex([lead])));
+    // It takes as many units as it can.
+    if (!start) assume(found.implies(full(first!, lead).or(matching(before, anything, one(lead.units)).not())));
+  }
+  for (const [k, run] of tail.entries()) {
+    assume(matching(rest[k]!, runsRegex([run])));
+    const next = join([...rest.slice(k + 1), after]);
+    assume(found.implies(full(rest[k]!, run).or(matching(next, one(run.units), anything).not())));
+  }
+  return { found, before, after };
+}
+
+/** What comes after the last match, for a pattern whose matches are all the units of one set. */
+export function lastPart(ctx: Context, s: Seq, literal: string, assume: Assume): Seq {
+  const set: Regex = { kind: 'units', units: parseMatch(literal).pivot[0]! };
+  const [start, last] = ['toLast', 'last'].map((name) => declare(ctx, `${name} ${literal}`)(s)) as [Seq, Seq];
+  assume(s.eq(start.concat(last)));
+  assume(ctx.InRe(last, regexTerm(ctx, without(set.units))));
+  assume(start.eq(ctx.String.val('')).or(ctx.InRe(start, regexTerm(ctx, { kind: 'seq', items: [anything, set] }))));
+  return last;
+}
+
+/** The length of `s.split(regex)`. Only the first parts are counted one by one. */
+export function matchCount(ctx: Context, s: Seq, literal: string, assume: Assume): Arith {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const count = ctx.Function.declare('#string.parts ' + literal, ctx.String.sort(), ctx.Int.sort());
+  const partsOf = (z: Seq) => count.call(z) as Arith;
+  assume(partsOf(s).le(s.length().add(1)));
+  let rest = s;
+  for (let k = 0; k < 3; k++) {
+    const { found, after } = firstMatch(ctx, rest, literal, assume);
+    assume(partsOf(rest).eq(ctx.If(found, partsOf(after).add(1), ctx.Int.val(1))));
+    assume(partsOf(after).ge(1));
+    rest = after;
+  }
+  return partsOf(s);
+}

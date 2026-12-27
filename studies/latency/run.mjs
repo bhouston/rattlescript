@@ -19,7 +19,7 @@ const edits = {
   failure: baseline.replace('? 0n', '? price'),
 };
 assert.equal(new Set(Object.values(edits)).size, 4);
-const helpers = ['arithmetic', 'ranges', 'certificates'].map((name) => 'packages/core/src/verified-' + name + '.js');
+const helpers = ['arithmetic', 'ranges', 'certificates'].map((name) => 'verified-' + name + '.js');
 
 function run(args, cli = false) {
   const start = performance.now();
@@ -77,7 +77,7 @@ async function measure(warm, roots, file, expected, external) {
             'packages/cli/dist/cli.js',
             'check',
             '--json',
-            ...(external ? ['--float64'] : []),
+            external ? '--float64' : '--safe-integer',
             ...roots,
           ],
           true,
@@ -100,11 +100,13 @@ if (process.argv[2] === '--worker') {
     const file = join(dir, 'discount.js');
     const invoice = join(dir, 'invoice.js');
     copyFileSync(new URL('invoice.js.txt', import.meta.url), invoice);
+    // One check covers one project, so the helpers must sit beside the invoice.
+    for (const name of helpers) copyFileSync('packages/core/src/' + name, join(dir, name));
     const extra = process.argv[2];
     const cases = {
       standalone: { roots: [file], expected: 1 },
       connected: { roots: [invoice], expected: 3 },
-      project: { roots: [invoice, ...helpers], expected: 17 },
+      project: { roots: [invoice, ...helpers.map((name) => join(dir, name))], expected: 17 },
       ...(extra && { external: { roots: [extra], expected: 1, external: true } }),
     };
     const results = {

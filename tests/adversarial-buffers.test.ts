@@ -1,3 +1,4 @@
+import { node } from './platforms.js';
 /* oxlint-disable unicorn/consistent-function-scoping -- replay helpers stay next to their fixtures */
 // Mutation suite for isolated typed-buffer projections and DataView reads (#174).
 import { readFileSync } from 'node:fs';
@@ -36,17 +37,26 @@ describe('strided Float64Array row writes', () => {
     const offset = num(cex, 'this.offset', 1);
     const index = num(cex, 'index', 1);
     const length = num(cex, 'this.array.length', (index + 1) * stride + 1);
+    // Too large to allocate.
+    if (length > 1e6) return replay(code, undefined);
     const [x, y, z] = ['x', 'y', 'z'].map((k, i) => num(cex, k, -7 - i));
     const array = Float64Array.from({ length }, (_, i) => filler(i));
-    const probe = cex?.['probe..'];
-    if (probe !== undefined && cex?.['old..'] !== undefined) array[Number(probe)] = Number(cex['old..']);
     const before = array.slice();
-    const self = Object.assign(new Positions(), { array, stride, offset });
+    let outside = false;
+    const watched = new Proxy(array, {
+      set(target, key, value) {
+        outside ||= !(Number(key) in target);
+        return Reflect.set(target, key, value);
+      },
+    });
+    const self = Object.assign(new Positions(), { array: watched, stride, offset });
     const result = self.setXYZ(index, x, y, z);
     const base = index * stride + offset;
     const row = [x, y, z];
     return (
-      result === self && [...array].every((v, i) => Object.is(v, i >= base && i < base + 3 ? row[i - base] : before[i]))
+      !outside &&
+      result === self &&
+      [...array].every((v, i) => Object.is(v, i >= base && i < base + 3 ? row[i - base] : before[i]))
     );
   }
 
@@ -219,7 +229,7 @@ describe('single float64View store', () => {
 });
 
 describe('DataView reads', () => {
-  const es = { contracts: ['es'] };
+  const es = { compilerOptions: node };
   const spec = (requires: string, ensures: string, body: string) => `export function read(v: DataView): number
   requires ${requires};
   ensures result === ${ensures};

@@ -19,7 +19,6 @@ const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
 async function check(body: string, numericMode?: 'float64' | 'mixed', ext = 'ts') {
   const report = await verify([fixture((ext === 'ts' ? prelude : '') + body, ext)], {
     numericMode: numericMode ?? 'safe-integer',
-    queryTimeoutMs: numericMode === 'float64' ? 15000 : undefined,
   });
   return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
 }
@@ -129,8 +128,9 @@ test('loose equality between same-sort primitives is strict equality', async () 
     export function ne(a: number, b: number): boolean { ensures((r: boolean) => r === (a !== b)); return a != b; }
     export function big(a: bigint, b: bigint): boolean { ensures((r: boolean) => r === (a === b)); return a == b; }
     export function flag(a: boolean, b: boolean): boolean { ensures((r: boolean) => r === !(a === b)); return a != b; }
+    export function missing(a: number): boolean { ensures((r: boolean) => !r); return a == null; }
     export function wrong(a: number, b: number): boolean { ensures((r: boolean) => r); return a == b; }`),
-  ).toEqual({ verified: ['ne', 'big', 'flag'], messages: ['Postcondition failed'] });
+  ).toEqual({ verified: ['ne', 'big', 'flag', 'missing'], messages: ['Postcondition failed'] });
   expect(
     await check(`export function nan(a: number): boolean { ensures((r: boolean) => r); return a == a; }`, 'float64'),
   ).toEqual({ verified: [], messages: ['Postcondition failed'] });
@@ -139,8 +139,10 @@ test('loose equality between same-sort primitives is strict equality', async () 
 test.each([
   ['export function f(a: number, b: bigint): boolean { return a == b; }', 'have no overlap'],
   ['export function f(a: number, b: string): boolean { return a == b; }', 'have no overlap'],
-  ['export function f(a: number): boolean { return a == null; }', 'Unsupported expression'],
-  ['export function f(a: number): number { let x = a; let y = 0; y = x++; return y; }', 'Unsupported expression'],
+  [
+    'export function f(a: number): number { let x = a; let y = 0; y = x++; return y; }',
+    'Update x in its own statement',
+  ],
   ['export function f(a: number): number { let x = a; x /= 2; return x; }', 'Unsupported division'],
 ])('still rejects %s', async (body, message) => {
   const { verified, messages } = await check(body);
@@ -154,7 +156,7 @@ test('RattleScript compound updates verify and emit runnable JavaScript', async 
       fixture(
         `export function step(a: number, y: number): number
   requires a >= 0 && a <= 10 && y >= 0 && y <= 10;
-  ensures result === (a != y ? 2 * (a - y + 1) : 1);
+  ensures result === (a !== y ? 2 * (a - y + 1) : 1);
 {
   let x = a;
   x -= y;
@@ -177,5 +179,73 @@ test('RattleScript compound updates verify and emit runnable JavaScript', async 
     [3, 7],
     [7, 7],
   ])
-    expect(step(a, y)).toBe(a != y ? 2 * (a - y + 1) : 1);
+    expect(step(a, y)).toBe(a !== y ? 2 * (a - y + 1) : 1);
+});
+
+const method = (type: string, claim: string, body: string) => `export class C {
+  constructor() {
+    /** @type {string} */
+    this.s = 'a';
+  }
+  /**
+   * @param {string} p
+   * @returns {${type}}
+   * @ensures ${claim}
+   */
+  run(p) {
+    ${body}
+  }
+}`;
+async function methodCheck(source: string, isolated: boolean) {
+  const file = join(dir, `method${++id}.js`);
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file], { isolated });
+  return { verified: verified.includes('C.run'), messages: diagnostics.map((d) => d.message) };
+}
+
+// `++` makes a number of a string, so each claim is false in Node.
+test.each([
+  ['s++', "result === 'a1'", "let s = 'a'; s++; return s;"],
+  ['++s', "result === 'a1'", "let s = 'a'; ++s; return s;"],
+  ['s--', 'true', "let s = 'a'; s--; return s;"],
+  ['a parameter', "result === p + '1'", 'p++; return p;'],
+  ['a for update', "result === 'a1'", "let s = 'a'; for (let i = 0; i < 1; s++) i++; return s;"],
+  ['a while condition', "result === 'a1'", "let s = 'a'; while (++s !== 'a1') {} return s;"],
+  ['a postfix while condition', "result === 'a11'", "let s = 'a'; while (s++ !== 'a1') {} return s;"],
+  ['a cast', "result === 'a1'", "let s = /** @type {any} */ ('a'); s++; return s;"],
+  ['an any local', "result === 'a1'", "\n/** @type {any} */\nlet s = 'a';\ns++; return s;"],
+  ['a union local', "result === 'a1'", "\n/** @type {string|number} */\nlet s = 'a';\ns++; return s;"],
+  ['a field', "this.s === old(this.s) + '1'", 'this.s++; return p;'],
+  ['s -= 1', 'true', "let s = 'a'; s -= 1; return s;"],
+  ['a boolean', 'true', 'let b = false; b++; return p;'],
+])('a method rejects an update that is no number: %s', async (_, claim, body) => {
+  for (const isolated of [true, false]) {
+    const { verified, messages } = await methodCheck(method('string', claim, body), isolated);
+    expect(verified).toBe(false);
+    expect(messages).not.toEqual([]);
+  }
+});
+
+test('a method updates numbers and bigints, and += joins strings', async () => {
+  for (const [type, claim, wrong, body] of [
+    ['int', 'result === 2', 'result === 3', 'let n = 1; n++; return n;'],
+    ['bigint', 'result === 0n', 'result === 1n', 'let n = 1n; n--; return n;'],
+    ['string', "result === 'a1'", "result === 'a'", "let s = 'a'; s += 1; return s;"],
+  ] as const)
+    for (const isolated of [true, false]) {
+      expect(await methodCheck(method(type, claim, body), isolated)).toEqual({ verified: true, messages: [] });
+      expect(await methodCheck(method(type, wrong, body), isolated)).toEqual({
+        verified: false,
+        messages: ['Postcondition failed'],
+      });
+    }
+});
+
+test('an isolated function rejects ++ on a string behind a cast', async () => {
+  const file = join(dir, 'cast.js');
+  writeFileSync(
+    file,
+    "/** @returns {string} @ensures result === 'a1' */\nexport function f() { let s = /** @type {any} */ ('a'); s++; return s; }",
+  );
+  for (const isolated of [true, false]) expect((await verify([file], { isolated })).verified).toEqual([]);
 });

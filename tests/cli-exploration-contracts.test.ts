@@ -10,7 +10,6 @@ import {
 
 test('the explorers prove their contracts using ES intrinsics', async () => {
   const report = await verifyWithEvidence(['packages/cli/src/verified-exploration.js'], {
-    contracts: ['es'],
     approvedContracts: ['es'],
     numericMode: 'mixed',
   });

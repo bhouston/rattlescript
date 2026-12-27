@@ -11,11 +11,11 @@ export function sampleClock(clock) {
 /**
  * @param {NodePerformance} clock
  * @returns {float64}
- * @ensures budget: result >= 1000
+ * @ensures budget: result >= 60000
  * @ensures finite: Number.isFinite(result)
  */
 export function supportDeadline(clock) {
-  return clock.now() + 1000;
+  return clock.now() + 60000;
 }
 
 /**

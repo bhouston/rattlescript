@@ -2,31 +2,61 @@
 
 ## Find a bug
 
-[broken.rts](https://github.com/bhouston/rattlescript/blob/main/examples/failing/broken.rts) computes an absolute value using `x < -1n`. Ask RattleScript for a counterexample.
+This function should return an absolute value, but tests `x < -1n`. Save it as `broken.rts`.
+
+```ts
+// An off-by-one threshold leaves -1n unchanged.
+export function brokenAbs(x: bigint): bigint
+  ensures result >= 0n;
+{
+  if (x < -1n) return -x;
+  return x;
+}
+```
 
 ```sh
-pnpm rts check examples/failing/broken.rts
+rts check broken.rts
 ```
 
 ```text
-examples/failing/broken.rts:3:11  Postcondition failed
+broken.rts:3:11  Postcondition failed
+  3 |   ensures result >= 0n;
+    |           ^
   Counterexample  x = -1, $result = -1
 0 verified, 1 diagnostics
 ```
 
-Only `-1n` exposes this mistake. Change the condition to `x < 0n` in a copy and rerun the check.
+Only `-1n` exposes this mistake. Change the condition to `x < 0n` and rerun the check.
 
 ## Read a model
 
-The second line of a failure is either a `Counterexample` or a `Solver model (may be abstract)`. A counterexample lists concrete inputs, and `--gen-tests` can replay a failed postcondition in Node. An abstract model may involve an arbitrary loop iteration, a library or callee contract, or a quantifier. These states might be unreachable from any real input. `Inconclusive solver result for …` means the solver timed out or gave up without a model. It is neither a proof nor a bug.
+A failure prints its location and message, then the source line with a caret. If the solver found a model, the last line is either a `Counterexample` or a `Solver model (may be abstract)`. The values can differ between runs. A counterexample lists concrete inputs, and `--gen-tests` can replay a failed postcondition in Node. An abstract model may involve an arbitrary loop iteration, a library or callee contract, or a quantifier. These states might be unreachable from any real input. `Inconclusive solver result for …` means the solver timed out or gave up without a model. It is neither a proof nor a bug.
+
+When inputs are `float64` or `float32`, the checker looks for a violation with simple values: 0 and 1, then integers up to 10 in magnitude, then other ordinary finite numbers. If it cannot find one within a fixed amount of work, it prints a violation with less simple values. This search never changes whether a check passes.
+
+```text
+total.rts:2:11  Postcondition failed
+  2 |   ensures result === x + y;
+    |           ^
+  Counterexample  x = 0, y = NaN, $result = NaN
+  This failure needs an input that is NaN or infinite. NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs
+```
+
+The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. A failure can also suggest a [narrower numeric type](numbers.md#narrow-your-numbers) there. JSON and API diagnostics carry this line as `hint`.
+
+The CLI leaves out inputs that cannot affect the failure. An input that a precondition, the failing path or an aliasing choice uses is always shown, and so are arrays, maps and sets. JSON and API diagnostics keep every input in `counterexample` and list the names that do not matter in `irrelevant`.
 
 Strings print as JavaScript literals. An array of up to eight elements prints in full, as in `xs.length = 1, xs = [-1]`. A longer array lists only the cells read on the failing path, such as `xs[50] = 5`, and is always abstract. A failure inside a loop body also shows the loop variables at the start of that iteration. For a loop invariant or measure that fails, the model also shows the values at the end of the iteration.
 
 ```text
-sum.rts:8:13  Unsafe integer arithmetic
+sum.rts:8:5  Unsafe integer arithmetic
+  8 |     total += xs[i];
+    |     ^
   Solver model (may be abstract)  xs.length = 1, xs = [-1], total (iteration start) = -9007199254740991, i (iteration start) = 0
 count.rts:7:15  Loop invariant not preserved
-  Solver model (may be abstract)  n = 1, i (iteration start) = 0, k (iteration start) = 0, i (iteration end) = 1, k (iteration end) = 2
+  7 |     invariant 0 <= i && i <= n && k === i;
+    |               ^
+  Solver model (may be abstract)  n = 1, k (iteration start) = 0, i (iteration start) = 0, k (iteration end) = 2, i (iteration end) = 1
 ```
 
 The iteration-start state satisfies the loop test and the invariants. It need not be reachable from the inputs shown. In this example the invariant `k === i` holds at the start, but `k` grows by two per iteration, so it fails at the end. JSON and API diagnostics carry the same entries in `counterexample` and set `abstract: true` for abstract models.
@@ -47,31 +77,92 @@ On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnos
 ## Check whether a contract permits a simpler implementation
 
 ```sh
-pnpm rts check --review examples/native/scan.rts examples/native/first.rts
+rts check --review scan.rts first.rts
 ```
 
-Both searches verify. The review finds that [findNonzero](https://github.com/bhouston/rattlescript/blob/main/examples/native/scan.rts) could always return `items.length`, even when a match exists. [firstNonzero](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
+Download [scan.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/scan.rts) and [first.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/first.rts) to try this. Both searches verify. The review finds that `findNonzero` could always return `items.length`, even when a match exists. `firstNonzero` rules out that replacement by specifying what must hold before the result. An allowed replacement is a reason to review the contract. A deliberately weak contract can be useful.
 
-After a group verifies, the checker independently tries replacing each eligible function body with a constant (zero or one, false or true), a parameter of the result type or an array length for an integer result. It checks every original guarantee, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`. The review checks return values only. It never executes application code.
+After a group verifies, the checker independently tries replacing each eligible function body with a constant (zero or one, false or true, `""` or `"a"`), a parameter of the result type or an array length for an integer result. It checks every original guarantee, then checks whether the original result always equals a surviving replacement. Floating-point comparisons use `Object.is` and other results use `===`. The review checks return values only. It never executes application code.
 
 Use `--json` or `reviewContracts(paths, options)` from `@rattlescript/core` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
 
-Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
+Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure, functions that [may throw](supported.md#functions-that-throw) and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
 
 ## Turn counterexamples into regression tests
 
 Inspired by [TheoremTS](https://github.com/theoremts/theorem), `check --gen-tests` writes a Node test that calls the original export with the solver’s inputs and checks the failed postcondition. Generation never executes your module. Running the test does.
 
+Save this as `clamp.ts`. It imports the helpers, so install `@rattlescript/core` as well.
+
+```ts
+import { ensures, requires } from '@rattlescript/core';
+
+export function brokenClamp(x: bigint, low: bigint, high: bigint): bigint {
+  requires(low <= high);
+  ensures((result: bigint) => low <= result && result <= high);
+
+  if (x < low) return low;
+  if (x > high) return x; // Bug: this branch should return high.
+  return x;
+}
+```
+
 ```sh
-pnpm rts check --gen-tests clamp.test.mjs examples/failing/clamp.ts
+rts check --gen-tests clamp.test.mjs clamp.ts
 node --test clamp.test.mjs
 ```
 
-The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
+The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. If the function [may throw](supported.md#functions-that-throw), its test is skipped when the call throws, because the postcondition describes only results. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
 
-Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar and short array inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
+Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar and short array inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, async functions, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
 
 Both the API and `--gen-tests --json` include a `generation` object with `generated` and `skipped` counts. Each entry in `generation.reasons` pairs the zero-based `diagnostic` index with a reason such as `abstract-model`, `not-named-export` or `unsupported-predicate`. A skipped case still counts as a verification failure.
+
+## Suggest a first contract
+
+`rts suggest` reads functions that have no contract and proposes preconditions. It checks each top-level function as it is and reports where a built-in check fails.
+
+```ts title="average.ts"
+export function average(total: bigint, count: bigint): bigint {
+  return total / count;
+}
+```
+
+```console
+$ rts suggest average.ts
+average.ts:2:10  average: Division by zero
+  2 |   return total / count;
+    |          ^
+  Counterexample  count = 0
+  Suggestion  @requires count !== 0n
+1 suggestions, 0 not checked
+```
+
+There are two kinds of suggestion.
+
+- **A failure** of a built-in check, such as a division by zero, an array index out of bounds or the precondition of a library function, with its counterexample. For a division, an array index and a conversion to an integer, the command proposes a precondition over the parameters. It adds the precondition to a copy of the file in memory and keeps it only if the checker then stops reporting the failure. Otherwise the report says `No simple precondition found`. That is also the report when a recursive call of the function cannot prove the precondition.
+- **A guard**: an `if` without `else` at the start of the body that only throws, such as `if (n < 0) throw new RangeError()`. The suggestion is the condition under which it does not throw, here `@requires n >= 0`. Several guards in a row each give one. A guard that returns a value gives none, because it handles valid input, and neither does a block that can return before it throws.
+
+For numbers, `n >= 0` is stricter than the guard `if (n < 0) throw`: the guard lets `NaN` pass. The suggestion says so in a note. A comparison of bigints has no note.
+
+The checker stops at the first failure in a function. After a precondition removes one failure, the command checks again with it and reports the next one, so the suggestions for a function are meant to be added together, in order.
+
+A suggestion describes what the code does, not what it should do, so it is a proposal for you to review. A precondition for a failure is checked: with it, the checker no longer reports that failure. A precondition from a guard is only read from the code. A guard can be the way a function handles input that callers are allowed to pass, and then the precondition is wrong. The command writes no file, and no proof ever uses a suggestion as a fact.
+
+The command exits with 0 when it has run, whatever it suggests. It lists code that it cannot check, such as unsupported syntax, a type error or a class without contracts, as `Not checked` with the reason. Such a function gets no suggestions. A syntax error or a type error stops the built-in checks of the whole file, so no function in that file gets a failure suggestion.
+
+It does not suggest postconditions or loop invariants. It skips functions that already have a contract, class methods and `.rts` files, and it looks only at guards that read parameters with comparisons, arithmetic, `!`, `&&`, `||`, property reads, `typeof`, and calls of `Math` functions, `Number.isFinite`, `Number.isInteger`, `Number.isSafeInteger`, `Number.isNaN` and `Array.isArray`. Give it files by name. The options that select the project and the numeric mode are those of `rts check`, and `--json` prints the report.
+
+The API is `suggestContracts(paths, options)`. Each suggestion has `kind` (`failure` or `guard`), the function `name`, the location, `message`, and `requires` when there is a precondition to propose.
+
+```js
+import { suggestContracts } from '@rattlescript/core';
+
+const { suggestions, unsupported } = await suggestContracts(['average.ts']);
+for (const { name, line, message, requires } of suggestions) {
+  console.log(name, line, message, requires ? '@requires ' + requires : '');
+}
+```
 
 ## Suggest independent properties
 
@@ -96,4 +187,4 @@ By default only `writeSpanSuggester` runs: a direct indexed write to a parameter
 
 The private [`packages/three`](https://github.com/bhouston/rattlescript/tree/main/packages/three) workspace package has name-based rules for Three.js. They recognize three-number `clamp`, `lerp` and `inverseLerp` signatures, box centers, sphere containment and vector copies. For vector `toArray`, they enumerate cells outside the vector width when separate equality preconditions fix the offset and a length of at most 32. A method's name and field accesses are clues. Review whether the intended behavior matches the suggestion before adding an `@ensures` clause.
 
-Each check uses its own in-memory copy of the original file. A **proved** candidate holds under the existing contract and the stated guards. A **refuted** candidate has a concrete model for its own named clause. The midpoint and containment checks first try specific extreme inputs to find counterexamples. These extra constraints can never establish a proof. An **inconclusive** result includes solver limits and unrelated contract failures. **Unsupported** includes missing types, unsupported syntax and relational properties that need a separate test harness. No candidate becomes a premise for another suggestion or changes the public contract.
+Each check uses its own in-memory copy of the original file. A **proved** candidate holds under the existing contract and the stated guards. A **refuted** candidate has a concrete model for its own named clause. The midpoint and containment checks first try specific extreme inputs to find counterexamples. These extra constraints can never establish a proof. An **inconclusive** result means that the solver could not decide the candidate, because of a solver limit or an unrelated contract failure. **Unsupported** means that RattleScript could not check the code: missing types, type errors, unsupported syntax and relational properties that need a separate test harness. No candidate becomes a premise for another suggestion or changes the public contract.

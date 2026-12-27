@@ -1,0 +1,619 @@
+import { isEntryDeclaration } from './entry-value.js';
+import { dirname, resolve } from 'node:path';
+import ts from 'typescript';
+import { tableOf, tableProblem, type Table } from './constant-tables.js';
+import {
+  builtIn,
+  compilesTo,
+  implementationFile,
+  javascriptFile,
+  pathCandidates,
+  relativePath,
+  typescriptFile,
+} from './extensions.js';
+import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
+import type { LoweredMethod } from './method-lowering.js';
+import type { LibraryImports } from './library-imports.js';
+import { isNative, proofOnly } from './syntax.js';
+import { enumUnsupported, fail, namespaceUnsupported } from './unsupported.js';
+import { contains, isModule, varProblem } from './var-scope.js';
+
+// Top-level constants and parameter defaults. Every operand is a literal,
+// an earlier constant or a global Math or Number member, so evaluation is
+// closed, has no effects and cannot throw. Uses inline the initializer, so
+// each function interprets it in its own numeric mode with the usual checks.
+export type Constants = Set<ts.Declaration>;
+
+/** The constant that a name or a member of a module such as `m.LIMIT` means, also through imports and re-exports. */
+export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants: Constants) {
+  if (ts.isPropertyAccessExpression(node)) {
+    // A value with the type of a module is not the module.
+    const owner = node.questionDotToken ? undefined : resolveSymbol(node.expression, checker);
+    if (!owner || !(owner.flags & ts.SymbolFlags.Module)) return;
+  } else if (!ts.isIdentifier(node)) return;
+  const symbol = ts.isShorthandPropertyAssignment(node.parent)
+    ? unalias(checker.getShorthandAssignmentValueSymbol(node.parent), checker, node)
+    : resolveSymbol(node, checker);
+  const declaration = symbol?.valueDeclaration;
+  return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
+}
+
+/** The contents of a constant that is a lookup table. */
+export function constantTable(node: ts.Node, checker: ts.TypeChecker, constants: Constants): Table | undefined {
+  const d = namedConstant(node, checker, constants);
+  const table = d && tableOf(d);
+  return typeof table === 'object' ? table : undefined;
+}
+
+/** Why the contents of a lookup table are unknown, or undefined if they are known. */
+function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
+  return typeof table === 'string'
+    ? table
+    : tableProblem(
+        d,
+        table,
+        (value) => closed(value, checker, constants),
+        (value) => inexactPower(value, checker, constants),
+      );
+}
+
+const scalarKeywords = new Set([
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BigIntKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.StringKeyword,
+]);
+const initialize =
+  'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
+
+/** The regular expression literal that a top-level constant holds. */
+export function regexOf(node: ts.Node, checker: ts.TypeChecker, constants: Constants) {
+  if (ts.isRegularExpressionLiteral(node)) return node;
+  const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
+  const value = d && ts.isVariableDeclaration(d) && constants.has(d) && d.initializer;
+  return value && ts.isRegularExpressionLiteral(value) ? value : undefined;
+}
+
+const isRegex = (d: ts.Declaration): boolean =>
+  ts.isVariableDeclaration(d) &&
+  ts.isIdentifier(d.name) &&
+  !!d.initializer &&
+  ts.isRegularExpressionLiteral(d.initializer);
+
+const readers = new Set(['replace', 'replaceAll', 'split']);
+
+/** Why a regular expression can be another one, or match in another way, than its literal says. */
+function regexProblem(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const file = d.getSourceFile();
+  const name = d.name as ts.Identifier;
+  // In JavaScript, `re.x = 1` counts as a declaration of `re` too.
+  const means = (node: ts.Identifier) => {
+    if (node === name || node.text !== name.text) return false;
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    return ts.isExportSpecifier(node.parent) || !!symbol?.declarations?.includes(d);
+  };
+  // A call of any other function could change the object.
+  const reads = (use: ts.Node) => {
+    const { parent } = use;
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === use)
+      return parent.name.text === 'test' && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    return (
+      ts.isCallExpression(parent) &&
+      parent.arguments[0] === use &&
+      ts.isPropertyAccessExpression(parent.expression) &&
+      readers.has(parent.expression.name.text) &&
+      !!(checker.getTypeAtLocation(parent.expression.expression).flags & ts.TypeFlags.StringLike)
+    );
+  };
+  return (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) !== 0 ||
+    // Another script can use the names of a script.
+    !isModule(file, checker) ||
+    contains(file, (node) => ts.isIdentifier(node) && (node.text === 'eval' || (means(node) && !reads(node))))
+    ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${name.text}.test(s), s.replace(${name.text}, t) and s.split(${name.text}), and cannot be exported`
+    : undefined;
+}
+
+/** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
+export function moduleValue(
+  name: string,
+  declaration: ts.Declaration | undefined,
+  imported: boolean,
+  checker: ts.TypeChecker,
+  constants: Constants,
+) {
+  const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
+  if (declaration && ts.isEnumDeclaration(declaration)) return enumUnsupported(name);
+  if (declaration && ts.isModuleDeclaration(declaration)) return namespaceUnsupported(name);
+  if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isBindingElement(declaration)))
+    return `${value} must ${imported ? 'resolve to' : 'be'} a supplied function declaration or constant`;
+  const statement = ts.findAncestor(declaration, ts.isVariableStatement);
+  const kind = ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped;
+  const problem = !kind && ts.isVariableDeclaration(declaration) && varProblem(declaration, checker);
+  if (problem) return problem;
+  const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostConstantType(statement);
+  if (lost) return lost;
+  const table = kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && tableOf(declaration);
+  const regex = isRegex(declaration) && regexProblem(declaration as ts.VariableDeclaration, checker);
+  if (regex) return regex;
+  const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
+  if (contents) return `${name} is ${a} constant whose contents are unknown here. ${contents}`;
+  const type = ts.isVariableDeclaration(declaration) && (declaration.type ?? ts.getJSDocType(declaration));
+  const typed = type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind);
+  return !kind || kind === ts.NodeFlags.Const
+    ? `${name} is ${a} constant whose value is unknown here. ${inexactPower(declaration, checker, constants) ?? initialize}` +
+        (typed ? '. Its type can only be number, bigint, boolean or string, or left out' : '')
+    : `${name} is ${a} variable that can change. Declare it with const, or pass its value as a parameter`;
+}
+
+/** Whether a declaration is a value of the module itself that is no function with a report of its own. */
+export function isModuleValue(d: ts.Declaration) {
+  if (ts.isEnumDeclaration(d) || ts.isClassDeclaration(d) || ts.isModuleDeclaration(d))
+    return ts.isSourceFile(d.parent);
+  if (!ts.isVariableDeclaration(d) && !ts.isBindingElement(d)) return false;
+  const statement = ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isFunctionLike(node));
+  return (
+    !!statement &&
+    !ts.isFunctionLike(statement) &&
+    ts.isSourceFile(statement.parent) &&
+    !inertArrowBinding(d) &&
+    !isEntryDeclaration(statement)
+  );
+}
+
+const globalObject = (id: ts.Expression, checker: ts.TypeChecker) =>
+  ts.isIdentifier(id) && builtIn(checker.getSymbolAtLocation(id)?.valueDeclaration);
+
+/** The operands of a power, as `a ** b` or `Math.pow(a, b)`. */
+function powerOperands(node: ts.Node, checker: ts.TypeChecker) {
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken)
+    return [node.left, node.right] as const;
+  if (
+    !ts.isCallExpression(node) ||
+    node.questionDotToken ||
+    node.arguments.length !== 2 ||
+    node.expression.getText() !== 'Math.pow' ||
+    !globalObject((node.expression as ts.PropertyAccessExpression).expression, checker)
+  )
+    return;
+  return [node.arguments[0]!, node.arguments[1]!] as const;
+}
+
+/** The value of an expression of integer constants, if each step of it is a safe integer. */
+function integer(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): number | undefined {
+  const recurse = (child: ts.Expression) => integer(child, checker, constants);
+  const exact = (value: number) => (Number.isSafeInteger(value) ? value : undefined);
+  if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
+  if (ts.isNumericLiteral(node)) return exact(Number(node.text));
+  const named = namedConstant(node, checker, constants);
+  if (named) return recurse(named.initializer!);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) {
+    const value = recurse(node.operand);
+    return value === undefined ? undefined : -value;
+  }
+  const power = constantPower(node, checker, constants);
+  if (power !== undefined || !ts.isBinaryExpression(node)) return power;
+  const op = node.operatorToken.kind;
+  if (op !== ts.SyntaxKind.PlusToken && op !== ts.SyntaxKind.MinusToken && op !== ts.SyntaxKind.AsteriskToken) return;
+  const [a, b] = [recurse(node.left), recurse(node.right)];
+  if (a === undefined || b === undefined) return;
+  return exact(op === ts.SyntaxKind.PlusToken ? a + b : op === ts.SyntaxKind.MinusToken ? a - b : a * b);
+}
+
+/**
+ * The value of a power of integer constants. JavaScript lets an engine approximate a power, so only a result that is a
+ * safe integer has one value, which this computes without the engine's own function.
+ */
+export function constantPower(node: ts.Expression, checker: ts.TypeChecker, constants: Constants): number | undefined {
+  const [base, exponent] = powerOperands(node, checker)?.map((operand) => integer(operand, checker, constants)) ?? [];
+  // An odd power of -0 is -0, which a bigint cannot hold.
+  if (base === undefined || exponent === undefined || Object.is(base, -0) || exponent < 0) return;
+  // The result would be too large, also to compute.
+  if (Math.abs(base) > 1 && exponent > 53) return;
+  const value = Number(BigInt(base) ** BigInt(exponent));
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** Say which power in an initializer has no known value. */
+export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: Constants): string | undefined {
+  if (powerOperands(node, checker) && constantPower(node as ts.Expression, checker, constants) === undefined)
+    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer. Write the value or a product instead`;
+  return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
+}
+
+/** `imports` admits imported constants. A module can run before one that it imports, if they import each other. */
+export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants, imports = false): boolean {
+  const global = (id: ts.Expression) => globalObject(id, checker);
+  const recurse = (child: ts.Expression) => closed(child, checker, constants, imports);
+  if (constantTable(node, checker, constants)) return false;
+  if (
+    ts.isNumericLiteral(node) ||
+    ts.isBigIntLiteral(node) ||
+    ts.isStringLiteral(node) ||
+    ts.isNoSubstitutionTemplateLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword
+  )
+    return true;
+  if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
+  // Only the default of a parameter can be null.
+  if (imports && node.kind === ts.SyntaxKind.NullKeyword) return true;
+  if (ts.isPrefixUnaryExpression(node))
+    return (
+      (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.ExclamationToken) &&
+      recurse(node.operand)
+    );
+  if (ts.isConditionalExpression(node))
+    return recurse(node.condition) && recurse(node.whenTrue) && recurse(node.whenFalse);
+  if (ts.isBinaryExpression(node)) {
+    const op = node.operatorToken.kind;
+    // bigint division and remainder by zero throw.
+    if (
+      (op === ts.SyntaxKind.SlashToken || op === ts.SyntaxKind.PercentToken) &&
+      checker.getTypeAtLocation(node.left).flags & ts.TypeFlags.BigIntLike
+    )
+      return false;
+    if (op === ts.SyntaxKind.AsteriskAsteriskToken && constantPower(node, checker, constants) === undefined)
+      return false;
+    return (
+      op !== ts.SyntaxKind.CommaToken &&
+      (op < ts.SyntaxKind.FirstAssignment || op > ts.SyntaxKind.LastAssignment) &&
+      op !== ts.SyntaxKind.InKeyword &&
+      op !== ts.SyntaxKind.InstanceOfKeyword &&
+      recurse(node.left) &&
+      recurse(node.right)
+    );
+  }
+  if (imports && namedConstant(node, checker, constants)) return true;
+  if (ts.isIdentifier(node)) {
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    return (
+      !!declaration &&
+      (constants.has(declaration) || ((node.text === 'NaN' || node.text === 'Infinity') && global(node)))
+    );
+  }
+  if (ts.isPropertyAccessExpression(node))
+    return !node.questionDotToken && ['Math', 'Number'].includes(node.expression.getText()) && global(node.expression);
+  if (ts.isCallExpression(node))
+    return (
+      !node.questionDotToken &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      !node.expression.questionDotToken &&
+      node.expression.expression.getText() === 'Math' &&
+      global(node.expression.expression) &&
+      // Deterministic functions only: inlining repeats the call at every use.
+      (['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
+        node.expression.name.text,
+      ) ||
+        constantPower(node, checker, constants) !== undefined) &&
+      node.arguments.every(recurse)
+    );
+  return false;
+}
+
+export type CheckedFunction = ts.FunctionDeclaration | ts.ArrowFunction;
+
+// Creating a named const arrow does not execute its body or default parameters.
+// Even arrows outside the checked subset can therefore be skipped individually.
+export function inertArrowBinding(
+  d: ts.Node,
+): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+  return (
+    ts.isVariableDeclaration(d) &&
+    ts.isVariableDeclarationList(d.parent) &&
+    (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
+    ts.isIdentifier(d.name) &&
+    !!d.initializer &&
+    ts.isArrowFunction(d.initializer)
+  );
+}
+
+// The arrow itself must supply the signature. A type on the binding could hide
+// numeric names such as int, and with them an obligation.
+export function arrowBinding(
+  d: ts.Node,
+): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+  return (
+    inertArrowBinding(d) &&
+    !d.type &&
+    !ts.getJSDocTags(d).some((t) => ts.isJSDocTypeTag(t) || ts.isJSDocSatisfiesTag(t)) &&
+    !isNative(d.getSourceFile())
+  );
+}
+
+/** The arrow of `const f = (...) => ...` when it is the only declaration, so that a comment has one owner. */
+export function constArrow(node: ts.Statement) {
+  if (!ts.isVariableStatement(node) || node.declarationList.declarations.length !== 1) return;
+  const d = node.declarationList.declarations[0]!;
+  return inertArrowBinding(d) ? { name: d.name, fn: d.initializer } : undefined;
+}
+
+/** The implementation of the function that an overload signature belongs to. */
+export function implementation(node: ts.Node) {
+  if (!ts.isFunctionDeclaration(node) || node.body || !node.name || !ts.isSourceFile(node.parent)) return;
+  const { text } = node.name;
+  return node.parent.statements.filter(ts.isFunctionDeclaration).find((d) => d.body && d.name?.text === text);
+}
+
+/** Whether the implementation has overload signatures, which TypeScript also reads from `@overload` tags. */
+export const overloaded = (node: ts.Node) =>
+  (ts.isSourceFile(node.parent) && node.parent.statements.some((s) => implementation(s) === node)) ||
+  node.getChildren().some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload'));
+
+export function functionBinding(fn: CheckedFunction) {
+  return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
+}
+
+/**
+ * The name of every top-level function in a report and in the solver, by declaration. It identifies the function:
+ * functions that share a name also show the end of their path. Pass all the files of a run.
+ */
+export function functionNames(
+  sources: Iterable<ts.SourceFile>,
+  original = (file: string) => file,
+  /** The methods of a file that its text leaves out. */
+  methods: (source: ts.SourceFile) => readonly LoweredMethod[] = () => [],
+) {
+  const found = new Map<string, Map<ts.SourceFile, ts.Declaration[]>>();
+  for (const source of sources) {
+    const add = (name: string, node: ts.Declaration) => {
+      const files = found.get(name) ?? new Map<ts.SourceFile, ts.Declaration[]>();
+      found.set(name, files.set(source, [...(files.get(source) ?? []), node]));
+    };
+    for (const node of declarations(source)) {
+      const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
+      if (name) add(name.text, node as ts.Declaration);
+    }
+    for (const { declaration, functions } of methods(source)) add(functions[0]!.name, declaration);
+  }
+  const names = new Map<ts.Declaration, string>();
+  for (const [name, files] of found) {
+    const paths = [...files.keys()].map((source) => original(source.fileName).split(/[\\/]/));
+    for (const [i, nodes] of [...files.values()].entries()) {
+      const end = (path: string[], length: number) => path.slice(-length).join('/');
+      let length = 1;
+      while (
+        length < paths[i]!.length &&
+        paths.some((path, j) => j !== i && end(path, length) === end(paths[i]!, length))
+      )
+        length++;
+      const unique = files.size > 1 ? `${name} (${end(paths[i]!, length)})` : name;
+      for (const node of nodes) names.set(node, unique);
+    }
+  }
+  return names;
+}
+
+export function* declarations(file: ts.SourceFile) {
+  for (const node of file.statements) {
+    if (!ts.isVariableStatement(node)) yield node;
+    else for (const d of node.declarationList.declarations) if (inertArrowBinding(d)) yield d;
+  }
+}
+
+/** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
+export function constant(
+  node: ts.VariableStatement,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  unknown: (d: ts.VariableDeclaration, reason: string) => void,
+) {
+  const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
+  const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
+  for (const d of node.declarationList.declarations) {
+    if (inertArrowBinding(d)) continue;
+    const known = !!d.initializer && closed(d.initializer, checker, constants);
+    const type = d.type ?? ts.getJSDocType(d);
+    const table = !known && tableOf(d);
+    if (kind === ts.NodeFlags.Let) {
+      if (!ts.isIdentifier(d.name) || (d.initializer && !known))
+        unknown(d, 'Top-level let bindings need an initializer without effects or exceptions');
+    } else if (kind > ts.NodeFlags.Const || node.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword))
+      unknown(d, 'Only top-level const declarations are supported');
+    else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
+    else if (lost) unknown(d, lost);
+    else if (isRegex(d)) {
+      const problem = regexProblem(d, checker);
+      if (problem) unknown(d, problem);
+      else constants.add(d);
+    } else if (table && ts.isIdentifier(d.name)) {
+      const problem = unknownTable(d, table, checker, constants);
+      if (problem) unknown(d, problem);
+      else constants.add(d);
+    } else if (
+      !ts.isIdentifier(d.name) ||
+      !known ||
+      (type && !scalarKeywords.has(type.kind as ts.KeywordTypeSyntaxKind))
+    )
+      unknown(
+        d,
+        inexactPower(d, checker, constants) ??
+          'Top-level constants need a closed initializer of literals, operators, earlier constants of the same file and Math or Number members',
+      );
+    else constants.add(d);
+  }
+}
+
+// An import and a local declaration can share a name if one is a type and the other a value.
+// The use then decides which of them the name means.
+const unalias = (symbol: ts.Symbol | undefined, checker: ts.TypeChecker, name: ts.Node) =>
+  symbol &&
+  symbol.flags & ts.SymbolFlags.Alias &&
+  !(symbol.flags & (ts.isPartOfTypeNode(name) ? ts.SymbolFlags.Type : ts.SymbolFlags.Value))
+    ? checker.getAliasedSymbol(symbol)
+    : symbol;
+
+export function resolveSymbol(name: ts.Node, checker: ts.TypeChecker) {
+  return unalias(checker.getSymbolAtLocation(name), checker, name);
+}
+
+/** The module that a statement imports or re-exports from, or that a JSDoc `@import` tag or a type names. */
+export function moduleSpecifier(node: ts.Node) {
+  const module =
+    ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isJSDocImportTag(node)
+      ? node.moduleSpecifier
+      : ts.isLiteralTypeNode(node)
+        ? node.literal
+        : undefined;
+  return module && ts.isStringLiteral(module) ? module : undefined;
+}
+
+/** Whether an import or re-export names only types, so that it loads nothing. `verbatim` is `verbatimModuleSyntax`. */
+export function loadsNothing(node: ts.Node, verbatim: boolean) {
+  const all = (names: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) =>
+    !verbatim && names.length > 0 && names.every((name) => name.isTypeOnly);
+  if (ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)) return true;
+  // An import between .rts files brings definitions that a proof uses.
+  if (isNative(node.getSourceFile())) return false;
+  if (ts.isExportDeclaration(node))
+    return (
+      node.isTypeOnly ||
+      (!!node.exportClause && ts.isNamedExports(node.exportClause) && all(node.exportClause.elements))
+    );
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  if (!clause) return false;
+  if (clause.phaseModifier === ts.SyntaxKind.TypeKeyword) return true;
+  const { namedBindings } = clause;
+  return !clause.name && !!namedBindings && ts.isNamedImports(namedBindings) && all(namedBindings.elements);
+}
+
+/** Check that an import or re-export can only mean the module that TypeScript reads. */
+export function checkModule(
+  node: ts.ImportDeclaration | ts.ExportDeclaration,
+  sources: ts.SourceFile[],
+  checker: ts.TypeChecker,
+  library?: LibraryImports,
+) {
+  const module = moduleSpecifier(node);
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  if (!module) fail(node, 'Expected the name of a module');
+  const path = module.text;
+  const contracts = path === '@rattlescript/core';
+  const source = node.getSourceFile();
+  const bindings = clause?.namedBindings;
+  const named = !clause?.name && bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined;
+  if ((contracts || isNative(source)) && !named)
+    fail(node, 'Only named value imports are supported from @rattlescript/core and in .rts files');
+  const target = checker.getSymbolAtLocation(module)?.declarations?.find(ts.isSourceFile);
+  const relative = relativePath(path);
+  // Its target is one of the sources only after `aliasProblem` accepted it.
+  const alias =
+    !contracts && !relative && !isNative(source) && !!target && !isNative(target) && sources.includes(target);
+  if (!contracts && !relative && !alias && (!library || path.startsWith('/')))
+    fail(node, 'Only @rattlescript/core, packages and relative imports are supported');
+  if (relative) {
+    const requested = resolve(dirname(source.fileName), path);
+    // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
+    // Only accept extension substitution when the JS is still to be built.
+    const resolved = target && resolve(target.fileName);
+    const tsBuild =
+      typescriptFile.test(source.fileName) &&
+      !!resolved &&
+      !ts.sys.fileExists(requested) &&
+      compilesTo(resolved, requested);
+    if (isNative(source)) {
+      if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
+        fail(node, 'Expected a named native proof import');
+    } else {
+      if (target && isNative(target)) fail(node, 'Ambiguous relative import. Use the exact implementation path');
+      const candidates = implementationFile(path) ? undefined : pathCandidates(requested);
+      const exact = candidates ? !!resolved && candidates.means(resolved) : tsBuild || resolved === requested;
+      const rival = exact
+        ? candidates?.rival(resolved!, (candidate) => ts.sys.fileExists(candidate))
+        : resolved && requested;
+      const files = rival && ts.sys.fileExists(rival) ? `'${path}' can mean ${resolved} or ${rival}. ` : '';
+      if (!exact || rival) fail(node, `Ambiguous relative import. ${files}Use the exact implementation path`);
+    }
+  }
+  for (const specifier of (contracts || (relative && isNative(source)) ? named : undefined) ?? []) {
+    if (clause!.phaseModifier === ts.SyntaxKind.TypeKeyword || specifier.isTypeOnly) {
+      const imported = (specifier.propertyName ?? specifier.name).text;
+      if (contracts && !knownNumericType(imported) && imported !== 'IncreasingBigInt' && imported !== 'GrowingStep')
+        fail(specifier, typeImport);
+    } else if (!contracts) {
+      const declaration = resolveSymbol(specifier.name, checker)?.valueDeclaration;
+      if (!declaration || !proofOnly(declaration)) fail(specifier, 'Native imports require a specification or lemma');
+    }
+  }
+}
+
+export const typeImport =
+  'Type imports are unsupported, except object types and aliases of bigint, number, boolean and string types';
+
+/** A use of an imported name in the code of a function. */
+export interface ImportUse {
+  /** The name, or the whole `m.f` for a member of a namespace. */
+  node: ts.Node;
+  /** What TypeScript resolves it to. */
+  symbol: ts.Symbol | undefined;
+  /** The import or re-export that leaves the checked files. A checked declaration has none. */
+  module?: ts.StringLiteral;
+  /** The exported name in that module, or `*` for the module itself. */
+  name: string;
+}
+
+type Origin = Pick<ImportUse, 'module' | 'name'>;
+
+/**
+ * Follow an imported name to the import that brings it into `sources`, or to its declaration there.
+ * The names of this package are read where they are imported, so they are no use of another function.
+ */
+export function importUse(id: ts.Identifier, sources: ts.SourceFile[], checker: ts.TypeChecker): ImportUse | undefined {
+  // `seen` stops at modules that re-export each other.
+  function exported(module: ts.StringLiteral, name: string, seen: Set<ts.Symbol>): Origin | undefined {
+    // A module that is not installed has no symbol.
+    const symbol = checker.getSymbolAtLocation(module);
+    const file = symbol?.declarations?.find(ts.isSourceFile);
+    if (name === '*' || !symbol || !file || !sources.includes(file)) return { module, name };
+    if (seen.has(symbol)) return;
+    // An export of the module itself hides the same name in `export *`.
+    const own = symbol.exports?.get(ts.escapeLeadingUnderscores(name));
+    if (own) return follow(own, name, seen);
+    seen.add(symbol);
+    for (const node of file.statements) {
+      const star = ts.isExportDeclaration(node) && !node.exportClause && moduleSpecifier(node);
+      const from = star && checker.getSymbolAtLocation(star);
+      if (!from || !checker.getExportsOfModule(from).some((e) => e.name === name)) continue;
+      const found = exported(star, name, seen);
+      if (found) return found;
+    }
+  }
+  function follow(symbol: ts.Symbol | undefined, name: string, seen: Set<ts.Symbol>): Origin | undefined {
+    for (const d of symbol?.declarations ?? []) {
+      const from = (node: ts.Node, imported: string) => exported(moduleSpecifier(node)!, imported, seen);
+      if (ts.isImportSpecifier(d)) return from(d.parent.parent.parent, (d.propertyName ?? d.name).text);
+      if (ts.isImportClause(d)) return from(d.parent, 'default');
+      if (ts.isNamespaceImport(d)) return from(d.parent.parent, '*');
+      if (ts.isNamespaceExport(d)) return from(d.parent, '*');
+      if (ts.isExportSpecifier(d))
+        return d.parent.parent.moduleSpecifier
+          ? from(d.parent.parent, (d.propertyName ?? d.name).text)
+          : follow(checker.getExportSpecifierLocalTargetSymbol(d), name, seen);
+      if (ts.isExportAssignment(d)) return follow(checker.getSymbolAtLocation(d.expression), name, seen);
+    }
+    return { name };
+  }
+  const binding = ts.isShorthandPropertyAssignment(id.parent)
+    ? checker.getShorthandAssignmentValueSymbol(id.parent)
+    : checker.getSymbolAtLocation(id);
+  const statement = binding?.declarations?.map((d) => ts.findAncestor(d, ts.isImportDeclaration)).find(Boolean);
+  if (statement?.getSourceFile() !== id.getSourceFile() || moduleSpecifier(statement)?.text === '@rattlescript/core')
+    return;
+  let node: ts.Node = id;
+  let symbol = unalias(binding, checker, id);
+  let origin = follow(binding, id.text, new Set());
+  while (
+    origin?.module &&
+    symbol &&
+    symbol.flags & ts.SymbolFlags.Module &&
+    ((ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node) ||
+      (ts.isQualifiedName(node.parent) && node.parent.left === node))
+  ) {
+    node = node.parent;
+    const { text } = ts.isQualifiedName(node) ? node.right : (node as ts.PropertyAccessExpression).name;
+    symbol = resolveSymbol(node, checker);
+    origin = exported(origin.module, text, new Set());
+  }
+  return { node, symbol, name: id.text, ...origin };
+}

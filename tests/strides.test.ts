@@ -136,6 +136,5 @@ test('tracks signed integer remainders and rejects invalid inferred congruence',
     [],
   );
   const report = await verify(fixture(vertex.replace('let i=0', 'let i=1')));
-  expect(report.diagnostics[0]?.message).toMatch(/explicit loop invariant/);
-  expect(report.diagnostics[0]?.message).not.toContain('i %');
+  expect(report.diagnostics[0]?.message).toMatch(/^Postcondition failed/);
 });

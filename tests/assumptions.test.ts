@@ -1,3 +1,4 @@
+import { dom } from './platforms.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ test('lists only used decoding methods and their source declarations', () => {
       'packages/cli/src/cli.ts',
       'check',
       '--assumptions',
-      '--contracts',
+      '--types',
       'node',
       'examples/platform/buffer.rts',
     ],
@@ -36,7 +37,7 @@ test('lists only used decoding methods and their source declarations', () => {
         { name: 'Buffer.length' },
         {
           name: 'Buffer.readUInt16LE',
-          file: expect.stringMatching(/index\.d\.ts$/),
+          file: expect.stringMatching(/buffer\.d\.ts$/),
           line: expect.any(Number),
           declaration: expect.stringContaining('@encoding le'),
         },
@@ -53,12 +54,11 @@ test('makes an edited byte model visible even when emitted JS is identical', asy
   const check = async (order: string) => {
     writeFileSync(
       pack,
-      readFileSync('packages/core/contracts/node/index.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
+      readFileSync('packages/core/contracts/node/buffer.d.ts', 'utf8').replace('@encoding le', '@encoding ' + order),
     );
-    const options = { contracts: [pack] };
-    const result = await verifyWithAssumptions([file], options);
+    const result = await verifyWithAssumptions([file, pack]);
     expect(result.diagnostics).toEqual([]);
-    return { code: (await compile([file], options)).outputs[0].javascript, proof: result.assumptions[0] };
+    return { code: (await compile([file, pack])).outputs[0].javascript, proof: result.assumptions[0] };
   };
   const a = await check('le');
   const b = await check('be');
@@ -76,9 +76,8 @@ test('records transitive assumptions once and excludes failed declarations', asy
     function broken():number ensures result === 1; {return 2;}
   `,
   );
-  const options = { contracts: ['es'] };
-  const { assumptions, ...report } = await verifyWithAssumptions([path], options);
-  expect(report).toEqual(await verify([path], options));
+  const { assumptions, ...report } = await verifyWithAssumptions([path]);
+  expect(report).toEqual(await verify([path]));
   expect(assumptions).toMatchObject([
     { name: 'leaf', trusted: [{ name: 'Math.abs' }] },
     { name: 'caller', callees: ['leaf'], trusted: [{ name: 'Math.abs' }] },
@@ -106,7 +105,7 @@ test('reports array assumptions and per-function modes including isolated scope'
 
 test('includes ambient element tags without explicit index declarations and standalone calls', async () => {
   const result = await verifyWithAssumptions(['examples/platform/pixel.rts', 'examples/platform/draw.rts'], {
-    contracts: ['es', 'dom'],
+    compilerOptions: dom,
   });
   expect(result.diagnostics).toEqual([]);
   const keys = result.assumptions.flatMap((a) => a.trusted.map((t) => t.name));
@@ -120,6 +119,8 @@ test('maps inlined field accesses to callers and keeps possibly aliased paths se
   writeFileSync(
     path,
     `class Point {
+    x = 0;
+    y = 0;
     /** @param {Point} source */
     copy(source) { this.x = source.x; return this; }
 
@@ -170,6 +171,7 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
   writeFileSync(
     path,
     `class Point {
+    listener = null;
     /** @param {boolean} horizontal
      * @ensures result === this
      */
@@ -186,6 +188,13 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
      * @ensures result === this
      */
     reset() { this.x = 0; this.listener = null; return this; }
+
+    /** @param {Point} a
+     * @param {Point} b
+     * @param {boolean} first
+     * @ensures result === this
+     */
+    either(a, b, first) { const p = first ? a : b; p.x = 0; return this; }
   }`,
   );
   const report = await verifyWithAssumptions([path], { isolated: true, numericMode: 'float64' });
@@ -193,10 +202,21 @@ test('distinguishes branch unions, empty accesses and unavailable descriptor lis
   expect(report.assumptions).toMatchObject([
     { name: 'Point.clear', fields: [{ root: 'this', read: [], write: ['x', 'y'] }] },
     { name: 'Point.zero', fields: [] },
-    { name: 'Point.reset' },
+    { name: 'Point.reset', fields: [{ root: 'this', read: [], write: ['listener', 'x'] }] },
+    { name: 'Point.either' },
   ]);
-  expect(report.assumptions[2]).not.toHaveProperty('fields');
+  expect(report.assumptions[3]).not.toHaveProperty('fields');
   const proof = await verifyWithEvidence([path], { isolated: true, numericMode: 'float64' });
   expect(proof.diagnostics).toEqual([]);
   expect(proof.evidence.map(({ fields }) => fields)).toEqual(report.assumptions.map(({ fields }) => fields));
+});
+
+test('lists the declarations of a nested library object that a function reads', async () => {
+  const file = join(dir, 'nested.rts');
+  writeFileSync(file, 'export function size(url: URL): int ensures result >= 0; { return url.searchParams.size; }');
+  const { assumptions } = await verifyWithAssumptions([file], { compilerOptions: dom });
+  const names = assumptions[0]!.trusted.map((d) => d.name);
+  expect(names).toContain('URL.searchParams');
+  expect(names).toContain('URLSearchParams.size');
+  expect(assumptions[0]!.parameters.map((p) => p.name)).toEqual(['url.searchParams.size']);
 });

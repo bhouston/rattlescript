@@ -1,0 +1,221 @@
+# Tutorial: catch a bug in five minutes
+
+You will write a small function, state what it must do, get an input that breaks it, and keep the check in CI. You need Node.js 22.12 or later and no knowledge of formal verification.
+
+## 1. Install
+
+Start in an empty folder.
+
+```sh
+npm init -y
+npm pkg set type=module
+npm install -g @rattlescript/cli
+```
+
+The [Z3](https://github.com/Z3Prover/z3) solver is installed with it and runs on your machine.
+
+## 2. Write a contract
+
+Suppose a list shows `perPage` items at a time and you need the number of pages. Save this as `pages.js`.
+
+```js
+/**
+ * How many pages does it take to show every item?
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @ensures everyItemFits: result * perPage >= items
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+The contract is a comment, so it does not change how the function runs.
+
+- `@requires` says what callers must provide. The checker only considers inputs that satisfy it.
+- `@ensures` says what the function promises. `result` is the return value. `everyItemFits` is an optional name that shows up in failures.
+- `int` means a [safe integer](numbers.md#narrow-your-numbers). Plain `number` also allows fractions, infinities and NaN.
+
+## 3. Read the counterexample
+
+```text
+$ rts check pages.js
+pages.js:8:28  Postcondition failed [everyItemFits]
+  8 |  * @ensures everyItemFits: result * perPage >= items
+    |                            ^
+  Counterexample  items = 4, perPage = 3, $result = 1
+0 verified, 1 diagnostics
+```
+
+The caret points at the broken promise. With 4 items and 3 per page, the function returns 1 page, which leaves one item out. The solver may choose different numbers on your machine.
+
+## 4. Keep it as a regression test
+
+`--gen-tests` writes the failing input to a Node test.
+
+```sh
+rts check --gen-tests pages.test.mjs pages.js
+node --test
+```
+
+The first command prints the same failure and creates `pages.test.mjs`:
+
+<!-- prettier-ignore -->
+```js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { "pageCount" as subject0 } from "./pages.js";
+test("pageCount(4, 3)", () => {
+  const result = subject0(4, 3);
+  assert.ok(((result * 3) >= 4));
+});
+```
+
+The test fails too, because it runs the real function. RattleScript never overwrites a test file, so choose a new name each time.
+
+## 5. Fix it, badly
+
+A quick fix is to add one page. Change the return line:
+
+```js
+return Math.floor(items / perPage) + 1;
+```
+
+```text
+$ rts check pages.js
+✓ pageCount
+  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
+1 verified, 0 diagnostics
+```
+
+It verifies, and the regression test passes. It is still wrong: 20 items at 10 per page gives 3 pages, and the last one is empty. The checker proved what you wrote, and you did not write enough.
+
+## 6. Strengthen the contract
+
+`--review` helps you notice a weak contract. It asks whether a much simpler function would also pass.
+
+```text
+$ rts check --review pages.js
+✓ pageCount
+  2 preconditions, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
+  pageCount: return items — allowed (differs from implementation)
+4 alternative returns checked
+1 verified, 0 diagnostics
+```
+
+A function that returns `items`, one page per item, satisfies the contract. Nothing says that pages should not be wasted. Add a second promise below the first:
+
+```text
+ * @ensures noEmptyPage: result === 0 || (result - 1) * perPage < items
+```
+
+If there is a last page, the pages before it must not already hold everything. Check again.
+
+```text
+$ rts check pages.js
+pages.js:9:26  Postcondition failed [noEmptyPage]
+  9 |  * @ensures noEmptyPage: result === 0 || (result - 1) * perPage < items
+    |                          ^
+  Counterexample  items = 0, perPage = 1, $result = 1
+0 verified, 1 diagnostics
+```
+
+An empty list gets one empty page. If your interface wants that, the contract is where to say so. Here it is a bug, and rounding up fixes it.
+
+```js
+return Math.ceil(items / perPage);
+```
+
+```text
+$ rts check --review pages.js
+✓ pageCount
+  2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
+4 alternative returns checked
+1 verified, 0 diagnostics
+```
+
+Both promises hold for every permitted `items` and `perPage`, and none of the simple replacements pass. The review tries only a few replacements, so a clean review does not prove a contract complete.
+
+While you edit, `rts check --watch pages.js` checks again after each save. Press Ctrl-C to stop it.
+
+## 7. Check an existing file
+
+Real files contain code RattleScript cannot check. Add this function to the end of `pages.js`:
+
+```js
+export async function load(url) {
+  return (await fetch(url)).json();
+}
+```
+
+The default check needs every function in the file to be typed and supported. Here it stops before verifying anything.
+
+```text
+$ rts check pages.js
+pages.js:15:28  TS7006 Parameter 'url' implicitly has an 'any' type.
+  15 | export async function load(url) {
+     |                            ^
+pages.js:16:17  TS2304 Cannot find name 'fetch'.
+  16 |   return (await fetch(url)).json();
+     |                 ^
+0 verified, 2 diagnostics, 2 not checked
+```
+
+Use `--isolated` for existing JavaScript files. It checks only the functions that carry a contract and ignores the rest.
+
+```text
+$ rts check --isolated pages.js
+✓ pageCount
+  2 preconditions, 2 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
+1 verified, 0 diagnostics
+```
+
+Isolation has a cost. An isolated function cannot use imports, or helpers that have no contract, and `--gen-tests` skips it. [Supported JavaScript](supported.md#default-and-isolated-mode) compares the two modes.
+
+## 8. Run it in CI
+
+The command exits with 0 when everything verifies, 1 when a check fails and 2 for a usage error. In GitHub Actions, `--format github` also marks each failure on the line that caused it. Save this as `.github/workflows/verify.yml`:
+
+```yaml
+name: verify
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm install -g @rattlescript/cli
+      - run: rts check --isolated --format github pages.js
+      - run: node --test
+```
+
+Keep the tests. They run the code you ship, and RattleScript checks a [model of it](verification.md#what-you-still-have-to-trust).
+
+The repository also has an action that installs the CLI for you. Replace `<tag>` with a [release](https://github.com/bhouston/rattlescript/releases).
+
+```yaml
+- uses: actions/setup-node@v6
+  with:
+    node-version: 22
+- uses: bhouston/rattlescript@<tag>
+  with:
+    files: src/pages.js src/prices.js
+    args: --isolated
+```
+
+The action needs Node.js 22.12 or later from `actions/setup-node`. `files` accepts globs, but paths cannot contain spaces and `**` needs bash 4 or later. It installs the latest CLI unless you set `version`.
+
+## Next
+
+- [Common functions](common-functions.md) to copy, such as totals, paging and clamping
+- [Will it work on my code?](supported.md)
+- [Write JSDoc contracts](jsdoc.md) for arrays, strings, loops and helpers
+- [Contract patterns](ai-agents.md#contract-patterns) to copy
+- [Read a harder failure](diagnostics.md)

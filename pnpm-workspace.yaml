@@ -4,3 +4,9 @@ allowBuilds:
 
 packages:
   - 'packages/*'
+
+overrides:
+  serialize-javascript: ^7.0.3
+  tinypool: ^2.1.2
+  # sockjs (webpack-dev-server) pins an older websocket-driver with DoS and corruption advisories.
+  'sockjs>websocket-driver': ^0.8.3

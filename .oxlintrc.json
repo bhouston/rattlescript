@@ -1,7 +1,100 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "categories": { "correctness": "error", "suspicious": "warn" },
-  "plugins": ["eslint", "typescript", "oxc", "unicorn"],
-  "rules": { "typescript/no-explicit-any": "error" },
-  "ignorePatterns": ["studies/libraries/samples/**", "submodules/**", "dist/**", "coverage/**"]
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "plugins": ["eslint", "typescript", "oxc", "unicorn", "import"],
+  "rules": {
+    "eslint/eqeqeq": "error",
+    "eslint/no-param-reassign": "error",
+    "eslint/no-underscore-dangle": "off",
+    "eslint/no-unused-private-class-members": "error",
+    "import/no-cycle": "error",
+    "import/no-duplicates": "error",
+    "import/no-named-as-default": "off",
+    "import/no-unassigned-import": "off",
+    "typescript/consistent-return": "off",
+    "typescript/consistent-type-imports": "error",
+    "typescript/no-deprecated": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-misused-promises": [
+      "error",
+      {
+        "checksVoidReturn": {
+          "attributes": false
+        }
+      }
+    ],
+    "typescript/no-unnecessary-condition": [
+      "warn",
+      {
+        "allowConstantLoopConditions": true
+      }
+    ],
+    "typescript/no-unnecessary-template-expression": "off",
+    "typescript/no-unnecessary-type-assertion": "off",
+    "typescript/no-unnecessary-type-conversion": "off",
+    "typescript/no-unnecessary-type-parameters": "off",
+    "typescript/no-unsafe-class-instance-assignment": "off",
+    "typescript/no-unsafe-enum-assignment": "off",
+    "typescript/no-unsafe-enum-comparison": "off",
+    "typescript/no-unsafe-type-assertion": "off",
+    "typescript/prefer-nullish-coalescing": [
+      "error",
+      {
+        "ignorePrimitives": {
+          "boolean": true,
+          "string": true
+        }
+      }
+    ],
+    "typescript/switch-exhaustiveness-check": [
+      "error",
+      {
+        "considerDefaultExhaustiveForUnions": true
+      }
+    ],
+    "unicorn/no-new-array": "error",
+    "unicorn/prefer-node-protocol": "error"
+  },
+  "overrides": [
+    {
+      "files": ["packages/core/contracts/*/index.d.ts"],
+      "rules": {
+        "typescript/triple-slash-reference": "off"
+      }
+    },
+    {
+      "files": ["packages/docs/**"],
+      "plugins": ["eslint", "typescript", "oxc", "unicorn", "import", "react"],
+      "rules": {
+        "react/exhaustive-deps": "warn",
+        "react/react-in-jsx-scope": "off",
+        "react/rules-of-hooks": "error"
+      }
+    },
+    {
+      "files": ["packages/core/contracts/**"],
+      "rules": {
+        "typescript/no-redundant-type-constituents": "off"
+      }
+    },
+    {
+      "files": ["tests/**", "scripts/soundness/**"],
+      "rules": {
+        "typescript/no-implied-eval": "off"
+      }
+    },
+    {
+      "files": ["examples/**"],
+      "rules": {
+        "eslint/no-param-reassign": "off"
+      }
+    }
+  ],
+  "ignorePatterns": ["studies/libraries/samples/**", "submodules/**", "dist/**", "coverage/**"],
+  "options": {
+    "typeAware": true
+  }
 }

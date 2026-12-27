@@ -1,9 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, createVerificationSession, verifyWithEvidence } from '../packages/core/src/verify.js';
+import {
+  compile,
+  createVerificationSession,
+  verify,
+  verifyWithEvidence,
+  type Options,
+} from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-evidence-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -45,7 +51,7 @@ test('records external caller obligations alongside trusted declarations and dro
     function broken(s: Sensor): number { return s.sample(-1); }
   `,
   );
-  const report = await verifyWithEvidence([file], { contracts: [pack], approvedContracts: [pack] });
+  const report = await verifyWithEvidence([file, pack], { approvedContracts: [pack] });
   expect(report.diagnostics).toHaveLength(1);
   expect(report.evidence).toMatchObject([{ name: 'read', trusted: [{ name: 'Sensor.sample', file: pack }] }]);
   expect(report.evidence[0].goals).toContainEqual(
@@ -55,8 +61,8 @@ test('records external caller obligations alongside trusted declarations and dro
       violation: 'Precondition failed calling Sensor.sample',
     }),
   );
-  expect(await compile([clamp], { contracts: [pack], approvedContracts: ['es'] })).toMatchObject({
-    verified: [],
+  expect(await compile([clamp, pack], { approvedContracts: ['es'] })).toMatchObject({
+    verified: ['clamp'],
     diagnostics: [{ file: pack, message: 'Unapproved contract pack' }],
     outputs: [],
   });
@@ -64,20 +70,62 @@ test('records external caller obligations alongside trusted declarations and dro
 
 test('checks implicit packs even when reusing a session and blocks CLI emission', async () => {
   const session = createVerificationSession();
-  const numericMode = 'float64';
-  const accepted = await session.verify([clamp], { numericMode, approvedContracts: ['es'] });
-  expect(accepted.verified).toEqual(['clamp']);
-  const rejected = await session.verify([clamp], { numericMode, approvedContracts: [] });
-  expect(rejected).toMatchObject({ verified: [], reused: 0, diagnostics: [{ message: 'Unapproved contract pack' }] });
+  const root = join(dir, 'root.rts');
+  writeFileSync(root, 'export function root(x: number): number requires x >= 0; { return Math.sqrt(x); }');
+  for (const numericMode of ['float64', 'mixed'] as const) {
+    const accepted = await session.verify([root], { numericMode, approvedContracts: ['es'] });
+    expect(accepted.verified).toEqual(['root']);
+    const rejected = await session.verify([root], { numericMode, approvedContracts: [] });
+    expect(rejected).toMatchObject({ verified: [], reused: 0 });
+    expect(rejected.diagnostics).toMatchObject([
+      { message: 'Unsupported library method Math.sqrt' },
+      { file: expect.stringMatching(/es.math\.d\.ts$/), message: 'Unapproved contract pack' },
+    ]);
+    // A pack that no function uses needs no approval.
+    expect((await verifyWithEvidence([clamp], { numericMode, approvedContracts: [] })).evidence).toMatchObject([
+      { name: 'clamp', trusted: [] },
+    ]);
+  }
   const out = join(dir, 'out');
   const run = spawnSync(
     process.execPath,
-    [...cli, 'build', '--outDir', out, '--float64', '--approved-contracts', 'none', clamp],
+    [...cli, 'build', '--outDir', out, '--float64', '--approved-contracts', 'none', root],
     { encoding: 'utf8' },
   );
   expect(run.status).toBe(1);
   expect(run.stderr).toContain('Unapproved contract pack');
   expect(existsSync(out)).toBe(false);
+});
+
+test('names an unapproved pack only for a library type in rejected code', async () => {
+  const positive = '/** @requires x > 0 */\nexport function positive(x: number): number { return x; }\n';
+  const fn = (params: string, body: string) => `/** @ensures true */\nexport function f(\n${params}\n) {\n${body}\n}\n`;
+  const run = async (name: string, code: string, options: Options = {}) => {
+    const file = join(dir, name);
+    writeFileSync(file, code);
+    const { diagnostics } = await verify([file], { ...options, approvedContracts: [] });
+    // The report has no internal data.
+    for (const d of diagnostics) expect(Object.keys(d).filter((k) => /kind|unmodeled/.test(k))).toEqual([]);
+    return diagnostics.filter((d) => d.message === 'Unapproved contract pack').map((d) => basename(d.file));
+  };
+  // Neither a comment nor a type of the program with the same name is a library type.
+  expect(await run('comment.ts', positive + fn('x: number', 'return positive(x); // not Math'))).toEqual([]);
+  expect(await run('own.ts', 'interface DataView { x: Date }\n' + fn('v: DataView', 'return +v.x;'))).toEqual([
+    'date.d.ts',
+  ]);
+  expect(await run('call.ts', fn('x: number', 'return Math\n.sqrt(x);'))).toEqual(['math.d.ts']);
+  expect(await run('statement.ts', fn('x: number', 'Math.random();\nreturn x;'))).toEqual(['math.d.ts']);
+  expect(await run('parameter.ts', fn('v: DataView', 'return v.byteLength;'))).toEqual(['data-view.d.ts']);
+  // Without the types of Node.js, only the pack declares this name.
+  const buffer =
+    '/**\n * @param {Buffer} b\n * @returns {number}\n * @ensures true\n */\nexport function f(b) { return b.length; }\n';
+  expect(await run('buffer.js', buffer, { isolated: true, compilerOptions: { types: ['node'] } })).toEqual([
+    'buffer.d.ts',
+  ]);
+  // A class is checked in a program of its own.
+  const cls =
+    'export class C {\nn: number = 1;\n/** @ensures true */\nget(): number { return Math.sqrt(this.n); }\n}\n';
+  expect(await run('class.ts', cls)).toEqual(['math.d.ts']);
 });
 
 test('audits the premises of each goal separately and never uses a later assumption', async () => {
@@ -106,8 +154,8 @@ test('audits the premises of each goal separately and never uses a later assumpt
     return a;
   }`;
   writeFileSync(file, source);
-  const options = { contracts: [pack], numericMode: 'safe-integer' as const };
-  const report = await verifyWithEvidence([file], options);
+  const options = { numericMode: 'safe-integer' as const };
+  const report = await verifyWithEvidence([file, pack], options);
   expect(report.diagnostics).toEqual([]);
   const [read] = report.evidence;
   expect(read.trusted).toHaveLength(4);
@@ -118,7 +166,7 @@ test('audits the premises of each goal separately and never uses a later assumpt
     independent: { minimal: true, used: [] },
   });
   writeFileSync(file, source.replace('return a;', 'return b;'));
-  expect((await verifyWithEvidence([file], options)).diagnostics[0].clause).toBe('value');
+  expect((await verifyWithEvidence([file, pack], options)).diagnostics[0].clause).toBe('value');
 });
 
 test('proof support names only necessary callee summaries, including in certificate mode', async () => {

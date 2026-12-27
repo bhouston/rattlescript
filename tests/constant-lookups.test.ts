@@ -1,0 +1,431 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/index.js';
+
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-lookups-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let count = 0;
+async function check(text: string, { extension = 'ts', ...options }: { extension?: string; isolated?: boolean } = {}) {
+  const path = join(root, `m${++count}.${extension}`);
+  writeFileSync(path, text);
+  const report = await verify([path], options);
+  return { verified: report.verified, messages: report.diagnostics.map((d) => d.message) };
+}
+
+const tables = `
+const TEN = 10;
+const CODES = new Set([TEN, 13]);
+const NUMBERS: ReadonlySet<number> = new Set([NaN, 0, 1.5, 1 / 0]);
+const WORDS = new Set(['a', 'bc', '']);
+const EMPTY = new Set<number>();
+const SIZES: Readonly<Record<string, number>> = { small: 1, large: 2 };
+const CONFIG = { max: 5, name: 'x', 'a-b': 7, 1: 8, 0x10: 9 };
+const FROZEN = Object.freeze({ a: 1, b: 2 });
+const FORMATS: Record<number, string> = { 1: 'one', 2: 'two', 33321: 'r8' };
+const KEYS: Record<string | number, number> = { 0: 1, 1.5: 2, NaN: 3, '01': 5, '-1': 6, 1e21: 7 };
+const OWN: Record<string, number> = { toString: 1, valueOf: 2 };
+const FLAGS: Record<string, boolean> = { x: true, y: false };
+const ESCAPES = new Map([['&', 'amp'], ['<', 'lt'], ['e', '']]);
+const REPEATED = new Map<number, number>([[0, 1], [NaN, 2], [5, 3], [5, 4], [-0, 9]]);
+const PRIMES = [2, 3, 5] as const;
+const LIST: readonly number[] = [4, NaN, 0];
+`;
+/** Parameters, result type, precondition, postcondition, body and the arguments of the calls to run in Node.js. */
+type Case = [string, string, string, string, string, ...unknown[][]];
+const yes: Case[] = [
+  ['c: number', 'boolean', '', 'result === (c === 10 || c === 13)', 'return CODES.has(c);', [10], [13], [0]],
+  ['c: number', 'boolean', '', 'result === CODES.has(c)', 'return c === 10 || c === 13;', [10], [13], [0]],
+  [
+    'x: number',
+    'boolean',
+    '',
+    'result === (Number.isNaN(x) || x === 0 || x === 1.5 || x === Infinity)',
+    'return NUMBERS.has(x);',
+    [NaN],
+    [-0],
+    [1],
+  ],
+  ['s: string', 'boolean', '', "result === (s === 'a' || s === 'bc' || s === '')", 'return WORDS.has(s);', [''], ['b']],
+  ['x: number', 'boolean', '', '!result', 'return EMPTY.has(x);', [0]],
+  [
+    's: string',
+    'number',
+    '',
+    "result === (s === 'small' ? 1 : s === 'large' ? 2 : 0)",
+    'return Object.hasOwn(SIZES, s) ? SIZES[s] : 0;',
+    ['small'],
+    ['toString'],
+    ['q'],
+  ],
+  ['s: string', 'number', "s === 'small' || s === 'q'", 'result <= 1', 'return SIZES[s] ?? 0;', ['small'], ['q']],
+  ['', 'number', '', 'result === 24', "return CONFIG['a-b'] + CONFIG[1] + CONFIG[16];", []],
+  ['', 'number', '', 'result === 3', 'return FROZEN.a + FROZEN.b;', []],
+  ['s: string', 'boolean', "s === 'valueOf' || s === 'small'", 'result', 'return s in SIZES;', ['valueOf'], ['small']],
+  [
+    'k: number',
+    'string',
+    '',
+    "k !== 33321 || result === 'r8'",
+    "const f = FORMATS[k]; if (f) { return f; } throw new Error('unknown');",
+    [33321],
+    [1],
+  ],
+  [
+    'k: number',
+    'string | undefined',
+    '',
+    '(result === undefined) === (k !== 1 && k !== 2 && k !== 33321)',
+    'return FORMATS[k];',
+    [1],
+    [1.5],
+  ],
+  [
+    'x: number',
+    'number',
+    '',
+    'result === (x === 0 ? 1 : x === 1.5 ? 2 : Number.isNaN(x) ? 3 : x === -1 ? 6 : x === 1e21 ? 7 : 0)',
+    'return KEYS[x] ?? 0;',
+    [-0],
+    [1],
+    [1.5],
+    [NaN],
+    [-1],
+    [1e21],
+  ],
+  ['s: string', 'number', "s === 'toString' || s === 'valueOf'", 'result <= 2', 'return OWN[s];', ['toString']],
+  [
+    's: string',
+    'string',
+    '',
+    "result === (s === '&' ? 'amp' : s === '<' ? 'lt' : s === 'e' ? '' : s)",
+    'return ESCAPES.get(s) ?? s;',
+    ['&'],
+    ['e'],
+    ['toString'],
+  ],
+  ['s: string', 'string', 'ESCAPES.has(s)', 'result.length <= 3', 'return ESCAPES.get(s)!;', ['&'], ['e']],
+  [
+    'x: number',
+    'number',
+    '',
+    'result === (x === 0 ? 9 : Number.isNaN(x) ? 2 : x === 5 ? 4 : -1)',
+    'return REPEATED.get(x) ?? -1;',
+    [-0],
+    [NaN],
+    [5],
+    [6],
+  ],
+  [
+    'x: number',
+    'boolean',
+    '',
+    'result === (x === 2 || x === 3 || x === 5)',
+    'return (PRIMES as readonly number[]).includes(x);',
+    [2],
+    [4],
+  ],
+  [
+    'x: number',
+    'boolean',
+    '',
+    'result === (x === 4 || Number.isNaN(x) || x === 0)',
+    'return LIST.includes(x);',
+    [NaN],
+    [-0],
+    [1],
+  ],
+  ['', 'number', '', 'result === 7', 'return LIST[0] + LIST.length;', []],
+];
+const no: Case[] = [
+  ['c: number', 'boolean', '', 'result === (c === 10)', 'return CODES.has(c);', [13]],
+  ['x: number', 'boolean', 'Number.isNaN(x)', '!result', 'return NUMBERS.has(x);', [NaN]],
+  ['x: number', 'boolean', '', 'result === (Number.isNaN(x) || x === 1.5)', 'return NUMBERS.has(x);', [-0]],
+  ['s: string', 'boolean', '', "result === (s === 'a' || s === 'bc')", 'return WORDS.has(s);', ['']],
+  ['x: number', 'boolean', '', 'result', 'return EMPTY.has(x);', [0]],
+  // An unknown string can name a member of Object.prototype.
+  ['s: string', 'number', '', 'result >= 0', 'return SIZES[s] ?? 0;', ['toString']],
+  ['s: string', 'number', "s !== 'toString'", 'result >= 0', 'return SIZES[s] ?? 0;', ['constructor']],
+  ['s: string', 'number', "s === '__proto__'", 'result === 0', 'return SIZES[s] ?? 0;', ['__proto__']],
+  ['s: string', 'number', 's in SIZES', 'result >= 1', 'return SIZES[s];', ['valueOf']],
+  ['s: string', 'boolean', '', "result === (s === 'small' || s === 'large')", 'return s in SIZES;', ['toString']],
+  ['s: string', 'number', '', 'result <= 2', 'return OWN[s] ?? 0;', ['constructor']],
+  ['s: string', 'boolean', '', "result === (s === 'x')", 'if (FLAGS[s]) return true; return false;', ['toString']],
+  // TypeScript gives the type number to a missing key.
+  ['s: string', 'number', "s === 'q' || s === 'small'", 'result >= 0', 'return SIZES[s] + 0;', ['q']],
+  ['s: string', 'number', "s === 'q'", 'true', 'const v = SIZES[s]; return v.toFixed(0).length;', ['q']],
+  ['s: string', 'boolean', "s === 'q'", 'result', 'return SIZES[s] !== undefined;', ['q']],
+  ['s: string', 'number', 'true', 'result >= 0', 'return ESCAPES.get(s)!.length;', ['q']],
+  ['s: string', 'string', '', "s !== 'e' || result === ''", "return ESCAPES.get(s) || 'z';", ['e']],
+  // Number keys and string keys.
+  ['x: number', 'number', 'x === 1', 'result === 5', 'return KEYS[x] ?? 0;', [1]],
+  ['x: number', 'number', 'Object.is(x, -0)', 'result === 0', 'return KEYS[x] ?? 0;', [-0]],
+  ['s: string', 'number', "s === '1.50'", 'result === 2', 'return KEYS[s] ?? 0;', ['1.50']],
+  ['x: number', 'number', 'x === 5', 'result === 3', 'return REPEATED.get(x) ?? -1;', [5]],
+  ['x: number', 'number', 'x === 0', 'result === 1', 'return REPEATED.get(x) ?? -1;', [0]],
+  ['x: number', 'boolean', '', 'result === (x === 4 || x === 0)', 'return LIST.includes(x);', [NaN]],
+  ['x: number', 'number', '0 <= x && x < 2', 'result >= 0', 'return LIST[x] + 0;', [0.5]],
+];
+const functions = (cases: Case[]) =>
+  cases
+    .map(
+      ([parameters, type, before, after, body], i) =>
+        `/**${before && `\n * @requires ${before}`}\n * @ensures ${after} */\nexport function f${i}(${parameters}): ${type} { ${body} }\n`,
+    )
+    .join('');
+/** Whether the promise holds for a call in Node.js. A call that throws a TypeError breaks it. */
+function holds([parameters, , before, after, body]: Case, args: unknown[]) {
+  const js = (text: string) => ts.transpile(text, { target: ts.ScriptTarget.ES2022 }).replace(/^"use strict";\s*/, '');
+  const name = parameters.split(':')[0]!;
+  const condition = (text: string) => js(`(${text || 'true'})`);
+  const run = new Function(
+    name,
+    `${js(tables)} if (!${condition(before).replace(/;\s*$/, '')}) throw new Error('precondition');
+    const run = () => { ${js(body)} }; let result; try { result = run(); } catch (e) { if (e instanceof TypeError) return false; throw e; }
+    if (typeof result === 'function' || (typeof result === 'object' && result)) return false;
+    return ${condition(after)}`,
+  );
+  return run(...args) as boolean;
+}
+
+test('the contracts describe what Node.js does', () => {
+  for (const one of yes) for (const args of one.slice(5) as unknown[][]) expect(holds(one, args), one[4]).toBe(true);
+  for (const one of no) expect(holds(one, one[5]!), one[4]).toBe(false);
+});
+test('reads of constant tables are proved', async () => {
+  const report = await check(tables + functions(yes));
+  expect(report.messages).toEqual([]);
+  expect(report.verified).toEqual(yes.map((_, i) => 'f' + i));
+}, 60_000);
+test('wrong contracts of reads are not proved', async () => {
+  expect((await check(tables + functions(no))).verified).toEqual([]);
+}, 60_000);
+
+const S = 'const T = new Set([1, 2]);\n';
+const O = 'const T: Record<string, number> = { a: 1, b: 2 };\n';
+const A = 'const T: number[] = [1, 2];\n';
+const inSet =
+  '/** @ensures result === (x === 1 || x === 2) */\nexport function f(x: number): boolean { return T.has(x); }';
+const inArray = inSet.replace('has', 'includes');
+const field =
+  "/** @requires k === 'a'\n * @ensures result === 1 */\nexport function f(k: string): number { return T[k]; }";
+test.each<[string, string, string]>([
+  ['a method that changes it', S, 'export function g() { T.add(3); }'],
+  ['a method called by a computed name', S, "const k = 'add';\nexport function g() { (T as any)[k](3); }"],
+  ['an alias', S, 'const U = T;'],
+  ['an export', S, 'export { T };'],
+  ['a renamed export', S, 'export { T as U };'],
+  ['a default export', S, 'export default T;'],
+  ['a return', S, 'export const g = () => T;'],
+  ['an argument', S, 'export function g(use: (x: unknown) => void) { use(T); }'],
+  ['a field of an object', S, 'export const o = { T };'],
+  ['a callback that gets the table', S, 'export function g() { T.forEach((v, k, all) => all.add(v + 5)); }'],
+  ['a borrowed method', S, 'export function g() { Set.prototype.add.call(T, 3); }'],
+  ['a replaced method', S, 'export function g() { Set.prototype.has = () => true; }'],
+  ['a method of its own', S, 'export function g() { (T as any).has = () => true; }'],
+  ['Object.assign', S, 'export function g() { Object.assign(T, { has: () => true }); }'],
+  ['a default value that a var does not shadow', S, 'export function g(q = () => T.add(3)) { var T = 1; }'],
+  ['a computed name that a parameter does not shadow', S, "export class Q { [(T.add(3), 'a')](T: number) { } }"],
+  ['eval', S, "export function g() { eval('T.add(3)'); }"],
+  ['a write', O, 'export function g() { T.a = 5; }'],
+  ['a write to a computed name', O, 'export function g(k: string) { T[k]++; }'],
+  ['delete', O, 'export function g() { delete T.a; }'],
+  ['a destructuring write', O, 'export function g() { [T.a] = [5]; }'],
+  ['the head of a loop', O, 'export function g() { for (T.a of [5]); }'],
+  ['a method that returns it', O, 'export function g() { (T.valueOf() as any).a = 5; }'],
+  ['push', A, 'export function g() { T.push(3); }'],
+  ['a new length', A, 'export function g() { T.length = 0; }'],
+  ['sort', A, 'export function g() { T.sort(); }'],
+])('a table is unknown after %s', async (_, table, code) => {
+  const read = table === S ? inSet : table === O ? field : inArray;
+  expect((await check(`${table}${code}\n${read}`)).verified).not.toContain('f');
+});
+test.each<[string, string]>([
+  [
+    'Object.freeze on an exported object',
+    'export ' + O.replace('{ a: 1, b: 2 }', 'Object.freeze({ a: 1, b: 2 })') + field,
+  ],
+  [
+    'Object["freeze"] and Object["keys"]',
+    'export ' +
+      O.replace('{ a: 1, b: 2 }', 'Object["freeze"]({ a: 1, b: 2 })') +
+      'export const keys = () => Object["keys"](T);\n' +
+      field,
+  ],
+  [
+    'Object.freeze on an array that is passed on',
+    'const T: readonly number[] = Object.freeze([1, 2]);\nexport default T;\n' + inArray,
+  ],
+  [
+    'reads in other code',
+    `${S}export const all = [...T];\nexport function g() { T.forEach((v) => v); return T.size; }\n${inSet}`,
+  ],
+  ['a parameter with the same name', `${S}export function g(T: Set<number>) { T.add(3); }\n${inSet}`],
+  ['a use as a type', `${S}export type U = typeof T;\n${inSet}`],
+])('a table stays known: %s', async (_, text) => {
+  expect((await check(text)).verified).toContain('f');
+});
+
+test.each<[string, string, RegExp]>([
+  ['let', S.replace('const', 'let') + inSet, /value is unknown here|Declare it with const/],
+  ['an exported Set', 'export ' + S + inSet, /exported, so code in another file can change it\. Remove the export/],
+  ['an exported object', 'export ' + O + field, /Write Object\.freeze\(\.\.\.\) around its value/],
+  [
+    'a frozen Set, which can still change',
+    `export const T = Object.freeze(new Set([1, 2]));\n${inSet}`,
+    /unknown here/,
+  ],
+  ['a spread', `const B = [1];\nconst T = new Set([...B, 2]);\n${inSet}`, /List the elements/],
+  ['another array', `const B = [1, 2];\nconst T = new Set(B);\n${inSet}`, /List the elements/],
+  ['a computed name', `const K = 'c';\n${O.replace('b:', '[K]:')}${field}`, /without a spread, a computed name/],
+  ['a getter', O.replace('a: 1', 'get a() { return 7; }') + field, /a method or __proto__/],
+  ['__proto__', `const T: any = { __proto__: { a: 1 } };\n${field}`, /unknown here/],
+  ['a call', `declare function g(): number;\nconst T = new Set([g(), 2]);\n${inSet}`, /The value g\(\) is unknown/],
+  [
+    'an inexact power',
+    `const T = new Set([2 ** 53]);\n${inSet}`,
+    /unknown here\. 2 \*\* 53 is unsupported\. A power works only/,
+  ],
+  ['a class called Set', `class Set<X> { constructor(x: X[]) {} has(x: X) { return true; } }\n${S}${inSet}`, /./],
+  ['a write to Object.prototype', `(Object.prototype as any).b = 5;\n${O}${field}`, /./],
+  [
+    'the table as a value',
+    `${S}/** @ensures true */\nexport function f(): number { return T.size; }`,
+    /supported reads are has\(value\)/,
+  ],
+  [
+    'more than 128 entries',
+    `const T = new Set([${Array.from({ length: 129 }, (_, i) => i).join()}]);\n${inSet}`,
+    /It has 129 entries, and the limit is 128/,
+  ],
+])('rejects %s', async (_, text, message) => {
+  const report = await check(text);
+  expect(report.verified).not.toContain('f');
+  expect(report.messages.join('\n')).toMatch(message);
+});
+
+const js = `const T = new Set([1, 2]);
+/** @type {Record<string, number>} */
+const SIZES = { small: 1 };
+/** @param {number} x\n * @returns {boolean}\n * @ensures result === (x === 1 || x === 2) */
+export function f(x) { return T.has(x); }
+/** @param {string} s\n * @returns {number}\n * @requires Object.hasOwn(SIZES, s)\n * @ensures result === 1 */
+export function g(s) { return SIZES[s]; }
+export class C {
+  /** @param {number} x\n * @returns {boolean}\n * @ensures result === (x === 1 || x === 2) */
+  m(x) { return T.has(x); }
+}
+`;
+test.each([{}, { isolated: true }])('JavaScript functions and methods with %o', async (options) => {
+  const good = await check(js, { extension: 'js', ...options });
+  expect(good).toEqual({ verified: expect.arrayContaining(['f', 'g', 'C.m']), messages: [] });
+  const wrong = await check(js.replace('[1, 2]', '[1, 3]').replace('small: 1', 'small: 2'), {
+    extension: 'js',
+    ...options,
+  });
+  expect(wrong.verified).toEqual([]);
+  const changed = await check(js + 'export function h() { T.add(3); }\n', { extension: 'js', ...options });
+  expect(changed.verified).not.toContain('f');
+  expect(changed.verified).not.toContain('C.m');
+});
+
+/** Check the first of several files in a folder of their own. */
+async function checkFiles(files: Record<string, string>, options = {}) {
+  const folder = mkdtempSync(join(root, 'files-'));
+  writeFileSync(join(folder, 'package.json'), '{"type":"module"}');
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  const report = await verify([join(folder, Object.keys(files)[0]!)], options);
+  return { verified: report.verified, messages: report.diagnostics.map((d) => d.message).join('\n') };
+}
+const method = `import { h } from './b.js';
+export class C {
+  /** @returns {number}\n * @ensures result === 0 */
+  m() { return h(); }
+}
+`;
+const helper = `/** @type {Record<string, number>} */
+const T = { a: 1 };
+/** @returns {number} */
+export function h() { return 'b' in T ? 1 : 0; }
+`;
+const setHelper = `const T = new Set([1]);
+export class D {
+  /** @returns {number} */
+  h() { return T.has(1) ? 0 : 1; }
+}
+`;
+const viaMethod = `import { D } from './b.js';
+export class C {
+  /** @param {D} d\n * @returns {number}\n * @ensures result === 0 */
+  m(d) { return d.h(); }
+}
+`;
+const patch = 'Object.assign(Object.prototype, { b: 7 });\n';
+const patchSet = 'Set.prototype.add = function () { return this; };\n';
+test('a method reads a table of another file through a helper or a method', async () => {
+  for (const options of [{}, { isolated: true }])
+    for (const files of [
+      { 'a.js': method, 'b.js': helper },
+      { 'a.js': viaMethod, 'b.js': setHelper },
+      { 'a.js': viaMethod, 'b.js': helper.replace('export function h()', 'export class D { h()') + '}' },
+    ])
+      expect(await checkFiles(files, options)).toMatchObject({ verified: expect.arrayContaining(['C.m']) });
+});
+const third = "import './p.js';\n";
+test.each<[string, Record<string, string>, object]>([
+  ['the file of the class', { 'a.js': method + patch, 'b.js': helper }, {}],
+  ['the file of the class, isolated', { 'a.js': method + patch, 'b.js': helper }, { isolated: true }],
+  ['the file of the table', { 'a.js': method, 'b.js': helper + patch }, {}],
+  ['the file of the table, isolated', { 'a.js': method, 'b.js': helper + patch }, { isolated: true }],
+  ['a third file', { 'a.js': third + method, 'b.js': helper, 'p.js': patch }, {}],
+  [
+    'a third file, for another class',
+    {
+      'a.js': third + viaMethod,
+      'b.js': helper.replace('export function h()', 'export class D { h()') + '}',
+      'p.js': patch,
+    },
+    {},
+  ],
+  ['the file of the class, for Set', { 'a.js': viaMethod + patchSet, 'b.js': setHelper }, {}],
+  ['the file of the class, for Set, isolated', { 'a.js': viaMethod + patchSet, 'b.js': setHelper }, { isolated: true }],
+  ['a third file, for Set', { 'a.js': third + viaMethod, 'b.js': setHelper, 'p.js': patchSet }, {}],
+])('a method cannot rely on a table if a prototype is patched in %s', async (_, files, options) => {
+  const report = await checkFiles(files, options);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toMatch(/may be replaced|This may replace/);
+});
+
+const absent = `/** @type {Record<string, number>} */
+const T = { a: 1 };
+/** @returns {number}\n * @ensures result === 0 */
+export function f() { return T.b ?? 0; }
+`;
+test.each([
+  "Object.prototype.__defineGetter__('b', () => 7);",
+  "Object.prototype['__defineGetter__']('b', () => 7);",
+  "Object['assign'](Object['prototype'], { b: 7 });",
+  "Reflect.set(Object.prototype, 'b', 7);",
+])('a table can inherit a field after %s', async (code) => {
+  expect((await checkFiles({ 'a.js': absent + code })).verified).toEqual([]);
+  expect((await checkFiles({ 'a.js': third + absent, 'p.js': code })).verified).toEqual([]);
+  expect((await checkFiles({ 'a.js': absent + code }, { isolated: true })).verified).toEqual([]);
+});
+test('a runtime guard reads a table', async () => {
+  const path = join(root, 'guard.ts');
+  writeFileSync(
+    path,
+    `${tables}/** @requires Object.hasOwn(SIZES, s) && NUMBERS.has(x) */
+export function f(s: string, x: number): number { return SIZES[s]; }`,
+  );
+  const { outputs, diagnostics } = await compile([path], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const code = outputs[0]!.javascript.replaceAll(/^import .*$/gm, '').replaceAll('export ', '');
+  const f = new Function(`${code}\nreturn f;`)() as (s: string, x: number) => number;
+  expect(f('large', NaN)).toBe(2);
+  expect(f('small', -0)).toBe(1);
+  expect(() => f('toString', 0)).toThrow('f');
+  expect(() => f('small', 1)).toThrow('f');
+});

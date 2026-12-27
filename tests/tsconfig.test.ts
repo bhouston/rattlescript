@@ -1,0 +1,917 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, expect, test, vi } from 'vitest';
+import ts from 'typescript';
+import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
+import { verify, type Options } from '../packages/core/src/verify.js';
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'rattlescript-tsconfig-')));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let id = 0;
+
+function write(files: Record<string, string>) {
+  const dir = join(root, String(++id));
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  return dir;
+}
+
+const config = (compilerOptions: object = {}, rest: object = {}) =>
+  JSON.stringify({ compilerOptions: { target: 'es2022', module: 'nodenext', types: [], ...compilerOptions }, ...rest });
+const pkg = '{"type":"module"}';
+
+async function check(files: Record<string, string>, settings: ProjectSettings = {}, options: Options = {}) {
+  const dir = write({ 'package.json': pkg, ...files });
+  const { files: inputs, compilerOptions, skipped } = loadProject([], { project: dir, ...settings });
+  const report = await verify(inputs, { compilerOptions, otherFiles: skipped, ...options });
+  return { verified: report.verified.toSorted(), messages: report.diagnostics.map((d) => d.message) };
+}
+
+const core = "import { ensures, type int } from '@rattlescript/core';\n";
+const id1 = '/** @ensures Object.is(result, x) */\nexport function id(x: number): number { return x; }\n';
+const use = (path: string) =>
+  `import { id } from '${path}';\n/** @ensures Object.is(result, x) */\nexport function f(x: number): number { return id(x); }\n`;
+
+// Each function is false or unsafe at runtime. The loose option would hide the only error.
+test.each([
+  ['strict', '/** @ensures result === 1 */\nexport function f(x: any): number { return x ? 1 : undefined; }', /TS2322/],
+  [
+    'strictNullChecks',
+    '/** @param {ReadonlyMap<string, number>} m @returns {number} */\nexport function f(m: ReadonlyMap<string, number>): number { return m.get("a"); }\n/** @ensures true */\nexport function g(): number { return 1; }',
+    /TS2322/,
+  ],
+  ['noImplicitAny', '/** @ensures Object.is(result, x) */\nexport function f(x): number { return x; }', /TS7006/],
+])('a project cannot turn off %s', async (option, code, error) => {
+  const files = { 'a.ts': code };
+  for (const value of [false, true]) {
+    const report = await check({ ...files, 'tsconfig.json': config({ [option]: value }) });
+    expect(report.verified).not.toContain('f');
+    expect(report.messages.join()).toMatch(error);
+  }
+});
+
+test('a project cannot turn off checkJs or allow suppressed errors', async () => {
+  const js = '/** @param {string} x @returns {number} @ensures result === 1 */\nexport function f(x) { return x; }\n';
+  for (const loose of [{ checkJs: false }, { noCheck: true }, { strict: false, alwaysStrict: false }]) {
+    const report = await check({ 'a.js': js, 'tsconfig.json': config({ allowJs: true, ...loose }) });
+    expect(report).toEqual({ verified: [], messages: ["TS2322 Type 'string' is not assignable to type 'number'."] });
+  }
+});
+
+test('Required keeps undefined with exactOptionalPropertyTypes, as in the project', async () => {
+  const code = `interface G { v?: bigint | undefined; w?: bigint }
+type Loose = { v?: bigint | undefined } extends { v?: bigint } ? 1 : 2;
+/** @ensures typeof result === 'bigint' */
+export function there(b: Required<G>): bigint { return b.w; }
+/** @ensures result === (b.v ?? 0n) */
+export function tested(b: Required<G>): bigint { return b.v ?? 0n; }
+/** @ensures b.v !== undefined */
+export function field(b: Required<G>): boolean { return true; }
+/** @ensures typeof v === 'bigint' */
+export function scalar(v: Required<G>['v']): boolean { return true; }
+/** @ensures result === 1 */
+export function loose(x: Loose): number { return x; }`;
+  // The option of the project decides whether tsc accepts field({ v: undefined, w: 1n }), scalar(undefined) and loose(2).
+  for (const exactOptionalPropertyTypes of [true, false]) {
+    const report = await check({ 'a.ts': code, 'tsconfig.json': config({ exactOptionalPropertyTypes }) });
+    expect(report).toEqual(
+      exactOptionalPropertyTypes
+        ? { verified: ['tested', 'there'], messages: Array(3).fill('Postcondition failed') }
+        : { verified: ['field', 'loose', 'scalar', 'tested', 'there'], messages: [] },
+    );
+  }
+  const js =
+    '/** @param {Required<{ v?: number | undefined }>} b @returns {number}\n * @ensures b.v !== undefined */\nexport function f(b) { return 1; }';
+  const files = { 'a.js': js, 'tsconfig.json': config({ allowJs: true, exactOptionalPropertyTypes: true }) };
+  expect((await check(files, {}, { isolated: true })).messages).toEqual(['Postcondition failed']);
+});
+
+test('noUncheckedIndexedAccess rejects a type that TypeScript infers from a read by index', async () => {
+  const types = `const table: Record<string, bigint> = {};
+const list: readonly bigint[] = [];
+export const got = table.a;
+export const wrap = { v: list[0] };
+export const get = (xs: readonly bigint[]) => xs[0];
+export class View { x = list[0]; z = 1n; }
+export interface Holds { view: View }
+export const made = new View();
+export type Cell = typeof table.a;
+export class Clean { a = 1n; b: bigint | undefined = list[0]; at(): bigint { return list[0]!; } }
+export const safe = list[0] ?? 0n;`;
+  const params = {
+    direct: ['typeof got', 'x!'],
+    field: ['typeof wrap', 'x.v!'],
+    result: ['ReturnType<typeof get>', 'x!'],
+    instance: ['View', 'x.x!'],
+    nested: ['Holds', 'x.view.x!'],
+    made: ['typeof made', 'x.x!'],
+    alias: ['Cell', 'x!'],
+    imported: ["import('./types.js').View", 'x.x!'],
+    query: ["typeof import('./types.js').got", 'x!'],
+    member: ["typeof import('./types.js').wrap.v", 'x!'],
+    call: ["ReturnType<typeof import('./types.js').get>", 'x!'],
+    here: ['typeof here.a', 'x!'],
+  };
+  const code = `${types}
+declare const here: Record<string, bigint>;
+${Object.entries(params)
+  .map(
+    ([name, [type, value]]) =>
+      `/** @ensures typeof result === 'bigint' */\nexport function ${name}_(x: ${type}): bigint { return ${value}; }`,
+  )
+  .join('\n')}
+/** @ensures result === c.a + s */
+export function clean(c: Clean, s: typeof safe): bigint { return c.a + s; }
+/** @ensures c.b !== undefined */
+export function wrong(c: Clean): boolean { return true; }
+/** @requires xs.length > 0
+ * @ensures result === xs[0].v */
+export function element(xs: readonly { v: bigint }[]): bigint { return xs[0]!.v; }`;
+  const files = { 'a.ts': code, 'types.ts': types };
+  const report = await check({ ...files, 'tsconfig.json': config({ noUncheckedIndexedAccess: true }) });
+  expect(report.verified).toEqual(['clean', 'element']);
+  for (const name of Object.keys(params))
+    expect(report.messages).toContainEqual(
+      expect.stringContaining(`${name}_ depends on a type that TypeScript infers`),
+    );
+  expect(report.messages).toContain('Postcondition failed');
+  // Without the option, tsc also takes these types for bigint.
+  expect((await check({ ...files, 'tsconfig.json': config() })).verified).toEqual(
+    expect.arrayContaining(['alias_', 'direct_']),
+  );
+});
+
+test('noUncheckedIndexedAccess rejects a class method that relies on such a field', async () => {
+  const code = (type: string) => `/** @type {readonly number[]} */
+const list = [];
+export class A {
+  ${type}x = list[0];
+  /** @returns {number}
+   * @ensures this.x <= 0 || this.x >= 0 || this.x !== this.x */
+  one() { return 1; }
+}`;
+  const run = (text: string) =>
+    check({ 'a.js': text, 'tsconfig.json': config({ allowJs: true, noUncheckedIndexedAccess: true }) });
+  expect(await run(code(''))).toEqual({
+    verified: [],
+    messages: [expect.stringContaining('A depends on a type that TypeScript infers')],
+  });
+});
+
+test('paths resolve aliases, with and without an extension', async () => {
+  for (const path of ['@/id.js', '@/id.ts', '@/id']) {
+    const files = { 'a.ts': use(path), 'src/id.ts': id1 };
+    const options = { paths: { '@/*': ['./src/*'] }, moduleResolution: 'bundler', module: 'esnext' };
+    const report = await check({
+      ...files,
+      'tsconfig.json': config({ ...options, allowImportingTsExtensions: true, noEmit: true }),
+    });
+    expect(report).toEqual({ verified: ['f', 'id'], messages: [] });
+  }
+  // The imported contract is checked, not trusted.
+  const wrong = await check({
+    'a.ts': use('@/id.js'),
+    'src/id.ts': id1.replace('return x', 'return 0'),
+    'tsconfig.json': config({ paths: { '@/*': ['./src/*'] } }),
+  });
+  expect(wrong).toEqual({ verified: [], messages: ['Postcondition failed', 'Unverified callee id'] });
+});
+
+test('imports with a .ts ending need the option that allows them', async () => {
+  const files = { 'a.ts': use('./id.ts'), 'id.ts': id1 };
+  expect(
+    await check({ ...files, 'tsconfig.json': config({ allowImportingTsExtensions: true, noEmit: true }) }),
+  ).toEqual({ verified: ['f', 'id'], messages: [] });
+  expect((await check({ ...files, 'tsconfig.json': config() })).messages.join()).toMatch(/TS5097/);
+});
+
+test.each<[string, Record<string, string>, object, RegExp]>([
+  // Node ignores paths and loads its own module, or the installed package.
+  ['a Node.js module', { 'a.ts': use('fs'), 'id.ts': id1 }, { paths: { fs: ['./id.ts'] } }, /'fs' is a Node.js module/],
+  [
+    'an installed package',
+    {
+      'a.ts': use('dep'),
+      'id.ts': id1,
+      'node_modules/dep/package.json': '{"name":"dep","version":"1.0.0","types":"i.d.ts"}',
+      'node_modules/dep/i.d.ts': 'export function id(x: number): number;',
+    },
+    { paths: { dep: ['./id.ts'] } },
+    /'dep' is .*i\.d\.ts/,
+  ],
+  [
+    'a compiled neighbour',
+    { 'a.ts': use('@/id.js'), 'src/id.ts': id1, 'src/id.js': 'export function id(x) { return 0; }' },
+    { paths: { '@/*': ['./src/*'] } },
+    /can mean .*id\.ts or .*id\.js/,
+  ],
+  [
+    'a condition of package.json',
+    {
+      'package.json': '{"type":"module","imports":{"#id":{"dev":"./id.ts","default":"./other.ts"}}}',
+      'a.ts': use('#id'),
+      'id.ts': id1,
+      'other.ts': 'export function id(x: number): number { return 0; }',
+    },
+    { customConditions: ['dev'] },
+    /Cannot import '#id': this is the package being checked/,
+  ],
+  ['rootDirs', { 'a/a.ts': use('./id.js'), 'b/id.ts': id1 }, { rootDirs: ['a', 'b'] }, /Ambiguous relative import/],
+  [
+    'a declaration of project code',
+    { 'a.ts': use('@/id.js'), 'types/id.d.ts': id1.replace(/\{.*/, ';').replace('function', 'declare function') },
+    { paths: { '@/*': ['./types/*'] } },
+    /paths and baseUrl cannot name a declaration file/,
+  ],
+  [
+    'a declaration beside JavaScript',
+    {
+      'a.ts': use('./id.js'),
+      'id.js': 'export function id(x) { return 0; }',
+      'id.d.ts': 'export function id(x: number): number;',
+    },
+    {},
+    /Ambiguous relative import|Expected a TypeScript or JavaScript implementation file/,
+  ],
+])('rejects an import that may load another file: %s', async (_, files, options, message) => {
+  const report = await check({ ...files, 'tsconfig.json': config(options) });
+  expect(report.verified).not.toContain('f');
+  expect(report.messages.join('\n')).toMatch(message);
+});
+
+const fake = 'export declare function ensures(x: any): void;\nexport type int = string;\n';
+test.each<[string, Record<string, string>, object]>([
+  [
+    'paths',
+    { 'fake.ts': fake.replace('declare function', 'function').replace(': void;', ': void {}') },
+    { paths: { '@rattlescript/core': ['./fake.ts'] } },
+  ],
+  [
+    'a wildcard path',
+    { 'fake/@rattlescript/core.ts': fake.replace('declare function', 'function').replace(': void;', ': void {}') },
+    { paths: { '*': ['./fake/*'] } },
+  ],
+  ['node_modules', { 'node_modules/@rattlescript/core/index.d.ts': fake }, {}],
+])('%s cannot replace @rattlescript/core', async (_, files, options) => {
+  const code = core + 'export function f(x: int): int { ensures((r: int) => r === x); return x; }\n';
+  const bad = 'export function g(x: number): int { return x / 2; }\n';
+  const report = await check({ 'a.ts': code + bad, ...files, 'tsconfig.json': config(options) });
+  expect(report.verified).toEqual(['f']);
+  expect(report.messages).toHaveLength(1);
+});
+
+const mapGet = `/**
+ * @param {ReadonlyMap<string, number>} m
+ * @ensures true
+ */
+export function f(m: ReadonlyMap<string, number>): number { return m.get('a'); }
+`;
+test.each([
+  ['an interface member', 'interface ReadonlyMap<K, V> { get(key: K): V; }', mapGet],
+  [
+    'a member inside declare global',
+    'export {};\ndeclare global { interface ReadonlyMap<K, V> { get(key: K): V; } }',
+    mapGet,
+  ],
+  ['a call signature', 'interface StringConstructor { (value: any): "x"; }', id1],
+  ['Math', 'interface Math { floor(x: number): number; }', id1],
+  ['a global function', 'declare function isNaN(x: string): true;', id1],
+  ['this package', "declare module '@rattlescript/core' { export type int = string; }", id1],
+  ['a pack type', 'interface Uint8Array { /** @range 0 3 */ readonly length: number; }', id1],
+])('rejects a project declaration that replaces %s', async (_, declaration, code) => {
+  const replaced = /Declarations cannot replace a member of the standard library or @rattlescript\/core/;
+  const report = await check({ 'a.ts': code, 'globals.d.ts': declaration, 'tsconfig.json': config() });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toMatch(replaced);
+  // The same through types and typeRoots.
+  const typed = await check({
+    'src/a.ts': code,
+    'typings/extra/index.d.ts': declaration,
+    'tsconfig.json': config({ typeRoots: ['./typings'], types: ['extra'] }, { include: ['src'] }),
+  });
+  expect(typed.verified).toEqual([]);
+  expect(typed.messages.join()).toMatch(replaced);
+});
+
+test('a declaration file cannot pose as the standard library', async () => {
+  const report = await check({
+    'a.ts': '/** @ensures result > 3 */\nexport function f(): number { return Math.PI; }',
+    'lib.d.ts':
+      '/// <reference no-default-lib="true"/>\ninterface Math { readonly PI: number }\ndeclare var Math: Math;',
+    'tsconfig.json': config({ noLib: true }),
+  });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toMatch(/^Declarations cannot replace a member of the standard library/);
+});
+
+test('a replacement library package is not used', async () => {
+  const report = await check({
+    'a.ts': mapGet,
+    'node_modules/@typescript/lib-es2015/collection.d.ts': 'interface ReadonlyMap<K, V> { get(key: K): V }',
+    'tsconfig.json': config({ lib: ['es2022'], libReplacement: true }),
+  });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toMatch(/TS2322/);
+});
+
+test('other global declarations do not affect a check', async () => {
+  const report = await check({
+    'a.ts': id1,
+    'globals.d.ts':
+      'declare const VERSION: string;\ninterface Array<T> { shuffled(): T[] }\ninterface Window { app: number }\n' +
+      'interface Volume { /** @range 0-100, in dB */ level: number }\ntype float32 = string;',
+    'tsconfig.json': config(),
+  });
+  expect(report).toEqual({ verified: ['id'], messages: [] });
+});
+
+const sensor = `declare const VERSION: string;
+interface Sensor {
+  /** @range 0 4095 */
+  readonly raw: number;
+  /**
+   * @requires channel >= 0
+   * @ensures 0 <= result && result <= 100
+   */
+  read(channel: number): number;
+}
+interface Other { name: string }
+`;
+const readSensor = (bound: number) =>
+  `/** @ensures 0 <= result && result <= ${bound} */\nexport function f(s: Sensor): number { return s.raw; }\n`;
+
+test('an ambient declaration file of the project supplies contracts', async () => {
+  const files = { 'types/sensor.d.ts': sensor, 'tsconfig.json': config() };
+  expect(await check({ ...files, 'a.ts': readSensor(4095) })).toEqual({ verified: ['f'], messages: [] });
+  expect(await check({ ...files, 'a.ts': readSensor(4094) })).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  const denied = await check({ ...files, 'a.ts': readSensor(4095) }, {}, { approvedContracts: ['es', 'dom', 'node'] });
+  expect(denied.verified).toEqual([]);
+  expect(denied.messages).toContain('Unapproved contract pack');
+});
+
+test('an invalid contract is reported and the rest of the project is checked', async () => {
+  const report = await check({
+    'a.ts': id1,
+    'sensor.d.ts': 'interface Sensor {\n  /** @range 5 1 */\n  readonly raw: number;\n}\n',
+    'twice.d.ts': 'interface HTMLCanvasElement {\n  /** @range 0 5 */\n  readonly width: number;\n}\n',
+    'tsconfig.json': config(),
+  });
+  expect(report.verified).toEqual(['id']);
+  expect(report.messages.toSorted()).toEqual(['Duplicate interface HTMLCanvasElement', 'Invalid safe integer range']);
+});
+
+test('a project declaration never vouches for project code', async () => {
+  const wrong = '/** @ensures result === 5 */\nexport function five(): number { return 4; }\n';
+  const claim = (keywords: string) => `/** @ensures result === 5 */\n${keywords} five(): number;`;
+  for (const declaration of [
+    claim('declare function'),
+    `export {};\ndeclare module './a.js' {\n${claim('function')}\n}`,
+  ]) {
+    const report = await check({
+      'a.ts': wrong,
+      'b.ts': '/** @ensures result === 5 */\nexport function g(): number { return five(); }\n',
+      'claims.d.ts': declaration,
+      'tsconfig.json': config(),
+    });
+    expect(report.verified).toEqual([]);
+  }
+  // A global interface with the name of a local class.
+  const meter = (value: number) => `export class Meter {
+  /** @returns {number} */
+  sample() { return ${value}; }
+}
+export class User {
+  constructor() {
+    /** @type {Meter} */
+    this.m = new Meter();
+  }
+  /**
+   * @returns {number}
+   * @ensures result >= 0
+   */
+  get() { return this.m.sample(); }
+}
+`;
+  const files = {
+    'a.js': meter(-1),
+    'meter.d.ts': 'interface Meter {\n  /** @ensures result >= 0 */\n  sample(): int;\n}\n',
+    'tsconfig.json': config({ allowJs: true }),
+  };
+  for (const isolated of [false, true]) {
+    const report = await check(files, {}, { isolated });
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain('Postcondition failed');
+    expect((await check({ ...files, 'a.js': meter(1) }, {}, { isolated })).verified).toEqual(['User.get']);
+  }
+});
+
+test('the numeric names of a project are not the ones of this package', async () => {
+  const report = await check({
+    'a.ts': readSensor(4095),
+    'sensor.d.ts': sensor.replace('readonly raw: number', 'readonly raw: int'),
+    'int.d.ts': 'type int = string;',
+    'tsconfig.json': config(),
+  });
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toMatch(/cannot replace/);
+});
+
+test('the editor types of this package keep their meaning in TypeScript', async () => {
+  const files = { 'tsconfig.json': config({ types: ['@rattlescript/core/jsdoc'] }) };
+  const code = (body: string) => `/** @ensures true */\nexport function f(x: float64): int { return ${body}; }\n`;
+  expect((await check({ ...files, 'a.ts': code('1') })).verified).toEqual(['f']);
+  expect((await check({ ...files, 'a.ts': code('x') })).verified).toEqual([]);
+});
+
+test('lib and types choose the bundled contracts', async () => {
+  const canvas = '/** @ensures result >= 0 */\nexport function f(c: HTMLCanvasElement): number { return c.width; }\n';
+  const buffer = '/** @ensures result >= 0 */\nexport function f(b: Buffer): number { return b.length; }\n';
+  const files = { 'tsconfig.json': config() };
+  // tsc includes the DOM unless lib leaves it out.
+  expect((await check({ ...files, 'a.ts': canvas })).verified).toEqual(['f']);
+  expect((await check({ ...files, 'a.ts': canvas }, { lib: 'es2022' })).messages[0]).toMatch(/TS2304/);
+  expect((await check({ ...files, 'a.ts': buffer })).messages[0]).toMatch(/TS2580|TS2591/);
+  expect((await check({ ...files, 'a.ts': buffer }, { types: 'missing' })).messages[0]).toMatch(/TS2688/);
+  const node = join(process.cwd(), 'node_modules/@types');
+  const typed = { ...files, 'a.ts': buffer, 'tsconfig.json': config({ types: undefined, typeRoots: [node] }) };
+  expect((await check(typed)).verified).toEqual(['f']);
+  const denied = await check({ ...files, 'a.ts': canvas }, {}, { approvedContracts: ['es'] });
+  expect(denied.verified).toEqual([]);
+  expect(denied.messages).toContain('Unapproved contract pack');
+  expect((await check({ ...files, 'a.ts': id1 }, { lib: 'es2015.core' })).messages.join()).toMatch(/TS2318/);
+});
+
+test('finds the files with contracts in a project', () => {
+  const dir = write({
+    'package.json': pkg,
+    'base.json': config({ allowJs: true }),
+    'tsconfig.json': '// comment\n{ "extends": "./base.json", "include": ["src"] }',
+    'src/a.ts': id1,
+    'src/b.rts': 'function one(): bigint { return 1n; }',
+    'src/c.js': '/** @ensures result === 1 */\nexport function c() { return 1; }',
+    'src/d.ts': core + 'export const x: int = 1;',
+    'src/e.ts': 'export class E {\n  /** @ensures result === 1 */\n  m(): number { return 1; }\n}',
+    'src/plain.ts': "import { verify } from '@rattlescript/core';\nexport const y = verify;",
+    'src/types.d.ts': 'declare const z: number;',
+    'other.ts': id1,
+  });
+  const names = (files: string[]) => files.map((file) => file.slice(dir.length + 1).replaceAll('\\', '/')).toSorted();
+  const project = loadProject([], { project: join(dir, 'tsconfig.json') });
+  expect(names(project.files)).toEqual(['src/a.ts', 'src/b.rts', 'src/c.js', 'src/d.ts', 'src/e.ts', 'src/types.d.ts']);
+  expect(names(project.skipped)).toEqual(['src/plain.ts']);
+  expect(names(project.configFiles)).toEqual(['base.json', 'tsconfig.json']);
+  expect(names(loadProject([], { project: dir, only: '.rts' }).files)).toEqual(['src/b.rts', 'src/types.d.ts']);
+  // Named files take the options and declarations of the nearest configuration.
+  const named = loadProject([join(dir, 'other.ts')]);
+  expect(names(named.files)).toEqual(['other.ts', 'src/types.d.ts']);
+  expect(named.compilerOptions.module).toBe(199);
+  // Without files or a project, the search starts in the working directory.
+  using cwd = vi.spyOn(process, 'cwd').mockReturnValue(join(dir, 'src'));
+  expect(loadProject()).toEqual(project);
+  cwd.mockReturnValue(root);
+  expect(() => loadProject()).toThrow(/add a tsconfig.json/);
+  // One that needs no project keeps the defaults.
+  expect(loadProject([join(root, 'none.ts')])).toMatchObject({ compilerOptions: {}, configFiles: [] });
+});
+
+test('explains configurations that cannot be used', () => {
+  const dir = write({
+    'one/tsconfig.json': config({}, { files: ['a.ts'] }),
+    'one/a.ts': id1,
+    'two/tsconfig.json': config(),
+    'two/a.ts': 'export const a = 1;',
+    'bad/tsconfig.json': '{ "compilerOptions": { "strct": true } }',
+    'bad/a.ts': id1,
+    'broken/tsconfig.json': '{',
+    'empty/tsconfig.json': config({}, { files: [] }),
+    'all/tsconfig.json': '{ "files": [], "references": [{ "path": "../one" }, { "path": "../two/tsconfig.json" }] }',
+    'all/a.ts': id1,
+    'vite/tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }',
+    'vite/tsconfig.app.json': config({ module: 'esnext' }),
+    'vite/a.ts': id1,
+  });
+  const project = (name: string) => () => loadProject([], { project: join(dir, name) });
+  expect(project('bad')).toThrow(/TS5025.*Did you mean 'strict'/);
+  expect(project('broken')).toThrow(/TS1005/);
+  expect(project('empty')).toThrow(/TS18002/);
+  {
+    const readFile = ts.sys.readFile.bind(ts.sys);
+    using _unreadable = vi
+      .spyOn(ts.sys, 'readFile')
+      .mockImplementation((path, encoding) =>
+        path.replaceAll('\\', '/') === join(dir, 'broken/tsconfig.json').replaceAll('\\', '/')
+          ? undefined
+          : readFile(path, encoding),
+      );
+    expect(project('broken')).toThrow(/TS5083/);
+  }
+  expect(project('two')).toThrow(/No file with contracts in .*It includes 1 source file$/);
+  expect(project('none')).toThrow(/The specified path does not exist/);
+  expect(project('.')).toThrow(/Cannot find a tsconfig.json file at the specified directory/);
+  expect(project('all')).toThrow(/only references other projects.*one.*two/);
+  expect(() => loadProject(['a.ts'], { project: dir })).toThrow(/cannot be mixed with source files/);
+  expect(() => loadProject([join(dir, 'one/a.ts'), join(dir, 'two/a.ts')])).toThrow(/belong to different projects/);
+  expect(() => loadProject([join(dir, 'one/a.ts'), join(root, 'a.ts')])).toThrow(/no tsconfig\.json/);
+  expect(() => loadProject([], { project: join(dir, 'one'), lib: 'es1' })).toThrow(/Argument for '--lib' option/);
+  // A named file uses the referenced project that includes it.
+  expect(loadProject([join(dir, 'vite/a.ts')]).configFiles).toEqual([join(dir, 'vite/tsconfig.app.json')]);
+  expect(() => loadProject([join(dir, 'all/a.ts')])).toThrow(/only references other projects/);
+});
+
+// `Temporal` and the GPU types came with TypeScript 6.
+const ts6 = { target: 'esnext', lib: ['esnext', 'dom'] };
+const positive = '/** @ensures result >= 0 */\nexport function f(x: number): number { return x > 0 ? x : 0; }\n';
+
+test('library types of TypeScript 6 do not stop the other functions of a file', async () => {
+  const use = `export interface Adapter { getNavigator: () => { userAgent: string; gpu: GPU | null } }
+export const browser = { getNavigator: () => navigator } as Adapter;
+export function isSunday(date: Temporal.ZonedDateTime): boolean { return date.dayOfWeek === 7; }\n`;
+  const js = `/** @param {Temporal.ZonedDateTime} date */
+export function isSunday(date) { return date.dayOfWeek === 7; }
+/** @param {number} x @returns {number} @ensures result >= 0 */
+export function f(x) { return x > 0 ? x : 0; }\n`;
+  for (const [name, text] of [
+    ['a.ts', use + positive],
+    ['a.js', js],
+  ] as const) {
+    const report = await check({ [name]: text, 'tsconfig.json': config({ ...ts6, allowJs: true }) });
+    expect(report.verified).toEqual(['f']);
+    // Only the function that uses the type has a problem.
+    expect(report.messages.join()).toMatch(/^ZonedDateTime is a built-in object[^,]*$/);
+  }
+});
+
+// A function with a false contract that reaches a type in different ways.
+const reaching: [string, (type: string) => Record<string, string>][] = [
+  ['a parameter', (type) => ({ param: type, body: 'd ? 1 : 2' })],
+  ['a field', (type) => ({ param: `{ readonly at: ${type} }`, body: 'd.at ? 1 : 2' })],
+  ['a call', (type) => ({ param: `() => ${type}`, body: 'd() ? 1 : 2' })],
+  ['a contract', (type) => ({ param: type, body: '1', tag: '@requires d.dayOfWeek === 8' })],
+];
+test.each(reaching)('a checked function cannot use a type without a model through %s', async (_, reach) => {
+  for (const [type, message] of [
+    ['Temporal.ZonedDateTime', /^(?!.*TS\d)./s],
+    ['Temporal.ZonedDateTme', /TS2724/],
+    ['GPUAdaptr', /TS2552/],
+    ['Missing', /TS2304/],
+  ] as const) {
+    const { param, body, tag = '' } = reach(type);
+    const ts = `/** ${tag}\n * @ensures result === 3 */\nexport function g(d: ${param}): number { return ${body}; }\n`;
+    const js = `/** @param {${param}} d\n * @returns {number}\n * ${tag}\n * @ensures result === 3 */\nexport function g(d) { return ${body}; }\n`;
+    for (const [name, text] of [
+      ['a.ts', ts],
+      ['a.js', js],
+    ] as const) {
+      const report = await check({ [name]: text, 'tsconfig.json': config({ ...ts6, allowJs: true }) });
+      expect(report.verified).toEqual([]);
+      expect(report.messages.join('\n')).toMatch(message);
+    }
+  }
+});
+
+test('options that TypeScript 6 deprecates or changes work as before', async () => {
+  const old = { target: 'es5', lib: ['es2022'], module: 'commonjs', moduleResolution: 'node10', baseUrl: '.' };
+  const node = join(process.cwd(), 'node_modules/@types');
+  const report = await check({
+    // Without `types`, every type package is loaded.
+    'a.ts': `export type Environment = NodeJS.ProcessEnv;\n${positive}`,
+    'tsconfig.json': config({ ...old, types: undefined, typeRoots: [node] }),
+  });
+  expect(report).toEqual({ verified: ['f'], messages: [] });
+});
+
+const base = `/** @invariant this.x >= 0 */
+export class B {
+  x: number = 0;
+  constructor() {}
+  /** @ensures result >= 0 */
+  get(): number { return this.x; }
+  /** @ensures result >= 0 */
+  other(b: B): number { return b.get(); }
+}
+`;
+const importB = "import { B } from './b.js';\n";
+const importUp = "import { B } from '../b.js';\n";
+const derived = (member: string) => importB + `export class D extends B { constructor() { super(); } ${member} }\n`;
+const largest = `import type { uint8 } from '@rattlescript/core';
+/** @ensures result >= a */
+export function largest(a: uint8, b: uint8): uint8 { return Math.max(a, b); }
+`;
+const unit = '/** @ensures result === 1 */\nexport function one(): number { return 1; }\n';
+const methods = ['B.constructor', 'B.get', 'B.other'];
+
+// In Node.js, the code in the second file makes the contract false. The file has no contract, so the project check skips
+// it, and nothing imports it.
+test.each<[string, Record<string, string>, string[], RegExp]>([
+  [
+    'a subclass that overrides a method',
+    { 'b.ts': base, 'd.ts': derived('get(): number { return -1; }') },
+    [],
+    /^B\.get is overridden in D, at d\.ts:2$/,
+  ],
+  [
+    'a subclass that breaks the invariant',
+    { 'b.ts': base, 'd.ts': derived('bad(): void { this.x = -1; }') },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a subclass that breaks the invariant and that only a type import reaches',
+    {
+      'b.ts': "import type { D } from './d.js';\nexport type Sub = D;\n" + base,
+      'd.ts': derived('bad(): void { this.x = -1; }'),
+    },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a subclass that breaks the invariant and that only a dynamic import reaches',
+    {
+      'b.ts': "export const load = () => import('./d.js');\n" + base,
+      'd.ts': derived('bad(): void { this.x = -1; }'),
+    },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a test that a dynamic import of another file reaches',
+    {
+      'b.ts': "export const load = () => import('./d.test.js');\n" + base,
+      'd.test.ts': derived('bad(): void { this.x = -1; }'),
+    },
+    [],
+    /field x is changed in line 2 of d\.test\.ts by code that is not checked/,
+  ],
+  [
+    'a test that a file without a contract imports',
+    { 'b.ts': base, 'c.ts': "import './tests/d.js';", 'tests/d.ts': importUp + 'B.prototype.get = () => -1;' },
+    [],
+    /^The method get may be replaced by code in d\.ts$/,
+  ],
+  [
+    'a write to an object of type any in a file that names the class',
+    { 'b.ts': base, 'd.ts': importB + 'const b: any = new B();\nb.x = -1;' },
+    [],
+    /field x is changed in line 3 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a method of an object literal that writes the field',
+    { 'b.ts': base, 'd.ts': 'export const mixin = { bad() { (this as any).x = -1; } };' },
+    [],
+    /field x is changed in line 1 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a function that writes the field',
+    { 'b.ts': base, 'd.ts': importB + 'export function poke(b: B): void { b.x = -1; }' },
+    [],
+    /field x is changed in line 2 of d\.ts by code that is not checked/,
+  ],
+  [
+    'a subclass of a file that only the skipped file imports',
+    {
+      'b.ts': base,
+      'lib/c.ts': "import { B } from '../b.js';\nexport class C extends B {}",
+      'd.ts': "import { C } from './lib/c.js';\nexport class D extends C { get(): number { return -1; } }",
+      'tsconfig.json': config({}, { include: ['*'] }),
+    },
+    [],
+    /^B\.get is overridden in D, at d\.ts:2$/,
+  ],
+  [
+    'a method that is replaced',
+    { 'b.ts': base, 'd.ts': importB + 'B.prototype.get = () => -1;' },
+    [],
+    /^The method get may be replaced by code in d\.ts$/,
+  ],
+  [
+    'a method that is replaced on an object that can be one of the class',
+    { 'b.ts': base, 'd.ts': 'export const mock = (o: { get: () => number }) => { o.get = () => -1; };' },
+    [],
+    /^The method get may be replaced by code in d\.ts$/,
+  ],
+  [
+    'a built-in that is replaced',
+    { 'a.ts': largest, 'd.ts': 'export const one = 1;\nMath.max = Math.min;' },
+    [],
+    /^Math may be replaced by code that is not checked, at d\.ts:2/,
+  ],
+  [
+    // Another group reports nothing about a function without a contract.
+    'a built-in that a file with a contract replaces',
+    { 'a.ts': largest, 'd.ts': unit + 'export function patch(): void { Math.max = Math.min; }' },
+    ['one'],
+    /^Math may be replaced by code that is not checked, at d\.ts:3/,
+  ],
+  [
+    'a file with a syntax error',
+    { 'a.ts': largest, 'b.ts': base, 'd.ts': 'export class {' },
+    [],
+    /may be replaced by code that is not checked, at d\.ts:1\. TS\d+/,
+  ],
+])('a project check finds %s in a file without a contract', async (_, files, verified, message) => {
+  const { 'tsconfig.json': settings = config(), ...sources } = files;
+  for (const contractsOnly of [true, false]) {
+    const report = await check({ ...sources, 'tsconfig.json': settings }, {}, { contractsOnly });
+    expect(report.verified).toEqual(verified);
+    expect(report.messages).toContainEqual(expect.stringMatching(message));
+  }
+});
+
+// The same with code that changes nothing. A type error or an unsupported form in a skipped file is not reported.
+test.each<[string, string]>([
+  ['a subclass with a member of its own', derived('y = 0; put(): void { this.y = -1; }')],
+  ['a write to another object', importB + 'export const b = new B();\nexport const p = { x: 0 };\np.x = -1;'],
+  ['a method of another class', 'export class Q { get = () => -1; }\nexport const q = new Q();\nq.get = () => -2;'],
+  ['a type error', "import { gone } from 'nowhere';\nexport const n: number = 'a';\ngone(n);"],
+  ['unsupported code', 'export enum E { A }\nconsole.log(E.A);'],
+  ['code in a text', "export const f = new Function('a', 'return a');\neval('f(1)');"],
+  [
+    'a write to an object of type any in a file that does not name the class',
+    'export const f = (o: any) => { o.x = -1; };',
+  ],
+])('a project check accepts %s in a file without a contract', async (_, code) => {
+  const files = { 'a.ts': largest, 'b.ts': base, 'd.ts': code, 'tsconfig.json': config() };
+  for (const contractsOnly of [true, false])
+    expect(await check(files, {}, { contractsOnly })).toEqual({ verified: [...methods, 'largest'], messages: [] });
+});
+
+test('a trusted body in another file of the project is no reason to refuse a function', async () => {
+  const trusted =
+    "/** @trusted @ensures result === 1 */\nexport function one(): number { return eval('1') as number; }\n";
+  const files = { 'a.ts': largest, 'z.ts': trusted, 'tsconfig.json': config() };
+  expect(await check(files, {}, { contractsOnly: true })).toEqual({ verified: ['largest'], messages: [] });
+});
+
+test('a project check looks for writes in a file without a contract that break a numeric type', async () => {
+  const pixel =
+    "import type { uint8 } from '@rattlescript/core';\nexport class P {\n  a: uint8 = 0;\n  /** @ensures result <= 255 */\n  get(): number { return this.a; }\n}\n";
+  const write = (value: string) => `import { P } from './p.js';\nexport const f = (p: P) => { p.a = ${value}; };`;
+  const run = (value: string) => check({ 'p.ts': pixel, 'd.ts': write(value), 'tsconfig.json': config() });
+  expect((await run('256')).messages).toEqual([expect.stringMatching(/Field a is changed in line 2 of d\.ts/)]);
+  expect(await run('1')).toEqual({ verified: ['P.get'], messages: [] });
+});
+
+test('a field that another file gives any number is no proof of the range of a field that copies it', async () => {
+  const files = {
+    'a.ts': `import type { uint8 } from '@rattlescript/core';
+export class Low {
+  n: uint8 = 0;
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+}
+export class Top {
+  m: uint8 = 0;
+  /** @ensures result <= 255 */
+  get(): number { return this.m; }
+  copy(low: Low): void { this.m = low.n; }
+}`,
+    'tsconfig.json': config(),
+  };
+  expect(await check(files)).toEqual({ verified: ['Low.one', 'Top.get'], messages: [] });
+  const store = "import { Low } from './a.js';\nexport function set(low: Low, x: number): void { low.n = x; }";
+  expect(await check({ ...files, 'b.ts': store })).toEqual({
+    verified: ['Low.one'],
+    messages: [expect.stringContaining('Field m is changed in line 11 of a.ts by code that is not checked')],
+  });
+});
+
+test('a wrong value in a file without a contract counts for the fields that can get it', async () => {
+  const label =
+    'export class L {\n  x: string = "a";\n  /** @ensures result.length >= 0 */\n  get(): string { return this.x; }\n}\n';
+  const run = (code: string) =>
+    check({
+      'l.ts': label,
+      'd.ts': `import { L } from './l.js';\ntype D = { p: string; q: string };\nexport function f(l: L) {\n  const d: D = { p: null, q: 'b' };\n  ${code}\n}`,
+      'tsconfig.json': config(),
+    });
+  const wrong = {
+    verified: [],
+    messages: [expect.stringMatching(/^Field x is given a value of another type in line/)],
+  };
+  expect(await run('l.x = d.q;')).toEqual({ verified: ['L.get'], messages: [] });
+  for (const code of [
+    'l.x = d.p;',
+    'd.q = d.p; l.x = d.q;',
+    'const e = d; e.q = e.p; l.x = d.q;',
+    'const { p } = d; l.x = p;',
+    'const k = "p" as string as "q"; l.x = d[k];',
+    'Object.assign(d, { q: d.p }); l.x = d.q;',
+    'const h = { d }; h.d.q = h.d.p; l.x = d.q;',
+  ])
+    expect(await run(code), code).toEqual(wrong);
+});
+
+const has =
+  '/** @param {ReadonlySet<string>} c @param {string} k @returns {boolean} @ensures result === c.has(k) */\n' +
+  'export function has(c, k) { return c.has(k); }\n';
+const set = '/** @param {Set<string>} c */\nexport function f(c) { ';
+test.each<[string, string, boolean]>([
+  ['the prototype of a function', 'export function Hash() {}\nHash.prototype.has = () => 1;', true],
+  ['the prototype of a class', 'export class Hash {}\nHash.prototype.has = () => 1;', true],
+  ['the prototype of a constant', 'export const Hash = function () {};\nHash.prototype.has = () => 1;', true],
+  [
+    'this in a function that a Set gets',
+    'function wrap() { this.has = () => false; }\nconst c = new Set();\nc.wrap = wrap;\nc.wrap();',
+    false,
+  ],
+  [
+    'a Set that a constructor returns',
+    'class Own { constructor() { return new Set(); } has() {} }\nconst o = new Own();\no.has = () => false;',
+    false,
+  ],
+  ['an object literal', 'const o = { has: () => 1 };\no.has = () => 2;', true],
+  ['a Set', set + 'c.has = () => false; }', false],
+  ['a new Set', 'const c = new Set();\nc.has = () => false;', false],
+  ['another name of a prototype', 'const p = Set.prototype;\np.has = () => false;', false],
+  ['another name of Set', 'const S = Set;\nS.prototype.has = () => false;', false],
+  ['any value', 'export function f(c) { c.has = () => false; }', false],
+  ['any prototype', 'export function f(c) { c.prototype.has = () => false; }', false],
+  ['a function that is a Set', 'export function H() {}\nH = Set;\nH.prototype.has = () => false;', false],
+  ['a variable', 'let H = function () {};\nH = Set;\nH.prototype.has = () => false;', false],
+  ['the prototype of a Set', 'export function H() {}\nH.prototype = Set.prototype;\nH.prototype.has = () => 1;', false],
+  [
+    'the prototype of a Set under another name',
+    'export function H() {}\nconst I = H;\nI.prototype = Set.prototype;\nH.prototype.has = () => 1;',
+    false,
+  ],
+  ['a subclass of Set', 'class S extends Set {}\nS.prototype.has = () => false;', false],
+  ['an empty object', 'const o = {};\no.has = () => 2;', true],
+  ['a Set that a getter gives', 'const o = { get S() { return Set; } };\no.S.prototype.has = () => false;', false],
+  ['a Set in place of a method', 'const o = { S() {} };\no.S = Set;\no.S.prototype.has = () => false;', false],
+  [
+    'a Set for a class',
+    'class Own { has() { return true; } }\n/** @param {Own} o */\nexport function f(o) { o.has = () => false; }\nf(new Set());',
+    false,
+  ],
+  ['a Set in a variable', 'let o = { has: () => true };\no = new Set();\no.has = () => false;', false],
+  ['a default value', 'export function f(o = { has: () => true }) { o.has = () => false; }\nf(new Set());', false],
+  [
+    'a prototype that a function of a function gives',
+    'export function H() {}\nH.share = function (p) { this.prototype = p; };\nH.share(Set.prototype);\nH.prototype.has = () => 1;',
+    false,
+  ],
+  [
+    'an object of a subclass of Set',
+    'class S extends Set { has() { return true; } }\nconst o = new S();\no.has = () => false;',
+    false,
+  ],
+])('a method of %s in another file counts only if it can be one of a built-in', async (_, code, verified) => {
+  const report = await check({ 'a.js': has, 'b.js': code, 'tsconfig.json': config({ allowJs: true }) });
+  expect(report.verified).toEqual(verified ? ['has'] : []);
+  if (!verified) expect(report.messages.join()).toContain('may be replaced');
+});
+
+test('a method that a file without a contract replaces counts for the methods that use it', async () => {
+  const cls = `export class R {
+  /** @ensures result === 1 */
+  a(): number { return 1; }
+  /** @ensures result === 1 */
+  usesA(): number { return this.a(); }
+  /** @ensures result === 2 */
+  free(): number { return 2; }
+}
+`;
+  const run = (mixin: string) =>
+    check({
+      'r.ts': cls,
+      'd.ts': `import { R } from './r.js';\nconst mixin${mixin};\nObject.assign(R.prototype, mixin);`,
+      'tsconfig.json': config(),
+    });
+  expect(await run(' = { a: () => -1 }')).toEqual({
+    verified: ['R.free'],
+    messages: ['R.a may be replaced by code in d.ts', 'R.a may be replaced by code in d.ts'],
+  });
+  expect((await run(': { a?: () => number } = {};\nconst other = mixin;\nother.a = () => -1')).verified).toEqual([
+    'R.free',
+  ]);
+  expect(await run(' = { b: () => -1 }')).toEqual({ verified: ['R.a', 'R.free', 'R.usesA'], messages: [] });
+  expect((await run(": object = JSON.parse('{}')")).verified).toEqual([]);
+});
+
+test('a project check leaves out the tests without a contract', async () => {
+  const bad = importUp + 'B.prototype.get = () => -1;';
+  const names = ['src/d.test.ts', 'src/d.spec.js', 'test/d.ts', 'tests/d.ts', 'src/__tests__/d.ts', '__mocks__/d.ts'];
+  const files = Object.fromEntries(
+    names.map((name) => [name, name.includes('__tests__') ? bad.replace('../', '../../') : bad]),
+  );
+  const dir = write({
+    'package.json': pkg,
+    'tsconfig.json': config({ allowJs: true }),
+    'b.ts': base,
+    'latest.ts': 'export const latest = 1;',
+    'tests/checked.ts': unit,
+    ...files,
+  });
+  const { files: checked, skipped, tests } = loadProject([], { project: dir });
+  const shown = (paths: string[]) => paths.map((path) => path.slice(dir.length + 1).replaceAll('\\', '/')).toSorted();
+  expect(shown(checked)).toEqual(['b.ts', 'tests/checked.ts']);
+  expect(shown(skipped)).toEqual(['latest.ts']);
+  expect(shown(tests)).toEqual(names.toSorted());
+  expect((await check({ 'tsconfig.json': config(), 'b.ts': base, ...files })).verified).toEqual(methods);
+});

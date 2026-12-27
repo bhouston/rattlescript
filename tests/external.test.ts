@@ -1,3 +1,4 @@
+import { dom, node, packErrors } from './platforms.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,7 +51,7 @@ test('binds receiver fields and arguments at each call under its branch guard', 
     }
   `,
   );
-  expect(await verify([file], { numericMode: 'safe-integer', contracts: [pack], inlineCalls: true })).toEqual({
+  expect(await verify([file, pack], { numericMode: 'safe-integer', inlineCalls: true })).toEqual({
     verified: ['measure'],
     diagnostics: [],
   });
@@ -67,7 +68,7 @@ test('checks each precondition and keeps distinct external results independent',
     { return m.sample() === m.sample(); }
   `,
   );
-  const report = await verify([file], { numericMode: 'safe-integer', contracts: [pack] });
+  const report = await verify([file, pack], { numericMode: 'safe-integer' });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Precondition failed calling Meter.span',
@@ -95,11 +96,11 @@ test.each([
     }
   `,
   );
-  await expect(verify(['examples/native/clamp.rts'], { contracts: [invalid] })).rejects.toThrow();
+  expect(await packErrors(invalid)).not.toBe('');
 });
 
 test('preserves verified void calls in emitted JavaScript', async () => {
-  const report = await compile(['examples/platform/draw.rts'], { contracts: ['dom'] });
+  const report = await compile(['examples/platform/draw.rts'], { compilerOptions: dom });
   expect(report.diagnostics).toEqual([]);
   const { drawTriangle } = await import(
     /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript)
@@ -136,7 +137,7 @@ test('checks graphics argument bounds and enum membership at the call site', asy
     }
   `,
   );
-  const report = await compile([file], { numericMode: 'safe-integer', contracts: ['dom'] });
+  const report = await compile([file], { numericMode: 'safe-integer', compilerOptions: dom });
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Precondition failed calling WebGLRenderingContext.drawArrays',
@@ -164,7 +165,7 @@ test('uses a variable-width Buffer read contract and a typed array search guaran
     { return bytes.indexOf(value); }
   `,
   );
-  const report = await verify([file], { numericMode: 'safe-integer', contracts: ['node', 'es'] });
+  const report = await verify([file], { numericMode: 'safe-integer', compilerOptions: node });
   expect(report.verified.toSorted()).toEqual(['find', 'lastThree']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(
     Array(2).fill('Precondition failed calling Buffer.readUIntLE'),
@@ -187,9 +188,7 @@ test('checks float64 static methods without assuming integer results or acceptin
   expect(report.verified).toEqual(['root']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(Array(2).fill('Precondition failed calling Math.sqrt'));
   const integer = fixture('integer.rts', 'function bad(): number { return Math.sqrt(2); }');
-  expect((await verify([integer], { numericMode: 'safe-integer', contracts: ['es'] })).diagnostics[0]?.message).toMatch(
-    /float64/,
-  );
+  expect((await verify([integer], { numericMode: 'safe-integer' })).diagnostics[0]?.message).toMatch(/float64/);
 });
 
 test('void entry points can establish argument bounds with preconditions and guards', async () => {
@@ -204,7 +203,7 @@ test('void entry points can establish argument bounds with preconditions and gua
     }
   `,
   );
-  const report = await compile([file], { numericMode: 'safe-integer', contracts: ['dom'] });
+  const report = await compile([file], { numericMode: 'safe-integer', compilerOptions: dom });
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs[0].declarations).toContain('): void');
 });
@@ -220,7 +219,7 @@ test('rejects a detached precondition even if the method has a valid guarantee',
     }
   `,
   );
-  await expect(verify(['examples/native/clamp.rts'], { contracts: [invalid] })).rejects.toThrow(/contract tag/);
+  expect(await packErrors(invalid)).toMatch(/contract tag/);
 });
 
 test('checks definedness and never assumes a guarantee before proving its precondition', async () => {
@@ -245,7 +244,7 @@ test('checks definedness and never assumes a guarantee before proving its precon
     function overflow(g: Guard): void { g.increment(9007199254740991); }
   `,
   );
-  const report = await verify([file], { numericMode: 'safe-integer', contracts: [local] });
+  const report = await verify([file, local], { numericMode: 'safe-integer' });
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Precondition failed calling Guard.positive',
     'Unsafe integer arithmetic',
@@ -261,7 +260,7 @@ test('rejects external calls in proof-only expressions', async () => {
     { return 0; }
   `,
   );
-  expect((await verify([file], { numericMode: 'safe-integer', contracts: [pack] })).diagnostics[0]?.message).toMatch(
+  expect((await verify([file, pack], { numericMode: 'safe-integer' })).diagnostics[0]?.message).toMatch(
     /executable code/,
   );
 });
@@ -276,8 +275,7 @@ test('mixed functions retain integer method bounds and floating-point static res
     { return Math.sqrt(b.readUIntLE(i, 2)); }
   `,
   );
-  // Binary64 proof that can exceed the default per-query budget on a loaded CI runner (#214).
-  expect(await verify([file], { contracts: ['es', 'node'], queryTimeoutMs: 10000 })).toEqual({
+  expect(await verify([file], { compilerOptions: node })).toEqual({
     verified: ['rootOfValue'],
     diagnostics: [],
   });
@@ -285,13 +283,68 @@ test('mixed functions retain integer method bounds and floating-point static res
 
 test.each([
   ['read<T>(): number;', 'simple method signature'],
-  ['read(value?: number): number;', 'simple required scalar parameter'],
+  ['read(...value: number[]): number;', 'simple scalar parameter'],
+  [
+    '/** @ensures value !== undefined */\nread(value: number): number;',
+    'Expected an optional parameter before undefined',
+  ],
+  [
+    '/** @ensures this === undefined */\nread(value?: number): number;',
+    'Expected an optional parameter before undefined',
+  ],
+  [
+    'readonly text: string | null;\n/** @requires this.text.length > 0 */\nread(): number;',
+    'Unsupported expression in @requires: this.text',
+  ],
   ['read(result: number): number;', 'Reserved or duplicate parameter'],
-  ['read(): string;', 'scalar or void return type'],
+  ['read(): symbol;', 'scalar or void return type'],
   ['/** @float64 @requires true */\nread(): number;', 'single @float64 marker'],
   ['/** @ensures true */\nread(): void;', 'Void methods only support'],
+  ['/** @ensures result.length > 0 */\nread(): number;', 'Unsupported expression in @ensures: result.length'],
+  ['/** @ensures result?.length > 0 */\nread(): string;', 'Unsupported expression in @ensures: result?.length'],
+  ['/** @ensures result.size > 0 */\nread(): string;', 'Unsupported expression in @ensures: result.size'],
 ])('rejects invalid contract pack signature %s', async (signature, message) => {
-  const method = signature.startsWith('/**') ? signature : '/** @requires true */\n' + signature;
+  const method = signature.includes('/**') ? signature : '/** @requires true */\n' + signature;
   const path = fixture('signature.d.ts', 'interface Meter {\n' + method + '\n}');
-  await expect(verify(['examples/native/clamp.rts'], { contracts: [path] })).rejects.toThrow(message);
+  expect(await packErrors(path)).toMatch(message);
+});
+
+test('string parameters, results and clauses constrain calls', async () => {
+  const local = fixture(
+    'names.d.ts',
+    `interface Names {
+  readonly prefix: string;
+  /** @requires key !== '' && key.length <= this.prefix.length
+   * @ensures result === key || result === 'none'
+   * @ensures result.length > 0 */
+  find(key: string): string;
+}`,
+  );
+  const file = fixture(
+    'names.rts',
+    `
+    function good(n: Names): boolean
+      requires n.prefix.length >= 1;
+      ensures result;
+    { const found = n.find("a"); return found === "a" || found === "none"; }
+    function empty(n: Names): string { return n.find(""); }
+    function long(n: Names): string requires n.prefix === "a"; { return n.find("ab"); }
+    function other(n: Names): boolean
+      requires n.prefix.length >= 1;
+      ensures result;
+    { return n.find("a") === "a"; }
+    function fresh(n: Names): boolean
+      requires n.prefix.length >= 1;
+      ensures result;
+    { const a = n.find("a"); const b = n.find("a"); return a === b; }
+  `,
+  );
+  const report = await verify([file, local]);
+  expect(report.verified).toEqual(['good']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Precondition failed calling Names.find',
+    'Precondition failed calling Names.find',
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
 });

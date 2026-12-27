@@ -12,6 +12,7 @@ const file = join(dir, 'Box.js');
 const options = { isolated: true, numericMode: 'float64' } as const;
 const helpers = `
 export class Vector {
+  x = 0;
   /** @param {number} x
    * @writes this.x
    * @ensures Object.is(this.x,x)
@@ -21,8 +22,9 @@ export class Vector {
 /** @invariant this.radius >= 0 */
 export class Sphere {
   constructor(){
+    this.radius = 0;
     /** @type {Vector} */
-    this.center = null;
+    this.center = new Vector();
   }
   /** @writes this.radius
    * @ensures this.radius === 2
@@ -31,13 +33,14 @@ export class Sphere {
 }`;
 const box = `
 import {Vector,Sphere} from './shapes.js';
-/** @invariant this.min.x <= this.max.x */
+/** @invariant this.size >= 0 */
 class Box {
+  size = 0;
   constructor(){
     /** @type {Vector} */
-    this.min = null;
+    this.min = new Vector();
     /** @type {Vector} */
-    this.max = null;
+    this.max = new Vector();
   }
   /** @param {Sphere} target
    * @requires target.center !== this.min
@@ -95,6 +98,8 @@ test('checks an imported invariant before returning to the caller and invalidate
 test('checks receiver invariant even if the explicit postcondition says nothing about it', async () => {
   const shift = `/** @invariant this.lo <= this.hi */
     class Span {
+      lo = 0;
+      hi = 0;
       /** @ensures result === this */
       reset(){this.lo=this.hi;return this;}
     }`;
@@ -116,6 +121,7 @@ test('fork Box3 target sharing mutates either endpoint', async () => {
 });
 test('rejects temporary writes even if restored on return', async () => {
   const text = `class V {
+    x = 0;
     /** @preserves this.x
      * @ensures Object.is(this.x,old(this.x))
      */
@@ -129,7 +135,7 @@ test('compose actual fork Vector3 writes through a nested sphere center', async 
     export class Sphere {
       constructor(){
         /** @type {Vector3} */
-        this.center=null;
+        this.center=new Vector3();
       }
     }`;
   const text = `import {Vector3} from './Vector3.js';
@@ -137,7 +143,7 @@ test('compose actual fork Vector3 writes through a nested sphere center', async 
   class Box{
     constructor(){
       /** @type {Vector3} */
-      this.min=null;
+      this.min=new Vector3();
     }
     /** @param {Sphere} target
      * @requires this.min !== target.center

@@ -11,6 +11,7 @@
     "vitest.config.ts",
     "packages/core/src",
     "packages/cli/src",
+    "packages/typescript-plugin/src",
     "packages/three/**/*.ts"
   ]
 }

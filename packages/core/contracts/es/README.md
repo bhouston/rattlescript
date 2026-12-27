@@ -1,12 +1,25 @@
 # ECMAScript contracts
 
-Load the [ES pack](index.d.ts) when checking code that uses the supported JavaScript built-ins.
+The [ES pack](index.d.ts) is always loaded. It describes the supported JavaScript built-ins.
 
 ```sh
-pnpm rts check --contracts es examples/platform/es.rts examples/platform/pixel.rts
+rts check es.rts pixel.rts
 ```
 
-The [audio example](../../../../examples/platform/es.rts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak.
+The [audio example](../../../../examples/platform/es.rts) reads the last two bytes of a view. Its precondition establishes that both bytes exist. The signed read produces a value between −32,768 and 32,767, then the function limits the sample to the requested peak. The [date example](../../../../examples/platform/dates.rts) turns a weekday into a Monday-first column.
+
+| File                                   | Interfaces                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [math.d.ts](math.d.ts)                 | `Math`                                                                                             |
+| [number.d.ts](number.d.ts)             | `NumberConstructor`                                                                                |
+| [date.d.ts](date.d.ts)                 | `Date`                                                                                             |
+| [array-buffer.d.ts](array-buffer.d.ts) | `ArrayBuffer`, `SharedArrayBuffer`, `ArrayBufferView`                                              |
+| [data-view.d.ts](data-view.d.ts)       | `DataView`                                                                                         |
+| [typed-arrays.d.ts](typed-arrays.d.ts) | Signed and unsigned 8-, 16- and 32-bit arrays, `Uint8ClampedArray`, `Float32Array`, `Float64Array` |
+| [bigint.d.ts](bigint.d.ts)             | `BigInt64Array`, `BigUint64Array`                                                                  |
+| [regexp.d.ts](regexp.d.ts)             | `RegExpExecArray`                                                                                  |
+
+`string`, arrays, `Map` and `Set` need no pack. See [strings](../../../docs/docs/strings.md) and [what is supported](../../../docs/docs/supported.md).
 
 ## Numbers and Math
 
@@ -29,41 +42,94 @@ The safe integer bounds and `Math.abs`, `Math.sign`, `Math.min` and `Math.max` a
 
 ### Floating-point Math calls
 
-In float64 mode, RattleScript checks these additional calls in executable code. Every argument must exclude NaN. A finite argument must also exclude both infinities. Use `Number.isFinite(x)` or `!Number.isNaN(x)` in a precondition or branch guard as appropriate.
+In float64 and mixed mode, RattleScript checks these additional calls in executable code. Every argument must exclude NaN, except for `tan`. A finite argument must also exclude both infinities. Use `Number.isFinite(x)` or `!Number.isNaN(x)` in a precondition or branch guard as appropriate.
 
-| Method on `Math`                | Input domain        | Result guarantee                                                          |
-| ------------------------------- | ------------------- | ------------------------------------------------------------------------- |
-| `sqrt(x)`                       | `x >= 0`            | Nonnegative                                                               |
-| `cbrt(x)`                       | Any non-NaN value   | Nonnegative for nonnegative inputs and nonpositive for nonpositive inputs |
-| `hypot(x, y)`                   | Two non-NaN values  | Nonnegative                                                               |
-| `exp(x)`                        | Any non-NaN value   | Nonnegative, including zero on underflow. At most 1 for `x <= 0`          |
-| `log(x)`, `log2(x)`, `log10(x)` | `x >= 0`            | Nonpositive for `x <= 1` and nonnegative for `x >= 1`                     |
-| `sin(x)`, `cos(x)`              | Finite              | Between −1 and 1 inclusive                                                |
-| `tan(x)`                        | Any binary64 value  | Zero at either signed zero. No other accuracy or range guarantee.         |
-| `asin(x)`                       | `-1 <= x && x <= 1` | Strictly between −2 and 2 radians                                         |
-| `acos(x)`                       | `-1 <= x && x <= 1` | At least 0 and below 4 radians                                            |
-| `atan(x)`                       | Any non-NaN value   | Strictly between −2 and 2 radians                                         |
-| `atan2(y, x)`                   | Two non-NaN values  | Strictly between −4 and 4 radians                                         |
+| Method on `Math`                | Input domain            | Result guarantee                                                                        |
+| ------------------------------- | ----------------------- | --------------------------------------------------------------------------------------- |
+| `random()`                      | No arguments            | At least 0 and below 1. Each call gives an unrelated value.                             |
+| `sqrt(x)`                       | `x >= 0`                | The correctly rounded square root                                                       |
+| `pow(x, y)`                     | Non-NaN `x`, finite `y` | See [below](#powers)                                                                    |
+| `cbrt(x)`                       | Any non-NaN value       | Has the sign of `x`. Finite for finite `x`.                                             |
+| `hypot(x, y)`                   | Two non-NaN values      | Nonnegative. Zero if both are zero. Finite if neither exceeds 1e150 in size.            |
+| `exp(x)`                        | Any non-NaN value       | Nonnegative. At most 1 for `x <= 0`. Exactly 1 at zero.                                 |
+|                                 |                         | Above 0.5 for `x >= 0`, positive for `x >= -700` and finite for `x <= 709`              |
+| `expm1(x)`                      | Any non-NaN value       | Has the sign of `x`. At least −1. Finite for `x <= 709`.                                |
+| `log(x)`, `log2(x)`, `log10(x)` | `x >= 0`                | Nonpositive for `x <= 1` and nonnegative for `x >= 1`. Finite for finite `x > 0`.       |
+| `log1p(x)`                      | `x >= -1`               | Has the sign of `x`. Finite for finite `x > -1`.                                        |
+| `sin(x)`, `cos(x)`              | Finite                  | Between −1 and 1 inclusive. Exactly 0 and 1 at zero.                                    |
+| `tan(x)`                        | Any binary64 value      | Zero at either signed zero. Finite for finite `x`.                                      |
+| `asin(x)`                       | `-1 <= x && x <= 1`     | Has the sign of `x`. Strictly between −2 and 2 radians.                                 |
+| `acos(x)`                       | `-1 <= x && x <= 1`     | At least 0 and below 4 radians. Below 2 for `x >= 0`, above 1 for `x <= 0`, 0 at 1.     |
+| `atan(x)`                       | Any non-NaN value       | Has the sign of `x`. Strictly between −2 and 2 radians.                                 |
+| `atan2(y, x)`                   | Two non-NaN values      | Strictly between −4 and 4 radians. Has the sign of a nonzero `y`. Within 2 for `x > 0`. |
+| `sinh(x)`, `asinh(x)`           | Any non-NaN value       | Has the sign of `x`. Finite up to 709 and 1e150 in size.                                |
+| `cosh(x)`                       | Any non-NaN value       | Above 0.5. Exactly 1 at zero. Finite up to 709 in size.                                 |
+| `tanh(x)`                       | Any non-NaN value       | Has the sign of `x`. Between −1 and 1 inclusive.                                        |
+| `acosh(x)`                      | `x >= 1`                | Nonnegative. Zero at 1. Below 1,000 for `x <= 1e150`.                                   |
+| `atanh(x)`                      | `-1 <= x && x <= 1`     | Has the sign of `x`. Strictly between −100 and 100 unless `x` is −1 or 1.               |
 
-[ECMAScript Math functions](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-function-properties-of-the-math-object) can use implementation-dependent approximations. These contracts trust the host to preserve the listed ranges. They leave rounding unspecified. A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero. [Math.exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp) returns exactly 1 at either zero and +0 at negative infinity. Between them the contract trusts the host's approximation not to exceed 1. It claims no strict bound or monotonicity, and no upper bound for positive inputs.
+"Has the sign of `x`" allows a zero result for any `x`.
+
+[ECMAScript Math functions](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-function-properties-of-the-math-object) can use implementation-dependent approximations. The specification fixes only special cases, such as [Math.exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp) at zero and at the infinities. Elsewhere these contracts trust the host's approximation to preserve the listed ranges, which follow from the mathematical function and mostly leave room for error. The exact limits at 0, 1 and −1 leave none. The contracts claim no monotonicity and no accuracy. A bound that approximation could cross from above, such as `Math.exp(x) >= 1` for positive `x`, is widened to 0.5.
+
+A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero.
+
+#### Powers
+
+[Math.pow](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-exponentiate) returns NaN for a base of 1 or −1 and an infinite exponent, so the exponent must be finite. The `**` operator is unsupported.
+
+| When                                       | `Math.pow(x, y)` |
+| ------------------------------------------ | ---------------- |
+| `y === 0`                                  | 1                |
+| `x === 0 && y > 0`                         | 0                |
+| `x > 0`, or `x === 0 && y >= 0`            | Nonnegative      |
+| `0 <= x && x <= 1 && y >= 0`               | At most 1        |
+| `x >= 1 && y <= 0`                         | At most 1        |
+| `x >= 1 && y >= 0`                         | Above 0.5        |
+| `0 <= x && x <= 10 && 0 <= y && y <= 300`  | Below 1e301      |
+| `0 <= x && x <= 1e100 && 0 <= y && y <= 3` | Below 1e301      |
+
+A negative base has no guarantee, because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
+
+## Dates
+
+Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-properties-of-the-date-prototype-object) as a parameter in mixed mode. Every getter returns NaN for an invalid date and for no other, so check for it before you use the value. The guarantees below hold for local and UTC getters.
+
+| Getter                         | Result when it is not NaN                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `getTime()`, `valueOf()`       | Between −8.64e15 and 8.64e15                                                                                             |
+| `getFullYear()`                | Between −271,821 and 275,760                                                                                             |
+| `getMonth()`                   | A whole number from 0 to 11                                                                                              |
+| `getDate()`                    | A whole number from 1 to 31                                                                                              |
+| `getDay()`                     | A whole number from 0 to 6                                                                                               |
+| `getHours()`                   | A whole number from 0 to 23                                                                                              |
+| `getMinutes()`, `getSeconds()` | Between 0 and 59                                                                                                         |
+| `getMilliseconds()`            | Between 0 and 999                                                                                                        |
+| `getTimezoneOffset()`          | Between −1,560 and 1,560, from the widest offsets in [RFC 9636](https://www.rfc-editor.org/rfc/rfc9636.html#section-3.2) |
+
+`Date.now()` gives a whole number between −8.64e15 and 8.64e15, never NaN, in executable code. That is the range of a time value in the language, so the result can be negative. Each call gives an unrelated value, because the clock of the host can be set back.
+
+After a NaN check, a value marked as a whole number can be assigned to an `int`. `getTime()` and `valueOf()` give the same time value each time. Each call of another getter gives an unrelated result, so store it in a local. A NaN check on one getter also holds for the others of the same `Date`. See [Dates](../../../docs/docs/supported.md#dates) for `new Date(x)` and for what is unsupported.
 
 ## Buffers and views
 
-- `ArrayBuffer` exposes `byteLength`.
+- `ArrayBuffer`, `SharedArrayBuffer` and `ArrayBufferView` expose `byteLength`. `ArrayBufferView` also exposes `byteOffset`. Every view and typed array has its `buffer`, which can be shared memory.
 - `DataView` exposes `byteLength`, `byteOffset`, and the integer readers `getInt8`, `getUint8`, `getInt16`, `getUint16`, `getInt32` and `getUint32`. For a read of width `w`, the caller must establish `0 <= offset && offset <= view.byteLength - w`. Offsets are relative to the view. The optional boolean byte order argument on multibyte reads is evaluated and checked. Both orders have the same output range.
+- `DataView` also has `getFloat32`, `getFloat64`, `getBigInt64` and `getBigUint64` in executable code, with the same offset rule. Pass the byte order explicitly, as in `view.getFloat64(0, false)`. A `getFloat32` result is a `float32`, and both floating-point readers can return NaN or infinity. The BigInt readers return the full signed or unsigned 64-bit range. Two reads of the same bytes are not known to be equal.
+- `Float32Array`, `Float64Array`, `BigInt64Array` and `BigUint64Array` expose the same size fields as the integer arrays below. Read an element with `a.at(i)`. Indexing with `a[i]` is unsupported for these types.
 - Signed and unsigned 8-, 16- and 32-bit integer typed arrays and `Uint8ClampedArray` expose `length`, `byteOffset`, `byteLength` and `BYTES_PER_ELEMENT`. Indexing requires `0 <= index && index < array.length`. The [pixel example](../../../../examples/platform/pixel.rts) proves a channel stays in range.
 
 The model assumes valid attached buffers, stable sizes and offsets, and ordinary host implementations. Field ranges are independent. The verifier does not derive a relationship between `byteLength` and `length`. Indexed reads from a given typed array use a stable sequence of integers. DataView reads decode shared bytes within one view, using big endian by default or little endian when the flag is true. The model does not infer shared storage between different parameters. Contents must stay stable during a verified call.
 
-## Integer typed array methods
+## Typed array methods
 
-The [typed array methods](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-properties-of-the-%typedarray%-prototype-object) below take one safe integer argument. Use them in executable code. The verifier checks the argument and assumes the result satisfies the method's contract.
+The [typed array methods](https://tc39.es/ecma262/multipage/indexed-collections.html#sec-properties-of-the-%typedarray%-prototype-object) below take one argument, and searches also take an optional start index. An index is a safe integer. A search value is a safe integer for integer arrays, a number for floating-point arrays and a bigint for BigInt arrays. Use them in executable code. The verifier checks the argument and assumes the result satisfies the method's contract.
 
-| Call                               | What RattleScript checks or proves                                                     |
-| ---------------------------------- | -------------------------------------------------------------------------------------- |
-| `a.at(i)`                          | Requires `-a.length <= i && i < a.length`. The result is in the array's element range. |
-| `a.indexOf(x)`, `a.lastIndexOf(x)` | Returns −1 or a valid index. An empty array or an out-of-range value always gives −1.  |
-| `a.includes(x)`                    | A match implies that the array is nonempty and `x` is in the element range.            |
+| Call                               | What RattleScript checks or proves                                                                                                                                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `a.at(i)`                          | Requires `-a.length <= i && i < a.length`. The result is in the array's element range.                                                                                                                                                             |
+| `a.indexOf(x)`, `a.lastIndexOf(x)` | Returns −1 or a valid index. An empty array, NaN, or a value outside an integer or BigInt element range gives −1. With a start index `s`, a match from `indexOf` is not before `s`, and a match from `lastIndexOf` is not after a nonnegative `s`. |
+| `a.includes(x)`                    | A match implies that the array is nonempty and, for integer and BigInt arrays, that `x` is in the element range. NaN can match in a floating-point array.                                                                                          |
 
 For example, a negative index counts from the end. The precondition rules out an `undefined` result.
 
@@ -77,3 +143,7 @@ export function lastSample(samples: Int16Array): number
 ```
 
 Searches compare the input directly, so a `Uint8Array` cannot match 256 even though storing 256 would wrap to zero. Supply ordinary typed arrays with the standard methods. In particular, Node's `Buffer` overrides search methods and can convert the input before searching. The model treats each method result independently and does not connect it to indexed reads or other searches. Use `a[i]` for proofs that depend on the exact value at an index.
+
+## Regular expression matches
+
+`RegExpExecArray` exposes [`index`](https://tc39.es/ecma262/multipage/text-processing.html#sec-regexpbuiltinexec), the nonnegative position of the match, and `input`, the string that was searched. The matched text is not modeled. The object must come from a match and stay unchanged.

@@ -24,9 +24,9 @@ test('CLI separates verification failures from usage errors', () => {
   expect(error.status).toBe(1);
   expect(error.stderr).toContain('Precondition failed calling withdraw');
   expect(error.stderr).toContain('balance = 0');
-  const empty = spawnSync(process.execPath, [...cli, 'check'], { encoding: 'utf8' });
-  expect(empty.status).toBe(2);
-  expect(empty.stderr).toContain('Usage: rts <command> --help');
+  const usage = spawnSync(process.execPath, [...cli, 'check', '--nope'], { encoding: 'utf8' });
+  expect(usage.status).toBe(2);
+  expect(usage.stderr).toContain('Usage: rts <command> --help');
 }, 15000);
 
 test('OpenCLI describes the same file commands and flags as help', () => {
@@ -36,10 +36,11 @@ test('OpenCLI describes the same file commands and flags as help', () => {
     'rts check',
     'rts explore-aliases',
     'rts explore-numerics',
+    'rts suggest',
   ]);
   for (const name of ['check', 'build']) {
     const command = commands['rts ' + name];
-    expect(command.args).toMatchObject([{ name: 'files', required: true, variadic: true }]);
+    expect(command.args).toMatchObject([{ name: 'files', required: false, variadic: true }]);
     const help = run(name, '--help');
     expect(help).toContain(`rts ${name} `);
     for (const flag of command.flags) expect(help).toContain('--' + flag.name);

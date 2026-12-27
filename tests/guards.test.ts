@@ -1,5 +1,7 @@
+import { node } from './platforms.js';
 import { guardExports } from '../packages/core/src/guards.js';
-import type { Expr, Fn } from '../packages/core/src/ir.js';
+import { lower } from '../packages/core/src/frontend.js';
+import type { Diagnostic, Expr, Fn } from '../packages/core/src/ir.js';
 import { parse } from '../packages/core/src/syntax.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile } from '../packages/core/src/verify.js';
+import ts from 'typescript';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-guards-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -105,7 +108,7 @@ test('unsupported proofs and external object parameters block all emission', asy
   const report = await compile([clamp, 'examples/native/byte.rts'], checked);
   expect(report.outputs).toEqual([]);
   expect(report.diagnostics[0].message).toMatch(/Unsupported precondition/);
-  const packed = await compile(['examples/platform/buffer.rts'], { ...checked, contracts: ['node'] });
+  const packed = await compile(['examples/platform/buffer.rts'], { ...checked, compilerOptions: node });
   expect(packed.outputs).toEqual([]);
   expect(packed.diagnostics[0].message).toMatch(/Checked exports require/);
 });
@@ -188,4 +191,62 @@ test('guard emission preserves a folded negative zero and rejects proof-only tol
   expect(guardExports(javascript, [{ ...fn, requires: [tolerance] }], parsed).diagnostics).toMatchObject([
     { message: 'Unsupported precondition in checked export accept' },
   ]);
+  const proofOnly: Expr = { kind: 'call', name: 'finite', args: [input], loc };
+  const binding: Expr = { kind: 'binding', name: 'local', value: proofOnly, body: input, loc };
+  expect(guardExports(javascript, [{ ...fn, requires: [binding] }], parsed).diagnostics).toMatchObject([
+    { message: 'Unsupported precondition in checked export accept' },
+  ]);
+});
+
+test('checked export guards execute lowered callback bindings with branches and collision-free names', async () => {
+  const text = `
+    import { requires } from '@rattlescript/core';
+    export function accept(xs: readonly bigint[], __rts_callback_1: bigint): bigint {
+      requires(xs.every(x => {
+        const y = x + __rts_callback_1;
+        if (x > 0n) { const y = x + __rts_callback_1 + 1n; return y > 1n; }
+        return y >= 0n;
+      }));
+      return __rts_callback_1;
+    }`;
+  const source = ts.createSourceFile('callback.ts', text, ts.ScriptTarget.ES2022, true);
+  const options: ts.CompilerOptions = { types: [], target: ts.ScriptTarget.ES2022 };
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
+  const program = ts.createProgram([source.fileName], options, host);
+  const lowered = lower(source, program.getTypeChecker());
+  expect(lowered.diagnostics).toEqual([]);
+  const javascript = 'export function accept(xs, __rts_callback_1) { return __rts_callback_1; }';
+  const parsed = { text, bind: () => {}, original: (d: Diagnostic) => d };
+  const guarded = guardExports(javascript, lowered.functions, parsed);
+  expect(guarded.diagnostics).toEqual([]);
+  const { accept } = await load(guarded.javascript);
+  expect(accept([1n, 0n], 0n)).toBe(0n);
+  expect(accept([-1n], 1n)).toBe(1n);
+  expect(() => accept([-1n], 0n)).toThrow('precondition failed');
+  expect(() => accept([1n], -1n)).toThrow('precondition failed');
+});
+
+test('checked export guards evaluate string callback bindings', async () => {
+  const text = `
+    import { requires } from '@rattlescript/core';
+    export function accept(xs: readonly bigint[]): bigint {
+      requires(xs.every(x => { const label: string = x >= 0n ? 'yes' : 'no'; return label === 'yes'; }));
+      return 1n;
+    }`;
+  const source = ts.createSourceFile('strings.ts', text, ts.ScriptTarget.ES2022, true);
+  const options: ts.CompilerOptions = { types: [], target: ts.ScriptTarget.ES2022 };
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
+  const program = ts.createProgram([source.fileName], options, host);
+  const lowered = lower(source, program.getTypeChecker());
+  expect(lowered.diagnostics).toEqual([]);
+  const parsed = { text, bind: () => {}, original: (d: Diagnostic) => d };
+  const guarded = guardExports('export function accept(xs) { return 1n; }', lowered.functions, parsed);
+  expect(guarded.diagnostics).toEqual([]);
+  const { accept } = await load(guarded.javascript);
+  expect(accept([0n, 1n])).toBe(1n);
+  expect(() => accept([-1n])).toThrow('precondition failed');
 });

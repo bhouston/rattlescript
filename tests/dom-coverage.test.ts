@@ -1,3 +1,4 @@
+import { dom } from './platforms.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function check(source: string) {
   const file = join(dir, 'dom.rts');
   writeFileSync(file, source);
-  return verify([file], { numericMode: 'safe-integer', contracts: ['dom'] });
+  return verify([file], { numericMode: 'safe-integer', compilerOptions: dom });
 }
 
 test('DOM offsets and lengths use their Web IDL bounds, including signed layout positions', async () => {

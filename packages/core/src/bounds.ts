@@ -30,7 +30,7 @@ export interface BoundResult {
 const tiny = Number.MIN_VALUE;
 
 const largest = Number.MAX_VALUE;
-function hull(values: number[]): Binary64Range {
+export function hull(values: number[]): Binary64Range {
   const ordered = values.filter((x) => !Number.isNaN(x));
   return {
     min: ordered.length ? Math.min(...ordered) : NaN,
@@ -57,7 +57,7 @@ function domain(input: Binary64Domain) {
 // On each rectangle of fixed sign and class (infinity, nonzero finite,
 // signed zero, NaN), the rounded basic operations are monotone in each
 // operand or constant. Include both finite neighbors of each discontinuity.
-function corners({ min, max: upper, mayNaN }: Binary64Range) {
+export function corners({ min, max: upper, mayNaN }: Binary64Range) {
   if (Number.isNaN(min)) return [NaN];
   const values = [min];
   if (!Object.is(min, upper)) {
@@ -69,7 +69,7 @@ function corners({ min, max: upper, mayNaN }: Binary64Range) {
   return values;
 }
 
-const operations = new Map<string, (x: number, y: number) => number>([
+export const operations = new Map<string, (x: number, y: number) => number>([
   ['+', (x, y) => x + y],
   ['-', (x, y) => x - y],
   ['*', (x, y) => x * y],

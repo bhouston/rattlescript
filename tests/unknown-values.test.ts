@@ -1,0 +1,687 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import ts from 'typescript';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
+
+// Values of type unknown and any (#390).
+const dir = resolve(mkdtempSync('unknown-values-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+const compilerOptions = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], types: [] };
+function fixture(text: string, extension = '.ts') {
+  const file = join(dir, `case${count++}${extension}`);
+  writeFileSync(file, text);
+  return file;
+}
+async function check(text: string, extension?: string, options: Options = {}) {
+  const { verified, diagnostics } = await verify([fixture(text, extension)], { compilerOptions, ...options });
+  return { verified, diagnostics, messages: diagnostics.map((d) => d.message) };
+}
+async function verifies(text: string, extension?: string, options?: Options) {
+  const names = [...text.matchAll(/^\s*(?:export )?function (\w+)/gm)].map((m) => m[1]);
+  const { verified, messages } = await check(text, extension, options);
+  expect({ verified: verified.toSorted(), messages }).toEqual({ verified: names.toSorted(), messages: [] });
+}
+
+test('verifies functions that test and narrow a value of any type', () =>
+  verifies(`
+/** @ensures result === (typeof value === 'number') */
+export function isNumber(value: unknown): value is number { return typeof value === 'number'; }
+/** @ensures result === (x === null || x === undefined) */
+export function isNil(x: unknown): x is null | undefined { return x == null; }
+/** @ensures result === (value instanceof Date) */
+export function isDate(value: unknown): value is Date { return value instanceof Date; }
+/** @ensures implies(x === null, !result) */
+export function isBlob(x: unknown): x is Blob {
+  if (typeof Blob === 'undefined') { return false; }
+  return x instanceof Blob;
+}
+/** @ensures implies(result, Number.isInteger(value)) */
+export function isLength(value?: any): boolean { return Number.isSafeInteger(value) && (value as number) >= 0; }
+/** @ensures implies(typeof value === 'object', !result || value === null) */
+export function isPrimitive(value: unknown): value is null | undefined | string | number | boolean | symbol | bigint {
+  return value == null || (typeof value !== 'object' && typeof value !== 'function');
+}
+/** @ensures Object.is(result, x) */
+export function id(x: unknown): unknown { return x; }
+/** @ensures result */
+export function same(x: any): boolean { return Object.is(id(x), x); }
+/** @ensures result >= 0 || Number.isNaN(result) || result === -1 */
+export function abs(x: unknown): number { return isNumber(x) ? Math.abs(x) : -1; }
+/** @ensures result === (value === other || (Number.isNaN(value) && Number.isNaN(other))) */
+export function eq(value: any, other: any): boolean {
+  return value === other || (Number.isNaN(value) && Number.isNaN(other));
+}
+/** @ensures typeof x === 'string' ? result === x.length : result === 0 */
+export function size(x: any): number { if (typeof x === 'string') return x.length; return 0; }
+/** @ensures implies(typeof x === 'bigint', result === x + 1n) */
+export function next(x: unknown): bigint { return typeof x === 'bigint' ? x + 1n : 0n; }
+/** @ensures result === (x === true) */
+export function flag(x: unknown): boolean { return typeof x === 'boolean' && x; }
+/** @ensures result === null || result === x */
+export function text(x: unknown): string | null { return typeof x === 'string' ? x : null; }
+/** @ensures x == null ? result === 0 : Object.is(result, x) */
+export function orZero(x: unknown): unknown { return x ?? 0; }
+/** @ensures result === (typeof x === 'symbol' || typeof x === 'function' || typeof x === 'undefined') */
+export function noJson(x: unknown): boolean {
+  return 'symbol' === typeof x || typeof (x) == 'function' || !(typeof x !== 'undefined');
+}
+export function assertNumber(x: unknown): asserts x is number { if (typeof x !== 'number') throw new Error('No number'); }
+/** @ensures Object.is(result, x) */
+export function checked(x: unknown): number { assertNumber(x); return x; }
+/** @requires typeof x === 'number'
+ * @ensures Object.is(result, x) */
+export function cast(x: unknown): number { return x as number; }
+export function calls(x: any): number { return cast(3) + (typeof x === 'number' ? cast(x) : 0); }
+/** @ensures result === 'a' || Object.is(result, x) */
+export function local(x: unknown, n: number): unknown { let y = x; if (n > 0) { y = 'a'; } return y; }
+/** @ensures result.length === xs.length */
+export function captured(xs: readonly number[], x: unknown): readonly number[] {
+  return xs.map((v) => (typeof x === 'number' ? x : v));
+}
+`));
+
+test.each([
+  ['.js', {}],
+  ['.js', { isolated: true }],
+  ['.js', { numericMode: 'float64' }],
+] as [string, Options][])('verifies types in comments (%s, %o)', (extension, options) =>
+  verifies(
+    `
+/**
+ * @param {unknown} x
+ * @returns {boolean}
+ * @ensures result === (typeof x === 'number')
+ */
+export function a(x) { return typeof x === 'number'; }
+/**
+ * @param {*} x
+ * @returns {number}
+ * @ensures Object.is(result, typeof x === 'number' ? x : 0)
+ */
+export function b(x) { if (typeof x == 'number') return x; return 0; }
+/**
+ * @param {any} [x]
+ * @returns {boolean}
+ * @ensures result === (x instanceof Map || Array.isArray(x))
+ */
+export function c(x) { return x instanceof Map || Array.isArray(x); }
+/**
+ * @returns {boolean}
+ * @ensures !result
+ */
+export function d() { return c(); }
+/**
+ * @param {any} x
+ * @returns {number}
+ * @requires typeof x === 'number'
+ */
+export function e(x) { return /** @type {number} */ (x); }
+`,
+    extension,
+    options,
+  ),
+);
+
+test('verifies and builds a .rts file', async () => {
+  const file = fixture(
+    `
+export function isNumber(x: unknown): boolean
+  ensures result === (typeof x === 'number');
+{
+  return typeof x === 'number';
+}
+`,
+    '.rts',
+  );
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  expect(outputs[0]!.declarations).toContain('isNumber(x: unknown): boolean');
+});
+
+const isObject = (contract: string, keyword = 'var') => `
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ * @ensures ${contract}
+ */
+export function isObject(value) {
+  ${keyword} type = typeof value;
+  return value != null && (type == 'object' || type == 'function');
+}`;
+const objectOrFunction = "(typeof value === 'object' || typeof value === 'function')";
+test.each(['const', 'let', 'var'])('verifies a comparison with a typeof that a %s keeps', async (keyword) => {
+  for (const isolated of [false, true]) {
+    await verifies(isObject(`result === (value !== null && ${objectOrFunction})`, keyword), '.js', { isolated });
+    const { verified, diagnostics } = await check(isObject(`result === ${objectOrFunction}`, keyword), '.js', {
+      isolated,
+    });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => [d.message, d.counterexample?.value])).toEqual([['Postcondition failed', 'null']]);
+  }
+});
+
+test('a local keeps the typeof of the value at its declaration', async () => {
+  await verifies(`
+/** @ensures result === (typeof x === 'number') */
+export function assigned(x: any): boolean { const type = typeof x; x = 'a'; return 'number' === type; }
+/** @ensures result === (n > 0 ? typeof x === 'number' : typeof x !== 'string') */
+export function branches(x: any, n: number): boolean {
+  if (n > 0) { var type = typeof x; return type === 'number'; }
+  else { var type = typeof x; return type !== 'string'; }
+}
+/** @ensures result === (typeof x === 'number') */
+export function shadowed(x: any, y: string): boolean {
+  const type = typeof x;
+  { const type = typeof y; if (type !== 'string') return !y; }
+  return type === 'number';
+}
+/** @ensures result === (typeof x === 'number' && typeof y === 'string') */
+export function several(x: any, y: any): boolean {
+  const a = typeof x, b = typeof (y);
+  return a === 'number' && !(b != 'string');
+}
+/** @ensures result === (o.p !== undefined) */
+export function field(o: { readonly p?: number }): boolean { const type = typeof o.p; return type === 'number'; }
+/** @ensures !result */
+export function element(): boolean {
+  const xs: (number | null)[] = [null];
+  const type = typeof xs[0];
+  xs[0] = 1;
+  return type === 'number';
+}
+/** @ensures result === 1 || typeof x === 'number' */
+export function head(x: any): number {
+  for (let i = 0, type = typeof x; i < 1; i++) { x = 1; if (type === 'number') return 2; }
+  return 1;
+}
+/** @ensures result.length === xs.length */
+export function captured(xs: readonly number[], x: any): readonly number[] {
+  const type = typeof x;
+  return xs.map((v) => (type === 'number' ? 1 : v));
+}
+`);
+  const { verified, messages } = await check(`
+/** @ensures result === (typeof x === 'string') */
+export function assigned(x: any): boolean { const type = typeof x; x = 'a'; return type === 'string' || typeof x === 'string'; }
+/** @ensures !result */
+export function iterations(): boolean {
+  let x: any = 'a';
+  let last = false;
+  for (let i = 0; i < 2; i++) { const type = typeof x; x = 1; last = type === 'number'; }
+  return last;
+}
+/** @ensures !result */
+export function element(): boolean {
+  const xs: (number | null)[] = [1];
+  const type = typeof xs[0];
+  xs[0] = null;
+  return type === 'number';
+}
+`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual(Array(3).fill(expect.stringMatching(/^Postcondition failed/)));
+});
+
+test('compiles a local that keeps typeof without a change', async () => {
+  const file = fixture(
+    `
+export function f(x: unknown): boolean
+  ensures result === (typeof x === 'object');
+{
+  const type = typeof x;
+  return type === 'object';
+}
+`,
+    '.rts',
+  );
+  const { outputs, diagnostics } = await compile([file]);
+  expect(diagnostics).toEqual([]);
+  expect(outputs[0]!.javascript).toContain("const type = typeof x;\n    return type === 'object';");
+});
+
+const untested = (op: string) =>
+  `${op} is unsupported on a value of type unknown or any, or of a union such as string | number. Test its type first, as in typeof x === 'number'`;
+const again = 'A local that keeps typeof cannot be assigned again';
+test.each([
+  ["let type = typeof x; type = 'number'; return type === 'number';", again],
+  ["var type = typeof x; if (y === 1) { type = 'string'; } return type === 'number';", again],
+  ["let type = typeof x; [type] = ['number']; return type === 'number';", 'Assignment only supported for let locals'],
+  ["let type = typeof x; return (type = 'number') === 'number';", 'Unsupported binary operator ='],
+  ["let type = typeof x; [1].map((v) => { type = 'number'; return v; }); return type === 'number';", 'Unsupported'],
+  ["var type = typeof x; var type = typeof x; return type === 'number';", 'The var type is declared again'],
+  ['var type = typeof x; { let type = 1; type = 2; } return type === y;', 'typeof is supported only'],
+  ["const r = type === 'number'; var type = typeof x; return r;", 'used before being assigned'],
+  ["const r = type === 'number'; const type = typeof x; return r;", 'used before its declaration'],
+  ["if (y === 1) { var type = typeof x; } return type === 'number';", 'used before being assigned'],
+  ["let type; type = typeof x; return type === 'number';", 'typeof is supported only'],
+  ["const type: string = typeof x; return type === 'number';", 'typeof is supported only'],
+  ["const type = typeof x; return type === 'nothing';", 'no overlap'],
+  ["const type = typeof x; return type === 'number' && x > 0;", untested('>')],
+  ["const type = typeof Blob; return type === 'undefined';", "Unknown or unsupported variable 'Blob'"],
+  ...[
+    'type == null',
+    'type === y',
+    'type === typeof y',
+    'type === other',
+    "typeof type === 'string'",
+    'Array.isArray(type)',
+    'Object.is(type, y)',
+    '!type',
+    'type.length > 6',
+    "`${type}` === 'number'",
+    "(type || 'a') === 'number'",
+  ].map((use) => [`const type = typeof x; const other = typeof y; return ${use};`, 'typeof is supported only']),
+])('refuses a typeof that a local keeps: %s', async (body, message) => {
+  const { verified, messages } = await check(`export function f(x: any, y: any): boolean { ${body} }`);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain(message);
+});
+
+test.each([
+  ['!result', "typeof value === 'bigint' && value > 5n", '6n'],
+  ['result', 'value === value', 'NaN'],
+  ['!result', 'value instanceof Date', /^(function \d+|new Date\(\S+\))$/],
+  ['!result', 'Array.isArray(value)', /^object \d+$/],
+  ['!result', "typeof value === 'symbol'", /^symbol \d+$/],
+  ['!result', "typeof value === 'function'", /^function \d+$/],
+  ['!result', 'Object.is(value, -0)', '-0'],
+  ['!result', "value === 'a'", '"a"'],
+  ['!result', 'value === undefined', 'undefined'],
+  ["result === (typeof value === 'object')", "typeof value === 'object' && value !== null", 'null'],
+])('prints the value that breaks %s for %s', async (contract, body, value) => {
+  const { verified, diagnostics } = await check(
+    `/** @ensures ${contract} */ export function f(value: unknown): boolean { return ${body}; }`,
+  );
+  expect(verified).toEqual([]);
+  expect(diagnostics).toHaveLength(1);
+  expect(diagnostics[0]!.message).toBe('Postcondition failed');
+  const shown = diagnostics[0]!.counterexample?.value ?? '';
+  if (typeof value === 'string') expect(shown).toBe(value);
+  else expect(shown).toMatch(value);
+});
+
+const expected = (sort: string) =>
+  `Expected ${sort}, got a value that can have another type. Test its type first, as in typeof x === 'number'`;
+const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+const typeofOnly = 'typeof is supported only in a comparison with one of its results';
+test.each([
+  ['number', 'return x + 1;', untested('+')],
+  ['number', 'return 1 - x;', untested('-')],
+  ['number', 'return +x;', untested('+')],
+  ['boolean', 'return x < 1;', untested('<')],
+  ['boolean', 'return x == 1;', untested('==')],
+  ['boolean', 'return x == y;', untested('==')],
+  ['string', 'return `${x}`;', textOnly],
+  ['string', "return 'a' + x;", textOnly],
+  ['string', 'return x.toString();', 'Only toString() of a number, bigint, boolean or string is supported'],
+  ['number', 'return x && 1;', expected('float64')],
+  ['number', 'return x.size;', untested('A property or method')],
+  ['number', 'return x[0];', untested('A property or method')],
+  ['number', 'return x();', 'Only direct calls to verified functions are supported'],
+  ['number', 'return x.f();', untested('A property or method')],
+  ['number', 'return x;', expected('float64')],
+  ['number', 'const n: number = x; return n;', expected('float64')],
+  ['number', 'let n = 1; n = x; return n;', expected('number')],
+  ['number', 'return takes(x);', expected('float64')],
+  ['number', 'return Number(x);', untested('Number(x)')],
+  ['bigint', 'return BigInt(x);', untested('BigInt(x)')],
+  ['number', 'return Math.abs(x);', expected('number')],
+  ['number', 'const xs: number[] = [1]; xs.push(x); return 1;', expected('float64')],
+  ['number', 'const xs: number[] = [1]; xs[0] = x; return 1;', expected('float64')],
+  ['{ readonly a: number }', 'return { a: x };', expected('float64')],
+  ['readonly number[]', 'return [x];', expected('float64')],
+  [
+    'unknown',
+    'return same(x);',
+    'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter',
+  ],
+  ['string', 'return typeof x;', typeofOnly],
+  ['boolean', 'return typeof x === typeof y;', typeofOnly],
+  ['0 | 1', 'return x as 0 | 1;', 'The checker cannot prove that the value has this type. Test the value instead'],
+  ['boolean', 'return x instanceof Own;', 'Own must be a supplied function declaration or constant'],
+])('rejects %s: %s', async (result, body, message) => {
+  const { verified, messages } = await check(`
+function takes(n: number): number { return n; }
+function same<T>(x: T): T { return x; }
+${body.includes('Own') ? 'class Own {}' : ''}
+export function f(x: any, y: any): ${result} { ${body} }`);
+  expect(verified).not.toContain('f');
+  expect(messages.at(-1)).toContain(message);
+  expect(messages).toHaveLength(1);
+});
+
+test.each([
+  ['x: { readonly a: unknown }', 'x.a === 1', 'A field of type unknown is unsupported. Declare a scalar type'],
+  [
+    'x: readonly unknown[]',
+    'x.length > 0',
+    'found an array of unknown. Array parameters need elements that are scalars',
+  ],
+  ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
+  ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
+  ['x: object', 'x === null', 'Expected bigint, number, boolean or string'],
+])('rejects a parameter %s', async (parameter, body, message) => {
+  const { verified, messages } = await check(`export function f(${parameter}): boolean { return ${body}; }`);
+  expect(verified).toEqual([]);
+  expect(messages.join()).toContain(message);
+});
+
+const isArrayLike = `
+/** @ensures result === (Number.isSafeInteger(value) && (value as number) >= 0) */
+export function isLength(value?: any): boolean { return Number.isSafeInteger(value) && (value as number) >= 0; }
+export function isArrayLike(value: ((...args: any[]) => any) | null | undefined): value is never;
+export function isArrayLike(value: any): value is { length: number };
+/**
+ * @ensures nothing: implies(value === null || value === undefined || typeof value === 'function', !result)
+ * @ensures text: implies(typeof value === 'string', result)
+ * @ensures exact: value == null || typeof value === 'function' || result === (Number.isSafeInteger(value.length) && (value.length as number) >= 0)
+ */
+export function isArrayLike(value?: any): boolean {
+  return value != null && typeof value !== 'function' && isLength((value as ArrayLike<unknown>).length);
+}`;
+
+test('reads the length of a value of any type', async () => {
+  await verifies(
+    `${isArrayLike.replace(/^export function isArrayLike\(.*;$/gm, '')}
+/** @ensures result >= 0 */
+export function size(x: unknown): number { return isArrayLike(x) ? (x as any[]).length : 0; }
+/** @ensures implies(typeof x === 'string', Object.is(result, x.length)) */
+export function read(x: any): unknown { return x == null ? 0 : x.length; }
+/** @ensures result === 3 */
+export function three(): unknown { return read('abc'); }
+/** @ensures implies(typeof x === 'boolean' || typeof x === 'number' || typeof x === 'symbol', result === undefined) */
+export function none(x: any): unknown { return x == null ? undefined : x.length; }
+/** @ensures result */
+export function same(x: any, y: any): boolean { return x == null || x !== y || Object.is(x.length, y.length); }
+/** @ensures result >= 0 || Number.isNaN(result) || result === -1 */
+export function stored(x: any): number {
+  if (x == null) return -1;
+  const n = x.length;
+  return typeof n === 'number' ? Math.abs(n) : -1;
+}
+/** @requires x != null && x.length === 3
+ * @ensures result === 3 */
+export function given(x: any): unknown { return x.length; }
+`,
+  );
+  const { verified, messages } = await check(`${isArrayLike}
+/** @ensures result >= 0 */
+export function size(x: unknown): number { return isArrayLike(x) ? x.length : 0; }`);
+  expect({ verified: verified.toSorted(), messages }).toEqual({
+    verified: ['isArrayLike', 'isLength', 'size'],
+    messages: [],
+  });
+});
+
+const notNumber = 'can be something other than number';
+test.each([
+  ['any length', 'x != null && typeof x.length === "number" && !Number.isInteger(x.length)', 'Postcondition failed'],
+  ['a negative length', 'x != null && x.length === -5', 'Postcondition failed'],
+  ['no length', 'x != null && x.length === undefined', 'Postcondition failed'],
+  ['a text as the length', 'x != null && typeof x.length === "string"', 'Postcondition failed'],
+  ['a function with a length', 'typeof x === "function" && x.length === 2', 'Postcondition failed'],
+  ['two objects', 'x != null && y != null && !Object.is(x.length, y.length)', 'Postcondition failed'],
+  ['null', 'x.length === 0', 'x can be null or undefined'],
+  ['a cast', 'x != null && (x as ArrayLike<number>).length > 0', notNumber],
+  ['a literal type', 'x != null && (x as { length: 5 }).length === 5', 'cannot prove that the length has this type'],
+  ['another property', 'x != null && x.width === 0', 'A property or method is unsupported'],
+  ['an optional chain', 'x?.length === 0', 'Optional chaining is unsupported'],
+])('does not prove more than is known of %s', async (_, body, message) => {
+  const { verified, messages } = await check(`
+/** @ensures !result */
+export function f(x: any, y: any): boolean { return ${body}; }`);
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('checks a precondition about the length of a value of any type at run time', async () => {
+  const file = fixture(`
+/** @requires x != null && x.length === 3
+ * @ensures result === 3 */
+export function given(x: any): unknown { return x.length; }`);
+  const { outputs, diagnostics } = await compile([file], { checkedExports: true, compilerOptions });
+  expect(diagnostics).toEqual([]);
+  const { given } = await import(
+    /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
+  );
+  expect(given('abc')).toBe(3);
+  for (const x of ['ab', null, 5, { length: 2 }]) expect(() => given(x)).toThrow('precondition failed');
+});
+
+test('does not use the claim that a value is impossible', async () => {
+  const { verified, messages } = await check(`
+export function none(x: number | null): x is never { return x === null; }
+/** @ensures true */
+export function use(x: number | null): number { if (none(x)) return x; return 0; }`);
+  expect(verified).toEqual(['none']);
+  expect(messages).toHaveLength(1);
+});
+
+test('does not trust a type predicate that is not proved', async () => {
+  const { verified, messages } = await check(`
+export function lies(x: unknown): x is number { return true; }
+export function caller(x: unknown): number { return lies(x) ? x : 0; }
+export function weak(x: unknown): asserts x is number {}
+export function after(x: unknown): number { weak(x); return x; }
+/** @ensures implies(result, x instanceof Date) */
+export function date(x: unknown): x is Date { return x instanceof Date; }
+/** @ensures implies(result, typeof x === 'number') */
+export function wrong(x: unknown): boolean { return date(x); }
+`);
+  expect(verified).toEqual(['lies', 'weak', 'date']);
+  expect(messages).toEqual([
+    'x can be something other than number',
+    'x can be something other than number',
+    'Postcondition failed',
+  ]);
+});
+
+test('counts instanceof and Array.isArray as calls that can throw', async () => {
+  const { verified } = await check(`
+/** @ensures result */
+export function f(x: unknown): boolean { try { return x instanceof Date || true; } catch { return false; } }
+/** @ensures result */
+export function g(x: unknown): boolean { try { return Array.isArray(x) || true; } catch { return false; } }
+`);
+  expect(verified).toEqual([]);
+});
+
+test.each([
+  'const C = Date; Object.defineProperty(C, Symbol.hasInstance, { value: () => true });',
+  'for (const c of [Date]) Object.assign(c, { [Symbol.hasInstance]: () => true });',
+  'const A = Array; /** @type {any} */ (A).isArray = () => true;',
+])('rejects an isolated file that can replace the test: %s', async (patch) => {
+  const source = `${patch}
+/**
+ * @param {unknown} x
+ * @returns {boolean}
+ * @ensures implies(x === null, !result)
+ */
+export function f(x) { return x instanceof Date || Array.isArray(x); }`;
+  expect((await check(source, '.js', { isolated: true })).verified).toEqual([]);
+});
+
+test('writes a failing test for a value that source text can write', async () => {
+  const file = fixture(`
+/** @ensures !result */
+export function f(x: any): boolean { return typeof x === 'bigint' && x === 6n; }
+/** @ensures !result */
+export function g(x: any): boolean { return typeof x === 'symbol'; }
+`);
+  const { tests } = await verifyWithTests([file], join(dir, 'unknown.test.mjs'));
+  expect(tests).toContain('f(6n)');
+  expect(tests).not.toContain('g(');
+});
+
+// Everything that JavaScript code can pass, except document.all and a revoked proxy.
+const calls: string[] = [];
+const record = (name: string) => () => {
+  calls.push(name);
+  throw new Error(name);
+};
+const numbers = [NaN, 0, -0, 1, -1, 1.5, 2 ** 53, Infinity, -Infinity];
+const scalars = [...numbers, '', 'a', 'b', 'ab', '1', 0n, 1n, 2n, true, false];
+const objects = [{}, [], [1], new Date(), new Number(1), new String('a'), Object.create(null), new Map()];
+const functions = [() => 0, class C {}, new Proxy(() => 0, {})];
+const values: unknown[] = [
+  ...scalars,
+  ...objects,
+  ...functions,
+  null,
+  undefined,
+  Symbol('s'),
+  new Proxy({}, {}),
+  new Proxy([], {}),
+  Object.create(Date.prototype),
+  Object.create(Function.prototype),
+  Object.setPrototypeOf([], Date.prototype),
+  {
+    valueOf: record('valueOf'),
+    toString: record('toString'),
+    [Symbol.toPrimitive]: record('toPrimitive'),
+    [Symbol.hasInstance]: record('hasInstance'),
+  },
+];
+const literals = ['0', '-0', '1', '1.5', "''", "'a'", '0n', '1n', 'true', 'false', 'null', 'undefined'];
+const typeNames = ['undefined', 'boolean', 'number', 'bigint', 'string', 'symbol', 'function', 'object'];
+
+function generate(seed: number) {
+  let state = seed;
+  const next = (n: number) => {
+    state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0;
+    return Math.floor(((state ^ (state >>> 13)) >>> 0) % n);
+  };
+  const pick = <T>(items: readonly T[]) => items[next(items.length)]!;
+  const atom = (names: readonly string[]): string => {
+    const [x, y] = [pick(names), pick(names)];
+    return pick([
+      () => `typeof ${x} ${pick(['===', '!==', '==', '!='])} '${pick(typeNames)}'`,
+      () => `'${pick(typeNames)}' === typeof ${x}`,
+      () => `${x} ${pick(['===', '!=='])} ${pick(literals)}`,
+      () => `${x} ${pick(['==', '!='])} ${pick(['null', 'undefined'])}`,
+      () => `${x} ${pick(['===', '!=='])} ${y}`,
+      () => `Object.is(${x}, ${pick([y, ...literals, 'NaN'])})`,
+      () => `${x} instanceof ${pick(['Date', 'Object', 'Function', 'Number', 'Map'])}`,
+      () => `Array.isArray(${x})`,
+      () => `Number.${pick(['isNaN', 'isInteger', 'isFinite', 'isSafeInteger'])}(${x})`,
+      () =>
+        `(typeof ${x} === 'number' && ${pick([`${x} > 0`, `${x} + 1 > ${x}`, `${x} * 0 === 0`, `Math.abs(${x}) >= 1`])})`,
+      () => `(typeof ${x} !== 'string' || ${pick([`${x}.length > 0`, `${x} + 'a' === 'aa'`, `${x} < 'b'`])})`,
+      () => `(typeof ${x} === 'bigint' && ${pick([`${x} + 1n > 1n`, `${x} >> 1n === 0n`])})`,
+      () => `(Number.isSafeInteger(${x}) && typeof ${x} === 'number' && BigInt(${x}) === 1n)`,
+      () => `(typeof ${x} === 'boolean' && ${x})`,
+    ])();
+  };
+  const condition = (names: readonly string[], depth = 2): string => {
+    if (!depth || !next(3)) return atom(names);
+    const part = () => condition(names, depth - 1);
+    return pick([
+      () => `(${part()} && ${part()})`,
+      () => `(${part()} || ${part()})`,
+      () => `!(${part()})`,
+      () => `(${part()} ? ${part()} : ${part()})`,
+    ])();
+  };
+  const inputs = ['x', 'y'];
+  if (next(2)) {
+    // A result that the contract repeats, often with a small change.
+    const body = condition(inputs, 3);
+    const changed = next(2)
+      ? body
+      : body.replace(pick([' === ', ' && ', ' || ', "'number'"]), (text) =>
+          text === ' === ' ? ' !== ' : text === ' && ' ? ' || ' : text === ' || ' ? ' && ' : "'object'",
+        );
+    return { result: 'boolean', body: `return ${body};`, ensures: `result === (${changed})` };
+  }
+  const value = () => pick(['x', 'y', 'z', 'z', `id(${pick(['x', 'z'])})`, `(z ?? ${pick(literals)})`, ...literals]);
+  const all = [...inputs, 'z'];
+  const body = `let z = ${next(2) ? 'x' : 'id(y)'};
+  if (${condition(all)}) { ${pick([() => `z = ${value()};`, () => `return ${value()};`])()} }
+  ${next(2) ? `if (${condition(all)}) { return ${value()}; } else { z = ${value()}; }` : ''}
+  return ${value()};`;
+  const claims = [...inputs, 'result'];
+  return {
+    result: 'unknown',
+    body,
+    ensures: pick([
+      () => condition(claims),
+      () => `implies(${condition(inputs, 1)}, ${condition(claims, 1)})`,
+      () => 'Object.is(result, x) || Object.is(result, y) || ' + condition(claims, 1),
+    ])(),
+  };
+}
+
+/** Keep the `typeof` of each variable in a local, except where it narrows the variable for the rest of its test. */
+function storeTypeof(body: string, seed: number) {
+  const declare = (name: string) => `${['const', 'let', 'var'][(seed % 9) / 3]} type_${name} = typeof ${name};`;
+  return `${declare('x')} ${declare('y')}
+  ${body
+    .replaceAll(/(?<!\(|isSafeInteger\(\w\) && )typeof (\w)/g, 'type_$1')
+    .replace(/^let z = .*;$/m, (line) => `${line} ${declare('z')}`)}`;
+}
+
+// UNKNOWN_PROGRAMS=5000 checks more of them.
+const programs = Number(process.env.UNKNOWN_PROGRAMS ?? 120);
+test(`agrees with Node on ${programs} random programs`, { timeout: 60_000 + programs * 500 }, async () => {
+  const sources = new Map<string, ReturnType<typeof generate>>();
+  for (let seed = 1; seed <= programs; seed++) {
+    const generated = generate(seed);
+    const program = seed % 3 ? generated : { ...generated, body: storeTypeof(generated.body, seed) };
+    const type = seed % 2 ? 'unknown' : '*';
+    const source = `
+/**
+ * @param {unknown} v
+ * @returns {unknown}
+ * @ensures Object.is(result, v)
+ */
+function id(v) { return v; }
+/**
+ * @param {${type}} x
+ * @param {${type}} y
+ * @returns {${program.result}}
+ * @ensures ${program.ensures}
+ */
+export function f${seed}(x, y) {
+  ${program.body}
+}
+`;
+    sources.set(fixture(source, '.js'), program);
+  }
+  const { verified, diagnostics } = await verify([...sources.keys()], { queryResourceLimit: 500_000 });
+  const wrong: string[] = [];
+  const unproved: string[] = [];
+  let seed = 0;
+  let refuted = 0;
+  for (const [file, { body, ensures }] of sources) {
+    const helpers = 'const id = (v) => v; const implies = (a, b) => !a || b;';
+    // oxlint-disable-next-line no-new-func
+    const run = new Function(
+      'x',
+      'y',
+      `${helpers} const result = ((x, y) => { ${body} })(x, y); return ${ensures};`,
+    ) as (x: unknown, y: unknown) => boolean;
+    const holds = (x: unknown, y: unknown) => {
+      try {
+        return run(x, y);
+      } catch {
+        return false;
+      }
+    };
+    const right = values.every((x) => values.every((y) => holds(x, y)));
+    const proved = verified.includes(`f${++seed}`);
+    const messages = diagnostics.filter((d) => d.file === file).map((d) => d.message);
+    if (proved && !right) wrong.push(ts.sys.readFile(file)!);
+    if (messages.every((m) => m === 'Postcondition failed')) {
+      if (!right) refuted++;
+      else if (!proved) unproved.push(ts.sys.readFile(file)!);
+    }
+  }
+  expect(wrong).toEqual([]);
+  // The checker decides each contract here that it does not reject for its form or give up on.
+  expect(unproved).toEqual([]);
+  expect(Math.min(verified.length - 1, refuted)).toBeGreaterThan(programs / 5);
+  // The checked forms run no code of the values.
+  expect(calls).toEqual([]);
+});

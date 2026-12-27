@@ -1,4 +1,5 @@
 import { sampleClock, supportDeadline } from './verified-clock.js';
+import { limitSolver, resourceCount, resourceLimits } from './solver-limits.js';
 import type { Bool } from 'z3-solver';
 
 /** A group of related facts considered together during evidence collection. */
@@ -18,7 +19,7 @@ export interface Assumption {
 export interface Support {
   /** True if removing any remaining group admits a violation. Other sufficient sets may exist. */
   minimal: boolean;
-  /** Groups retained after trying to remove each one. A timeout can leave redundant groups. */
+  /** Groups retained after trying to remove each one. A solver limit can leave redundant groups. */
   used: Premise[];
 }
 
@@ -43,14 +44,16 @@ export async function support(formula: Bool, assumptions: Assumption[]): Promise
   const solver = new formula.ctx.Solver();
   let minimal = true;
   try {
-    solver.set('timeout', 250);
     solver.add(...fixed);
+    const start = resourceCount(solver);
     const deadline = supportDeadline(performance);
     for (const key of grouped.keys()) {
-      if (sampleClock(performance) > deadline) {
+      const left = resourceLimits.support - ((resourceCount(solver) - start) >>> 0);
+      if (left <= 0 || sampleClock(performance) > deadline) {
         minimal = false;
         break;
       }
+      limitSolver(solver, Math.min(resourceLimits.premise, left));
       const remaining = [...grouped].flatMap(([name, group]) => (name === key ? [] : group.facts));
       const result = await solver.check(...remaining);
       if (result === 'unsat') grouped.delete(key);

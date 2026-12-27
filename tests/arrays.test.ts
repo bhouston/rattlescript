@@ -62,5 +62,5 @@ test('rejects computed array arguments', async () => {
     function literal(): number { return head([42]); }`,
   );
   expect(result.verified).toEqual(['head']);
-  expect(result.diagnostics[0]?.message).toMatch(/parameter identifier/);
+  expect(result.diagnostics[0]?.message).toMatch(/Expected the name of a \S+ array/);
 });

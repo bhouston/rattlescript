@@ -213,10 +213,9 @@ test.each([
 });
 
 test.each([
-  ['outer: for (let i = 0; i < 2; i++) { break outer; }', 'Labeled statements, break and continue are unsupported'],
   [
-    'for (let i = 0; i < 2; i++) { switch (i) { case 0: break; } }',
-    'Unsupported statement: SwitchStatement. Put requires, ensures and decreases first.',
+    'outer: for (let i = 0; i < 2; i++) { break outer; }',
+    'Labels are unsupported. Move the inner loop to a function of its own, and return from it',
   ],
   [
     'for (let i = 0; i < 2; i++) { if (xs.every((x) => { break; })) n = 1; }',

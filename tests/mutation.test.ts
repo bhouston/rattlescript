@@ -11,7 +11,7 @@ function check(contract: string, body: string) {
   const path = join(directory, `case${++index}.js`);
   writeFileSync(
     path,
-    `class Vector {
+    `/** @typedef {{ x: number, y: number }} Point */ class Vector { x = 0; y = 0;
     /** @param {Vector|Point} p
      * @param {number} s
      * @return {Vector}
@@ -58,10 +58,15 @@ test('maps failures to the specific postcondition and shows entry values', async
   });
 });
 
+test('reads and writes a field of an object that has no declared class', async () => {
+  const body = 'this.child.x = s; this.x = this.child.x;';
+  expect((await check('@ensures Object.is(this.x, s)', body)).verified).toEqual(['Vector.update']);
+  expect((await check('@ensures Object.is(this.child.x, old(this.child.x))', body)).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+});
+
 test.each([
-  ['@ensures true', 'p.x = s;'],
-  ['@ensures true', 'this.x = s; this.child.x = 1;'],
-  ['@ensures true', 'this.x = this.child.x;'],
   ['@ensures true', 'this.x = s; if (s) return p;'],
   ['@ensures true', 'this.x = s; this.mutate();'],
   ['@ensures true', 'this.x = s; const p = 2;'],
@@ -81,6 +86,12 @@ test.each([
   const report = await check(contract, body);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('a write to an object of a type that is no class can reach the receiver', async () => {
+  expect((await check('@ensures Object.is(p.x, s)', 'p.x = s;')).verified).toEqual(['Vector.update']);
+  const report = await check('@ensures Object.is(this.x, old(this.x))', 'p.x = s;');
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('pairs guarded field assignments with a stable test and sequential reads', async () => {

@@ -1,0 +1,8 @@
+// Count the characters a user can still type. Return -1 when there is no limit.
+// maxLength is -1 without the attribute, and a script can set text longer than the limit.
+export function charactersLeft(area: HTMLTextAreaElement): int
+  ensures area.maxLength === -1 ? result === -1 : 0 <= result && result <= area.maxLength;
+{
+  if (area.maxLength === -1) return -1;
+  return area.textLength < area.maxLength ? area.maxLength - area.textLength : 0;
+}

@@ -3,9 +3,10 @@ import { knownNumericType, packType } from './jsdoc-numeric.js';
 import { integerDomain, numericSort } from './numeric-refinement.js';
 import { matchesEncodingRange } from './verified-arithmetic.js';
 import { rangePair } from './numeric-limits.js';
+import { builtIn, declarationFile, implementationFile } from './extensions.js';
 import { externalMethod, type ExternalMethod } from './external.js';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import type { Sort } from './ir.js';
+import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -20,40 +21,198 @@ export interface ReadMethod extends Range {
   littleEndian?: boolean;
 }
 export interface Library {
+  /** The pack that declares the type. */
+  file: string;
   elements?: Range;
   intrinsics?: Set<string>;
-  fields: Map<string, { sort: 'number' | 'float64' | 'float32'; range?: Range; refinement?: string }>;
+  fields: Map<string, { sort: Exclude<Sort, 'bigint'>; range?: Range; refinement?: string; nullable?: true }>;
+  /** Fields that hold another library object, with the name of its interface. */
+  objects: Map<string, { type: string; nullable?: true }>;
   methods: Map<string, ReadMethod>;
   external: Map<string, ExternalMethod>;
 }
 export type Libraries = Map<string, Library>;
 
-export function contractPath(name: string) {
-  if (name === 'es' || name === 'dom' || name === 'node')
-    return fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
-  if (!name.endsWith('.d.ts')) throw new Error('Expected es, dom, node or a .d.ts path');
-  return resolve(name);
+const contractPath = (name: string) =>
+  declarationFile.test(name)
+    ? resolve(name)
+    : fileURLToPath(new URL('../contracts/' + name + '/index.d.ts', import.meta.url));
+
+/**
+ * List a pack's files, following `/// <reference path="..." />` as TypeScript does.
+ * The compiler reports a missing file.
+ */
+export function contractFiles(name: string) {
+  const files = new Set([contractPath(name)]);
+  // Files added during the loop are visited too.
+  for (const file of files)
+    for (const { fileName } of ts.preProcessFile(ts.sys.readFile(file) ?? '', false).referencedFiles)
+      if (declarationFile.test(fileName)) files.add(resolve(dirname(file), fileName));
+  return [...files];
 }
 
-/** Name a bundled pack that declares `type.method`, for diagnostics. */
-export function contractPack(type: string, method: string) {
-  for (const pack of ['es', 'dom', 'node']) {
-    const text = readFileSync(contractPath(pack), 'utf8');
-    for (const [, body] of text.matchAll(new RegExp(`^interface ${type} \\{([^]*?)^\\}`, 'gm')))
-      if (new RegExp(`^\\s*(?:readonly )?${method}\\b`, 'm').test(body!)) return pack;
+/** The approved contracts: files of the packs, names of the packages and files with `@trusted`. Approving a pack approves the files it references. */
+export function approvals(names: string[]) {
+  return new Set(
+    names.flatMap((name) => {
+      if (['es', 'dom', 'node'].includes(name) || declarationFile.test(name)) return contractFiles(name);
+      // A file of the project with `@trusted`. A package can have such a name too, as in big.js.
+      if (implementationFile(name)) return [name, resolve(name)];
+      // An ambient module can have a longer name than a package, such as node:crypto or acme/math.
+      if (!/^(?:@[^\s/]+\/)?[^\s./@\\][^\s\\]*$/.test(name))
+        throw new Error('Expected es, dom, node, a package name or the path of a .d.ts or source file');
+      return [name];
+    }),
+  );
+}
+
+/** Whether a file declares the platform: the default library or @types/node. */
+export const platformFile = (source: ts.SourceFile) =>
+  builtIn(source) || /[\\/]node_modules[\\/]@types[\\/]node[\\/]/.test(source.fileName);
+
+const packs = resolve(dirname(contractPath('es')), '..') + sep;
+/** Whether a file is one of the packs of this package. */
+export const packFile = (source: ts.SourceFile) => resolve(source.fileName).startsWith(packs);
+
+/** The library types that an expression, a declaration or a type uses, for one that has no model. */
+export function libraryTypes(node: ts.Node, checker: ts.TypeChecker): string[] {
+  const names: string[] = [];
+  for (let at: ts.Node | undefined = node; at;) {
+    const type = checker.getTypeAtLocation(at);
+    // The object of a method call decides whether there is a contract, not its result.
+    for (const { symbol } of ts.isCallExpression(at) ? [] : type.isUnion() ? type.types : [type])
+      if (symbol?.declarations?.some((d) => platformFile(d.getSourceFile()))) names.push(symbol.name);
+    at =
+      ts.isExpressionStatement(at) ||
+      ts.isCallExpression(at) ||
+      ts.isPropertyAccessExpression(at) ||
+      ts.isElementAccessExpression(at)
+        ? at.expression
+        : undefined;
+  }
+  return names;
+}
+
+const contractTag =
+  /@(?:(?:requires|ensures|reads\s+\d+|encoding\s+(?:le|be|view)|intrinsic|float64)\b|(?:range|elements)\s+([^@*\r\n]+))/g;
+
+// Whether a comment of a statement states a contract.
+function tagged(text: string, onInterface: boolean) {
+  return [...text.matchAll(/\/\*\*[^]*?\*\//g)].some(([comment]) =>
+    [...comment.matchAll(contractTag)].some(
+      // Prose after another tool's @range tag is not a contract.
+      ([tag, bounds]) => /^@(?:requires|ensures)/.test(tag) || (onInterface && (!bounds || !!rangePair(bounds.trim()))),
+    ),
+  );
+}
+
+/** `declare module 'acme' { ... }`, which describes a package from any script file. */
+export const ambientModule = (node: ts.Node): node is ts.ModuleDeclaration & { body: ts.ModuleBlock } =>
+  ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name) && !!node.body && ts.isModuleBlock(node.body);
+
+/**
+ * A block with contracts that neither `ambientContracts` nor an import can read: `declare global`, a module
+ * augmentation, or anything but a function in an ambient module.
+ */
+export function unreadContracts(source: ts.SourceFile): ts.Node | undefined {
+  const augments = ts.isExternalModule(source);
+  return source.statements.find((node) => {
+    if (!ambientModule(node) && !(ts.isModuleDeclaration(node) && node.name.getText(source) === 'global')) return false;
+    let text = node.getFullText(source);
+    if (!augments && ambientModule(node))
+      for (const fn of node.body.statements.filter(ts.isFunctionDeclaration).toReversed())
+        text = text.slice(0, fn.pos - node.pos) + text.slice(fn.end - node.pos);
+    return tagged(text, true);
+  });
+}
+
+/**
+ * The contracts of an ordinary ambient `.d.ts` file, or undefined when it has none. Other declarations
+ * are blanked, so positions stay valid. A kept statement must follow the rules for packs.
+ * The functions of an ambient module are read where they are imported.
+ */
+export function ambientContracts(source: ts.SourceFile): ts.SourceFile | undefined {
+  if (!source.isDeclarationFile || ts.isExternalModule(source)) return;
+  let { text } = source;
+  let found = false;
+  const numeric = (node: ts.Node): boolean =>
+    (ts.isTypeReferenceNode(node) && !!packType(node)) || !!ts.forEachChild(node, numeric);
+  for (const node of source.statements) {
+    const onInterface = ts.isInterfaceDeclaration(node);
+    if (!ambientModule(node) && (tagged(node.getFullText(source), onInterface) || (onInterface && numeric(node))))
+      found = true;
+    else
+      text = text.slice(0, node.pos) + text.slice(node.pos, node.end).replace(/[^\r\n]/g, ' ') + text.slice(node.end);
+  }
+  return found ? ts.createSourceFile(source.fileName, text, ts.ScriptTarget.ES2022, true) : undefined;
+}
+
+/** An invalid contract declaration. */
+export class PackError extends Error {
+  constructor(
+    readonly file: string,
+    readonly line: number,
+    readonly reason: string,
+  ) {
+    super(file + ':' + line + ' ' + reason);
   }
 }
 
-// Supply plain numbers to TypeScript without introducing global type aliases.
-// Keep the original tree for contract validation and evidence.
-export function packForChecker(source: ts.SourceFile) {
+/** The files of TypeScript's own library that `options` select. `read` supplies a file by its name. */
+export function* libraryFiles(options: ts.CompilerOptions, read: (name: string) => ts.SourceFile | undefined) {
+  const names = new Set(options.lib ?? [ts.getDefaultLibFileName(options)]);
+  // Files added during the loop are visited too.
+  for (const file of names) {
+    const source = read(file);
+    for (const { fileName } of source?.libReferenceDirectives ?? []) names.add(`lib.${fileName.toLowerCase()}.d.ts`);
+    if (source) yield source;
+  }
+}
+
+/**
+ * Which members of a bundled pack TypeScript already knows, from its own library. This includes inherited members
+ * and every index signature.
+ */
+export function libraryMembers(options: ts.CompilerOptions, read: (name: string) => ts.SourceFile | undefined) {
+  const interfaces = new Map<string, { members: Set<string>; bases: string[] }>();
+  for (const source of libraryFiles(options, read)) {
+    for (const node of source.statements) {
+      if (!ts.isInterfaceDeclaration(node)) continue;
+      const entry = interfaces.get(node.name.text) ?? { members: new Set(), bases: [] };
+      interfaces.set(node.name.text, entry);
+      for (const member of node.members)
+        // The `@requires` clauses of a pack exclude an undefined result, as in `Float64Array.at`.
+        if (!ts.isMethodSignature(member) || !/\bundefined$/.test(member.type?.getText(source) ?? ''))
+          entry.members.add(memberName(member));
+      for (const base of node.heritageClauses?.flatMap((clause) => clause.types) ?? [])
+        entry.bases.push(base.expression.getText(source));
+    }
+  }
+  return function declares(name: string, member: ts.TypeElement): boolean {
+    if (ts.isIndexSignatureDeclaration(member)) return true;
+    const entry = interfaces.get(name);
+    return !!entry && (entry.members.has(memberName(member)) || entry.bases.some((base) => declares(base, member)));
+  };
+}
+
+const memberName = (member: ts.TypeElement) => (member.name && ts.isIdentifier(member.name) ? member.name.text : '');
+
+/**
+ * The part of a pack that TypeScript reads. A member that its own library declares is left out, so that a pack
+ * never changes the types of a program. Numeric types become plain numbers, without global type aliases.
+ * Keep the original tree for contract validation and evidence.
+ */
+export function packForChecker(source: ts.SourceFile, declared?: ReturnType<typeof libraryMembers>) {
   let text = '',
     start = 0;
   function visit(node: ts.Node) {
     if (ts.isTypeReferenceNode(node) && packType(node)) {
       text += source.text.slice(start, node.getStart(source)) + 'number';
       start = node.end;
-    } else ts.forEachChild(node, visit);
+    } else if (ts.isTypeElement(node) && declared?.((node.parent as ts.InterfaceDeclaration).name.text, node)) {
+      text += source.text.slice(start, node.pos);
+      start = node.end;
+    } else if (!ambientModule(node)) ts.forEachChild(node, visit);
   }
   visit(source);
   return start
@@ -109,14 +268,25 @@ function validIntrinsic(receiver: string, key: string, member: ts.MethodSignatur
   );
 }
 
+// Field types that take no tags.
+const plainSorts = new Map<ts.SyntaxKind | undefined, 'boolean' | 'string'>([
+  [ts.SyntaxKind.BooleanKeyword, 'boolean'],
+  [ts.SyntaxKind.StringKeyword, 'string'],
+]);
+
 // A deliberately small, data-only vocabulary. Invalid definitions must never
 // turn into assumptions by silently dropping unknown or misspelled tags.
-export function loadLibraries(sources: ts.SourceFile[]): Libraries {
+export function loadLibraries(sources: ts.SourceFile[], loaded: Libraries = new Map()): Libraries {
   const libs: Libraries = new Map();
+  // The types that a field can refer to, also before their declaration.
+  const interfaces = new Set(loaded.keys());
+  for (const source of sources)
+    for (const node of source.statements) if (ts.isInterfaceDeclaration(node)) interfaces.add(node.name.text);
+  for (const name of ['Math', 'NumberConstructor']) interfaces.delete(name);
   for (const source of sources) {
     function reject(node: ts.Node, reason: string): never {
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      throw new Error(source.fileName + ':' + line + ' ' + reason);
+      throw new PackError(source.fileName, line, reason);
     }
     // TypeScript can silently detach a JSDoc block, e.g. when a second
     // block intervenes. A lost precondition would make calls unsound.
@@ -127,7 +297,7 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
       for (const match of scanner
         .getTokenText()
         .matchAll(/@(?:requires|ensures|float64|elements|range|reads|encoding|intrinsic)\b/g))
-        unbound.add(scanner.getTokenPos() + match.index);
+        unbound.add(scanner.getTokenStart() + match.index);
     }
     for (const node of source.statements) {
       if (
@@ -140,8 +310,14 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         reject(node, 'Expected an ambient interface with members');
       const name = node.name.text;
       if (knownNumericType(name)) reject(node, 'Reserved numeric type ' + name);
-      if (libs.has(name)) reject(node, 'Duplicate interface ' + name);
-      const lib: Library = { fields: new Map(), methods: new Map(), external: new Map() };
+      if (libs.has(name) || loaded.has(name)) reject(node, 'Duplicate interface ' + name);
+      const lib: Library = {
+        file: source.fileName,
+        fields: new Map(),
+        objects: new Map(),
+        methods: new Map(),
+        external: new Map(),
+      };
       if (name === 'Math' || name === 'NumberConstructor') lib.intrinsics = new Set();
       const pending = new Map<string, ts.MethodSignature>();
       libs.set(name, lib);
@@ -188,7 +364,13 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         )
           reject(member, 'Expected a required field or method');
         const key = member.name.text;
-        if (lib.fields.has(key) || lib.methods.has(key) || pending.has(key) || lib.intrinsics?.has(key))
+        if (
+          lib.fields.has(key) ||
+          lib.objects.has(key) ||
+          lib.methods.has(key) ||
+          pending.has(key) ||
+          lib.intrinsics?.has(key)
+        )
           reject(member, 'Duplicate member ' + key);
         if (
           ts.isMethodSignature(member) &&
@@ -211,20 +393,38 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
           lib.intrinsics.add(key);
           continue;
         }
-        const alias = packType(member.type);
-        const sort = numericSort(alias);
-        if (sort === 'float32' || sort === 'float64') {
+        // A field can add `| null` to its type.
+        const union = ts.isPropertySignature(member) && member.type && ts.isUnionTypeNode(member.type) && member.type;
+        const nullable =
+          union &&
+          union.types.length === 2 &&
+          ts.isLiteralTypeNode(union.types[1]!) &&
+          union.types[1].literal.kind === ts.SyntaxKind.NullKeyword &&
+          ({ nullable: true } as const);
+        const type = nullable ? union.types[0]! : member.type;
+        const alias = packType(type);
+        const plain = ts.isPropertySignature(member) && plainSorts.get(type?.kind);
+        const sort = plain || numericSort(alias);
+        if (sort && sort !== 'number') {
           if (
             !ts.isPropertySignature(member) ||
             tags.length ||
             !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
           )
-            reject(member, 'Expected readonly floating field without range tags');
-          lib.fields.set(key, { sort, refinement: alias });
+            reject(member, `Expected readonly ${plain || 'floating'} field without range tags`);
+          lib.fields.set(key, { sort, ...(alias && { refinement: alias }), ...nullable });
           continue;
         }
-        if (!alias && member.type?.kind !== ts.SyntaxKind.NumberKeyword)
-          reject(member, 'Expected a numeric field or read method');
+        const target =
+          !alias && ts.isPropertySignature(member) && type && ts.isTypeReferenceNode(type) && type.getText(source);
+        if (target && interfaces.has(target)) {
+          if (tags.length || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
+            reject(member, 'Expected readonly object field without range tags');
+          lib.objects.set(key, { type: target, ...nullable });
+          continue;
+        }
+        if (!alias && type?.kind !== ts.SyntaxKind.NumberKeyword)
+          reject(member, 'Expected a numeric, boolean, string or library object field, or a read method');
         const domain = integerDomain(alias);
         const rangeTag = tags.find((tag) => tag.tagName.text === 'range');
         const range = rangeTag?.comment;
@@ -238,7 +438,12 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
         if (ts.isPropertySignature(member)) {
           if (tags.length !== rangeCount || !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword))
             reject(member, 'Expected readonly property with only @range');
-          lib.fields.set(key, { sort: 'number', range: { min, max }, ...(alias && { refinement: alias }) });
+          lib.fields.set(key, {
+            sort: 'number',
+            range: { min, max },
+            ...(alias && { refinement: alias }),
+            ...nullable,
+          });
         } else {
           const reads = tags.find((tag) => tag.tagName.text === 'reads')?.comment;
           const width = Number(reads);
@@ -298,9 +503,9 @@ export function loadLibraries(sources: ts.SourceFile[]): Libraries {
     }
     for (const offset of unbound) {
       const line = source.getLineAndCharacterOfPosition(offset).line + 1;
-      throw new Error(source.fileName + ':' + line + ' Expected a contract tag on its declaration');
+      throw new PackError(source.fileName, line, 'Expected a contract tag on its declaration');
     }
-    if (!source.statements.length) reject(source, 'Empty contract pack');
+    if (!source.statements.length && !source.referencedFiles.length) reject(source, 'Empty contract pack');
   }
   return libs;
 }

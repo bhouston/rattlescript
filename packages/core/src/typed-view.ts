@@ -48,22 +48,23 @@ export class TypedStore {
   }
   /** Convert and store a value at a byte position. Set normalized to scale unit values for integer formats. */
   write(byte: number, value: number, normalized = false) {
+    let stored = value;
     checkRange(byte, this.bytes, this.byteLength);
     if (byte % this.bytes) throw new RangeError('Unaligned write');
-    if (this.format === 'Float32') value = roundStoreValue(value);
+    if (this.format === 'Float32') stored = roundStoreValue(stored);
     else if (this.format !== 'Float64') {
       const { signed } = formats[this.format];
       const modulus = 2 ** (8 * this.bytes);
       const limit = signed ? modulus / 2 : modulus;
       if (normalized) {
-        if (!Number.isFinite(value) || value < (signed ? -1 : 0) || value > 1)
+        if (!Number.isFinite(stored) || stored < (signed ? -1 : 0) || stored > 1)
           throw new RangeError('Invalid normalized value');
-        value = Math.round(value * (limit - 1));
+        stored = Math.round(stored * (limit - 1));
       }
-      value = Number.isFinite(value) ? ((Math.trunc(value) % modulus) + modulus) % modulus : 0;
-      if (value >= limit) value -= modulus;
+      stored = Number.isFinite(stored) ? ((Math.trunc(stored) % modulus) + modulus) % modulus : 0;
+      if (stored >= limit) stored -= modulus;
     }
-    this.#cells.set(byte, value);
+    this.#cells.set(byte, stored);
   }
 }
 

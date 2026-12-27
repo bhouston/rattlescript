@@ -26,18 +26,18 @@ test('class methods verify without --isolated in JavaScript and TypeScript', asy
   const report = await verify(['examples/classes/counter.js', 'examples/classes/counter.ts']);
   expect(report.diagnostics).toEqual([]);
   expect(report.verified.toSorted()).toEqual([
-    'Counter.constructor',
-    'Counter.constructor',
+    'Counter.constructor (counter.js)',
+    'Counter.constructor (counter.ts)',
     'Counter.copyFrom',
-    'Counter.increment',
-    'Counter.increment',
+    'Counter.increment (counter.js)',
+    'Counter.increment (counter.ts)',
     'Counter.incrementTwice',
   ]);
 }, 60_000);
 
 test.each([
-  ['JavaScript', js, 'js', 16],
-  ['TypeScript', typescript, 'ts', 14],
+  ['JavaScript', js, 'js', 15],
+  ['TypeScript', typescript, 'ts', 13],
 ] as const)(
   '%s counter overflows without its precondition',
   async (_, source, ext, line) => {
@@ -89,6 +89,136 @@ test('field initializers must establish the class invariant', async () => {
   expect(missing.diagnostics.map((d) => d.message)).toContain(
     'Expected numeric field initializers that establish the class invariant',
   );
+}, 60_000);
+
+const floor = (body: string, parameters = '', heritage = '') => `class Base {
+  /** @ensures result === 1 */
+  one() {
+    return 1;
+  }
+}
+/** @invariant this.n >= 0 */
+export class Floor${heritage} {
+  /**
+   * @param {number} v
+   */
+  constructor(${parameters}) {
+    ${body}
+  }
+  /**
+   * @returns {number}
+   * @ensures result >= 0
+   */
+  get() {
+    return this.n;
+  }
+}
+`;
+const declared = '/** @type {number} */\n    this.n = ';
+
+test.each([
+  ['a constant', declared + '0;', undefined],
+  ['a value that it limits', declared + 'v > 0 ? v : 0;', undefined],
+  ['a value that a later statement replaces', declared + '-1;\n    this.n = 1;', undefined],
+  ['a constant that breaks it', declared + '-1;', 'The constructor of Floor does not establish the class invariant'],
+  ['an unknown argument', declared + 'v;', 'The constructor of Floor does not establish the class invariant'],
+])(
+  'a constructor with %s is checked against the class invariant',
+  async (_, body, message) => {
+    const file = save(floor(body, 'v'));
+    const summaries: ContractSummary[] = [];
+    const report = await verify([file], { onSummary: (s) => summaries.push(s), requirePostconditions: true });
+    expect(report.diagnostics).toMatchObject(message ? [{ file, message }] : []);
+    expect(report.verified).toEqual(['Base.one', ...(message ? [] : ['Floor.constructor']), 'Floor.get']);
+    if (!message) expect(summaries.find((s) => s.name === 'Floor.constructor')).toMatchObject({ postconditions: 1 });
+    // The mode for existing instances relies on the invariant.
+    expect((await verify([file], { isolated: true })).verified).toEqual(['Base.one', 'Floor.get']);
+  },
+  60_000,
+);
+
+test('a constructor that may not set a field is reported, and no method can read the field', async () => {
+  const file = save(floor('if (v > 0) {\n      ' + declared + '1;\n    }', 'v'));
+  const unset = expect.stringContaining('n can be undefined in a new Floor');
+  const report = await verify([file]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    expect.stringMatching(/^Cannot check the constructor\. n can be undefined in a new Floor/),
+    unset,
+  ]);
+  expect(report.verified).toEqual(['Base.one']);
+  expect(await verify([file], { isolated: true })).toMatchObject({
+    verified: ['Base.one'],
+    diagnostics: [{ message: unset }],
+  });
+});
+
+test('a constructor must keep the invariant of an argument', async () => {
+  const code = floor(declared + 'other.n;', 'other').replace('{number} v', '{Floor} other');
+  expect((await verify([save(code)])).verified).toContain('Floor.constructor');
+  const report = await verify([save(code.replace('other.n;', '0;\n    other.n = -1;'))]);
+  expect(report.diagnostics).toMatchObject([
+    { line: 12, message: 'Precondition failed calling Floor invariant at exit' },
+  ]);
+}, 60_000);
+
+test('the contract of a constructor is assumed in it and proved at each new', async () => {
+  const code = (invariant: string, start: string, value = 'v') => `${invariant}
+export class Limit {
+  /**
+   * @param {number} v
+   * @requires v > 0
+   * @ensures this.v === v
+   */
+  constructor(v) {
+    /** @type {number} */
+    this.v = ${value};
+  }
+  /**
+   * @returns {Limit}
+   * @ensures result.v === 5
+   */
+  fixed() {
+    return new Limit(${start});
+  }
+}
+`;
+  for (const isolated of [false, true])
+    for (const invariant of ['', '/** @invariant this.v > 0 */']) {
+      const run = (start: string, value?: string) => verify([save(code(invariant, start, value))], { isolated });
+      expect(await run('5')).toMatchObject({ verified: ['Limit.constructor', 'Limit.fixed'], diagnostics: [] });
+      const called = await run('this.v - 9');
+      expect(called.verified).toEqual(['Limit.constructor']);
+      expect(called.diagnostics[0]).toMatchObject({
+        line: 17,
+        message: 'Precondition failed calling Limit.constructor',
+      });
+      const wrong = await run('5', 'v + 1');
+      expect(wrong.verified).toEqual([]);
+      expect(wrong.diagnostics[0]).toMatchObject({ message: 'Postcondition failed', line: 6 });
+    }
+}, 60_000);
+
+const unchecked = 'Cannot check the constructor. ';
+test('a constructor that cannot be checked is reported and the methods are still checked', async () => {
+  const thrown = save(floor("if (v < 0) throw 'v';\n    " + declared + 'v;', 'v'));
+  const report = await verify([thrown]);
+  expect(report.diagnostics).toMatchObject([
+    { file: thrown, line: 7, message: expect.stringContaining(unchecked + 'Throw a new standard error') },
+  ]);
+  expect(report.verified).toEqual(['Base.one', 'Floor.get']);
+  const derived = await verify([save(floor('super();\n    ' + declared + '1;', 'v', ' extends Base'))]);
+  expect(derived).toMatchObject({ verified: ['Base.one', 'Floor.constructor', 'Floor.get'], diagnostics: [] });
+  const late = await verify([save(floor('const k = 1;\n    super();\n    ' + declared + 'k;', 'v', ' extends Base'))]);
+  expect(late.diagnostics.map((d) => d.message)).toContain(
+    unchecked + 'Expected super(...) as the first statement of the constructor of Floor',
+  );
+  // Nothing else in the file is checked.
+  const alone = await verify([
+    save(
+      "/** @invariant this.n >= 0 */\nexport class Only {\n  constructor() {\n    this.n = Date.parse('');\n  }\n}\n",
+    ),
+  ]);
+  expect(alone).toMatchObject({ verified: [], diagnostics: [{ message: expect.stringContaining(unchecked) }] });
 }, 60_000);
 
 test('calls between methods of one instance are expanded', async () => {
@@ -189,6 +319,34 @@ test('TypeScript rewriting keeps JSDoc, drops TypeScript-only syntax and reports
   expect(generated.diagnostics).toMatchObject([{ file: broken, line: 26 }]);
   expect(generated.generation.reasons.map((r) => r.diagnostic)).toEqual(generated.generation.reasons.length ? [0] : []);
 }, 120_000);
+
+const scores = (contract: string, body: string) => `export class Scores {
+  scores = new Map<string, number>();
+  names: Set<string> = new Set</* > */ string>();
+  list = Array.of<number>;
+  count = 0;
+  /** @ensures ${contract} */
+  size(): number {
+    return ${body};
+  }
+}
+`;
+
+test.each([
+  ['Object.is(result, this.count)', 'this.count', []],
+  ['Object.is(result, this.count)', 'this.count + 1', ['Postcondition failed']],
+  ['Object.is(result, this.scores.size)', 'this.scores.size', []],
+  ['Object.is(result, this.scores.size)', 'this.names.size', ['Postcondition failed']],
+])(
+  'fields with type arguments: %s for %s',
+  async (contract, body, messages) => {
+    const file = save(scores(contract, body), 'ts');
+    const report = await verify([file]);
+    expect(report.verified).toEqual(messages.length ? [] : ['Scores.size']);
+    expect(report.diagnostics).toMatchObject(messages.map((message) => ({ file, line: 6, message })));
+  },
+  60_000,
+);
 
 test.each([
   ['an untyped field', 'n = 0;', []],

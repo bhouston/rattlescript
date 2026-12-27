@@ -15,13 +15,13 @@ export function notificationTag(tag: ts.JSDocTag) {
   return { name: name ?? grant![1], field: grant?.[2] };
 }
 
-function effect(method: ts.MethodDeclaration) {
+function effect(method: ts.Node) {
   const names = ts.getJSDocTags(method).map(notificationTag).filter(Boolean);
   if (names.length > 1) throw new Error('Expected just one notification contract');
   return names[0];
 }
 
-export function notification(method: ts.MethodDeclaration, callers: Set<ts.MethodDeclaration>, receiver: string) {
+export function notification(method: ts.MethodDeclaration, callers: Set<ts.Node>, receiver: string) {
   const spec = effect(method);
   if (!spec) return;
   const { name, field } = spec;
@@ -92,12 +92,12 @@ export function notification(method: ts.MethodDeclaration, callers: Set<ts.Metho
   return spec;
 }
 
-export function isNotification(method: ts.MethodDeclaration, stmt: ts.ExpressionStatement, name: string) {
+/** `statements` is the block of the statement. */
+export function isNotification(statements: readonly ts.Statement[], stmt: ts.ExpressionStatement, name: string) {
   const call = stmt.expression;
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
   const fn = call.expression;
   if (fn.expression.kind !== ts.SyntaxKind.ThisKeyword || fn.name.text !== name) return false;
-  const statements = method.body!.statements;
   const last = statements.at(-1);
   if (
     fn.questionDotToken ||

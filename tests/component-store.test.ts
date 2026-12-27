@@ -81,11 +81,14 @@ test('reject neighboring writes and arithmetic overflow even if canceled later',
   const body = setComponent(true);
   const target = 'this.data.array[ index * this.data.stride + this.offset + component ] = value;';
   expect(body).toContain(target);
-  for (const extra of [' + 1', ' + 9007199254740991 - 9007199254740991']) {
+  for (const [extra, message] of [
+    [' + 1', 'Postcondition failed'],
+    [' + 9007199254740991 - 9007199254740991', 'Unsafe integer arithmetic'],
+  ]) {
     const mutant = body.replace(target, target.replace('component ]', 'component' + extra + ' ]'));
     const report = await check(store(true, mutant, fixed(layouts[1])));
     expect(report.diagnostics[0]).toMatchObject({
-      message: 'Postcondition failed',
+      message,
       counterexample: expect.any(Object),
     });
   }

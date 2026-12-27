@@ -14,7 +14,8 @@ function codeTheme(dark) {
 
 module.exports = {
   title: 'RattleScript',
-  tagline: 'Static contract verification with JSDoc and RattleScript',
+  tagline: 'Write a contract in a comment. Get an input that breaks it.',
+  favicon: 'img/logo.svg',
   url: 'https://bhouston.github.io',
   baseUrl: '/rattlescript/',
   onBrokenLinks: 'throw',
@@ -49,18 +50,39 @@ module.exports = {
     [clidoc, { input: 'rattlescript.json', outputDir: 'docs/cli', basePath: '/cli' }],
   ],
   themeConfig: {
+    colorMode: { respectPrefersColorScheme: true },
+    image: 'img/social-card.png',
+    metadata: [
+      {
+        property: 'og:image:alt',
+        content: 'A JavaScript contract and the counterexample RattleScript found: price = 1, coupon = 1, credit = 1.',
+      },
+    ],
     prism: { theme: codeTheme(false), darkTheme: codeTheme(true) },
     navbar: {
       title: 'RattleScript',
+      logo: { alt: '', src: 'img/logo.svg' },
       items: [
-        { to: '/docs', label: 'Get started' },
-        { to: '/docs/jsdoc', label: 'JSDoc' },
-        { to: '/docs/rts', label: '.rts' },
-        { to: '/docs/api/core/', label: 'API' },
-        { to: '/docs/cli', label: 'CLI' },
+        { to: '/docs/tutorial', label: 'Tutorial' },
+        { to: '/playground', label: 'Playground' },
+        { to: '/docs/case-studies', label: 'Case studies' },
+        {
+          type: 'dropdown',
+          label: 'Docs',
+          items: [
+            { to: '/docs', label: 'Get started', activeBaseRegex: '/docs/?$' },
+            { to: '/docs/jsdoc', label: 'JSDoc' },
+            { to: '/docs/rts', label: '.rts modules' },
+            { to: '/docs/cli', label: 'CLI' },
+            { to: '/docs/api/core/', label: 'API' },
+          ],
+        },
         { href: 'https://github.com/bhouston/rattlescript', label: 'GitHub', position: 'right' },
       ],
     },
-    footer: { style: 'dark', copyright: 'RattleScript · MIT · Ben Houston' },
+    footer: {
+      style: 'dark',
+      copyright: 'RattleScript · MIT · Ben Houston · Independent project, not affiliated with Anthropic',
+    },
   },
 };

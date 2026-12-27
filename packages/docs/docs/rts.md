@@ -1,6 +1,6 @@
 # RattleScript modules (.rts)
 
-A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. In [clamp.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/clamp.rts), callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
+A `.rts` module uses TypeScript-style types and puts proof clauses directly before the body. Save this as `clamp.rts`. Callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function.
 
 ```text
 export function clamp(x: bigint, low: bigint, high: bigint): bigint
@@ -18,14 +18,25 @@ export function clamp(x: bigint, low: bigint, high: bigint): bigint
 ```
 
 ```sh
-pnpm rts check examples/native/clamp.rts
-pnpm rts build examples/native/clamp.rts
+rts check clamp.rts
+rts build clamp.rts
 node --input-type=module -e "import { clamp } from './build/clamp.js'; console.log(clamp(12n, 0n, 10n))"
 ```
 
-The last command prints `10n`. Open `build/clamp.js` to see what ships. Proof clauses have been erased.
+`rts build` writes to a `build` folder in the current directory, or to the folder given with `--outDir`, and prints the path of each file it writes. The folder of a source does not matter: `rts build /tmp/e.rts` writes `build/e.js` here too. Two sources with the same name in one build are an error, but a later build replaces the files of an earlier one. The last command prints `10n`. Open `build/clamp.js` to see what ships. The contract is now a JSDoc comment, and the assertion is gone.
 
 ```js
+/**
+ * @param {bigint} x
+ * @param {bigint} low
+ * @param {bigint} high
+ * @returns {bigint}
+ * @requires low <= high
+ * @ensures low <= result && result <= high
+ * @ensures x >= low || result === low
+ * @ensures x <= high || result === high
+ * @ensures x < low || x > high || result === x
+ */
 export function clamp(x, low, high) {
   if (x < low) return low;
   if (x > high) return high;
@@ -34,6 +45,22 @@ export function clamp(x, low, high) {
 ```
 
 `ensures` reads parameters at entry, even when the body reassigns them. Top-level `const` values and parameter defaults must be closed constant expressions, and `build` needs explicit types on exported ones. See [what is checked](verification.md#what-is-checked) for the full subset.
+
+## Publish the contracts of a module
+
+`rts build` writes the contract of each function into both the `.js` and the `.d.ts` file. A project that installs the result gets [checked calls](contracts.md#contracts-of-packages) with no further setup.
+
+- Each function has one JSDoc comment. It has the text and tags you wrote above the function, the types, and one tag for each `requires`, `ensures` and `decreases` clause.
+- Types such as `int` stay in the comment, because the emitted type is `number`. With `--safe-integer`, a plain `number` becomes `int` there.
+- Calls to `spec` functions are replaced by their definitions. A refined type becomes a `@requires` or `@ensures` tag.
+- An exported function without `requires` and `ensures` gets `@requires true` in the `.d.ts` file. The build has verified it, so callers may use it.
+- `assert`, loop invariants, lemmas and ghost variables do not appear in the output.
+
+The build stops with an error if a clause has no JSDoc form that means the same, such as one with a multi-line template literal.
+
+You can also run `rts check` on the emitted `.js` file. It fails if the proof needs something that JavaScript does not keep: a loop invariant, the numeric type of a local variable, a record result or a callback type.
+
+A module can call functions of a package too. Import them by name, as in `import { boxes } from 'acme';`. The import stays in the output.
 
 ## Verify a record result
 
@@ -58,11 +85,11 @@ export function largerHalf(n: bigint): bigint
 }
 ```
 
-Use a fresh object literal with inline `readonly` fields of type `bigint`, `number` or `boolean`. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
+Use a fresh object literal with inline `readonly` fields of type `bigint`, `boolean`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](numbers.md), whose range is checked when the record is returned. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
 
 Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
-## Pass a readonly record
+## Pass a record
 
 A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/points.rts), a box holds two points and a label.
 
@@ -91,15 +118,293 @@ export function span(n: int): int
 }
 ```
 
-Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. Every field must be `readonly` and required, with type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string` or another such record. Range-refined types such as `uint8` are rejected. Recursive types, interfaces with `extends` or type parameters, optional fields, index signatures, `Record<string, T>`, methods, array fields and a `__proto__` key are rejected.
+Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. The function can read fields of type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string`, a [union](supported.md#unions-of-scalar-types) of such scalars or another such record. In JavaScript and TypeScript, a type such as [`uint8`](numbers.md) adds its range as a precondition. A field with a scalar can be [optional, `null` or `undefined`](supported.md#values-that-can-be-null-or-undefined).
 
-Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with exactly the declared fields to another verified function or a specification. The record itself cannot be stored in a local, returned or read with a computed key.
+`Pick`, `Omit`, `Partial`, `Required` and `Readonly` of such a record type work as the type of a parameter or a field, also inside each other. The fields keep their numeric types and ranges:
 
-The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`, because the function never writes to it. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+```ts
+import type { int, uint8 } from '@rattlescript/core';
+
+type Layout = { size: int; red: uint8; gap?: int };
+type State = { layout: Partial<Pick<Layout, 'red' | 'gap'>>; full: Required<Layout> };
+
+/** @ensures 0 <= result && result <= 255 */
+export function red(s: State): int {
+  return s.layout.red ?? s.full.red;
+}
+```
+
+Which fields there are, and which can be `undefined`, follows from TypeScript. So `Partial` of a type with a nested record makes that record optional, and the function cannot read it. The keys must be known: `Pick<T, K>` with a type parameter for `T` or `K` is rejected.
+
+`ReturnType<typeof f>` works in the same places if the result of `f` is such a record type, declared or inferred from one. It can also be the declared type of a constant `f`, such as `Reducer<Root>` in Redux. The fields keep their numeric types and ranges:
+
+```ts
+import type { int, uint8 } from '@rattlescript/core';
+
+interface Root {
+  gap: number;
+  level: uint8;
+}
+declare const reducer: (state: Root | undefined, action: string) => Root;
+
+/** @ensures 0 <= result && result <= 255 */
+export function level(state: { root: ReturnType<typeof reducer> }): int {
+  return state.root.level;
+}
+```
+
+It is rejected if the result can be `null` or `undefined`, is a utility type or has type arguments, and if its type comes from an object literal. If the result is a numeric type such as `int`, write that type directly.
+
+The type can have other fields too, such as methods, arrays and optional nested records. Reading one of them is an error where the function does it. A parameter without any field that can be read is accepted if the function only passes it on or does not use it. Built-in objects are rejected, such as `Date`, whose properties can be getters, except those that a [contract pack](contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
+
+An interface can extend others and have several declarations, and the type can have type arguments:
+
+```ts
+interface Context<D extends Date = Date> {
+  in?: (date: D) => D;
+}
+interface Options<T> extends Context {
+  start?: T;
+}
+
+/** @ensures result === (options?.start ?? 0n) */
+export function start(options?: Options<bigint>): bigint {
+  return options?.start ?? 0n;
+}
+```
+
+TypeScript says which members there are and which types they have. So a field that a child interface declares again has the type of the child, and `Options<T>` with a type parameter of the function has a field `start` that cannot be read. These are rejected where the function reads the field:
+
+- a member of a built-in base type, as in `interface Fault extends Error`
+- a field that two declarations of one interface repeat
+- a numeric type such as `uint8` or `int` as the type argument that gives the field its type, because TypeScript only knows `number`. In `Box<uint8>`, declare the field with `uint8` instead of `T`
+- a field of a numeric type such as `uint8` in a mapped type that can change it, such as `{ [K in keyof T]: number }`. `Pick`, `Omit`, `Partial`, `Required`, `Readonly` and `{ [K in keyof T]: T[K] }` keep the numeric type
+- a key of a `Record` in a base type, or one whose type is a type argument, as in `interface Row<T> { cells: Record<'a', T> }`
+
+An interface that shares its name with a class is rejected as a whole, also in a mapped type. A field cannot be read if its type is the one around it, also with other type arguments, as `v` in `Box<Box<bigint>>`. Class methods read only an interface without `extends` and type arguments.
+
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
+
+The fields do not have to be `readonly`. A top-level function can [assign to the fields of a parameter](#change-a-record). `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
+
+The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`. A function that only reads its records gets the same answer either way. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Change a record
+
+A top-level function can assign to the fields of an object parameter. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
+
+```ts
+type Account = { value: bigint };
+
+/**
+ * @requires a !== b
+ * @ensures a.value === 1n
+ * @ensures b.value === 2n
+ */
+export function reset(a: Account, b: Account): void {
+  a.value = 1n;
+  b.value = 2n;
+}
+
+/** @ensures a.value === old(a.value) + 1n */
+export function bump(a: Account): void {
+  a.value += 1n;
+}
+```
+
+Two parameters can be the same object. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. This goes for every two objects that have a field of the same name, also for objects in fields, such as `a.owner` and `b.owner`.
+
+A caller sees what the function does. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
+
+These rules apply to a function that assigns to a field of a parameter, and to every function that passes an object to one:
+
+- The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.rts` file. `old` works only in `@ensures`.
+- A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. An object can have optional fields, fields that can be `null`, arrays in fields, index signatures and tagged unions, but these functions cannot read or write them.
+- A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` and `{ value: int }` in two such functions of a program is an error, because the two could be one object. So is `{ value: number }` next to `{ value: int }`: TypeScript lets an object of the second type be passed or stored as the first, where a write of `0.5` would break the `int`.
+- Write `a.x = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
+- The other parameters are numbers, bigints, booleans, strings, or arrays of those that the function only reads. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
+- An argument is a parameter, a `const` for one, or an object in a field. An object literal, a module constant and an instance of a class are rejected. A class changes its instances in its [methods](classes.md).
+- The functions cannot call themselves or each other in a cycle.
+- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone.
+- `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.
+
+As for a record that is only read, the proof assumes that every field is an own data property. It also assumes that the object can be written: a frozen object throws in a module, and no object is the prototype of another. A `readonly` field and a `Readonly<T>` parameter cannot be assigned, which TypeScript reports.
+
+### Pass a record that can be missing
+
+A record parameter can be `null` or `undefined`, as in `View | null`, `View | undefined` and `view?: View`. In JavaScript, `{?View}`, `{View | null}` and `[view]` in a `@param` tag work too. Test the object before a read of a field:
+
+```ts
+interface View {
+  width: bigint;
+  margin: { left: bigint };
+}
+
+/** @ensures view === null ? result === 0n : result === view.width - view.margin.left */
+export function inner(view: View | null): bigint {
+  return view === null ? 0n : view.width - view.margin.left;
+}
+
+/** @ensures view === undefined || result === view.width */
+export function width(view?: View): bigint | undefined {
+  return view?.width;
+}
+
+/** @ensures result === 0n */
+export function none(): bigint {
+  return inner(null);
+}
+```
+
+- Every read is proved to happen only where there is an object. `view!.width` without a test reports `view can be null`, and so does a contract that reads a field without a test.
+- `view?.width` and `view?.margin.left` give `undefined` for a missing object, also for one that is `null`.
+- Compare the object with `null` or `undefined`, or use it as a condition, as in `if (view)`. As a condition, its type needs a required field that strings and numbers do not have, because TypeScript accepts `''` for a type such as `{ length: number }` or `{ width?: bigint }`. Compare such an object with `null` instead.
+- The object has no other value. Comparing it with another object, `typeof view`, `view ?? other` and storing it in a local are rejected.
+- A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`, which is `undefined` if there is none. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`. The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
+- An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. RattleScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
+- A counterexample shows `view = null`, or `view = {…}` with the fields.
+- A nested record, an element of an array, a tagged union and a parameter of a package function cannot be missing in this way.
+
+### Read a key of an index signature
+
+`Record<string, T>`, an index signature such as `{ [key: string]: T }` and `Object<string, T>` in JSDoc can be the type of a parameter or of a field. A function can read a key by its name:
+
+```ts
+interface Link {
+  text: string;
+  attributes: Record<string, string>;
+}
+
+/** @ensures link.attributes.title !== undefined || result === link.text */
+export function title(link: Link): string {
+  return link.attributes.title ?? link.text;
+}
+
+/** @ensures result === 'Home' */
+export function home(): string {
+  return title({ text: 'Home', attributes: { rel: 'next' } });
+}
+```
+
+- A missing key gives `undefined`, although TypeScript says `T`. So `return link.attributes.rel` reports `link.attributes.rel can be undefined`. Test the value, as in `typeof r.a === 'string'`, use `??`, store it in a local of type `T | undefined`, or pass it to a checked function whose parameter can be `undefined`. The same holds for a branch of a conditional, as in `(c ? r.a : r.b) ?? ''`. The keys of `Record<'a' | 'b', T>` are always there, also in `Pick`, `Omit` and `Required` of one.
+- `r.a`, `r['a']`, `const { a } = r` and a pattern such as `{ a = 'x' }: Record<string, string>` read the same key. Only a plain name works as the key: `r['data-id']` and a calculated key such as `r[k]` are rejected. For a table that never changes, use a [lookup table](supported.md#lookup-tables).
+- Every object has members such as `toString` and `constructor`, which a read gives if the key is missing. Reading one of these names is an error. Declare it as a field if you need it.
+- `T` is a scalar or a [union of scalar types](supported.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](supported.md#values-of-any-type), so test its type first. If `T` is a record type, only `Record<'a' | 'b', T>` works, because a nested record cannot be missing.
+- Fields that the type declares beside the index signature are read as in any record.
+- A key that is missing and one that holds `undefined` are the same in a proof. `'a' in r`, `Object.hasOwn(r, 'a')`, `Object.keys(r)` and `for...in`, which tell them apart, are rejected.
+- A call can pass a fresh literal, where a key that is left out is missing, or an object whose type also has the key. The type `{ text: string }` does not say whether there is a key `rel`, so such an object is rejected for a function that reads it.
+- Arrays of such objects, tagged unions with an index signature and the parameters of package functions are rejected.
+- With `--checked-exports`, an exported function checks the keys that a checked function reads. Each has to be an own data property of type `T`, or be absent.
+
+### Pass a tagged union
+
+A parameter can be a union of object types if a field with literal types, the tag, says which one the value is. The other fields can be read where the tag is known:
+
+```ts
+import type { uint8 } from '@rattlescript/core';
+
+type Shape = { kind: 'square'; side: uint8 } | { kind: 'box'; width: uint8; height: uint8 } | { kind: 'none' };
+
+/**
+ * @ensures 0 <= result && result <= 65025
+ * @ensures s.kind !== 'square' || result === s.side * s.side
+ */
+export function area(s: Shape): number {
+  switch (s.kind) {
+    case 'square':
+      return s.side * s.side;
+    case 'box':
+      return s.width * s.height;
+    default:
+      return 0;
+  }
+}
+
+/** @ensures result === 9 */
+export function nine(): number {
+  return area({ kind: 'square', side: 3 });
+}
+```
+
+- Every read of a field that some members lack is proved to happen only where the tag allows it. TypeScript's narrowing is not enough for the proof. A `@requires` for the tag counts in the proof, but TypeScript still wants an `if` or `switch` before the read.
+- A caller proves that the tag has one of the listed values, and that the fields of that member are there and in their range. An argument can be an object literal, a parameter with the same type, or one with only some of the members, also after a test of its tag.
+- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` and a JSDoc `@typedef` work too. For the whole union, a type with type arguments, such as `Option<bigint>` or `Readonly<Shape>`, does not.
+- The other fields need a scalar type, which can be optional or `null`. If several members have a field with different types, as in `{ kind: 'n'; value: number } | { kind: 's'; value: string }`, a test of the tag gives it the type of that member, and before one it is a [union](supported.md#unions-of-scalar-types). Some members can have only `null` or `undefined` there, as in `{ ok: true; err: null } | { ok: false; err: string }` or with `err?: undefined`. A name such as `int` or `uint8` must be the same in all of the members that have the field, apart from those with only `null` or `undefined`, and then the field can be read only where the tag gives it that type. A function that does not read such a field can still take the union.
+- `const { side } = s` works after a test of the tag. The tag must allow the field wherever `side` is used.
+- A [check that every member is handled](supported.md#a-check-that-every-case-is-handled), such as `assertNever(s)`, is proved.
+- An object can have more fields than its type says, so nothing is known about `side` if `kind` is `'none'`. For the same reason, `'side' in s` is rejected. Compare the tag.
+- The union must be the type of a named parameter, or of the [elements of an array](#read-an-array-of-records). Fields, destructured parameters and `Shape | null` cannot have such a type, and neither can the parameters of package functions. A result can have it only if the function returns an element of such an array.
+- With `--checked-exports`, an exported function tests the tag first and then the fields of that member.
+
+### Destructure a parameter
+
+A top-level function can take the fields out in its parameter list. Contracts use the bound names. This works in JavaScript, TypeScript and `.rts` files.
+
+```ts
+/** @ensures result === (left + right) * scale */
+export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; scale?: bigint }): bigint {
+  return (left + right) * scale;
+}
+```
+
+- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
+- A field with a constant default can be left out, or be optional in the type. The default replaces `undefined`, but not `null`. Without a default, an optional field can be `undefined`. A default must fit the type of its field. The whole parameter can have a constant default too, as in `{ scale = 1n } = {}`.
+- Rest elements, computed and quoted keys, array patterns, a default for a nested pattern and defaults that are not constant are rejected.
+- A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. It must also give a value to every optional field and parameter, because a declaration does not show the defaults. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.
+- Name the parameter instead in methods, in callbacks and in functions that `--checked-exports` guards.
+
+## Read an array of records
+
+The elements of an array parameter can be records, with the same types and the same assumptions as a [record parameter](#pass-a-record):
+
+```ts
+import type { int } from '@rattlescript/core';
+
+type Item = { readonly price: int; readonly tag: string };
+
+/**
+ * @requires items.every((item) => 0 <= item.price && item.price <= limit)
+ * @ensures result === -1 || (0 <= result && result <= limit)
+ * @ensures result !== -1 || items.every((item) => item.tag !== tag)
+ */
+export function priceOf(items: readonly Item[], tag: string, limit: int): int {
+  for (const item of items) if (item.tag === tag) return item.price;
+  return -1;
+}
+```
+
+The contract of a function that returns an element can read its fields too:
+
+```ts
+/** @ensures result === undefined ? items.every((item) => item.tag !== tag) : result.tag === tag */
+export function byTag(items: readonly Item[], tag: string): Item | undefined {
+  return items.find((item) => item.tag === tag);
+}
+```
+
+- Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
+- An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
+- `let best = items[0]` keeps an element that an assignment can replace, as in `if (item.price < best.price) best = item`. The new value is another element of the same array, such as `items[i]`, the name of a `for...of` loop over it or the result of `items.find(...)`, or `undefined`. An element of another array, also of a `filter` or `slice` of the first one, is rejected. In a loop, an invariant can say that there is an element with `best !== undefined`. A loop needs none if each assignment gives `best` the element at its counter, or the one of `for...of`, and it started as `items[0]`.
+- `every`, `some`, `find`, `findIndex` and `reduce` take callbacks over records. `map` does too if the callback returns a number or a bigint.
+- `items.includes(e)` and `items.indexOf(e)` look for an element by identity, where `e` is an element such as `other[i]` or the result of `find`. `indexOf` gives the first position of an object that is there twice. An `e` that is `undefined` is never found. A new object such as `{ price: 1, tag: '' }` is rejected there, because it is never found either. Use `some` or `findIndex` to compare fields.
+- `const cheap = items.filter((item) => item.price < 10)` and `const rest = items.slice(1)` make a new array of the same records, with all of these uses. So does a chain, as in `items.filter(...).slice(0, 3)`. The result needs no name where a statement always reads it, as in `return items.filter(...)[0]`.
+- The result of `find` can be `undefined`. Test it as in `if (hit)` or `hit === undefined`, or read a scalar field with `hit?.price`. `items[i] === undefined` says whether the index is outside the array.
+- Pass the array, or an element such as `items[i]`, to another checked function. For the array, both functions must declare each field with the same type.
+- A function can return an element, as in `Item` or `Item | undefined`, or an array of elements, as in `readonly Item[]` or `Item[]`. An alias can name the type, and without a type the inferred one counts if an array parameter has these elements. The value is an element, `undefined`, the array, `[]`, a `filter` or `slice` of it, or a call of another such function, also in `test ? items[0] : undefined`. Bind the call to a `const`, or return it. Each field needs the same type in the result as in the array. A new object needs an [inline result type](#verify-a-record-result).
+- `===` between two elements, such as `items[0] === items[1]` or `items.some((item) => item === result)`, asks whether they are the same object, as in JavaScript. Equal fields do not prove that, and one object can be in an array twice or in two arrays. The same object has the same fields. A counterexample has a line such as `items[0] === items[1]: true` for elements that are one object.
+- An element is only a way to its fields. Storing one in an object, in an array literal or with `push` is rejected, and so is comparing it with a [record parameter](#pass-a-record) or an object inside an element. So are spread, `map` to new objects and changes to the result of `filter` or `slice`.
+- An element cannot be a condition if TypeScript accepts `''` or `0` for its type, as for `{ length: number }` or a type without a required field. Compare it with `undefined`.
+- The elements can have a [tagged union](#pass-a-tagged-union) as their type, as in `readonly Shape[]`. A field that only some members have is read where the tag of that element is known, as in `shapes.filter((s) => s.kind === 'square' && s.side > 3)`, and its range holds for the elements with that tag. A function can return such an element or an array of them. A field with different types in the members cannot be read.
+- A [function of a package](contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`. A call proves the range of every field of every element.
+- A function that [changes a record](#change-a-record), or calls one that does, cannot take an array of records, because an element could be the object that changes.
+- An element can have a field with an array, but no function can read that field. Give the function the array as a parameter of its own.
+- Elements that can be `null` and class methods are rejected too.
 
 ## Check array callbacks
 
-In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
+Array parameters may contain numeric, bigint, boolean or string elements, which can also be [`null` or `undefined`](supported.md#values-that-can-be-null-or-undefined). The type can be `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array or pass it directly to another checked function. An alias, such as `type Row = readonly number[]`, is the same as the type that it names, also if another file declares it. An alias with type parameters is rejected. An element can have an alias of `number`, `bigint`, `boolean` or `string`, such as `type Id = number`. Elements can also be [records](#read-an-array-of-records). String and boolean arrays support length, indexed reads, `for...of`, bounded quantifiers and predicate callbacks; mapped array results and mutable local arrays still require numeric or bigint elements.
+
+In [arrays.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/arrays.rts), `every`, `findIndex` and `map` take inline arrow callbacks over a readonly dense array. The checker models them exactly: `every` is true and `some` is false on an empty array, `findIndex` returns the least matching index or `-1`, `find` returns the element there or `undefined`, and `map` returns a fresh array of the same length whose element `i` is the callback applied to `xs[i]` and `i`.
 
 ```ts
 export function curve(scores: readonly int[], bonus: int): readonly int[]
@@ -114,11 +419,37 @@ export function curve(scores: readonly int[], bonus: int): readonly int[]
 
 Remove the second precondition and the addition can overflow for some element. The checker reports `Unsafe integer arithmetic` inside the callback even though no contract mentions it.
 
-- A callback is an arrow with one or two simple parameters and an expression body or `{ return e; }`. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods. Callback parameters cannot shadow other bindings.
-- Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some` and `findIndex` at the first match.
+- A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. In TypeScript and JavaScript files it can also be the name of a `const` with such an arrow, [declared in the function](supported.md#functions-inside-functions). Its parameters and locals can shadow outer names. It can read captured bindings, other arrays and call specification functions inside contracts. It cannot call executable functions or library methods.
+- Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match.
+- A [numeric type](numbers.md) on a parameter or the result, as in `bytes.map((x: uint8) => x + 1)`, `xs.map((x): uint8 => 1)` and `forall(0, n, (i: uint8) => ...)`, is an obligation. The proof has to show that every value fits, in code and in contracts, and also for elements after the one where `some`, `find` or `findIndex` stops. In a contract, an earlier clause can give the facts for it. Behind `&&` or `||`, only the cases that reach the callback count. In JavaScript, write `(/** @type {uint8} */ x) => ...`, or `@param` and `@returns` in a comment directly before the arrow. The contract of a package cannot have such a type, because nothing proves it there. An alias of a numeric type is rejected, and so is an object type with such a field unless it is the type that the array gives its elements.
 - Bind a `map` result or an array-returning call directly to a `const`, or return it. Contracts and callers can use `result.length`, `result[i]`, quantifiers and callbacks on the result. A literal such as `[a, b]` is also an array value. The emitted JavaScript keeps the original call.
-- `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
-- `find` is rejected because its result can be `undefined`. Use `findIndex` and an indexed read. Other array methods, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+- `filter` returns the matching elements in their original order. Contracts can use that every kept element matches, that the result is no longer than the source, that it has the same length exactly when every element matches, and the order of kept elements. `xs.filter((x) => x > 0).length` counts the matches without a name for the result, and equals the same count in a contract. Other counting facts, such as the exact number of matches, need a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
+- The result of `find` can be `undefined`. [Compare it or use `??`](supported.md#values-that-can-be-null-or-undefined) before you use the value. `xs.find((x) => x > 0) ?? 1` returns a match that is `0`, as in JavaScript. Class methods cannot use `find`.
+- `find`, `findIndex`, `indexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this guide does not list, function references, a `thisArg` and the trailing `array` callback parameter are also rejected.
+
+## Search, copy and join arrays
+
+`includes`, `indexOf`, `slice` and spread work on every array of scalars. Nothing changes the original array.
+
+```ts
+export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
+  requires 0 <= i && i < xs.length;
+  ensures result.length === xs.length && result[i] === x;
+  ensures forall(0, xs.length, j => j === i || result[j] === xs[j]);
+{
+  return [...xs.slice(0, i), x, ...xs.slice(i + 1)];
+}
+```
+
+Write `xs.slice(i)` and the checker reports that the result is one element too long.
+
+- `xs.includes(x)` is true if an element equals `x`, and `xs.indexOf(x)` returns the first index of one or `-1`. As in JavaScript, both treat `0` and `-0` as equal, `includes` finds `NaN` and `indexOf` never does. A second argument is rejected.
+- `xs.slice(start, end)` takes zero to two safe integers. A negative position counts from the end, and both positions clamp to the array, so `slice` never fails.
+- `[...xs, x]`, `[x, ...xs]` and `[...a, ...b]` copy each array in order. A spread can also be a `map`, `filter` or `slice` of a named array, an array-returning call or a local array that still changes. Every part needs the same element type, so an `int` array does not spread into a `number` array. Strings, `Map` and `Set` cannot be spread.
+- JavaScript throws a `RangeError` for an array of more than 2<sup>32</sup> - 1 elements, so a spread is checked only on paths where it succeeds.
+- Bind the result of `slice` or a spread directly to a `const`, or return it. `filter`, `slice` and `map` can follow each other there, as in `return xs.filter((x) => x > 0).slice(0, 3)`. A local array that changes later must start as a literal without spreads.
+- The result of `filter`, `slice`, `map` or a checked function needs no name in a `return`, an `if` condition, an assignment, the value of a local or `for (const x of xs.filter(...))`. Read it by index, with `length` or with a method such as `some` or `reduce`. It needs a `const` where the read may not run, as after `&&` or in `test ? xs.slice(1)[0] : 0`, in the condition of a loop, and in a method outside `for...of`. It also needs one if the array calls a function and something to its left has a call or a check of its own, as in `ys[0] === xs.slice(from(n)).slice(1).length`, because JavaScript evaluates that first. A contract or a callback can read only the length, as in `xs.filter(...).length`.
+- A `const` can choose between two arrays with elements of the same type, as in `const shown = all ? xs : xs.filter((x) => x > 0)`. Either can be `[]`.
 
 ## Fold an array with reduce
 
@@ -139,7 +470,7 @@ export function total(scores: readonly int[]): int
 
 An invariant can refer to the accumulator, the index and captured bindings, but not to the current element. It describes the state before the element at index `i` is visited. The checker proves it by induction, like a loop invariant: the initial value satisfies it at index 0, and one step from any accumulator that satisfies it at an index below the length produces a value that satisfies it at the next index. The result satisfies the invariant at the array length. The callback's own obligations, such as overflow, are checked in that arbitrary step state.
 
-Without an invariant the accumulator is unconstrained in the step, so even a plain sum of safe integers is reported as `Unsafe integer arithmetic`. Bounds on the elements alone are not enough. The only fact known about the result is that it equals the initial value for an empty array. Invariants are erased from emitted JavaScript. In TypeScript and JavaScript, call the imported `invariant(...)` helper instead, as in loops. A `reduce` inside a native contract cannot use a block body, so it has no invariants there. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
+Without an invariant the accumulator is unconstrained in the step, so a sum that has to be an `int`, as here, is reported as `Unsafe integer arithmetic` or `Conversion to int requires a safe integer`. Bounds on the elements alone are not enough. The only fact known about the result is that it equals the initial value for an empty array. Invariants are erased from emitted JavaScript. In TypeScript and JavaScript, write them in a [comment before the callback](jsdoc.md#loop-invariants-and-assertions) instead, as in `scores.reduce(/** @invariant 0 <= sum && sum <= 100 * i */ (sum, s, i) => sum + s, 0)`. A `reduce` inside a native contract cannot use a block body, so it has no invariants there. A caller sees a `reduce` in a callee's postcondition as an unconstrained value. State the facts it needs as separate guarantees.
 
 ## Specify an algorithm
 
@@ -193,6 +524,8 @@ Write `fits(stride, offset, width);` as a standalone statement. The verifier che
 
 Lemmas take scalar or read-only array parameters, return `void` and need at least one `ensures` clause. They can use local reasoning, specifications and other lemmas. Library effects, calls to executable functions and using a lemma as a value are unsupported.
 
+A TypeScript or JavaScript file states a lemma as a [function with `@lemma`](jsdoc.md#state-and-use-a-lemma) and uses it in a comment before a statement.
+
 ### Share proofs between native modules
 
 Mark a proof with `export spec function` or `export lemma function`. For example, save these declarations in `prefix.rts`.
@@ -224,9 +557,28 @@ export function advance(a: readonly bigint[], i: int): int
 }
 ```
 
-Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules. The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. RattleScript follows relative `.rts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](#share-types-between-native-modules). The imports, proof declarations and lemma calls disappear from JavaScript and declaration files. A verification session rechecks dependent callers after a proof changes.
 
-Use unique function names throughout a connected group. Cycles, aliases, default imports and importing executable functions are unsupported.
+Files can [repeat function names](tsconfig.md), and an import can rename a function. Cycles, default and namespace imports, re-exports and importing executable functions are unsupported.
+
+### Share types between native modules
+
+A module can import a record type, an interface or an alias from another `.rts` file.
+
+```ts
+import type { Point } from './point.rts';
+
+export function next(p: Point): int
+  requires p.x < 9;
+  ensures result === p.x + 1;
+{
+  return p.x + 1;
+}
+```
+
+`import { type Point }` and `import type { Point as P }` work too. The import disappears from the JavaScript and stays in the `.d.ts` file, where it reads `import type { Point } from './point.js'`. `rts build` therefore also writes `point.js` and `point.d.ts`, even if you name only the module that uses the type. All outputs go to the same folder, so two modules in one build need different names. The JSDoc comments contain the definition of the type, with names such as `int`.
+
+A type cannot come from a `.ts` file. To give an imported type to the users of a module, declare an alias, as in `export type Position = Point`. A type that contains itself cannot be built.
 
 ### Prove mutually recursive calls
 
@@ -259,11 +611,87 @@ while (i < items.length && items[i] === 0n) {
 }
 ```
 
-For an integer guard starting with `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. A leading comparison in a conjunction works because the loop body runs only when that comparison holds. A disjunction needs explicit annotations.
+For an integer guard `i < limit`, RattleScript tries `0 <= i && i <= limit` as the invariant and `limit - i` as the decreasing measure. The limit can be an integer variable, literal or array length. The comparison can be any operand of a conjunction, as in `xs && i < xs.length`, because the loop body runs only when each operand holds. If several operands compare integers, the first one with a counter or a limit that the body changes gives the bounds. A disjunction needs explicit annotations.
 
-A final update such as `i += 3` or `i = i + 3` (or `i++` for a step of one) lets a zero-based scan infer `i % 3 === 0` and `i - 2 <= limit` under `i < limit`. The guard `i + 2 < limit` strengthens the upper bound to `i <= limit`. Indexing all three coordinates requires that stronger guard or a separate fact such as `limit % 3 === 0`. Safe-integer remainder accepts a positive literal divisor. A return inside a loop must satisfy the function postconditions. Only paths continuing to the next iteration must preserve invariants and decrease the measure.
+The scan can start anywhere. Unless a declaration such as `let i = 0` directly shows a start of zero, the invariant also admits a start outside the bounds, and `start` in the evidence stands for the value of `i` before the loop. The invariant is then `(0 <= i || start < 0) && (i <= limit || i === start)`, which allows a loop that starts past the limit and runs no iteration. A scan from zero to a variable, which can be negative, gets `0 <= i && (i <= limit || i === 0)`. RattleScript also guesses `start <= i`, which proves that a search from a parameter returns nothing before it:
+
+```ts
+export function search(xs: readonly number[], v: number, from: int): int {
+  requires(0 <= from && from <= xs.length);
+  ensures((r: int) => r === -1 || (from <= r && r < xs.length));
+  for (let i = from; i < xs.length; i++) {
+    if (xs[i] === v) return i;
+  }
+  return -1;
+}
+```
+
+A final update such as `i += 3` or `i = i + 3` (or `i++` for a step of one) lets a zero-based scan infer `i % 3 === 0` and `i - 2 <= limit` under `i < limit`. A scan with another start guesses `i % 3 === start % 3`. The guard `i + 2 < limit` strengthens the upper bound to `i <= limit`. Indexing all three coordinates requires that stronger guard or a separate fact such as `limit % 3 === 0`. Safe-integer remainder accepts a variable divisor when it can prove the divisor is nonzero. A return inside a loop must satisfy the function postconditions. Only paths continuing to the next iteration must preserve invariants and decrease the measure.
+
+A guard `i >= 0` with a final `i--` also needs no annotations. The invariant is `-1 <= i || i === start` and the measure is `i`. The [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `i <= start`, bound counters by the distance `start - i` and describe the elements after `i`.
 
 The verifier checks the inferred clauses on entry and across an arbitrary iteration. For example, incrementing by two can overshoot an odd length. Leaving `i` unchanged fails the progress check. Successful proof evidence includes the inferred clauses. When inference fails, the diagnostic points to the guard and requests an explicit annotation. An explicit measure overrides the inferred measure, and any explicit invariants replace the inferred bounds. The first-match example also verifies without its loop annotations, because the [guessed invariants](#infer-invariants-for-sums-counts-maxima-and-searches) include `allZero(items, index)`. Inferred clauses add no runtime checks.
+
+### Update the counter in the condition
+
+A `while` condition can start with `++i`, `--i`, `i++` or `i--` on a numeric `let` local or parameter. This search needs only its contract:
+
+```js
+/**
+ * @param {readonly number[]} array
+ * @param {number} value
+ * @param {int} fromIndex
+ * @returns {int}
+ * @requires 0 <= fromIndex && fromIndex <= array.length
+ * @ensures result === -1 || (fromIndex <= result && result < array.length && array[result] === value)
+ */
+export function strictIndexOf(array, value, fromIndex) {
+  let index = fromIndex - 1;
+  const length = array.length;
+  while (++index < length) {
+    if (array[index] === value) return index;
+  }
+  return -1;
+}
+```
+
+`while (++i < n) body` is checked as `i = i + 1; while (i < n) { body; i = i + 1 }`. The update runs before each evaluation of the condition, including the last one, so `i` is `n` after the loop and `while (n--) {}` leaves `n` at `-1`. `continue` runs it and `break` does not. The rest of the condition reads the new value, as in `while (++i < xs.length && xs[i] > 0)`. Invariants and the measure describe the state after the update.
+
+- `i++` and `i--` have the value before the update, which requires an integer or a `bigint` counter.
+- `while (n--)` runs until `n` was zero, and `while (n-- && ok)` also stops when `ok` is false. Such a loop is accepted only for an integer that starts at zero or above, so a function that takes any `n` needs `@requires n >= 0`. Every other condition must be a boolean.
+- Bounds and progress are inferred for `++i < limit`, `i++ < limit`, `--i >= 0`, `i-- > 0` and `i--`, alone or before `&&`. Other conditions need annotations.
+- Elsewhere, only an [index](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
+
+### Update a counter in an index
+
+An index can update a numeric `let` local or parameter, as in `result[count++] = value`, `const last = xs[--i]` or `return xs[i++]`:
+
+```js
+/**
+ * @param {readonly number[]} xs
+ * @returns {readonly number[]}
+ * @ensures result.length <= xs.length && forall(0, result.length, (k) => result[k] > 0)
+ */
+export function positives(xs) {
+  let count = 0;
+  /** @type {number[]} */
+  const result = [];
+  /**
+   * @invariant count === result.length && count <= i && i <= xs.length
+   * @invariant forall(0, count, (k) => result[k] > 0)
+   * @decreases xs.length - i
+   */
+  for (let i = 0; i < xs.length; i++) {
+    const value = xs[i];
+    if (value > 0) result[count++] = value;
+  }
+  return result;
+}
+```
+
+`xs[++i]` is checked as `i = i + 1` before the statement, and `xs[i++]` as `i = i + 1` after it. So the statement has to be an assignment, a declaration or a `return` that always evaluates the update and does not use the variable anywhere else. It cannot be in an argument of a call or in a `try` statement.
+
+A store in a local array has to be inside the array. `result[count++] = value` and `result[result.length] = value` can also add an element at the end, so `count` can be the length, but no more than that.
 
 ### Infer invariants for sums, counts, maxima and searches
 
@@ -287,15 +715,21 @@ The guesses come from the loop index `i`, its limit, the locals the body assigns
 
 - Each postcondition conjunct, and each `forall`, `exists`, `every` or `some` inside it, with the limit (such as `xs.length`) replaced by `i` and the result replaced by an assigned local or the index itself, when its type matches. A weakened `forall` or `exists` is also guessed negated. Here this yields `ok === forall(0, i, (j) => xs[j] > 0)`. The same rule covers a running maximum (`forall(0, i, (j) => xs[j] <= m)`), a find-first search and a `return false` inside the loop. A NaN element fails every comparison, so over binary64 data these postconditions can be false. Use `int` elements or account for NaN in the contract.
 - `0 <= v`, `v === -1`, `v <= k * i` and `-(k * i) <= v` for each assigned integer `v`, where `k` is 1 or one of the first few integer constants in the contract. For `xs: readonly int[]` with `requires(forall(0, xs.length, (j) => 0 <= xs[j] && xs[j] <= 100))`, the guess `s <= 100 * i` proves that `s += xs[i]` cannot overflow.
+- `v <= k * (start - i)` and `-(k * (start - i)) <= v` as well in a loop that counts down, such as `for (let i = xs.length - 1; i >= 0; i--)` or `while (i--)`. Here `start` is the value of `i` on entry to the loop, after the first update in a condition such as `i--`. For a counter `r` that starts at zero and grows by at most one per iteration, this proves `r <= xs.length` after the loop.
+- For a loop that fills the array that the function returns, the postconditions about the array so far. `result.length === xs.length` gives `r.length === i`, and `forall(0, result.length, (k) => result[k] > 0)` gives the same fact about `r`.
+- `count === r.length` for `r[count++] = e`. A loop with its own invariants gets this guess too.
+- `r.length <= i` for `r.push(e)`, or `r.length <= k * i` with `k` pushed values.
 - `v` and `!v` for each assigned boolean.
+- The declared type of each assigned local or parameter that has a range or [lists its values](supported.md#literal-types), such as `uint8` or `'up' | 'down'`.
+- The [bounds from the start of the scan](#infer-bounds-and-progress-for-an-integer-scan), such as `start <= i`.
 
-This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from solver timeouts.
+This is the Houdini algorithm. The verifier assumes every remaining guess, checks each one on entry and across an iteration, and drops every guess that fails or is inconclusive. It repeats until a round drops nothing, then that final round checks every survivor exactly like an explicit invariant. A guess is never trusted unchecked, so a wrong guess costs time, not soundness. A loop gets at most 24 guesses and a function at most 8 rounds; over budget, all guesses are dropped. Inference is deterministic apart from the solver's limit on processor time.
 
-A sum's exact value needs a recursive specification, which RattleScript cannot guess. Use [`reduce` with an invariant](#fold-an-array-with-reduce) or write the loop invariant. Guesses are only made for loops that have no explicit `invariant`, so existing annotated loops are unaffected. When a proof still fails after inference dropped guesses, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
+A sum's exact value needs a recursive specification, which RattleScript cannot guess. Use [`reduce` with an invariant](#fold-an-array-with-reduce) or write the loop invariant. Apart from `count === r.length`, these guesses are only made for loops that have no explicit `invariant`. When a proof still fails after inference dropped guesses, the diagnostic says that no inferred invariant proves it and names the loop to annotate.
 
 ### Loop with for and for...of
 
-A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body and before each `continue`. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as `invariant(...)` and `decreases(...)` calls at the start of the body in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
+A counted `for` loop is checked as the `while` loop it abbreviates. `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. The update runs after the body, also where a `continue` ends it and after any `finally` block. Use `i++`, `i--`, `i += c` or `i -= c` (or any assignment to a `let` local). Clauses go between `)` and the body exactly as for `while`, or as [`@invariant` and `@decreases`](jsdoc.md#loop-invariants-and-assertions) in a comment before the loop in TypeScript and JavaScript. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan). A loop without an update fails the progress check.
 
 `for (const x of xs)` visits each element of a readonly array parameter or `const` array local (such as a `map` result) with a hidden index from `0` to `xs.length`. RattleScript always adds the index bounds and uses `xs.length` minus the index as the measure, so invariants only describe your own state. The element is bound after the invariants, so invariants cannot mention `x`. To refer to how many elements were already processed, destructure the index:
 
@@ -311,7 +745,7 @@ Here `i` is that hidden index. On entry to each iteration it equals the number o
 
 ### Build an array with push
 
-A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it as a readonly array. In [build.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
+A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/build.rts), `range` states the length and contents built so far as loop invariants.
 
 ```text
 export function range(n: int): readonly int[]
@@ -331,15 +765,31 @@ export function range(n: int): readonly int[]
 }
 ```
 
-The checker treats the local as a fresh array with its own length. `push(a, b)` writes at the current length and grows it, and must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported. `r[i] = e` must write within the current length. In JavaScript, writing at or past the length grows the array or leaves holes. Like any other local, a loop forgets the array, so write its length and contents as invariants. Pushing to the array that a `for...of` loop is visiting makes the measure fail.
+The checker treats the local as a fresh array with its own length. `push(a, b)` writes at the current length and grows it, and must not grow the array past 2^32 - 1 elements, so a loop without a bound on its iterations is reported. `r[i] = e` must write within the current length. In JavaScript, writing at or past the length grows the array or leaves holes. Like any other local, a loop forgets the array, so it needs invariants for the length and contents. RattleScript [guesses them from the postconditions](#infer-invariants-for-sums-counts-maxima-and-searches), so write those that it does not find. Pushing to the array that a `for...of` loop is visiting makes the measure fail.
 
 - Initialize the local with an array literal. Annotate an empty literal, as in `const r: int[] = []`, unless the function returns it.
-- The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. Assigning it to another binding, passing it to an executable function, reassigning it and using the result of `push` are rejected.
+- The array cannot escape while it can still change. Read it with `.length`, indexing, array callbacks, `for...of` and specification or lemma calls, and return it. It can also be passed to a checked function that does not return an array, which reads its current state. Assigning it to another binding, passing it to a function that returns an array, reassigning it and using the result of `push` are rejected.
 - Only `push` and `r[i] = e` change the array. Other methods such as `pop`, compound assignment to an element and spread arguments are rejected. Array parameters stay readonly because the caller could hold another reference.
+
+### Return an array
+
+A function can return `readonly number[]` or `number[]`. The type decides what code that is not checked can do with the result:
+
+- With `readonly number[]`, the function can return any array, also a parameter.
+- With `number[]` or `Array<number>`, the caller can change the array, so each `return` needs a new one: an array literal, `[...xs]`, `map`, `filter`, `slice`, `split`, a local array that the function made, or a call of another checked function with such a result. To return a parameter, copy it, as in `[...xs]`, or `xs.slice()` for an array of objects.
+
+```ts
+/** @ensures result.length <= xs.length */
+export function tail<T>(xs: readonly T[]): T[] {
+  return xs.slice(1);
+}
+```
+
+Only the array is new. Objects in it are the same objects as in the array that they come from. Checked code can only read the result of a call, so `const r = tail(xs); r.push(1)` is rejected. A function with `@trusted` and a function that a class method calls need `readonly number[]`.
 
 ### Use Map and Set
 
-Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
+Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. Keys and values are `bigint`, `number`, `int`, `boolean` or `string`, not types with a range such as `uint8`. In [inventory.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/inventory.rts), `stock` requires the item to be present and `distinct` counts different values.
 
 ```text
 export function stock(counts: ReadonlyMap<string, int>, item: string): int
@@ -364,14 +814,15 @@ export function distinct(xs: readonly number[]): int
 
 The checker models a collection as the set of keys present, a value for each key and the size. Keys compare by SameValueZero like JavaScript: `NaN` matches `NaN`, and `0` matches `-0`. Setting a key that is already present keeps the size, and deleting a missing key does nothing. The size is zero exactly when no key is present. Other counting facts, such as two different present keys implying a size of at least two, are not known.
 
-- `get` returns `undefined` for a missing key. Write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`), or `m.get(k) ?? fallback`. A bare `m.get(k)` is rejected. JavaScript has no `!`, so use `??` there.
+- `get` returns `undefined` for a missing key. [Compare it](supported.md#values-that-can-be-null-or-undefined), write `m.get(k) ?? fallback`, or write `m.get(k)!`, which obliges the key to be present (`Map key may be missing`). JavaScript code has no `!`, but a contract in a comment can use it. Class methods need `??` or `!`.
+- Values can be `null` or `undefined`, but keys cannot.
 - Iteration is rejected because insertion order is not modeled. This includes `for...of`, `forEach`, `keys`, `values` and `entries`.
 - Parameters must be `ReadonlyMap` or `ReadonlySet`, because the caller may hold another reference. A local cannot be aliased, reassigned, created from an iterable or returned. It can be passed to a function with a readonly parameter, which reads its current state. `set`, `add`, `delete` and `clear` must be statements.
 - Object keys are rejected because they compare by identity. Engine limits on the number of entries are outside the model.
 
 ### Leave or skip an iteration with break and continue
 
-An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop.
+An unlabeled `break` or `continue` applies to the innermost `while`, counted `for` or `for...of` loop. A `break` in a [`switch`](supported.md#switch) leaves only the `switch`.
 
 ```text
 let found = -1;
@@ -389,7 +840,7 @@ A `break` leaves the loop with the state at the `break`. The invariants need not
 
 A `continue` starts the next iteration, so like the end of the body it must preserve every invariant, including inferred bounds, and strictly decrease the measure. In a counted `for` loop the update runs first, and in `for...of` the hidden index advances first. A `continue` in a `while` loop that skips the increment fails the progress check. Failures on that path point at the `continue`.
 
-Labeled statements, `break` inside `switch` and jumps out of callbacks are rejected.
+Labeled statements and jumps out of callbacks are rejected.
 
 ### Give a scalar type an invariant
 
@@ -404,7 +855,7 @@ spec function isByte(value: number): boolean {
 export type Byte = number where isByte;
 ```
 
-RattleScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct scalar annotations. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
+RattleScript checks the predicate on arguments, return values, and writes to explicitly typed locals. This works for direct annotations such as `Byte`, also beside `null` or `undefined` as in `Byte | null`, in the file of the type and in files that import it. Any other use is an error, such as a second name in `type Small = Byte` or an array element. The generated declaration exposes `Byte` as a TypeScript alias for `number`. An external TypeScript caller still has to enforce the range.
 
 ### Verify a callback once for all valid implementations
 
@@ -448,8 +899,10 @@ Inspired by [esverify](https://github.com/levjj/esverify#supported-features), th
 
 ### Validate callers of a native module
 
-Use `pnpm rts build --checked-exports examples/native/clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds still erase all contracts. Checked builds keep the same declaration files and need no runtime package.
+Use `rts build --checked-exports clamp.rts` or `compile(paths, { checkedExports: true })` when unchecked JavaScript calls a verified library. Each exported function validates its arguments and then evaluates its preconditions in order. For example, `clamp(1n, 3n, 0n)` throws a `TypeError` identifying the file, line, column and function. Default builds do not check contracts at runtime. Checked builds keep the same declaration files and need no runtime package.
 
-Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-readonly-record) must have their fields as own data properties. Readonly array guards inspect every index for an own data property of the expected type. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
+Guards distinguish safe integers, binary64 numbers, already rounded binary32 numbers, booleans and bigints. [Record parameters](#pass-a-record) must have the fields that a checked function can read as own data properties. Readonly array guards inspect every index for an own data property of the expected type, and the fields of an element that is a record. They reject holes and accessors. The CLI lists each exported parameter requiring a full scan and the API returns those names in each output’s `arrayScans`. Every entry into an exported function pays that cost, including internal calls. A private helper inside a loop adds no further scan.
 
-Checked exports support scalar expressions, short-circuit conditions, array reads and supported numeric intrinsics. External objects, calls to erased specifications (including parameter refinements), quantifiers and shadowing of `globalThis` at entry block a checked build. The guards assume ordinary stable arrays and standard built-ins. Proxies and changes after validation remain outside the guarantee. Postconditions stay static.
+Checked exports support scalar expressions, short-circuit conditions, array reads and supported numeric intrinsics. External objects, calls to erased specifications (including parameter refinements), quantifiers and shadowing of `globalThis` at entry block a checked build. The guards assume ordinary stable arrays and standard built-ins. Proxies and changes after validation remain outside the guarantee. Postconditions of `.rts` modules stay static.
+
+The option also adds checks to [TypeScript and JavaScript files](jsdoc.md#check-calls-at-run-time).

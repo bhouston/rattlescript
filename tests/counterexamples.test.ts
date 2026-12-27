@@ -123,3 +123,11 @@ test('loop state omits mutable local arrays', async () => {
   expect(d.message).toBe('Loop measure did not strictly decrease');
   expect(Object.keys(d.counterexample!)).toEqual(['n', 'i (iteration start)', 'i (iteration end)']);
 });
+
+test('a result that depends on a search of an array does not end the run', async () => {
+  const d = await model(`export function pick(x: number | null, y: number, z: number, xs: readonly number[]): number
+    ensures z === result;
+  { return xs.includes(z) ? z : y; }`);
+  expect(d.message).toBe('Postcondition failed');
+  expect(d.counterexample!.$result).toMatch(/^(?:unknown|-?[\d.e+-]+|NaN)$/);
+});

@@ -212,7 +212,7 @@ test.each([
     {
       line: 3,
       column: 30,
-      message: 'Postcondition failed. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+      message: 'Postcondition failed. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [
@@ -251,8 +251,7 @@ test.each([
     {
       line: 5,
       column: 9,
-      message:
-        'Unsafe integer arithmetic. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+      message: 'Unsafe integer arithmetic. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [
@@ -271,8 +270,7 @@ test.each([
     {
       line: 8,
       column: 15,
-      message:
-        'Array index out of bounds. No inferred invariant proves it. Write invariant(...) for the loop at line 4',
+      message: 'Array index out of bounds. No inferred invariant proves it. Write an invariant for the loop at line 4',
     },
   ],
   [
@@ -296,7 +294,10 @@ test.each([
 });
 
 test.each([
-  ['for (const k in xs) {}', 'for...in is unsupported. Use for...of over a readonly array or a counted for loop'],
+  [
+    'for (const k in xs) {}',
+    'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array',
+  ],
   [
     'for (const x of [1, 2]) {}',
     'for...of is only supported over a readonly array parameter or const array local. Strings, Maps, Sets and other iterables are unsupported',
@@ -305,7 +306,6 @@ test.each([
   ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array'],
   ['for (const x of xs) { invariant(x >= 0); }', "Unknown or unsupported variable 'x'"],
   ['for (const x of xs) invariant(x >= 0);', "Unknown or unsupported variable 'x'"],
-  ['for (const n of xs) {}', 'Shadowing is unsupported'],
   ['for (let i = 0; ; i++) {}', 'Unsupported for loop without a condition'],
   ['for (n = 0; n < 2; n++) {}', 'Expected a let declaration in the for initializer'],
   ['for (let i = 0; i < 2; f(xs)) {}', 'Expected an update such as i++, i--, i += c or i -= c'],
@@ -394,4 +394,20 @@ export function positives(xs: readonly bigint[]): bigint
   expect(wrong.diagnostics).toEqual([
     expect.objectContaining({ line: 6, column: 15, message: 'Loop invariant failed on entry' }),
   ]);
+});
+
+test('a loop forgets a variable that only an else branch assigns', async () => {
+  const claim = (result: string) =>
+    check(`export function f(n: bigint): bigint {
+      ensures((r: bigint) => ${result});
+      let x = 0n;
+      for (let i = 0n; i < n; i++) {
+        invariant(0n <= i && (x === 0n || x === 1n));
+        if (i < 0n) continue;
+        else x = 1n;
+      }
+      return x;
+    }`);
+  expect(await claim('r === 0n || r === 1n')).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect((await claim('r === 0n')).verified).toEqual([]);
 });

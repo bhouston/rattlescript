@@ -1,44 +1,37 @@
 import ts from 'typescript';
+import { jsdocNumericName } from './jsdoc-numeric.js';
 
-// This is a domain restriction on the entry receiver. A field declared null
-// stays null throughout the expansion, including across inlined calls.
-export function nullField(node: ts.Expression) {
-  if (
-    !ts.isBinaryExpression(node) ||
-    node.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
-    node.right.kind !== ts.SyntaxKind.NullKeyword ||
-    !ts.isPropertyAccessExpression(node.left) ||
-    node.left.questionDotToken ||
-    node.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
-    !ts.isIdentifier(node.left.name)
-  )
-    return;
-  return node.left.name.text;
-}
+export const notNumber = 'A nullable field is not a number: compare it with === null or === undefined';
+/** Why code cannot use the value of a field that is neither a number nor an object of a known class. */
+export const unreadable = (key: string, type: ts.TypeNode) =>
+  `The value of the field ${key} cannot be used here, because its type ${type.getText()} names no class that is found. Import the class with \`import\` or \`@import\`, or only compare the field with null, set it to null or copy it to a field that can be null too`;
+/** Why code cannot use a result that is neither null nor an object of a known class. */
+export const unreadableResult =
+  'The value of a result that can be null or undefined is known only for an object of a class that is found, as in {?Box}. Compare any other such result with null or undefined, in the contract of its method';
 
-export function absentGuard(stmt: ts.IfStatement, fields: Set<string>, locals: Set<string>) {
-  let test = stmt.expression;
-  if (ts.isBinaryExpression(test) && test.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
-    test = test.left;
-  if (
-    !ts.isBinaryExpression(test) ||
-    test.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
-    test.right.kind !== ts.SyntaxKind.NullKeyword
-  )
-    return false;
-  const left = test.left;
-  if (
-    !(ts.isIdentifier(left)
-      ? locals.has(left.text)
-      : ts.isPropertyAccessExpression(left) &&
-        !left.questionDotToken &&
-        left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-        ts.isIdentifier(left.name) &&
-        fields.has(left.name.text))
-  )
-    return false;
-  // Avoid hoisted declarations in the skipped arm.
-  if (!ts.isBlock(stmt.thenStatement) || !stmt.thenStatement.statements.every(ts.isExpressionStatement))
-    throw new Error('Expected only expressions behind an absent field guard');
-  return true;
+// A field may hold null or undefined only if its declaration says so, as in
+// `@type {number|null}`, `@type {?Array<number>}` or `@type {number|undefined}`.
+// `numeric` names the only other member when that member is a number. Any
+// other present value is opaque: it is known only to be neither null nor
+// undefined.
+export type NullableDomain = { null: boolean; undefined: boolean; numeric?: string };
+
+const isNull = (t: ts.TypeNode) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword;
+const isUndefined = (t: ts.TypeNode) => t.kind === ts.SyntaxKind.UndefinedKeyword;
+
+export function nullableDomain(type: ts.TypeNode | undefined): NullableDomain | undefined {
+  if (!type) return;
+  if (ts.isParenthesizedTypeNode(type)) return nullableDomain(type.type);
+  const members = ts.isJSDocNullableType(type) ? [type.type] : ts.isUnionTypeNode(type) ? [...type.types] : [];
+  const domain: NullableDomain = {
+    null: ts.isJSDocNullableType(type) || members.some(isNull),
+    undefined: members.some(isUndefined),
+  };
+  if (!domain.null && !domain.undefined) return;
+  const rest = members.filter((t) => !isNull(t) && !isUndefined(t));
+  const only = rest.length === 1 ? rest[0]! : undefined;
+  const numeric =
+    only && (jsdocNumericName(only) ?? (only.kind === ts.SyntaxKind.NumberKeyword ? 'number' : undefined));
+  if (numeric) domain.numeric = numeric;
+  return domain;
 }

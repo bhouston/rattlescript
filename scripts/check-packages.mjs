@@ -1,23 +1,31 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import spawn from 'cross-spawn';
 
 const cwd = mkdtempSync(join(tmpdir(), 'rattlescript-pack-'));
-const run = (command, args) => execFileSync(command, args, { cwd, encoding: 'utf8' });
+const run = (command, args) => {
+  const result = spawn.sync(command, args, { cwd, encoding: 'utf8' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${command} failed (${result.status ?? result.signal}):\n${result.stderr}`);
+  return result.stdout;
+};
 const manifest = (name) => JSON.parse(readFileSync(join(cwd, 'node_modules/@rattlescript', name, 'package.json')));
 try {
   writeFileSync(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
-  const tarballs = ['core', 'cli'].map((name) => {
+  const tarballs = ['core', 'cli', 'typescript-plugin'].map((name) => {
     const folder = resolve('packages', name);
-    execFileSync('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
+    run('pnpm', ['--dir', folder, 'pack', '--pack-destination', cwd]);
     const { version } = JSON.parse(readFileSync(join(folder, 'package.json')));
     return join(cwd, 'rattlescript-' + name + '-' + version + '.tgz');
   });
   // Install outside the workspace so missing files and undeclared dependencies surface.
   const install = (tarball) => run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball]);
   install(tarballs[0]);
+  // The Node contracts need @types/node. Copy it, since npm deletes through a link.
+  cpSync('node_modules/@types/node', join(cwd, 'node_modules/@types/node'), { recursive: true, dereference: true });
   const core = manifest('core');
   copyFileSync('examples/sample.js', join(cwd, 'sample.js'));
   run(process.execPath, [
@@ -44,7 +52,7 @@ try {
     import { verify, compile } from '@rattlescript/core';
     const report = await verify(['discount.js']);
     assert.deepEqual(report.verified, ['discount']);
-    const result = await compile(['buffer.rts'], { contracts: ['node'] });
+    const result = await compile(['buffer.rts'], { compilerOptions: { types: ['node'] } });
     assert.deepEqual(result.diagnostics, []);
     assert.equal(result.outputs.length, 1);
   `,
@@ -57,7 +65,20 @@ try {
   assert.equal(run(bin, ['--version']).trim(), core.version);
   assert.deepEqual(JSON.parse(run(bin, ['check', '--json', 'discount.js'])).verified, ['discount']);
   assert.ok(JSON.parse(run(bin, ['__opencli'])).commands['rts build']);
-  console.log('Verified both packed packages at version ' + core.version);
+  install(tarballs[2]);
+  const plugin = manifest('typescript-plugin');
+  assert.equal(plugin.version, core.version);
+  assert.equal(plugin.dependencies['@rattlescript/core'], core.version);
+  // The tsserver of the project must find the plugin by its name in tsconfig.json alone.
+  writeFileSync(
+    join(cwd, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: { target: 'es2022', types: [], plugins: [{ name: '@rattlescript/typescript-plugin' }] },
+    }),
+  );
+  writeFileSync(join(cwd, 'id.ts'), '/** @ensures result > 0n */\nexport function id(x: bigint) {\n  return x;\n}\n');
+  run(process.execPath, [fileURLToPath(new URL('check-editor.mjs', import.meta.url)), join(cwd, 'id.ts')]);
+  console.log('Verified the three packed packages at version ' + core.version);
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

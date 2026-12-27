@@ -19,15 +19,15 @@ const native = `export function identity(x: bigint): bigint
   ensures grows: result > x;
 { return x; }`;
 
-test('keeps names in diagnostics and erases them in successful builds', async () => {
+test('keeps names in diagnostics and in the comments of successful builds', async () => {
   const path = fixture(native);
   const d = (await compile([path])).diagnostics[0];
   expect(d).toMatchObject({ file: path, line: 3, column: 18, clause: 'grows', message: 'Postcondition failed' });
   const valid = native.replace('result > x', 'result >= x');
   const report = await compile([fixture(valid + valid.replace('identity', 'another'))]);
   expect(report.diagnostics).toEqual([]);
-  expect(report.outputs[0]!.javascript).not.toContain('grows');
-  expect(report.outputs[0]!.declarations).not.toContain('grows');
+  expect(report.outputs[0]!.javascript.match(/@ensures grows: result >= x/g)).toHaveLength(2);
+  expect(report.outputs[0]!.declarations.match(/@ensures grows: result >= x/g)).toHaveLength(2);
 });
 
 test('rejects duplicate, malformed and empty named clauses', async () => {

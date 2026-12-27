@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { defineCommand } from 'yargs-file-commands';
-import { sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import { leftOut, nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import { watch } from '../watch.js';
 import {
   verify,
   verifyWithAssumptions,
@@ -10,11 +11,23 @@ import {
 } from '@rattlescript/core';
 
 export const command = defineCommand({
-  command: 'check <files..>',
+  command: 'check [files..]',
   describe: 'Verify JavaScript, TypeScript and RattleScript contracts',
   builder: (parser) =>
-    sourceOptions(parser, 'One or more .js, .ts or .rts files').options({
+    sourceOptions(
+      parser,
+      'JavaScript, TypeScript or .rts files. Without files, check the project of the nearest tsconfig.json',
+    ).options({
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
+      all: {
+        type: 'boolean',
+        describe:
+          'Without files, also check the functions without a contract that no function with one uses. --require-postconditions implies it',
+      },
+      'warn-number-types': {
+        type: 'boolean',
+        describe: 'Also list each number in code with a contract that has no numeric type, such as int or float64',
+      },
       'trace-solver': { type: 'boolean', describe: 'Write solver attempts as JSON lines on stderr' },
       json: { type: 'boolean', describe: 'Print the report as JSON' },
       evidence: {
@@ -37,19 +50,44 @@ export const command = defineCommand({
         requiresArg: true,
         describe: 'Save concrete postcondition failures to a new .mjs Node test file',
       },
+      format: {
+        choices: ['github'],
+        requiresArg: true,
+        conflicts: ['json', 'evidence', 'assumptions'],
+        describe: 'Also print each diagnostic as a GitHub Actions annotation',
+      },
+      watch: {
+        type: 'boolean',
+        conflicts: ['json', 'evidence', 'assumptions', 'review', 'gen-tests', 'format'],
+        describe: 'Check again whenever an input or a file it imports changes',
+      },
     } as const),
   async handler(args) {
     const { options, summaries } = verificationOptions(args);
     options.isolated = args.isolated;
+    // A strict policy about contracts is a policy about the functions without one.
+    options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;
+    options.warnNumberTypes = args.warnNumberTypes;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
-    const { files, genTests, json } = args;
+    const { genTests, json } = args;
+    const load = () => projectOf(args, args.isolated ? '.js' : undefined);
+    const github = args.format === 'github';
+    if (args.watch) {
+      // Ctrl-C reports the last run, so a watch that ends on a failure does not look like a pass.
+      process.once('SIGINT', () => process.exit());
+      await watch(load, options, summaries);
+    }
+    const project = load();
+    const { files, compilerOptions, skipped } = project;
+    Object.assign(options, { compilerOptions, otherFiles: skipped });
+    const rest = { summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
     if (genTests !== undefined) {
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
-      printReport({ ...report, summaries }, json);
+      printReport({ ...report, ...rest }, json, github);
       return;
     }
     const run = args.evidence
@@ -59,6 +97,6 @@ export const command = defineCommand({
         : args.review
           ? reviewContracts
           : verify;
-    printReport({ ...(await run(files, options)), summaries }, args.evidence || args.assumptions || json);
+    printReport({ ...(await run(files, options)), ...rest }, args.evidence || args.assumptions || json, github);
   },
 });

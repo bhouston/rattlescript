@@ -1,0 +1,240 @@
+import ts from 'typescript';
+import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
+import { foreignWrites, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
+import { bindingOf, bindingsOf, namesOf } from './scopes.js';
+import { declaredType } from './string-tokens.js';
+
+export function unwrapped(givenNode: ts.Expression) {
+  let node = givenNode;
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  return node;
+}
+
+// Where a file may state the type of a field: a class field, an assignment, a
+// bare `this.key;` or an entry of a property list. `object` holds the field.
+export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration };
+/** A place that changes a field. The key is undefined if the code calculates it. */
+export type FieldChange = TypedPlace & { key: string | undefined };
+const typedPlaces = new WeakMap<ts.SourceFile, Map<string, TypedPlace[]>>();
+
+export function placesOf(file: ts.SourceFile) {
+  const cached = typedPlaces.get(file);
+  if (cached) return cached;
+  const places = new Map<string, TypedPlace[]>();
+  typedPlaces.set(file, places);
+  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object']) => {
+    if (name === undefined) return;
+    const list = places.get(name);
+    if (list) list.push({ node, object });
+    else places.set(name, [{ node, object }]);
+  };
+  const access = (target: ts.Expression) => {
+    const node = unwrapped(target);
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+      add(accessKey(node), target, node.expression);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
+      add(memberKey(node.name), node, node.parent);
+    if (modifies(node)) access(node.left);
+    if (ts.isExpressionStatement(node)) access(node.expression);
+    const call = reflected(node);
+    if (ts.isCallExpression(node) && call) {
+      const [object, ...rest] = node.arguments;
+      if (call === 'defineProperty' && rest[0] && ts.isStringLiteralLike(rest[0])) add(rest[0].text, node, object!);
+      if (call === 'set' && rest[0] && ts.isStringLiteralLike(rest[0])) add(rest[0].text, node, rest[2] ?? object!);
+      if (call === 'defineProperties' || call === 'assign')
+        for (const list of rest.filter(ts.isObjectLiteralExpression))
+          for (const p of list.properties) if (p.name) add(memberKey(p.name), p, object!);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return places;
+}
+
+const accessKey = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
+  ts.isPropertyAccessExpression(node)
+    ? node.name.text
+    : ts.isStringLiteralLike(node.argumentExpression)
+      ? node.argumentExpression.text
+      : undefined;
+
+export const changers = new Set(['push', 'unshift', 'splice', 'fill']);
+
+/** Whether the code changes a variable or a field where it names it, or an element of the array in it. */
+export function changed(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (wrapper(parent) || (ts.isElementAccessExpression(parent) && parent.expression === node)) return changed(parent);
+  return (
+    isPattern(node) ||
+    (modifies(parent) && parent.left === node) ||
+    ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator)) ||
+    ts.isDeleteExpression(parent) ||
+    (ts.isPropertyAccessExpression(parent) &&
+      changers.has(parent.name.text) &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent)
+  );
+}
+
+// Whether code gives the variable itself another value, and not an element of the array in it.
+export function replaces(node: ts.Node): boolean {
+  const { parent } = node;
+  if (wrapper(parent)) return replaces(parent);
+  return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent);
+}
+
+/** The field whose value a variable starts with, as in `const xs = p.xs` and `const { xs } = p`. */
+function heldField(use: ts.Identifier): Pick<FieldChange, 'key' | 'object'> | undefined {
+  const name = bindingOf(use);
+  if (!name) return;
+  const { parent } = name;
+  if (ts.isBindingElement(parent) && ts.isObjectBindingPattern(parent.parent)) {
+    const holder = parent.parent.parent;
+    if (!ts.isVariableDeclaration(holder) || !holder.initializer) return;
+    return { key: memberKey((parent.propertyName ?? name) as ts.PropertyName), object: holder.initializer };
+  }
+  if (!ts.isVariableDeclaration(parent) || !parent.initializer) return;
+  let value = parent.initializer;
+  while (wrapper(value)) value = value.expression;
+  if (ts.isIdentifier(value) && value.text !== name.text) return heldField(value);
+  if (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))
+    return { key: accessKey(value), object: value.expression };
+}
+
+/** Where a file changes any field in any way, with the object that holds the field. */
+export function fieldChanges(file: ts.SourceFile): FieldChange[] {
+  const found: FieldChange[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyDeclaration(node)) found.push({ key: memberKey(node.name), node, object: node.parent });
+    if (ts.isParameterPropertyDeclaration(node, node.parent))
+      found.push({ key: node.name.getText(), node, object: node.parent.parent });
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && changed(node))
+      found.push({ key: accessKey(node), node, object: node.expression });
+    // `const xs = p.xs; xs[0] = 1`
+    if (ts.isIdentifier(node) && ts.isExpression(node.parent) && !replaces(node) && changed(node)) {
+      const field = heldField(node);
+      if (field) found.push({ ...field, node });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+// The type that a comment gives the field at a place. The comment may precede
+// any expression that starts there, or the whole statement.
+export function placeType(node: ts.Node): ts.TypeNode | undefined {
+  const { parent } = node;
+  // The comment before these is attached to the parent.
+  const inner = ts.isExpressionStatement(parent) || (modifies(parent) && parent.left === node);
+  const type = inner ? ts.getJSDocType(node) : declaredType(node);
+  if (type) return type;
+  if (inner || modifies(parent) || ts.isParenthesizedExpression(parent)) return placeType(parent);
+}
+
+/** A member of a union type. A contract can say that a field holds an array. */
+export type Member = ts.TypeNode | 'null' | 'undefined' | 'Array' | 'Float64Array';
+
+export function unionMembers(type: ts.TypeNode): Member[] {
+  if (ts.isParenthesizedTypeNode(type)) return unionMembers(type.type);
+  if (ts.isUnionTypeNode(type)) return type.types.flatMap(unionMembers);
+  if (ts.isJSDocNullableType(type)) return [...unionMembers(type.type), 'null'];
+  if (ts.isJSDocOptionalType(type)) return [...unionMembers(type.type), 'undefined'];
+  if (ts.isJSDocNonNullableType(type)) return unionMembers(type.type);
+  if (type.kind === ts.SyntaxKind.UndefinedKeyword || type.kind === ts.SyntaxKind.VoidKeyword) return ['undefined'];
+  return [type.getText() === 'null' ? 'null' : type];
+}
+
+/** A type that says nothing about a value. */
+export const anyType = (type: ts.TypeNode) =>
+  type.kind === ts.SyntaxKind.AnyKeyword ||
+  type.kind === ts.SyntaxKind.UnknownKeyword ||
+  ts.isJSDocAllType(type) ||
+  ts.isJSDocUnknownType(type);
+
+// Any assignment, including one that computes the stored value, such as `+=`.
+function modifies(node: ts.Node): node is ts.BinaryExpression {
+  if (!ts.isBinaryExpression(node)) return false;
+  const { kind } = node.operatorToken;
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}
+
+// The expression that a place stores in its field, if it is written there.
+export function placeValue({ node }: TypedPlace): ts.Expression | undefined {
+  if (ts.isPropertyDeclaration(node)) return node.initializer;
+  if (ts.isCallExpression(node)) {
+    const value = node.arguments[2];
+    return value && reflected(node) !== 'set' ? describedValue(value) : value;
+  }
+  if (ts.isPropertyAssignment(node)) {
+    return reflected(node.parent.parent) === 'defineProperties' ? describedValue(node.initializer) : node.initializer;
+  }
+  if (ts.isShorthandPropertyAssignment(node)) return node.name;
+  const { parent } = node;
+  // In `({ a: this.x = 1 } = o)`, the value is only a default.
+  if (!modifies(parent) || parent.left !== node || isPattern(parent)) return;
+  // Every other operator stores a number.
+  const operator = parent.operatorToken.getText();
+  return storing.has(operator) || operator === '+=' ? parent.right : undefined;
+}
+
+function describedValue(descriptor: ts.Expression): ts.Expression | undefined {
+  if (!ts.isObjectLiteralExpression(descriptor)) return;
+  const value = descriptor.properties.find((p) => p.name && memberKey(p.name) === 'value');
+  if (!value) return;
+  return ts.isPropertyAssignment(value)
+    ? value.initializer
+    : ts.isShorthandPropertyAssignment(value)
+      ? value.name
+      : undefined;
+}
+
+// The type of a cast, as in `/** @type {T} */ (value)`.
+export function castType(node: ts.Expression) {
+  const tag = ts.isParenthesizedExpression(node) ? ts.getJSDocTypeTag(node) : undefined;
+  return tag?.parent.parent === node ? tag.typeExpression.type : undefined;
+}
+
+// What a variable is assigned after its declaration, or undefined if no
+// variable of its name is written again.
+export function reassigned(name: ts.Identifier): ts.Expression[] | undefined {
+  const file = name.getSourceFile();
+  if (!foreignWrites(file).bindings.has(name.text)) return;
+  return namesOf(file)
+    .get(name.text)!
+    .flatMap(({ parent }) =>
+      ts.isBinaryExpression(parent) &&
+      storing.has(parent.operatorToken.getText()) &&
+      ts.isIdentifier(parent.left) &&
+      bindingsOf(parent.left).includes(name)
+        ? parent.right
+        : [],
+    );
+}
+
+// Reject a type comment that TypeScript drops from the declaration of a value.
+export function rejectLostValueType(name: ts.Identifier) {
+  const { parent } = name;
+  const lost = ts.isParameter(parent)
+    ? lostSignature(parent.parent)
+    : ts.isVariableDeclaration(parent) && ts.isVariableStatement(parent.parent.parent)
+      ? lostStatementType(parent.parent.parent)
+      : undefined;
+  if (lost) throw new Error(lost);
+}
+
+// Whether a name denotes a global or a member of a package wherever the file uses it.
+export function foreignName(file: ts.SourceFile, name: string) {
+  return namesOf(file)
+    .get(name)!
+    .filter(bindingName)
+    .every((id) => {
+      const imported = ts.findAncestor(id, ts.isImportDeclaration);
+      return (
+        !!imported && ts.isStringLiteral(imported.moduleSpecifier) && !imported.moduleSpecifier.text.startsWith('.')
+      );
+    });
+}

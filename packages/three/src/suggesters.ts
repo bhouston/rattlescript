@@ -84,7 +84,7 @@ export const threeSuggester: PropertySuggester = (input) => {
       } else out.push(...writeSpanSuggester({ ...input, params: [p] }));
     }
   if (/^Vector[234]$/.test(owner)) {
-    const axes = [...'xyzw'].slice(0, Number(owner.at(-1)));
+    const axes = 'xyzw'.slice(0, Number(owner.at(-1))).split('');
     if (name === 'copy' && a && params.length === 1 && ids.has(a))
       for (const k of axes)
         add(`Object.is(this.${k}, old(${a}.${k}))`, 'All components including NaN and signed zero, SameValue');

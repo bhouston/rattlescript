@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -73,7 +73,7 @@ test('nested records pass through and imported interfaces resolve', async () => 
   );
   const point = join(dir, `case${count - 1}.ts`);
   const source = `import type { int } from '@rattlescript/core';
-import type { Point } from './${point.split('/').at(-1)!.replace('.ts', '.js')}';
+import type { Point } from './${basename(point).replace('.ts', '.js')}';
 type Box = { readonly min: Point; readonly max: Point };
 function width(b: Box): int {
   requires(0 <= b.min.x && b.min.x <= b.max.x && b.max.x <= 100);
@@ -187,43 +187,60 @@ export function sum(p: Point): int {
 });
 
 test.each([
-  ['optional field', '{ readonly x?: number }', 'Optional record fields are unsupported'],
-  ['index signature', '{ readonly [k: string]: number }', 'Index signatures are unsupported'],
-  ['Record type', 'Record<string, number>', 'Expected bigint, number, boolean or string, found Record'],
-  ['__proto__ key', '{ readonly __proto__: number }', 'other than __proto__'],
-  ['writable field', '{ x: number }', 'Expected a required readonly data field'],
-  ['method', '{ readonly x: number; f(): number }', 'Expected a data field'],
-  ['array field', '{ readonly x: number; readonly xs: readonly number[] }', 'Record fields must be'],
-  ['empty record', '{}', 'at least one field'],
-])('rejects a record parameter with %s', async (_, type, message) => {
-  const report = await verify([save(`export function f(p: ${type}): number { return 1; }`)]);
+  ['optional record', '{ readonly x?: { readonly y: number } }', 'p.x!.y', 'A nested record cannot be optional'],
+  ['array of index signatures', '{ readonly [k: string]: number }[]', '1', 'Index signatures are unsupported here'],
+  ['__proto__ key', '{ readonly __proto__: number }', 'p.__proto__', 'other than __proto__'],
+  ['empty record', '{}', '1', 'at least one field'],
+])('rejects a record parameter with %s', async (_, type, value, message) => {
+  const report = await verify([save(`export function f(p: ${type}): number { return ${value}; }`)]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
-test('rejects a range-refined record field', async () => {
+test('assumes a range-refined record field on input and checks it at calls', async () => {
   const file = save(
-    '/** @typedef {{ readonly x: NonNegativeInteger }} P */\n/** @param {P} p\n * @returns {int}\n * @ensures result >= 0 */\nexport function f(p) { return p.x; }',
+    `/** @typedef {{ readonly x: NonNegativeInteger, readonly at: { readonly share: NormalizedFloat } }} P */
+/** @param {P} p
+ * @returns {int}
+ * @ensures result >= 0 && p.at.share <= 1
+ */
+export function f(p) { return p.x; }
+/** @param {P} p
+ * @returns {int}
+ * @ensures result >= 1
+ */
+export function strict(p) { return p.x; }
+/** @returns {int} */
+export function good() { return f({ x: 3, at: { share: 0.5 } }); }
+/** @param {int} x
+ * @returns {int}
+ */
+export function negative(x) { return f({ x, at: { share: 0.5 } }); }
+/** @param {number} share
+ * @returns {int}
+ */
+export function wide(share) { return f({ x: 3, at: { share } }); }
+/** @param {{ readonly x: int, readonly at: { readonly share: number } }} q
+ * @returns {int}
+ */
+export function forwarded(q) { return f(q); }
+`,
     'js',
   );
   const report = await verify([file]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Refined numeric types are unsupported');
-});
-
-test.each([
-  ['interface Base { readonly x: number }\ninterface P extends Base { readonly y: number }', 'without extends'],
-  ['interface P { readonly x: number; readonly next: P }', 'Recursive record types'],
-  ['interface P { readonly x: number }\ninterface P { readonly y: number }', 'merged declarations'],
-])('rejects record interface %#', async (declarations, message) => {
-  const report = await verify([save(`${declarations}\nexport function f(p: P): number { return 1; }`)]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+  expect(report.verified).toEqual(['f', 'good']);
+  expect(report.diagnostics.map((d) => [d.message, d.line])).toEqual([
+    ['Postcondition failed', 9],
+    ['Precondition failed calling f', 17],
+    ['Precondition failed calling f', 21],
+    ['Precondition failed calling f', 25],
+  ]);
+  expect(report.diagnostics[0]).toMatchObject({ counterexample: { 'p.x': '0', $result: '0' } });
 });
 
 test.each([
   ['whole record as a value', 'const q = p; return q.x;', 'Pass a record directly'],
-  ['computed field access', "return p['x'];", 'Read record fields by name'],
+  ['computed field access', "return p[p.x > 0 ? 'x' : 'y'];", 'Read record fields by name'],
   ['missing literal field', 'return g({ x: 1 });', 'TS2345'],
   ['extra literal field', 'return g({ x: 1, y: 2, z: 3 });', 'TS2353'],
   ['spread argument', 'return g({ ...p });', 'Expected a named data field'],
@@ -240,4 +257,21 @@ export function f(p: P, r: { readonly x: number }, w: { readonly x: float64; rea
   const report = await verify([save(source)]);
   expect(report.verified).not.toContain('f');
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
+});
+
+test('a scalar that is read from a field can be compared', async () => {
+  const source = `type P = { readonly name: string; readonly at: { readonly tag: string } };
+/** @ensures result === (p.name.length === 0) */
+export function empty(p: P): boolean { return p.name.length === 0; }
+/** @ensures result === (p.at.tag.length !== p.name.length) */
+export function differ(p: P): boolean { return p.at.tag.length !== p.name.length; }
+/** @requires ps.length > 0
+ * @ensures result === (3 === ps[0].name.length) */
+export function first(ps: readonly P[]): boolean { return ps[0].name.length === 3; }
+export function initial(p: P): boolean { return p.name !== '' && p.name[0] === 'x'; }
+/** @ensures result */
+export function wrong(p: P): boolean { return p.name.length === 0; }`;
+  const report = await verify([save(source, 'ts')]);
+  expect(report.verified).toEqual(['empty', 'differ', 'first', 'initial']);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });

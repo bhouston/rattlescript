@@ -92,7 +92,7 @@ test('standalone and isolated method signatures preserve readonly element types'
     expect((await check(text.replace('uint8', 'uint32'))).diagnostics[0]?.message).toBe('Postcondition failed');
   }
 });
-test('specialized projections reject numeric annotations they cannot enforce', async () => {
+test('a bitwise result must fit its numeric annotation', async () => {
   const source = `class Mask {
   /** @param {number} index
    * @returns {uint8}
@@ -100,7 +100,7 @@ test('specialized projections reject numeric annotations they cannot enforce', a
    */
   set(index){return 1 << index;}
  }`;
-  expect((await check(source)).diagnostics[0]?.message).toMatch(/specialized projection/);
+  expect((await check(source)).diagnostics[0]?.message).toBe('Return type invariant failed: uint8');
   expect((await check('/** @typedef {number} uint8 */\n' + source)).diagnostics[0]?.message).toMatch(
     /Shadowed numeric type/,
   );
@@ -125,10 +125,39 @@ test('only numeric names that reach a selected declaration count as shadowed', a
     head + '/** @returns {int}\n * @ensures result === this.samples\n */\n count() { return this.samples; }\n}',
     head + same + '\n same(x) { return x; }\n}',
     head + same.replace('{int}', '{readonly int[]}') + '\n same(x) { return x; }\n}',
-    head + same.replace('{int}', '{number}') + '\n same(x) { /** @type {int} */ const y = x; return y; }\n}',
+    head + same.replace('{int}', '{number}') + '\n same(x) {\n/** @type {int} */\nconst y = x; return y; }\n}',
     "import { int } from './tsl.js';\n" + same + '\nfunction same(x) { return x; }',
   ])
     expect((await check(source)).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
+});
+
+test('a shadowed numeric name in prose or a string is not a type', async () => {
+  const source = (doc: string, body: string) => `import { int } from './tsl.js';
+export class Model {
+  /**
+   * ${doc}
+   * @returns {boolean}
+   * @ensures result === true
+   */
+  isRequired(x) { ${body} }
+  build() { return int(1); }
+}`;
+  const prose = 'Unlike an int, see {@link int}.\n   * @param {number} x an int counter';
+  for (const comment of ['// an int counter is unrelated\n', '/* int */', '/** an int */', 'const s = "int";']) {
+    expect(await check(source(prose, comment + ' return true;'))).toEqual({
+      verified: ['Model.isRequired'],
+      diagnostics: [],
+    });
+    expect((await check(source(prose, comment + ' return false;'))).diagnostics[0]?.message).toBe(
+      'Postcondition failed',
+    );
+  }
+  for (const [doc, body] of [
+    ['@param {int} x', 'return true;'],
+    [prose, '\n/** @type {int} */\nconst y = x; return true;'],
+  ])
+    expect((await check(source(doc!, body!))).diagnostics[0]?.message).toMatch(/^Shadowed numeric type int /);
+  expect((await check(source(prose, 'return int(1);'))).verified).toEqual([]);
 });
 
 test('getter, setter, and field annotations agree at a byte boundary', async () => {
@@ -183,7 +212,9 @@ test('a typed field supplies a missing numeric argument to a guarded setter', as
     reset() {return this.set();}
   }`;
   expect((await check(source)).verified).toEqual(['Pixel.reset']);
-  expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0].message).toMatch(/uint8/);
+  expect((await check(source.replace('@type {uint8}', '@type {uint32}'))).diagnostics[0].message).toBe(
+    'Precondition failed calling Pixel.set',
+  );
 });
 
 // Reduced from ArrowHelper.setLength in three.js.
@@ -225,15 +256,16 @@ test.each([
   [head, 'resize(n) {return this.setLength(n, 0);}'],
   ['Object.is(this.headWidth, n * 0.2 * 0.2)', 'resize(n) {return this.setLength(n, undefined, 0);}'],
 ])('a dependent default is evaluated, not assumed: %s', async (post, method) => {
-  const report = await check(arrow(post + ' */\n' + method));
+  // A violation at one input refutes the contract, and is much cheaper to find than for any n.
+  const report = await check(arrow(post + '\n * @requires n === 1 */\n' + method));
   expect(report.verified).toEqual(['Arrow.setLength']);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed' }]);
 });
 
 test('a callee default cannot read a later parameter', async () => {
   const report = await check(arrow('true */\nresize(n) {return this.swapped(n);}', 'second'));
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0].message).toBe('Unsupported method parameter default');
+  expect(report.verified).toEqual(['Arrow.setLength']);
+  expect(report.diagnostics[0].message).toBe('Unsupported parameter default');
 });
 
 test('mixed promotion keeps signed zero and preserves intrinsic evidence', async () => {
@@ -258,4 +290,37 @@ test('mixed promotion keeps signed zero and preserves intrinsic evidence', async
   expect(report.verified).toEqual(['negativeZero', 'limit']);
   expect(report.assumptions[1].trusted.map((x) => x.name)).toEqual(['NumberConstructor.MAX_SAFE_INTEGER']);
   expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
+});
+
+// A projection leaves out the code that binds the name, so TypeScript would find its own type there.
+test.each([
+  ['class Readonly {}', 'Readonly<number>'],
+  ['class RegExpMatchArray {}', 'RegExpMatchArray'],
+  ["import { Match as RegExpMatchArray } from './types.js';", 'RegExpMatchArray'],
+  ['function RegExpMatchArray() { this.a = 1; }', 'RegExpMatchArray'],
+  ['function RegExpMatchArray() {}\nRegExpMatchArray.prototype.a = 1;', 'RegExpMatchArray'],
+  ['/** @enum {number} */\nconst RegExpMatchArray = { a: 1 };', 'RegExpMatchArray'],
+])('rejects a library type that %s shadows', async (binding, type) => {
+  const contract = (tags: string) => `/** ${tags}\n * @returns {boolean}\n * @ensures result\n */`;
+  const name = type.replace(/<.*/, '');
+  for (const tags of [`@param {${type}} x`, `@template {${type}} T\n * @param {T} x`]) {
+    const { verified, diagnostics } = await check(
+      `${binding}\n${contract(tags)}\nfunction f(x) { return x === x || Number.isNaN(x) && false; }`,
+    );
+    expect(verified).toEqual([]);
+    expect(diagnostics[0]?.message).toBe(`Shadowed library type ${name} is unsupported in isolated mode`);
+  }
+});
+
+test('a plain function can have the name of a numeric type', async () => {
+  const source = `function uint8(x) { return x; }
+/** @param {uint8} x
+ * @returns {boolean}
+ * @ensures result
+ */
+function f(x) { return x <= 255; }`;
+  expect(await check(source)).toEqual({ verified: ['f'], diagnostics: [] });
+  expect((await check(source.replace('return x;', 'this.x = x;'))).diagnostics[0]?.message).toBe(
+    'Shadowed numeric type uint8 is unsupported in isolated mode',
+  );
 });

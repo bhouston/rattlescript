@@ -25,7 +25,7 @@ test('JSDoc number permits a fractional counterexample to an integer identity', 
     export function roundTrip(x) { return (x + 1) - 1; }
   `,
   );
-  const report = await verify([path], { queryTimeoutMs: 15000 });
+  const report = await verify([path]);
   expect(report.diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { x: '0.1' } }]);
 });
 

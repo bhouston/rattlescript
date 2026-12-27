@@ -1,0 +1,400 @@
+import { loadProject } from '../packages/core/src/project.js';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, expect, test, vi } from 'vitest';
+import { printReport } from '../packages/cli/src/cli-shared.js';
+import { watch } from '../packages/cli/src/watch.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-output-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const cli = ['--import', import.meta.resolve('tsx'), resolve('packages/cli/src/cli.ts')];
+
+function print(diagnostic: object, github = false) {
+  const exitCode = process.exitCode;
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    printReport(
+      { verified: [], diagnostics: [{ file: 'x.js', line: 1, column: 1, message: 'failed', ...diagnostic }] },
+      false,
+      github,
+    );
+    return { out: log.mock.calls.map(([line]) => line), err: error.mock.calls.map(([line]) => line) };
+  } finally {
+    process.exitCode = exitCode;
+  }
+}
+
+test('quotes the source line under a diagnostic', () => {
+  const file = join(dir, 'frame.js');
+  writeFileSync(file, `first\r\n\tlet \u001b[31mx;\r\n\r\n${'a'.repeat(300)}!${'b'.repeat(300)}`);
+  // The caret keeps tabs, and control characters never reach the terminal.
+  expect(print({ file, line: 2, column: 6, counterexample: { x: '1' } }).err.slice(1)).toEqual([
+    '  2 | \tlet  [31mx;\n    | \t    ^',
+    '  Counterexample  x = 1',
+  ]);
+  const [quoted, caret] = print({ file, line: 4, column: 301 }).err[1].split('\n');
+  expect(quoted.length).toBe(166);
+  expect(quoted[caret.indexOf('^')]).toBe('!');
+  for (const missing of [{ file, line: 3 }, { file, line: 99 }, { file: join(dir, 'absent.js') }])
+    expect(print(missing).err).toHaveLength(1);
+});
+
+test('lists at most ten type errors that stop contracts', () => {
+  const lines = (n: number, strictNullChecks?: false) => {
+    const typeErrors = Array.from({ length: n }, (_, i) => ({
+      file: resolve('x.ts'),
+      line: i + 1,
+      column: 1,
+      message: 'TS2322 Wrong type\n  More',
+      contracts: n - i,
+    }));
+    using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    printReport({ verified: [], diagnostics: [], typeErrors, ...(strictNullChecks === false && { strictNullChecks }) });
+    return log.mock.calls.map(([line]) => line as string);
+  };
+  expect(lines(1).slice(1)).toEqual(['1 type error stops contracts:', '  x.ts:1 stops 1 contract. TS2322 Wrong type']);
+  const many = lines(12, false);
+  expect(many.filter((line) => line.includes('Wrong type'))).toHaveLength(10);
+  expect(many.slice(1, 3)).toEqual([
+    '12 type errors stop contracts:',
+    '  x.ts:1 stops 12 contracts. TS2322 Wrong type',
+  ]);
+  expect(many[12]).toBe('  and 2 more');
+  expect(many[13]).toMatch(/strictNullChecks, so tsc may not report/);
+});
+
+test('leaves out inputs that do not matter and adds the hint', () => {
+  const some = { counterexample: { x: 'NaN', y: '1' }, irrelevant: ['y'], hint: 'Require finite inputs' };
+  expect(print(some).err.slice(1)).toEqual(['  Counterexample  x = NaN', '  Require finite inputs']);
+  expect(print(some, true).out[0]).toMatch(/failed%0ACounterexample  x = NaN%0ARequire finite inputs$/);
+  const none = { counterexample: { x: '0' }, irrelevant: ['x'] };
+  expect(print(none).err.slice(1)).toEqual(['  Counterexample  any input']);
+});
+
+test('escapes GitHub annotations and resolves them from the repository root', () => {
+  vi.stubEnv('GITHUB_WORKSPACE', dir);
+  try {
+    const file = join(dir, 'a,b:c%.js');
+    const { out } = print(
+      { file, message: '100%\r\nbad: a,b', clause: 'low', counterexample: { x: '1', y: '2' } },
+      true,
+    );
+    expect(out[0]).toBe(
+      '::error file=a%2Cb%3Ac%25.js,line=1,col=1::100%25%0D%0Abad: a,b [low]%0ACounterexample  x = 1, y = 2',
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('names the files whose contracts were not checked and succeeds', () => {
+  const a = join(dir, 'uses.ts');
+  writeFileSync(
+    a,
+    "import type { K } from './types.js';\n/** @ensures result === x */\nexport function f(x: K): K { return x; }\n",
+  );
+  writeFileSync(
+    join(dir, 'types.ts'),
+    'export type K = bigint;\n/** @ensures result === 1n */\nexport function g(): K { return 2n; }\n',
+  );
+  const run = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args, a], { encoding: 'utf8' });
+  const text = run();
+  expect(text.stdout).toContain('types.ts: 1 contract not checked. Only its types are imported\n');
+  expect(text.stdout).toContain('1 verified, 0 diagnostics, 1 not checked');
+  expect(text.status).toBe(0);
+  expect(JSON.parse(run('--json').stdout)).toMatchObject({ unchecked: 1, typesOnly: [{ contracts: 1 }] });
+});
+
+const status = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args]).status;
+
+test('exit codes separate verified, failed and misused checks', () => {
+  for (const mode of [[], ['--format', 'github'], ['--json'], ['--review'], ['--assumptions'], ['--evidence']]) {
+    expect(status('examples/refund.js', ...mode), mode.join()).toBe(0);
+    expect(status('examples/failing/broken.rts', ...mode), mode.join()).toBe(1);
+  }
+  for (const flags of ['--json', '--evidence', '--assumptions', '--review', '--gen-tests=x.mjs', '--format=github'])
+    expect(status('examples/refund.js', '--watch', flags), flags).toBe(2);
+  expect(status('examples/refund.js', '--format', 'github', '--json')).toBe(2);
+  expect(status('examples/clamp.ts', '--watch', '--isolated')).toBe(2);
+}, 90000);
+
+const source = (n: string) => `/** @ensures result === 1n */\nexport function one(){return ${n};}\n`;
+
+test('watch rechecks after a save, a replaced file and an edited import', async () => {
+  const file = join(dir, 'watched.js');
+  const leaf = join(dir, 'leaf.js');
+  writeFileSync(file, source('1n'));
+  const child = spawn(process.execPath, [...cli, 'check', '--watch', file]);
+  let output = '';
+  child.stdout.on('data', (data) => (output += data));
+  child.stderr.on('data', (data) => (output += data));
+  const next = async (pattern: RegExp) => {
+    await vi.waitFor(() => expect(output).toMatch(/Watching for changes/), { timeout: 30000, interval: 50 });
+    expect(output).toMatch(pattern);
+    output = '';
+  };
+  try {
+    await next(/1 verified, 0 diagnostics/);
+    writeFileSync(file, source('2n'));
+    await next(/Postcondition failed[^]*Counterexample[^]*0 verified, 1 diagnostics/);
+    // Many editors save by renaming a temporary file over the original.
+    writeFileSync(file + '.tmp', `import { leaf } from './leaf.js';\n` + source('leaf()'));
+    renameSync(file + '.tmp', file);
+    await next(/0 verified, \d+ diagnostics/);
+    writeFileSync(leaf, source('1n').replace('one', 'leaf'));
+    await next(/2 verified, 0 diagnostics/);
+    rmSync(file);
+    await next(/Cannot read input file/);
+    writeFileSync(file, source('1n'));
+    await next(/1 verified, 0 diagnostics/);
+    const exit = once(child, 'exit');
+    child.kill('SIGINT');
+    expect(await exit).toEqual([0, null]);
+  } finally {
+    child.kill('SIGKILL');
+  }
+}, 120000);
+
+const native = (n: string) => `function one(): bigint ensures result === 1n; { return ${n}; }`;
+
+test('watch reports an error during a later run and continues', async () => {
+  const file = join(dir, 'reserved.rts');
+  writeFileSync(file, native('1n'));
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const count = (n: number) =>
+    vi.waitFor(() => expect(log.mock.calls.filter(([line]) => line.startsWith('Watching'))).toHaveLength(n), 20000);
+  const done = expect(watch(() => loadProject([file]), {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await count(1);
+    writeFileSync(file + '.ts', '');
+    writeFileSync(file, native('2n'));
+    await count(2);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Reserved compiler path'));
+    rmSync(file + '.ts');
+    writeFileSync(file, native(' 1n'));
+    await count(3);
+    expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/^Watching/));
+    expect(log.mock.calls.filter(([line]) => line === '1 verified, 0 diagnostics')).toHaveLength(2);
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);
+
+test('watch follows relative imports and skips one it cannot read', async () => {
+  const [entry, helper, locked] = ['entry.js', 'helper.js', 'locked.js'].map((name) => join(dir, name)) as [
+    string,
+    string,
+    string,
+  ];
+  writeFileSync(entry, `import { helper } from './helper.js';\n` + source('helper()'));
+  // A comment is enough for the import scan, and the checker ignores it.
+  writeFileSync(helper, `// from './locked.js'\n` + source('1n').replace('one', 'helper'));
+  writeFileSync(locked, '');
+  chmodSync(locked, 0);
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using _error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const printed = (line: string) =>
+    vi.waitFor(() => expect(log.mock.calls.map(([text]) => text)).toContain(line), 20000);
+  const done = expect(watch(() => loadProject([entry]), {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await printed('2 verified, 0 diagnostics');
+    // Only the imported file changes, so its caller is no longer proved.
+    writeFileSync(helper, source('2n').replace('one', 'helper'));
+    await printed('0 verified, 2 diagnostics');
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);
+
+test('the action passes inputs as data and keeps the exit status', () => {
+  const action = readFileSync('action.yml', 'utf8');
+  const script = action.split('run: |\n')[1]!.replace(/^ {8}/gm, '');
+  expect(script).not.toContain('${{');
+  const temp = join(dir, 'runner');
+  const bin = join(temp, 'rattlescript/node_modules/.bin');
+  const work = join(dir, 'work');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(work);
+  // Stand in for npm, since the package is not published yet.
+  for (const [path, body] of [
+    [join(temp, 'npm'), 'printf "npm:%s\\n" "$@"'],
+    [join(bin, 'rts'), 'printf "rts:%s\\n" "$@"; exit 1'],
+  ] as const) {
+    writeFileSync(path, '#!/bin/sh\n' + body + '\n');
+    chmodSync(path, 0o755);
+  }
+  for (const name of ['a.js', 'b.js', '--json.js']) writeFileSync(join(work, name), '');
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+    cwd: work,
+    encoding: 'utf8',
+    env: {
+      PATH: temp + ':' + process.env.PATH,
+      RUNNER_TEMP: temp,
+      RTS_FILES: '*.js\n$(touch pwned)',
+      RTS_VERSION: '1.2.3; touch pwned',
+      RTS_ARGS: '--lib es2022,* `touch pwned`',
+    },
+  });
+  expect(result.status, result.stderr).toBe(1);
+  expect(existsSync(join(work, 'pwned'))).toBe(false);
+  expect(result.stdout).toContain('npm:@rattlescript/cli@1.2.3; touch pwned\n');
+  const args = [...result.stdout.matchAll(/^rts:(.*)$/gm)].map(([, value]) => value);
+  expect(args.slice(0, 7)).toEqual(['check', '--format', 'github', '--lib', 'es2022,*', '`touch', 'pwned`']);
+  expect(args.slice(7, -2).toSorted()).toEqual(['./--json.js', 'a.js', 'b.js']);
+  expect(args.slice(-2)).toEqual(['$(touch', 'pwned)']);
+});
+
+function project(name: string, files: Record<string, string>) {
+  const path = join(dir, name);
+  mkdirSync(path);
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(path, file), text);
+  return path;
+}
+
+test('a project without null checks gets a warning', () => {
+  const run = (name: string, options: string, ...args: string[]) => {
+    const cwd = project(name, {
+      'tsconfig.json': `{ "compilerOptions": { "target": "es2022", "types": []${options} } }`,
+      'one.ts': source('1n'),
+    });
+    return spawnSync(process.execPath, [...cli, 'check', ...args], { cwd, encoding: 'utf8' });
+  };
+  const warning = /1 verified, 0 diagnostics\nWarning: strictNullChecks is off in this project/;
+  expect(run('nulls-off', ', "strictNullChecks": false')).toMatchObject({
+    status: 0,
+    stdout: expect.stringMatching(warning),
+  });
+  expect(run('strict-off', ', "strict": false').stdout).toMatch(warning);
+  expect(run('nulls-on', ', "strict": false, "strictNullChecks": true').stdout).toMatch(/0 diagnostics\n$/);
+  expect(run('strict-default', '').stdout).toMatch(/0 diagnostics\n$/);
+  expect(JSON.parse(run('nulls-json', ', "strict": false', '--json').stdout)).toMatchObject({
+    strictNullChecks: false,
+  });
+});
+
+test('commands without files use the nearest tsconfig.json', () => {
+  const cwd = project('project', {
+    // Comments and trailing commas are allowed.
+    'tsconfig.json':
+      '{ "compilerOptions": { "allowJs": true, "target": "es2022", "types": [] }, /* all */ "include": ["*"], }',
+    'one.js': source('1n'),
+    'two.rts': native('1n').replace('one', 'two'),
+    'plain.ts': 'export const plain = 1;',
+    'plain.test.ts': 'export const plain = 2;',
+  });
+  const run = (...args: string[]) => {
+    const { stdout, stderr, status } = spawnSync(process.execPath, [...cli, ...args], { cwd, encoding: 'utf8' });
+    return { stdout, stderr, status };
+  };
+  const checked = run('check');
+  expect(checked.stdout).toMatch(
+    /2 verified, 0 diagnostics\nNot checked: 2 other project files, of which 1 test file assumed not to run with the program\n$/,
+  );
+  expect(checked.status).toBe(0);
+  expect(JSON.parse(run('check', '-p', 'tsconfig.json', '--isolated', '--json').stdout)).toMatchObject({
+    verified: ['one'],
+    skippedFiles: [/plain\.ts$/, /two\.rts$/, /plain\.test\.ts$/].map((name) => expect.stringMatching(name)),
+    testFiles: [expect.stringMatching(/plain\.test\.ts$/)],
+  });
+  const built = run('build', '--project', '.');
+  expect(built.stdout).toMatch(
+    /Wrote build[\\/]two\.js[^]*1 verified, 0 diagnostics\nNot checked: 3 other project files, of which 1 test file assumed not to run with the program\n$/,
+  );
+  expect(existsSync(join(cwd, 'build/two.js'))).toBe(true);
+  expect(run('check', 'one.js').stdout).toMatch(/1 verified, 0 diagnostics\n$/);
+  expect(run('check', '-p', '.', 'one.js')).toMatchObject({
+    status: 2,
+    stderr: expect.stringContaining('cannot be mixed'),
+  });
+  rmSync(join(cwd, 'tsconfig.json'));
+  expect(run('check')).toMatchObject({ status: 2, stderr: expect.stringContaining('add a tsconfig.json') });
+}, 90000);
+
+test('watch follows the files and options of a project', async () => {
+  const base = { compilerOptions: { allowJs: true, target: 'es2022', types: [] }, include: ['*'] };
+  const path = project('watched', { 'tsconfig.json': JSON.stringify(base), 'one.js': source('1n') });
+  const config = join(path, 'tsconfig.json');
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const lines = () => log.mock.calls.map(([line]) => String(line));
+  const run = (n: number) =>
+    vi.waitFor(() => expect(lines().filter((line) => line.startsWith('Watching'))).toHaveLength(n), 20000);
+  const done = expect(watch(() => loadProject([], { project: path }), {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await run(1);
+    writeFileSync(join(path, 'two.js'), source('1n').replace('one', 'two'));
+    await run(2);
+    expect(lines()).toContain('2 verified, 0 diagnostics');
+    writeFileSync(config, '{');
+    await run(3);
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining("'}' expected"));
+    // An unchanged error does not start another run.
+    await new Promise((done) => setTimeout(done, 2500));
+    await run(3);
+    writeFileSync(config, JSON.stringify({ ...base, exclude: ['two.js'] }));
+    await run(4);
+    expect(lines().filter((line) => line === '1 verified, 0 diagnostics')).toHaveLength(2);
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 90000);
+
+test('watch follows the declarations of an imported package', async () => {
+  const contract = (tag: string) => `/** ${tag} */\nexport declare function leaf(): bigint;\n`;
+  const path = project('package', {
+    'package.json': '{"name":"app","type":"module"}',
+    'main.ts': `import { leaf } from 'acme';\n/** @ensures result === 1n */\nexport function f(): bigint { return leaf(); }\n`,
+  });
+  mkdirSync(join(path, 'node_modules/acme'), { recursive: true });
+  const write = (name: string, text: string) => writeFileSync(join(path, 'node_modules/acme', name), text);
+  write('package.json', '{"name":"acme","types":"./index.d.ts"}');
+  // The declaration is one step away from the file that the import names.
+  write('index.d.ts', "export * from './leaf.js';\n");
+  write('leaf.d.ts', contract('@ensures result === 1n'));
+  const exitCode = process.exitCode;
+  const stop = new AbortController();
+  using log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  using _error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const lines = () => log.mock.calls.map(([line]) => String(line));
+  const run = (n: number) =>
+    vi.waitFor(() => expect(lines().filter((line) => line.startsWith('Watching'))).toHaveLength(n), 20000);
+  const load = () => loadProject([join(path, 'main.ts')]);
+  const done = expect(watch(load, {}, [], stop.signal)).rejects.toThrow('aborted');
+  try {
+    await run(1);
+    expect(lines()).toContain('1 verified, 0 diagnostics');
+    write('leaf.d.ts', contract('@ensures result === 2n'));
+    await run(2);
+    expect(lines()).toContain('0 verified, 1 diagnostics');
+  } finally {
+    stop.abort();
+    await done;
+    process.exitCode = exitCode;
+  }
+}, 60000);

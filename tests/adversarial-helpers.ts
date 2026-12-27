@@ -34,25 +34,3 @@ export function num(cex: Record<string, string> | undefined, key: string, fallba
   const value = cex?.[key];
   return value === undefined ? fallback : Number(value);
 }
-
-/**
- * Runs `run` once for every sequence of choices it makes, depth first. Each
- * `choose(n)` returns an integer in [0, n). Runs must be deterministic.
- */
-export async function exhaust(run: (choose: (arity: number) => number) => unknown, limit = 100000) {
-  const stack: [choice: number, arity: number][] = [];
-  let runs = 0;
-  do {
-    let depth = 0;
-    await run((arity) => {
-      if (depth < stack.length) return stack[depth++]![0];
-      stack.push([0, arity]);
-      depth++;
-      return 0;
-    });
-    if (++runs > limit) throw new Error('Exploration limit exceeded');
-    while (stack.length && stack.at(-1)![0] + 1 >= stack.at(-1)![1]) stack.pop();
-    if (stack.length) stack.at(-1)![0]++;
-  } while (stack.length);
-  return runs;
-}

@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
-import { stridedStore } from '../packages/core/src/strided-store.js';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattle-stride-'));
@@ -64,7 +63,7 @@ test('rejects incomplete and empty vertices and invalid row layout', async () =>
  * @requires this.itemSize === 3`,
     );
     expect((await check(code)).diagnostics[0]).toMatchObject({
-      message: 'Postcondition failed',
+      message: 'Array index out of bounds',
       counterexample: expect.any(Object),
     });
   }
@@ -74,13 +73,15 @@ test('rejects incomplete and empty vertices and invalid row layout', async () =>
 });
 
 test('rejects incorrect stores, neighboring clobbers and omitted permissions', async () => {
-  for (const code of [
-    vertex().replace('index + 2', 'index + 3'),
-    vertex().replace('] = y;', '] = x;'),
-    vertex().replace('return this;', 'this.array[index - 1] = x; return this;'),
-  ]) {
-    expect((await check(code)).diagnostics[0]?.message).toBe('Postcondition failed');
-  }
+  const clobber = vertex().replace('return this;', 'this.array[index - 1] = x; return this;');
+  for (const [code, message] of [
+    [vertex().replace('index + 2', 'index + 3'), 'Array index out of bounds'],
+    [vertex().replace('index + 2', 'index + 1'), 'Postcondition failed'],
+    [vertex().replace('] = y;', '] = x;'), 'Postcondition failed'],
+    [clobber, 'Array index out of bounds'],
+    [clobber.replace('@writes', '@requires index > 0\n  * @writes'), 'Postcondition failed'],
+  ])
+    expect((await check(code)).diagnostics[0]?.message).toBe(message);
   expect((await check(vertex().replace('@writes this.array', '@writes none'))).diagnostics[0]?.message).toMatch(
     /Undeclared write/,
   );
@@ -128,7 +129,7 @@ test('checks intermediate arithmetic and rejects unsupported effects', async () 
   expect(
     (await check(original.replace('index + 1', 'index + 9007199254740991 - 9007199254740991 + 1'))).diagnostics[0]
       ?.message,
-  ).toBe('Postcondition failed');
+  ).toBe('Unsafe integer arithmetic');
   for (const change of [
     original.replace('this.itemSize, 0, 3', 'this.itemSize, 1, 3'),
     original.replace('return this;', 'this.other(); return this;'),
@@ -147,20 +148,20 @@ test('checks numeric JSDoc in strided stores', async () => {
 });
 
 test.each([
-  ['0, 3, index)', '0, index)', 'Expected stridedFloat64'],
-  ['0, 3, index)', '0, 0, index)', 'Invalid strided layout'],
-  ['this.itemSize, 0', 'this.array, 0', 'independent view'],
-  ['this.itemSize, 0', 'this.itemSize, offset', 'integer layout field'],
-  ['0, 3, index)', '0, 3, row)', 'row index parameter'],
-  ['{number} index', '{uint8} index', 'admit all nonnegative'],
-  ['{number} x', '{string} x', 'numeric store parameters'],
-  ['x, y, z)', 'x, y)', 'matching layout width'],
-  ['result === this', 'unchangedRange(this.array, 0, 1)', 'otherView'],
-  ['result === this', 'unchangedRange(this.saved, index, 1)', 'observed range'],
-  ['result === this', 'result !== this', 'Unsupported store contract'],
-  ['index + 1', 'index + x', 'Unsupported store address'],
-  ['return this;', 'index *= this.itemSize; return this;', 'one row address adjustment'],
-  ['] = y;', '] += y;', 'direct typed store'],
+  ['0, 3, index)', '0, index)', 'Unexpected arguments of stridedFloat64'],
+  ['0, 3, index)', '0, 0, index)', 'positive literal width'],
+  ['this.itemSize, 0', 'this.array, 0', 'Expected number, got object'],
+  ['this.itemSize, 0', 'this.itemSize, offset', 'Unknown or unsupported variable'],
+  ['0, 3, index)', '0, 3, row)', 'Unknown or unsupported variable'],
+  ['{number} index', '{uint8} index', 'Type invariant failed: uint8'],
+  ['{number} x', '{string} x', 'Expected float64, got string'],
+  ['x, y, z)', 'x, y)', 'matching the layout width'],
+  ['result === this', 'unchangedRange(this.array, 0, 1)', 'Postcondition failed'],
+  ['result === this', 'unchangedRange(this.saved, index, 1)', 'Postcondition failed'],
+  ['result === this', 'result !== this', 'Postcondition failed'],
+  ['index + 1', 'index + x', 'safe integer'],
+  ['return this;', 'index *= this.itemSize; return this;', 'Unsafe integer arithmetic'],
+  ['] = y;', '] += y;', 'Postcondition failed'],
 ])('rejects invalid strided contracts and addresses %s -> %s', async (before, after, reason) => {
   const result = await check(vertex().replace(before, after));
   expect(result.verified).toEqual([]);
@@ -174,27 +175,12 @@ test('respects parentheses in a strided address', async () => {
 test('rejects multiple expressions in a row requirement', async () => {
   expect(
     (await check(vertex().replace('completeRow(this.array)', 'completeRow(this.array); true'))).diagnostics[0]?.message,
-  ).toContain('single range contract');
+  ).toContain('Expected one contract argument');
 });
 
 test('a stride cannot also serve as the offset for a nonempty row', async () => {
   const source = vertex().replace('this.itemSize, 0', 'this.itemSize, this.itemSize');
   expect((await check(source)).diagnostics[0]?.message).toBe('Unsatisfiable preconditions');
-});
-
-function project(source: string) {
-  const file = ts.createSourceFile('vertex.js', source, ts.ScriptTarget.Latest, true);
-  const method = file.statements.filter(ts.isClassDeclaration)[0].members.filter(ts.isMethodDeclaration)[0];
-  const clauses = ts.getJSDocTags(method).filter((tag) => ['requires', 'ensures'].includes(tag.tagName.text));
-  return stridedStore(method, 'Vertex$setXYZ', clauses);
-}
-
-test('projects a store without a field-usage collector and rejects empty guards', () => {
-  const source = vertex();
-  expect(project(source).filter((p) => p.postcondition)).toEqual(
-    expect.arrayContaining([expect.objectContaining({ abstract: true })]),
-  );
-  expect(() => project(source.replace('completeRow(this.array)', ''))).toThrow(/single range contract/);
 });
 
 test('a guard field comes from its false precondition rather than a fixed name', async () => {
@@ -206,7 +192,7 @@ test('a guard field comes from its false precondition rather than a fixed name',
   expect((await check(renamed.replace('this.scaled === false', 'this.other === false'))).verified).toEqual([]);
   expect(
     (await check(renamed.replace('this.scaled === false', 'this.itemSize === false'))).diagnostics[0]?.message,
-  ).toContain('independent view');
+  ).toContain('Expected number, got boolean');
 });
 
 test('an offset can add an integer column parameter', async () => {
@@ -229,5 +215,5 @@ test('an offset can add an integer column parameter', async () => {
   );
   expect(
     (await check(store('index * this.stride + this.offset + column', 'this.offset + row'))).diagnostics[0]?.message,
-  ).toContain('integer layout field');
+  ).toContain('Unknown or unsupported variable');
 });

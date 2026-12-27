@@ -4,6 +4,7 @@
     "module": "NodeNext",
     "strict": true,
     "skipLibCheck": true,
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    "types": ["node"]
   }
 }

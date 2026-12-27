@@ -94,7 +94,9 @@ test('example guarantees reject incorrect results that still satisfy their range
 
     const { verified, diagnostics } = await verify(files);
     expect(verified).toEqual([]);
+    // oxlint-disable-next-line typescript/require-array-sort-compare -- both sides are sorted the same way
     expect(diagnostics.map((d) => [basename(d.file), d.message]).toSorted()).toEqual(
+      // oxlint-disable-next-line typescript/require-array-sort-compare -- both sides are sorted the same way
       files.map((file) => [basename(file), 'Postcondition failed']).toSorted(),
     );
   } finally {

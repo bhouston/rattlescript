@@ -1,23 +1,326 @@
 # Library contracts
 
-Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md) describe libraries separately from their implementation. They give the verifier trusted facts about library behavior. Opt in explicitly.
+RattleScript reads the contracts of the packages you import, in the same way that TypeScript reads their types. For built-in APIs such as `Math`, the DOM and Node's `Buffer`, there are [contract packs](#contract-packs).
 
-```sh
-pnpm rts check --contracts es,dom,node examples/platform/*.rts
-pnpm rts build --contracts es,dom,node --outDir build/platform examples/platform/*.rts
+## Contracts of packages
+
+A package needs JSDoc contract tags in its type declarations. This is the `index.d.ts` of a package named `acme`.
+
+```ts
+/**
+ * Whole boxes needed for a number of items.
+ * @requires items >= 0n && size > 0n
+ * @ensures enough: result * size >= items
+ * @ensures tight: result * size < items + size
+ */
+export declare function boxes(items: bigint, size: bigint): bigint;
 ```
 
-| Pack                                                                                               | Modeled subset                                                                    | Example                                                                                                    |
-| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| [es](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/index.d.ts)     | Math, Number, typed arrays, ArrayBuffer and DataView                              | [Clamp a color adjustment](https://github.com/bhouston/rattlescript/blob/main/examples/platform/pixel.rts) |
-| [dom](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/dom/index.d.ts)   | Canvas and media dimensions, collections, HTTP status, WebGL and WebGPU           | [Size a GPU binding](https://github.com/bhouston/rattlescript/blob/main/examples/platform/webgpu.rts)      |
-| [node](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/node/index.d.ts) | Buffer indexing, bounds, signed and unsigned integer decoding in both byte orders | [Read a 24-bit value](https://github.com/bhouston/rattlescript/blob/main/examples/platform/buffer.rts)     |
+Import the function and call it. There is nothing to configure.
+
+```ts
+import { boxes } from 'acme';
+
+/**
+ * @requires items >= 0n
+ * @ensures result * 12n >= items
+ */
+export function cartons(items: bigint): bigint {
+  return boxes(items, 12n);
+}
+
+export function crates(items: bigint): bigint {
+  return boxes(items, 40n);
+}
+```
+
+```text
+✓ cartons
+  1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
+boxes.ts:12:10  Precondition failed calling acme.boxes
+  12 |   return boxes(items, 40n);
+     |          ^
+  Solver model (may be abstract)  items = -1
+1 verified, 1 diagnostics
+```
+
+The checker proves each `@requires` at every call and then assumes each `@ensures`. It never looks at the implementation in the package, so **the contract is trusted**. This includes that the function changes nothing the checked code can see: not its arguments, not the DOM and not any other shared object. Do not write a contract for a function that sets `document.title`, for example. It also includes that the function does not run forever. See [what you still have to trust](verification.md#what-you-still-have-to-trust).
+
+### A package function may throw
+
+A contract says which results are possible, not that there is one. The checker therefore treats a call to a package function like a call to a [function that may throw](supported.md#functions-that-throw):
+
+- The guarantees hold after the call, for the case that it returns. The code before the call and on other paths cannot rely on them.
+- The report says `May throw` for each function that calls it, directly or through other functions.
+- An assertion cannot call it, because a build erases assertions. Store the result in a `const` and use that in the assertion.
+
+```text
+An assertion cannot call acme.boxes, which may throw
+```
+
+[Contract packs](#contract-packs) are different. Their methods must return for every permitted call, so calling them does not add `May throw`.
+
+### Where contracts come from
+
+TypeScript finds the declarations, with the `moduleResolution`, `customConditions`, `moduleSuffixes`, `typeRoots` and other options of your [`tsconfig.json`](tsconfig.md). If a package has no contracts, describe the functions you use in a declaration file of your project.
+
+```ts
+// acme.d.ts
+declare module 'acme' {
+  /**
+   * @requires items >= 0n && size > 0n
+   * @ensures result * size >= items
+   */
+  export function boxes(items: bigint, size: bigint): bigint;
+}
+```
+
+The project includes this file like any other declaration file. Without a `tsconfig.json`, name it, as in `rts check boxes.ts acme.d.ts`, or add `/// <reference path="./acme.d.ts" />` to the file that needs it. As in TypeScript, this declaration replaces the package's own. It cannot replace code that you check or the TypeScript source of a workspace package.
+
+Functions of Node.js modules have no contracts, so an import such as `randomInt` from `node:crypto` is rejected until you describe it. Write the module name exactly as in the import. With `node` in `types`, `declare module 'node:crypto'` takes the place of what `@types/node` re-exports there. If `@types/node` declares the function in the same module, as it does in `crypto`, the function has several declarations and is rejected.
+
+### Publish contracts
+
+A function that [may throw](#a-package-function-may-throw) can have a contract like any other.
+
+- `rts build` writes the contracts of a `.rts` module into its `.d.ts` file. See [`.rts` modules](rts.md).
+- `tsc` copies JSDoc comments into declaration files, unless `removeComments` is set. Use JSDoc tags for this. Contracts written as `requires(...)` calls are in the function body, which a declaration file does not have.
+
+Start each comment on a line of its own before the declaration. TypeScript does not attach a comment that follows `{` or `;` on the same line, and the checker reports a contract there as an error.
+
+In a declaration, `int` and the other [numeric types](numbers.md) can appear in `@param` and `@returns`, or in `@type {int}` on the line before a record field. A `@type` with such a type in any other place of the declaration, or of a type that it uses, is an error. Plain `number` always means any number, whichever mode your project uses.
+
+### What is supported
+
+| Declaration                                                                      | Status                                                                                                                              |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                                             |
+| Parameters                                                                       | Scalars (also optional or nullable), readonly records, readonly arrays of scalars or of such records, `ReadonlyMap`, `ReadonlySet`. |
+| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`.                              |
+| Readonly record types                                                            | Supported, with `import type`.                                                                                                      |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                                      |
+| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                                           |
+| Mutable array and record parameters                                              | Rejected, because the function could change them.                                                                                   |
+| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`.                     |
+| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                                     |
+| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                                           |
+
+If a function needs nothing, and you know that it changes nothing and does not run forever, say so with `@requires true`.
+
+A misspelled tag or a contract that the checker cannot read is an error where a checked function uses the import. So is a call for which no result could satisfy the contract, if the solver finds that out:
+
+```text
+No result can satisfy the contract of acme.pick for this call
+```
+
+### Your own code is not trusted
+
+Only declaration files outside the code being checked are trusted, and the functions that you [mark with `@trusted`](#trust-a-function-of-your-own). The checker rejects an import that reaches the checked package by its own name or a `#` import, and a package that resolves to TypeScript source, as in some workspaces. Import such code by its relative path. A workspace package with built declarations is trusted like any other package, unless the same run checks files of that package.
+
+### Limit what is trusted
+
+`--approved-contracts` names the only contracts to trust: `es`, `dom` or `node` for a [pack](#contract-packs), the name of a package or ambient module, the path of a `.d.ts` file, or the path of a file with [`@trusted` functions](#trust-a-function-of-your-own). Use `none` to trust nothing.
+
+```sh
+rts check --approved-contracts es,acme boxes.ts
+```
+
+Using a function of any other package is an error:
+
+```text
+Cannot use boxes from 'acme': the contracts of acme are not approved
+```
+
+Approve the package that contains the declaration. If `acme` exports a function of `acme-core`, that is `acme-core`, and the message names it. A package that is itself called `es`, `dom` or `node` can be approved only by the path of its declaration file.
+
+## Zod schemas
+
+A [Zod](https://zod.dev) schema states rules for a value. RattleScript reads them from the source of the schema, for Zod 3 and Zod 4, so the rules need no second copy in a contract.
+
+```ts
+import { z } from 'zod';
+
+const Order = z.object({ total: z.number().positive(), quantity: z.number().int().min(1) });
+type Order = z.infer<typeof Order>;
+
+/** @ensures !(result < 0) */
+export function unitPrice(input: unknown): number {
+  const order = Order.parse(input);
+  return order.total / order.quantity;
+}
+
+/** @ensures Number.isInteger(result) && result >= 1 */
+export function quantity(order: Order): number {
+  return order.quantity;
+}
+```
+
+There are two ways to use a schema:
+
+- **`const order = Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field of `order` meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails.
+- **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
+
+The schema is a top-level `const` of the checked file or of a file that it imports. A field can name another such schema.
+
+### Rules that give facts
+
+A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where they differ, the fact is what both guarantee.
+
+| Schema                                                                                   | Fact about the value `x`                                                                                         |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `z.number()`                                                                             | `x` is not NaN. Zod 3 accepts `Infinity` and `-Infinity`, so add `.finite()` to exclude them.                    |
+| `.int()`                                                                                 | `Number.isInteger(x)`. Zod 3 accepts integers beyond the safe range, so add `.safe()` or bounds to exclude them. |
+| `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`                         | `x > 0`, `x >= 0`, `x < 0`, `x <= 0`. As in Zod, `.nonnegative()` and `.nonpositive()` admit `-0`.               |
+| `.min(n)`, `.gte(n)`, `.max(n)`, `.lte(n)`, `.gt(n)`, `.lt(n)` on a number or a `bigint` | The comparison with `n`, which must be a literal such as `2`, `-0.5` or `10n`.                                   |
+| `.finite()`                                                                              | `Number.isFinite(x)`.                                                                                            |
+| `.safe()`                                                                                | `x` is between `Number.MIN_SAFE_INTEGER` and `Number.MAX_SAFE_INTEGER`. Zod 3 accepts fractions there.           |
+| `z.bigint()` with `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`       | The comparison with `0n`.                                                                                        |
+| `z.string()` with `.min(n)`, `.nonempty()`                                               | `x.length >= n`, or `x.length >= 1`.                                                                             |
+| `z.string()` with `.max(n)`                                                              | `x.length <= 2 * n`. Zod 4 counts code points, and `'😀😀'.length` is 4.                                         |
+| `z.string()` with `.length(n)`                                                           | `n <= x.length && x.length <= 2 * n`, for the same reason.                                                       |
+| `z.boolean()`                                                                            | None beyond the type.                                                                                            |
+| `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                       |
+| `z.object({ ... })` inside an object                                                     | The facts of its fields, as in `order.address.zip`.                                                              |
+
+A base that is written with an imported `coerce`, as in `coerce.number().min(1)`, is read like `z.number().min(1)`. Its rules hold for the value after the conversion.
+
+A message after the value keeps the fact, as in `.min(1, 'Too small')` and `.min(1, { message: 'Too small' })`.
+
+These rules are accepted and give no fact. The value keeps its type:
+
+- `.multipleOf(n)` and `.step(n)`, which round in their own way.
+- `.refine(...)` on a number, string, boolean or `bigint`.
+- `.regex(...)`, `.startsWith(...)`, `.endsWith(...)` and `.includes(...)`.
+- `.describe(...)` and `.meta(...)`.
+- A rule whose limit is not a literal, as in `.min(limit)`, or that has other options.
+
+### What is rejected
+
+Everything else in a schema is an error where a function uses the schema, and the message names the part:
+
+```text
+The schema method .default() is unsupported. It can change the value or its type after the rules before it were checked
+```
+
+This includes `.optional()`, `.nullable()`, `.default()`, `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.coerce`, `z.array`, `z.union`, `z.enum`, `z.date` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
+
+- `.refine(...)` on an object is rejected, because its function gets the object and can change a field after the rules were checked.
+- `.superRefine(...)` is rejected. In Zod 4 its function can assign to `ctx.value`, so `z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; })` accepts 3 and returns -5.
+- `z.literal(0)` is rejected, because Zod accepts `-0` for it.
+- Store the result of `parse` in a `const` with one name. `safeParse`, `parseAsync`, a pattern such as `const { quantity } = Order.parse(input)` and `Order.parse(input).quantity` are unsupported.
+- A parameter of the type of a schema cannot be optional, destructured or an array, and a function cannot return one.
+- A number of a schema is a `float64`. A function in [safe-integer mode](numbers.md) cannot use one.
+- Class methods and `--isolated` checks do not read schemas.
+
+### What is trusted
+
+For `parse`, RattleScript trusts that the installed library enforces its rules. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
+
+```json
+{
+  "name": "Order.parse (order.ts)",
+  "package": "zod@4.1.0",
+  "file": "/project/order.ts",
+  "line": 3,
+  "column": 7,
+  "declaration": "const Order = z.object({ total: z.number().positive(), quantity: z.number().int().min(1) });"
+}
+```
+
+A parameter needs no such trust, because each checked caller proves the rules. Like any precondition, they are an assumption about callers that are not checked. With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the rules of its parameter when it is called.
+
+RattleScript reads the schema as it is written. Code that changes a schema object after it is made, or that replaces `parse`, invalidates the proofs that use it.
+
+## Trust a function of your own
+
+Some functions cannot be proved, but the functions that call them need their contract. Write `@trusted` in the JSDoc comment of such a function. RattleScript then assumes its contract at each call and does not read its body.
+
+```ts
+/**
+ * @trusted
+ * @ensures typeof date !== 'number' || !Number.isInteger(date) || Math.abs(date) > 8.64e15 || result.getTime() === date
+ */
+export function toDate(date: Date | number | string): Date {
+  return Reflect.construct(Date, [date]);
+}
+
+/**
+ * @requires Number.isInteger(start) && 0 <= start && start <= 1e15
+ * @ensures result === start
+ */
+export function startTime(start: number): number {
+  return toDate(start).getTime();
+}
+```
+
+```text
+✓ startTime
+  May throw. Its postconditions hold whenever it returns
+  1 precondition, 1 postcondition, 0 return refinements, built-in checks passed, number defaults to float64
+? toDate is trusted, not checked
+1 verified, 1 trusted, 0 diagnostics
+```
+
+A trusted function is never reported as verified. The JSON report lists it in `trusted`, and [`--assumptions`](#audit-the-inputs-to-a-proof) lists it for each function whose proof can depend on it. It does not change the exit code.
+
+**A wrong contract on a trusted function can make a false contract pass.** Keep the tag for the few functions that cannot be proved, make them small, and test them. Try the edge cases: with `Object.is(result.getTime(), date)`, the contract above would be false for `0.5` and for `-0`. [`rts build --checked-exports`](jsdoc.md#check-calls-at-run-time) also tests the contract at run time.
+
+You trust the same things as for a [package function](#contracts-of-packages):
+
+- Each `@ensures` and the declared result type hold whenever the function returns. It [may throw](#a-package-function-may-throw).
+- It does not run forever, also when it calls the functions that call it.
+- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array or object that the caller changes later. It also does not return an object that checked code changes later, unless the object is new.
+
+RattleScript still proves each `@requires` at every call, and reports a call for which it finds that no result could satisfy the contract. Two calls with the same arguments can have different results.
+
+The function has to be a top-level function declaration with a body, or a `const` with an arrow function, in a TypeScript or JavaScript file. These are the rules:
+
+- It needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
+- Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
+- A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported.md#dates).
+- A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. A function that is not a parameter is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
+- The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
+- `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
+- A method cannot have the tag, and a method cannot call a trusted function.
+
+With `--approved-contracts`, the function counts only if its file is named:
+
+```text
+Cannot trust toDate: the contracts of dates.ts are not approved
+```
+
+## Contract packs
+
+Like type declarations in DefinitelyTyped, [contract packs](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md) describe built-in APIs separately from their implementation. They give the verifier trusted facts about library behavior.
+
+The same settings that select types in TypeScript select the packs. The `es` pack is always loaded. The `dom` pack is loaded when `lib` includes the DOM, which is the default of `tsc`. The `node` pack is loaded when `types` includes `node`, which needs `@types/node`. Set both in [`tsconfig.json`](tsconfig.md), or on the command line. These commands use two of the examples linked below:
+
+```sh
+rts check --lib es2022,dom --types node webgpu.rts buffer.rts
+rts build --lib es2022,dom --types node --outDir build webgpu.rts buffer.rts
+```
+
+| Pack                                                                                               | Modeled subset                                                                          | Example                                                                                                    |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| [es](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/index.d.ts)     | Math, Number, Date getters, typed arrays, ArrayBuffer and DataView                      | [Clamp a color adjustment](https://github.com/bhouston/rattlescript/blob/main/examples/platform/pixel.rts) |
+| [dom](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/dom/index.d.ts)   | Elements, events, forms, layout, media, canvas, files, network, audio, WebGL and WebGPU | [Size a GPU binding](https://github.com/bhouston/rattlescript/blob/main/examples/platform/webgpu.rts)      |
+| [node](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/node/index.d.ts) | Buffer reads, file stats, stream and socket counters, process, OS and heap measurements | [Read a 24-bit value](https://github.com/bhouston/rattlescript/blob/main/examples/platform/buffer.rts)     |
 
 [Method contracts](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/README.md#specify-allowed-method-arguments) let you declare allowed arguments with `@requires` and return guarantees with `@ensures`. The verifier checks each call using the caller's preconditions and control flow. For example, [drawTriangle](https://github.com/bhouston/rattlescript/blob/main/examples/platform/draw.rts) verifies the viewport dimensions and drawing mode before issuing WebGL commands.
 
-For your own API, pass a path such as `--contracts ./sensor.d.ts`. Only the documented declaration subset is supported. Review these assumptions as carefully as the code. An inaccurate pack can invalidate a proof.
+For your own API, write the contracts in an ordinary `.d.ts`, `.d.mts` or `.d.cts` file, such as `sensor.d.ts`. The project includes it like any other declaration file, or you can name it: `rts check read.ts sensor.d.ts`. The file must declare globals, so it has no top-level `import` or `export`. The same file can also contain [`declare module`](#where-contracts-come-from) blocks. Contracts inside `declare global`, in a module augmentation, or on anything but a function in a `declare module` block are reported as errors, because no import reads them.
 
-## Numeric declarations
+```ts
+interface Sensor {
+  /** @ensures 0 <= result && result <= 100 */
+  read(): int;
+}
+```
+
+A declaration is read as a contract if it has a contract tag such as `@ensures` or `@range`, or uses a numeric type such as `int`. All other declarations are ordinary types. Only the documented subset is supported in contract declarations. A declaration cannot vouch for a function that you implement: its own contract is still checked. Review these assumptions as carefully as the code. An inaccurate declaration can invalidate a proof.
+
+### Numeric declarations
 
 Packs accept the same [numeric types](numbers.md#numeric-types-in-javascript) as JSDoc. For example, the Node pack models a byte read with a safe nonnegative offset, one byte of storage and a result in the range 0 through 255.
 
@@ -41,11 +344,11 @@ Use mixed mode for floating fields or methods that combine integers with floatin
 ## Audit the inputs to a proof
 
 ```sh
-pnpm rts check --assumptions --contracts node examples/platform/buffer.rts
+rts check --assumptions --types node buffer.rts
 ```
 
 The JSON report adds an `assumptions` entry for each verified function. For `readUInt24LE`, inspect the declarations for `Buffer.readUInt16LE` and `Buffer.readUInt8`, the length bound and the indexed byte range. A change from little-endian to big-endian in a pack changes this report even if emitted JavaScript stays identical. Use `verifyWithAssumptions(paths, options)` from `@rattlescript/core` for the same data in memory.
 
-Each entry includes the source location, verification scope, effective numeric mode, default number sort, lowered parameters, reachable callees and trusted pack declarations with source text. A parameter with sort `number` assumes a safe integer. Array parameters require dense, stable elements. Isolated mode can represent fields as separate parameters.
+Each entry includes the source location, verification scope, effective numeric mode, default number sort, lowered parameters, reachable callees and trusted declarations with source text. A function from a package also has a `package` entry, such as `acme@1.2.0`, next to its file and line. A function with [`@trusted`](#trust-a-function-of-your-own) has only its file and line. A parameter with sort `number` assumes a safe integer. Array parameters require dense, stable elements. Isolated mode can represent fields as separate parameters.
 
-This is a conservative inventory. All declared object field ranges enter the proof, and calls on unreachable branches can appear. The checker follows dependencies through private functions and proofs. Review each callee's own entry for its numeric policy. The report does not establish that a pack describes the runtime correctly or enumerate the verifier's internal arithmetic rules. Use this option separately from test generation and contract review.
+This is a conservative inventory. All declared object field ranges enter the proof, and calls on unreachable branches can appear. The checker follows dependencies through private functions and proofs. Review each callee's own entry for its numeric policy. The report does not establish that a contract describes the runtime correctly or enumerate the verifier's internal arithmetic rules. Use this option separately from test generation and contract review.

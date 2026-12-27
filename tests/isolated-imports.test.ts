@@ -63,23 +63,19 @@ test('getters return imported numeric constants', async () => {
   });
 });
 
-// TypeScript rejects a literal mismatch under ===. Object.is reaches the solver.
-test.each([
-  ['result === $1', 'TS2367'],
-  ['Object.is(result, $1)', 'Postcondition failed'],
-])('swapped coordinate systems fail both getters under %s', async (contract, message) => {
-  const swapped = backends
-    .replace('return WebGLCoordinateSystem', 'return WebGPU')
-    .replace('return WebGPUCoordinateSystem', 'return WebGLCoordinateSystem')
-    .replace('return WebGPU;', 'return WebGPUCoordinateSystem;')
-    .replace(/result === (\d+)/g, contract);
-  const { verified, diagnostics } = await check({ 'constants.js': constants, 'main.js': swapped });
-  expect(verified).toEqual([]);
-  expect(diagnostics.map((d) => d.message)).toEqual([
-    expect.stringContaining(message),
-    expect.stringContaining(message),
-  ]);
-});
+test.each(['result === $1', 'Object.is(result, $1)'])(
+  'swapped coordinate systems fail both getters under %s',
+  async (contract) => {
+    const swapped = backends
+      .replace('return WebGLCoordinateSystem', 'return WebGPU')
+      .replace('return WebGPUCoordinateSystem', 'return WebGLCoordinateSystem')
+      .replace('return WebGPU;', 'return WebGPUCoordinateSystem;')
+      .replace(/result === (\d+)/g, contract);
+    const { verified, diagnostics } = await check({ 'constants.js': constants, 'main.js': swapped });
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+  },
+);
 
 test('follows aliases, renamed imports and named re-exports', async () => {
   const files = {
@@ -119,4 +115,256 @@ test.each([
     expect(result.verified).toEqual([]);
     expect(result.diagnostics.map((d) => d.message)).toEqual([expect.stringContaining(message)]);
   }
+});
+
+const base = (size: number, head = 'export class Base') => `${head} {
+  constructor() {
+    /** @type {number} */
+    this.size = ${size};
+  }
+  /** @ensures result === ${size}
+   * @returns {number} */
+  get1() { return ${size}; }
+}
+`;
+const derived = `import { Base } from './index.js';
+export default class Derived extends Base {
+  /** @ensures result === 3
+   * @returns {number} */
+  getOwn() { return this.get1() + 2; }
+}
+export class User {
+  /** @param {Base} base
+   * @ensures Object.is(result, base.size)
+   * @returns {number} */
+  read(base) { return base.size; }
+  /** @ensures result === 1
+   * @returns {number} */
+  make() { return new Base().size; }
+}`;
+const all = ['Derived.getOwn', 'User.read', 'User.make'];
+
+test.each<[string, string, Record<string, string>?]>([
+  ['a name', `export { Base } from './base.js';`],
+  ['an import that the module exports', `import { Base } from './base.js';\nexport { Base };`],
+  ['another name', `export { One as Base } from './one.js';`, { 'one.js': `export { Base as One } from './base.js';` }],
+  [
+    'another name of a class',
+    `export { One as Base } from './one.js';`,
+    { 'one.js': base(1, 'class Own').replace(/$/, 'export { Own as One };') },
+  ],
+  [
+    'a default export',
+    `export { default as Base } from './one.js';`,
+    { 'one.js': base(1, 'export default class Base') },
+  ],
+  [
+    'the default export of an import',
+    `import Base from './one.js';\nexport { Base };`,
+    { 'one.js': `import { Base } from './base.js';\nexport default Base;` },
+  ],
+  ['export *', `export * from './other.js';\nexport * from './base.js';`, { 'other.js': 'export const other = 1;' }],
+  [
+    'a chain',
+    `export * from './one.js';`,
+    { 'one.js': `export { Base } from './two.js';`, 'two.js': `export * from './base.js';` },
+  ],
+  [
+    'two ways to one class',
+    `export * from './one.js';\nexport * from './base.js';`,
+    { 'one.js': `export { Base } from './base.js';` },
+  ],
+  [
+    'a cycle beside the class',
+    `export * from './one.js';\nexport * from './base.js';`,
+    { 'one.js': `export * from './index.js';` },
+  ],
+  ['a class of the module in place of export *', `export * from './one.js';\n` + base(1), { 'one.js': base(5) }],
+])('finds a class through a re-export by %s', async (_, index, others = {}) => {
+  const files = { 'base.js': base(1), ...others, 'index.js': index, 'main.js': derived };
+  expect(await check(files)).toEqual({ verified: all, diagnostics: [] });
+  // The class is the right one, so a contract with the values of another one fails.
+  const wrong = await check({ ...files, 'main.js': derived.replace('=== 3', '=== 7').replace('=== 1', '=== 5') });
+  expect(wrong.verified).toEqual(['User.read']);
+  expect(wrong.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed', 'Postcondition failed']);
+});
+
+test.each<[string, string, Record<string, string>?]>([
+  ['two classes of export *', `export * from './base.js';\nexport * from './one.js';`, { 'one.js': base(5) }],
+  ['a class and a package', `export * from './base.js';\nexport * from 'some-package';`],
+  [
+    'a constant in place of export *',
+    `export * from './base.js';\nconst mixin = (C) => class extends C {};\nexport const Base = mixin(Object);`,
+  ],
+  [
+    'a part of an object in place of export *',
+    `export * from './base.js';\nexport const { a: [Base] } = { a: [Object] };`,
+  ],
+  ['a function in place of export *', `export * from './base.js';\nexport function Base() {}`],
+  [
+    'a namespace in place of export *',
+    `export * from './base.js';\nexport * as Base from './one.js';`,
+    { 'one.js': '' },
+  ],
+  [
+    'a default export of export *',
+    `export * from './one.js';\nexport { default as Base } from './two.js';`,
+    { 'one.js': base(1), 'two.js': `export * from './three.js';`, 'three.js': base(1, 'export default class') },
+  ],
+  [
+    'a call',
+    `export { default as Base } from './one.js';`,
+    { 'one.js': `import { Base } from './base.js';\nexport default ((C) => C)(Base);` },
+  ],
+  ...['before', 'after'].map((place): [string, string, Record<string, string>] => {
+    const type = `/** @typedef {import('./five.js').Base} Base */`;
+    const star = `export * from './base.js';`;
+    const index = place === 'before' ? `${type}\n${star}` : `${star}\n${type}\nexport const x = 1;`;
+    return [`a type ${place} export *`, index, { 'five.js': base(5) }];
+  }),
+  [
+    'a type of a module on the way',
+    `export * from './one.js';\nexport * from './base.js';`,
+    { 'one.js': `/** @typedef {{ size: number }} Base */\nexport * from './base.js';` },
+  ],
+  ['a function type in place of export *', `/** @callback Base */\nexport * from './base.js';`],
+  ['a path that Node decodes', `export { Base } from './on%65.js';`, { 'on%65.js': base(1), 'one.js': base(5) }],
+  ['a cycle', `export { Base } from './one.js';`, { 'one.js': `export { Base } from './index.js';` }],
+  ['a class that is assigned again', `export { Base } from './one.js';`, { 'one.js': base(1) + 'Base = class {};' }],
+  ['a name that is not there', `export * from './one.js';`, { 'one.js': base(1, 'class Base') }],
+])('does not find a class through %s', async (_, index, others = {}) => {
+  const { verified } = await check({ 'base.js': base(1), ...others, 'index.js': index, 'main.js': derived });
+  expect(verified).toEqual([]);
+});
+
+test('two classes with one name from two re-exports are different', async () => {
+  const main = (one: number, five: number) => `import { Base, Other } from './index.js';
+export class User {
+  /** @ensures result === ${one}
+   * @returns {number} */
+  first() { return new Base().size; }
+  /** @ensures result === ${five}
+   * @returns {number} */
+  second() { return new Other().size; }
+}`;
+  const files = {
+    'base.js': base(1),
+    'other.js': base(5),
+    'index.js': `export * from './base.js';\nexport { Base as Other } from './other.js';`,
+  };
+  expect((await check({ ...files, 'main.js': main(1, 5) })).verified).toEqual(['User.first', 'User.second']);
+  expect((await check({ ...files, 'main.js': main(5, 1) })).verified).toEqual([]);
+});
+
+test('a class of a re-export can be replaced where the program can say so', async () => {
+  const files = { 'base.js': base(1), 'index.js': `export { Base as Renamed } from './base.js';` };
+  const main = (change: string) => `import { Renamed } from './index.js';
+${change}
+export class User {
+  /** @param {Renamed} base
+   * @ensures result === 1
+   * @returns {number} */
+  call(base) { return base.get1(); }
+}`;
+  expect((await check({ ...files, 'main.js': main('') })).verified).toEqual(['User.call']);
+  for (const change of ['Renamed.prototype.get1 = () => 2;', 'class Sub extends Renamed { get1() { return 2; } }'])
+    expect((await check({ ...files, 'main.js': main(change) })).verified).toEqual([]);
+});
+
+test('a module between the program and a class can change the class', async () => {
+  const main = `import { Base } from './index.js';
+export class User {
+  /** @param {Base} base
+   * @ensures result === 1
+   * @returns {number} */
+  call(base) { return base.get1(); }
+  /** @param {Base} base
+   * @ensures Object.is(result, base.size)
+   * @returns {number} */
+  read(base) { return base.size; }
+}`;
+  const run = async (change: string, two = `export * from './index.js';`) => {
+    const one = `import { Base } from './base.js';\n${change}\nexport { Base };`;
+    const files = { 'base.js': base(1), 'one.js': one, 'two.js': two, 'index.js': `export * from './one.js';` };
+    return (await check({ ...files, 'main.js': main })).verified;
+  };
+  const both = ['User.call', 'User.read'];
+  expect(await run('')).toEqual(both);
+  expect(await run('class Other { get1() { return 2; } }\nOther.prototype.get2 = () => 2;')).toEqual(both);
+  expect(await run('Base.prototype.get1 = () => 2;')).toEqual(['User.read']);
+  expect(await run('class Sub extends Base { get1() { return 2; } }')).toEqual(['User.read']);
+  expect(await run(`Object.defineProperty(Base.prototype, 'size', { get() { return 2; } });`)).not.toContain(
+    'User.read',
+  );
+  expect(await run(`/** @param {Base} b */\nexport function f(b) { b.size = 'a'; }`)).not.toContain('User.read');
+});
+
+test('finds a helper through a re-export', async () => {
+  const files = (by: number) => ({
+    'one.js': `/** @param {number} x\n * @returns {number} */\nexport function twice(x) { return x * ${by}; }`,
+    'index.js': `export { twice as double } from './one.js';`,
+    'main.js': `import { double } from './index.js';
+export class User {
+  /** @param {number} x
+   * @ensures Object.is(result, x * 2)
+   * @returns {number} */
+  call(x) { return double(x); }
+}`,
+  });
+  expect((await check(files(2))).verified).toEqual(['User.call']);
+  expect((await check(files(3))).verified).toEqual([]);
+});
+
+const kind = (value: number) => `{ kind() { return ${value}; } }`;
+const top = `export class Top {\n  a() { return this.kind(); }\n  kind() { return 1; }\n}\n`;
+const middle = `import { Top } from './top.js';\nexport class Base extends Top {}\n`;
+test.each<[string, Record<string, string>, string, boolean]>([
+  ['beside its class', { 'base.js': `${middle}export class Sub extends Base ${kind(2)}` }, 'base.kind()', false],
+  [
+    'through another class',
+    { 'base.js': `${middle}class Mid extends Base {}\nclass Sub extends Mid ${kind(2)}` },
+    'base.kind()',
+    false,
+  ],
+  [
+    'in a class expression',
+    { 'base.js': `${middle}export const Sub = class extends Base ${kind(2)};` },
+    'base.kind()',
+    false,
+  ],
+  [
+    'of a method that a base class calls',
+    { 'base.js': `${middle}export class Sub extends Base ${kind(2)}` },
+    'base.a()',
+    false,
+  ],
+  [
+    'of another member',
+    { 'base.js': `${middle}export class Sub extends Base { other() { return 2; } }` },
+    'base.kind()',
+    true,
+  ],
+  [
+    'in a class with the same base class',
+    { 'base.js': `${middle}export class Other extends Top ${kind(2)}` },
+    'base.kind()',
+    true,
+  ],
+  [
+    'beside the base class, in a class with the same one',
+    { 'top.js': `${top}export class Other extends Top ${kind(2)}` },
+    'base.kind()',
+    true,
+  ],
+])('an inherited method and an override %s', async (_, others, call, valid) => {
+  const main = `import { Base } from './base.js';
+export class User {
+  /** @param {Base} base
+   * @returns {number}
+   * @ensures result === 1 */
+  m(base) { return ${call}; }
+}`;
+  const { verified, diagnostics } = await check({ 'top.js': top, 'base.js': middle, ...others, 'main.js': main });
+  expect(verified).toEqual(valid ? ['User.m'] : []);
+  if (!valid) expect(diagnostics[0]!.message).toMatch(/^Top\.kind is overridden in (?:Sub|a class expression)$/);
 });

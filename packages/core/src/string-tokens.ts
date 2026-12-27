@@ -1,37 +1,88 @@
 import ts from 'typescript';
+import { commentAfter, typeComment } from './jsdoc-numeric.js';
+import { memberKey } from './module-writes.js';
 
-// Equality is the only observation on a string. An arbitrary symbolic ID
-// represents its equality class, not its length, lexical order or contents.
-// Keep the ID wrapped so it never enters a numeric expression.
-export class StringToken {
-  constructor(readonly id: string) {}
+// The literals of a type such as `('low'|'high')`, or undefined for any other
+// type. A string of this type is one of the listed values.
+export function literalUnion(givenType: ts.TypeNode | undefined): string[] | undefined {
+  let type = givenType;
+  while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (!type) return;
+  const literals: string[] = [];
+  for (const t of ts.isUnionTypeNode(type) ? type.types : [type]) {
+    if (!ts.isLiteralTypeNode(t) || !ts.isStringLiteral(t.literal)) return;
+    literals.push(t.literal.text);
+  }
+  return literals;
+}
+
+/** A literal union as a refinement of a string: its values in JSON, as in `"high"|"low"`. */
+export const listedValues = (type: ts.TypeNode | undefined) =>
+  literalUnion(type)
+    ?.toSorted()
+    .map((value) => JSON.stringify(value))
+    .join('|');
+
+export function isStringType(type: ts.TypeNode | undefined) {
+  return type?.kind === ts.SyntaxKind.StringKeyword || !!literalUnion(type);
+}
+
+// The type a JSDoc comment gives a field, at its declaration or assignment.
+// TypeScript drops a comment that follows other code on the same line.
+// Reading such a field as undeclared would silently make it a number, so only
+// types that agree with a number or with its initializer may be lost.
+export function declaredType(node: ts.Node) {
+  const type = ts.getJSDocType(node) ?? (ts.isExpressionStatement(node) ? ts.getJSDocType(node.expression) : undefined);
+  if (type) return type;
+  if (ts.isPropertyDeclaration(node) && node.type) return node.type;
+  const { text } = node.getSourceFile();
+  const before = [
+    ...(ts.getTrailingCommentRanges(text, node.pos) ?? []),
+    ...(ts.getLeadingCommentRanges(text, node.pos) ?? []),
+  ];
+  const lost = typeComment(node, before) ?? commentAfter(node);
+  if (!lost || lost.type.trim() === 'number') return;
+  const target = ts.isExpressionStatement(node) ? node.expression : node;
+  const value = ts.isBinaryExpression(target)
+    ? target.right
+    : ts.isPropertyDeclaration(target) || ts.isPropertyAssignment(target)
+      ? target.initializer
+      : undefined;
+  if (/^(Array<number>|number\[\])$/.test(lost.type.trim()) && value && ts.isArrayLiteralExpression(value)) return;
+  throw new Error('Put the @type comment of ' + node.getText().split(/[=:;]/)[0]!.trim() + ' on its own line');
 }
 
 export function stringFields(cls: ts.ClassDeclaration) {
   const fields = new Set<string>();
   const other = new Set<string>();
+  const domains = new Map<string, string>();
   function declare(name: string, type: ts.TypeNode | undefined) {
     if (!type) return;
-    const string = type.kind === ts.SyntaxKind.StringKeyword;
+    const string = isStringType(type);
+    let inner = type;
+    while (ts.isParenthesizedTypeNode(inner)) inner = inner.type;
     if (
       !string &&
-      (ts.isUnionTypeNode(type) ? type.types : [type]).some(
+      (ts.isUnionTypeNode(inner) ? inner.types : [inner]).some(
         (t) => t.kind === ts.SyntaxKind.StringKeyword || (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)),
       )
     )
-      throw new Error('Only plain string fields are supported');
-    if ((string ? other : fields).has(name)) throw new Error('Conflicting field types for ' + name);
+      throw new Error('Only plain string or string literal union fields are supported');
+    const domain = String(listedValues(type));
+    if ((string ? other : fields).has(name) || (string && (domains.get(name) ?? domain) !== domain))
+      throw new Error('Conflicting field types for ' + name);
+    if (string) domains.set(name, domain);
     (string ? fields : other).add(name);
   }
   for (const m of cls.members) {
-    if (ts.isPropertyDeclaration(m)) declare(m.name.getText(), ts.getJSDocType(m));
+    if (ts.isPropertyDeclaration(m) && !(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))
+      declare(memberKey(m.name) ?? m.name.getText(), declaredType(m));
     if (!ts.isConstructorDeclaration(m)) continue;
     for (const s of m.body?.statements ?? []) {
       if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression)) continue;
       const target = s.expression.left;
       if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) continue;
-      const type = ts.getJSDocType(s) ?? ts.getJSDocType(s.expression);
-      declare(target.name.text, type);
+      declare(target.name.text, declaredType(s));
     }
   }
   return fields;

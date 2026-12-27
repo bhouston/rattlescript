@@ -9,9 +9,10 @@ describe('@scratch temporaries', () => {
   const temp = '/** @scratch */\nconst tmp = new Point();';
   const source = (body: string, contract: string, declaration = temp) => `
 class Point {
+  x = 0;
   /** @param {number} x */
   set(x){this.x = x;return this;}
-  /** @param {Point} p */
+  /** @param {Point|Holder} p */
   copy(p){this.x = p.x;return this;}
   /** @param {number} x */
   add(x){this.x += x;return this;}

@@ -1,15 +1,72 @@
 # @rattlescript/core
 
-Use the [RattleScript verifier](https://bhouston.github.io/rattlescript/docs/api) from Node.js. The library includes the contract helpers, compiler and standard contract packs. It runs Z3 locally and has no CLI dependency.
+Check contracts on JavaScript and TypeScript functions from Node.js, and get an input that breaks them. This is the library behind [RattleScript](https://github.com/bhouston/rattlescript). To check files from a terminal or CI, install [`@rattlescript/cli`](https://www.npmjs.com/package/@rattlescript/cli) instead.
 
-```js
-import { compile, verify } from '@rattlescript/core';
-
-const report = await verify(['discount.js']);
-console.log(report.verified, report.diagnostics);
-
-const { outputs, diagnostics } = await compile(['discount.rts']);
-for (const output of outputs) console.log(output.javascript, output.declarations);
+```sh
+npm install --save-dev @rattlescript/core
 ```
 
-Both functions accept file paths. Compilation returns output in memory and emits nothing when verification fails. See the [verification assumptions](https://bhouston.github.io/rattlescript/docs/verification).
+Save this as `checkout.js`:
+
+```js
+/**
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @param {bigint} credit
+ * @returns {bigint}
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
+ */
+export function amountDue(price, coupon, credit) {
+  return price - coupon - credit;
+}
+```
+
+Then run this from a `.mjs` file in the same folder:
+
+```js
+import { verify } from '@rattlescript/core';
+
+const report = await verify(['checkout.js']);
+console.log(report.verified);
+for (const { line, message, counterexample } of report.diagnostics) {
+  console.log(line, message, counterexample);
+}
+```
+
+```console
+[]
+8 Postcondition failed { price: '1', coupon: '1', credit: '1', '$result': '-1' }
+```
+
+The coupon and the credit are each valid alone, but together they exceed the price. Replace the function with this and `report.verified` becomes `['amountDue']`:
+
+```js
+export function amountDue(price, coupon, credit) {
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}
+```
+
+## What is in the package
+
+- `verify(files)` checks JavaScript (`.js`, `.mjs`, `.cjs`, `.jsx`), TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`) and `.rts` files.
+- `loadProject()` reads the nearest `tsconfig.json` and returns the files and options for `verify`.
+- `compile(files)` verifies `.rts` modules and returns JavaScript and declarations in memory, with the contracts as JSDoc comments. It returns no output if a check fails.
+- Contracts in the type declarations of [packages you import](https://bhouston.github.io/rattlescript/docs/contracts) are read automatically.
+- `createVerificationSession()` reuses proofs between edits, for editors and watch processes.
+- `requires`, `ensures`, `invariant` and other helpers state contracts inside a function body.
+- Types such as `int`, `uint8` and `float32` describe numeric ranges. Add `@rattlescript/core/jsdoc` to `compilerOptions.types` so your editor recognizes them in JSDoc.
+
+See the [API guide](https://bhouston.github.io/rattlescript/docs/api), the [tutorial](https://bhouston.github.io/rattlescript/docs/tutorial) and the [playground](https://bhouston.github.io/rattlescript/playground).
+
+RattleScript is **experimental** and covers a [subset of JavaScript and TypeScript](https://bhouston.github.io/rattlescript/docs/supported). It runs the Z3 solver locally and needs Node.js 22.12 or later.
+
+## What "verified" means
+
+The solver found no permitted input that breaks the stated contract or the built-in checks, under [these assumptions](https://bhouston.github.io/rattlescript/docs/verification#what-you-still-have-to-trust). A weak contract can still pass on wrong code, so keep your tests. You are trusting the translator, Z3, any library contracts used, the JavaScript emitter and the runtime. If you get a wrong "verified" result, please [report it](https://github.com/bhouston/rattlescript/security/policy).
+
+RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle). It is an independent project, not affiliated with or endorsed by Anthropic, and unlike Rattle it has no verified backend.
+
+[MIT license](https://github.com/bhouston/rattlescript/blob/main/LICENSE)

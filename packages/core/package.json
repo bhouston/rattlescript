@@ -1,9 +1,27 @@
 {
   "name": "@rattlescript/core",
   "version": "0.1.0",
-  "description": "Experimental static contract verification for JSDoc, RattleScript and TypeScript with Z3",
+  "description": "Library for checking contracts on JavaScript and TypeScript functions with Z3. Finds the inputs that break them. Experimental.",
+  "keywords": [
+    "contracts",
+    "counterexample",
+    "design-by-contract",
+    "formal-verification",
+    "javascript",
+    "jsdoc",
+    "rattlescript",
+    "smt",
+    "static-analysis",
+    "typescript",
+    "verifier",
+    "z3"
+  ],
   "homepage": "https://bhouston.github.io/rattlescript/",
+  "bugs": {
+    "url": "https://github.com/bhouston/rattlescript/issues"
+  },
   "license": "MIT",
+  "author": "Ben Houston",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bhouston/rattlescript.git",
@@ -12,7 +30,7 @@
   "files": [
     "dist",
     "jsdoc.d.ts",
-    "contracts/*/index.d.ts"
+    "contracts/*/*.d.ts"
   ],
   "type": "module",
   "types": "./dist/index.d.ts",
@@ -34,7 +52,7 @@
     "tsc": "tsc --noEmit"
   },
   "dependencies": {
-    "typescript": "~5.9.3",
+    "typescript": "~6.0.3",
     "z3-solver": "^5.5.0"
   },
   "engines": {

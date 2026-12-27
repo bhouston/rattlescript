@@ -1,0 +1,39 @@
+name: Soundness bug
+description: RattleScript says "verified" but a permitted input breaks the contract
+title: 'Soundness: '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: These are the most serious bugs in the project. Thank you for reporting one.
+  - type: textarea
+    id: source
+    attributes:
+      label: Source with its contract
+      description: The smallest file that is wrongly verified.
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input that breaks it
+      description: Arguments that satisfy the declared types and every `@requires`, and what Node.js returns for them.
+      placeholder: f(0, -1) returns -1, but the contract says result >= 0
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: The exact command, including flags, and everything it printed.
+      render: console
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Output of `rts --version` and `node --version`, and your operating system.
+    validations:
+      required: true

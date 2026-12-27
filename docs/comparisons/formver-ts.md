@@ -2,7 +2,7 @@
 
 A TypeScript library can prove that every call it makes satisfies a precondition. A JavaScript consumer can still break that precondition on the first call after installation. [formver-ts](https://github.com/n3m6/formver-ts/tree/a76c4eb811d492ae2c7e37a9e2f55607047f097d) gives library authors a useful way to handle that gap. Its Bun plugin keeps checks at public entry points even in production. RattleScript at `4abf229` leaves input validation to callers, which pays off when a program already validates data at ingestion.
 
-RattleScript now offers `build --checked-exports` for native modules. The ordinary JS file below stays unchanged. A public call to another checked export incurs another validation, while private functions have no injected guards.
+RattleScript offers `build --checked-exports`, which writes a checked copy of a module. The source stays unchanged. A public call to another checked export incurs another validation, while private functions have no injected guards.
 
 ## One read, two policies
 

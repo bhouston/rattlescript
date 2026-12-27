@@ -1,0 +1,9 @@
+// Turn the local weekday of a date into a Monday-first column, or -1 for an invalid date.
+export function weekdayColumn(date: Date): int
+  ensures -1 <= result && result <= 6;
+{
+  const day = date.getDay();
+  if (Number.isNaN(day)) return -1;
+  const sundayFirst: int = day;
+  return sundayFirst === 0 ? 6 : sundayFirst - 1;
+}

@@ -14,48 +14,98 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Without a limit, git waits forever for a stalled submodule download. It retries a clone that fails.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 60
+
 jobs:
-  ci:
+  static:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           submodules: true
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: '.nvmrc'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - uses: ./.github/actions/setup
       - run: pnpm tsc
       - run: pnpm lint
       - name: Check formatting
         run: pnpm exec oxfmt --check .
-      - run: pnpm test --coverage
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: differential-repros
-          path: build/differential-*
-          if-no-files-found: ignore
       - run: pnpm check:core
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: self-coverage
           path: coverage/self/
           if-no-files-found: error
+      - run: node packages/cli/dist/cli.js check examples/*.ts examples/*.js
+      - run: node packages/cli/dist/cli.js build --lib es2022,dom --types node examples/native/*.rts examples/platform/*.rts
+      - run: node packages/cli/dist/cli.js build --float64 examples/float64/*.rts
+      - run: pnpm test:release
+      - run: pnpm package:check
+      - run: pnpm docs:build
+
+  # Every test file runs in exactly one shard.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/setup
+      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: differential-repros-${{ matrix.shard }}
+          path: build/differential-*
+          if-no-files-found: ignore
+
+  sound:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/setup
+      - run: pnpm check:sound
+
+  three:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: ./.github/actions/setup
       - run: pnpm check:three
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: three-coverage
           path: coverage/three/
           if-no-files-found: error
-      - run: node packages/cli/dist/cli.js check examples/*.ts examples/*.js
-      - run: node packages/cli/dist/cli.js build --contracts es,dom,node examples/native/*.rts examples/platform/*.rts
-      - run: node packages/cli/dist/cli.js build --float64 examples/float64/*.rts
-      - run: pnpm test:release
-      - run: pnpm package:check
-      - run: pnpm docs:build
+
+  ci:
+    if: always()
+    needs: [static, test, sound, three]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

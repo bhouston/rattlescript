@@ -1,0 +1,332 @@
+import ts from 'typescript';
+import { scalarSort, type Policy } from './declared-sorts.js';
+import { recordFields, recordSort, type TypeArguments } from './generics.js';
+import {
+  declaredName,
+  excluded,
+  identities,
+  isGeneric,
+  isNullable,
+  sortParts,
+  type Expr,
+  type Shape,
+  type Sort,
+  type Stmt,
+} from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import type { Scope } from './loop-inference.js';
+import type { Lowering, Mode } from './lowering.js';
+import { valueSymbol } from './read-keys.js';
+import { parameterName, type Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+
+const wayOut = (parameter: string) =>
+  `Declare it in the constraint as a required field of type number, int, bigint, boolean or string, as in ${parameter} extends { readonly id: number }`;
+
+/**
+ * The sort of a field that the constraint of a type parameter declares, or why a function cannot read it. The value
+ * of a type parameter can be of any type that has the field, so only the declaration says something about it.
+ */
+function fieldSort(
+  parameter: ts.Type,
+  name: string,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  refuse: (why: string) => never,
+): Sort {
+  const property = checker.getPropertyOfType(checker.getApparentType(parameter), name);
+  const declarations = property?.declarations ?? [];
+  const declaration = declarations[0]!;
+  // A union or two interfaces can declare it twice, with different types.
+  if (!property || declarations.length !== 1) return refuse('its constraint does not declare it once');
+  // A mapped type or a type argument can give it another type than the one that is written there.
+  if (property.flags & ts.SymbolFlags.Transient || !ts.isPropertySignature(declaration) || !declaration.type)
+    return refuse(
+      'its constraint declares it as a method, an accessor or a member of a class, a mapped type or a type with type arguments',
+    );
+  if (property.flags & ts.SymbolFlags.Optional) return refuse('it can be missing');
+  const annotation = numericAnnotationName(declaration.type, checker);
+  // Nothing says that every value has the narrower type, as for the result of a function parameter.
+  if (annotation && annotation !== 'int' && annotation !== 'float64')
+    return refuse(`the type ${annotation} is unsupported there`);
+  const type = checker.getTypeOfSymbol(property);
+  // A call says what the type parameter of an argument is, and nothing of another one that only a field has.
+  if (type.flags & ts.TypeFlags.TypeParameter && type !== parameter)
+    return refuse(`its type ${checker.typeToString(type)} is another type parameter`);
+  const members = type.isUnion() ? type.types : [type];
+  if (members.some((t) => t.flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.ESSymbolLike)))
+    return refuse(`its type ${checker.typeToString(type)} is not a scalar`);
+  const sort = scalarSort(type, declaration, declaration.type, checker, policy);
+  if (sort === 'unknown' || sort === 'object' || sort === 'float32' || isNullable(sort))
+    return refuse(`a value of the type ${sort} is unsupported there`);
+  return sort;
+}
+
+/**
+ * `x.id` where `x` has the type of a type parameter whose constraint declares `id`. The field is a function of the
+ * value that nothing else is known of, like a parameter with `@pure`: the same value has the same field, as for a
+ * record parameter, whose fields are assumed to be own data properties that do not change during the call.
+ */
+export function genericField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const { checker, policy } = lowering;
+  const type = checker.getTypeAtLocation(node.expression);
+  // `x.at.y` reads `x.at` first, which says why it cannot be read.
+  if (!(type.flags & ts.TypeFlags.TypeParameter)) return void genericField(lowering, node.expression, scope, mode);
+  if (!type.symbol.declarations?.some(ts.isTypeParameterDeclaration)) return;
+  const sort = scalarSort(type, node.expression, undefined, checker, policy);
+  // A constraint that is one scalar type stands for the parameter, and null has no fields.
+  if (!isGeneric(sort) || !['null', 'undefined'].every((nil) => excluded(sort).includes(nil))) return;
+  const parameter = parameterName(sort);
+  const field = node.name.text;
+  const refuse = (why: string) =>
+    fail(
+      node,
+      `Cannot read ${field} of a value of the type parameter ${parameter}, because ${why}. ${wayOut(parameter)}`,
+    );
+  // A method can write to a field of its own object, which a value of the type parameter can be.
+  if (lowering.methods) refuse('a class method can change the fields of objects. Read it in a top-level function');
+  const result = fieldSort(type, field, checker, policy, refuse);
+  lowering.fn.constrained = true;
+  const receiver = lowering.expected(node.expression, scope, mode, sort);
+  return {
+    sort: result,
+    expr: { kind: 'apply', loc: location(node), name: '.' + field, sort: result, args: [receiver] },
+  };
+}
+
+/**
+ * A call gives a type parameter of the called function the type parameter of the caller. The called function assumes
+ * that a field of type `int` holds a safe integer, so the constraint of the caller has to say the same.
+ */
+export function checkFieldConstraints(
+  node: ts.CallExpression,
+  types: TypeArguments,
+  callee: { declaration: ts.SignatureDeclaration; policy: Policy; name: string },
+  caller: Pick<Lowering, 'declaration' | 'policy' | 'fn'>,
+  checker: ts.TypeChecker,
+) {
+  const skip = () => {
+    throw skip;
+  };
+  const sortOf = (parameter: ts.Type, name: string, policy: Policy) => {
+    try {
+      return fieldSort(parameter, name, checker, policy, skip);
+    } catch (error) {
+      if (error === skip) return undefined;
+      throw error;
+    }
+  };
+  const own = new Map(
+    ts
+      .getEffectiveTypeParameterDeclarations(caller.declaration)
+      .map((p) => [p.name.text, checker.getTypeAtLocation(p)]),
+  );
+  for (const declared of ts.getEffectiveTypeParameterDeclarations(callee.declaration)) {
+    const given = Object.entries(types).find(([key]) => parameterName(key) === declared.name.text)?.[1];
+    const base = given && sortParts(given).base;
+    if (!isGeneric(base)) continue;
+    const parameter = checker.getTypeAtLocation(declared);
+    const passed = own.get(parameterName(base));
+    const fields = recordFields(base);
+    for (const property of checker.getApparentType(parameter).getProperties()) {
+      const read = sortOf(parameter, property.name, callee.policy);
+      if (read) caller.fn.constrained = true;
+      if (fields) {
+        // The field is one function of the value in both, and an integer is more than what TypeScript checks.
+        const held = fields.find((field) => field.name === property.name)?.sort;
+        if (read && read !== held)
+          fail(
+            node,
+            `The type parameter ${declared.name.text} of ${callee.name} declares the field ${property.name} as ${typeName(read)}, but the object of this call declares it as ${typeName(held)}. Declare ${property.name} with the same type in both`,
+          );
+        continue;
+      }
+      // Only an integer is more than what TypeScript checks for the argument.
+      if (read !== 'number') continue;
+      if (!passed || sortOf(passed, property.name, caller.policy) !== 'number')
+        fail(
+          node,
+          `The type parameter ${declared.name.text} of ${callee.name} declares the field ${property.name} as an integer, but the constraint of ${parameterName(base)} does not. Declare ${property.name} as int there too`,
+        );
+    }
+  }
+}
+
+const typeName = (sort: Sort | undefined) =>
+  sort === 'number' ? 'int' : sort === 'float64' ? 'number' : (sort ?? 'another type');
+
+const plainFields =
+  'Only an object with required fields of type number, int, bigint, boolean or string can be one: a parameter, or the result of such a call in a const';
+
+/** The sort of a record as a value of a type parameter, if every field is a required scalar that is all its type says. */
+const shapeSort = (shape: Shape) =>
+  shape.every((f) => !f.refinement && !f.optional && !f.indexed && !f.tag && !f.when && !f.cases)
+    ? recordSort(shape)
+    : undefined;
+
+/**
+ * A record that a call gives to a type parameter, as `p` in `identity(p)`. The called function was proved for every
+ * value, so the record is a value that nothing is known of but its fields, which are those of the parameter. It is one
+ * value in the whole function, and nothing says that two records are two objects.
+ */
+export function givenRecord(
+  lowering: Lowering,
+  arg: ts.Expression,
+  parameter: string,
+  callee: string,
+): Typed | undefined {
+  const { checker, recordParams, codes, fn } = lowering;
+  let node = arg;
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  const refuse = (why: string) =>
+    fail(
+      arg,
+      `${arg.getText()} cannot be a value of the type parameter ${parameter} of ${callee}, because ${why}. ${plainFields}`,
+    );
+  const binding = ts.isIdentifier(node) ? valueSymbol(node, checker) : undefined;
+  const path = binding && recordParams.get(binding);
+  if (!path) {
+    // A call gives a value that is lowered like any other.
+    const type = checker.getTypeAtLocation(node);
+    if (!ts.isCallExpression(node) && type.flags & ts.TypeFlags.Object && !checker.isArrayType(type))
+      refuse('it is not the name of a record parameter');
+    return;
+  }
+  // A method can write to a field of its own object, which the record can be.
+  if (lowering.methods) refuse('a class method can change the fields of objects');
+  if (path.array) refuse('it is an array of objects');
+  if (path.index) refuse('it is an object of an array');
+  if (path.nil) refuse('it can be null or undefined');
+  const sort = (typeof path.sort !== 'string' && !path.when && !path.optional && shapeSort(path.sort)) || undefined;
+  if (!sort)
+    return refuse('one of its fields is optional, an object or an array, or has a literal type or one such as uint8');
+  const loc = location(arg);
+  if (!codes.has(path.name)) {
+    const name = '#id:' + path.name;
+    const values = recordFields(sort)!.map((field): Expr => ({ kind: 'var', name: `${path.name}.${field.name}`, loc }));
+    // The fields are inputs, so the value is the same at the start of the body, where every call can use it.
+    fn.body.unshift({ kind: 'const', name, expr: { kind: 'record', sort, values, loc }, loc });
+    codes.set(path.name, { kind: 'var', name, loc });
+  }
+  // No guard checks the fields of the objects that the called function gives back.
+  fn.constrained = true;
+  return { sort, expr: codes.get(path.name)! };
+}
+
+/**
+ * An array of records that a call gives to an array of a type parameter, as `items` in `indexByKey(items, key)`. Each
+ * object in it is such a value. Only a parameter is one, because its objects are the same ones on every path. The
+ * result has the sort of the elements and the array as its expression.
+ */
+export function givenRecords(
+  lowering: Lowering,
+  arg: ts.Expression,
+  parameter: string,
+  callee: string,
+): Typed | undefined {
+  const { checker, recordParams, codes, fn } = lowering;
+  const binding = ts.isIdentifier(arg) ? valueSymbol(arg, checker) : undefined;
+  const path = binding && recordParams.get(binding);
+  if (!path?.array) return;
+  const refuse = (why: string) =>
+    fail(
+      arg,
+      `The objects of ${arg.getText()} cannot be values of the type parameter ${parameter} of ${callee}, because ${why}. Only the objects of a parameter can be, if they have required fields of type number, int, bigint, boolean or string`,
+    );
+  if (lowering.methods) refuse('a class method can change the fields of objects');
+  if (!fn.records?.some((record) => record.array && record.name === path.name && !record.nil))
+    refuse('the array is not a parameter');
+  const sort = typeof path.sort !== 'string' && shapeSort(path.sort);
+  if (!sort)
+    return refuse('one of their fields is optional, an object or an array, or has a literal type or one such as uint8');
+  const loc = location(arg);
+  const name = '#ids:' + path.name;
+  if (!codes.has(name)) {
+    const values = recordFields(sort)!.map((field): Expr => ({
+      kind: 'array',
+      name: `${path.name}[].${field.name}`,
+      loc,
+    }));
+    fn.body.unshift({
+      kind: 'const',
+      name,
+      expr: { kind: 'record', sort, values, elements: identities(path.name), loc },
+      loc,
+    });
+    codes.set(name, { kind: 'var', name, loc });
+  }
+  fn.constrained = true;
+  return { sort, expr: codes.get(name)! };
+}
+
+/**
+ * `const r = pick(a, b)` where the call gives the type parameter a record. The name stands for the value and for a
+ * record with its fields, each of which is all that its type says, unless the contract says which object it is.
+ */
+export function heldRecord(
+  lowering: Lowering,
+  d: ts.VariableDeclaration,
+  name: string,
+  initial: Typed,
+  scope: Scope,
+  fixed: boolean,
+): Stmt[] | undefined {
+  const { base, ...nil } = sortParts(initial.sort);
+  const fields = recordFields(base);
+  if (!fields) return;
+  if (nil.null || nil.undefined)
+    fail(
+      d,
+      `The result of this call is an object that a type parameter stands for, and it can be ${nil.null ? 'null' : 'undefined'}. Only a result that is always an object is supported there`,
+    );
+  if (!fixed) fail(d, 'A name for an object that a type parameter stands for must be const');
+  const loc = location(d);
+  const code: Expr = { kind: 'var', name, loc };
+  scope.set(name, base as Sort);
+  lowering.recordParams.set(lowering.checker.getSymbolAtLocation(d.name)!, { name, sort: fields });
+  lowering.codes.set(name, code);
+  return [
+    { kind: 'const', name, expr: initial.expr, loc },
+    ...fields.map(({ name: field, sort }): Stmt => {
+      scope.set(`${name}.${field}`, sort);
+      const expr: Expr = { kind: 'apply', name: '.' + field, sort, args: [code], loc };
+      return { kind: 'const', name: `${name}.${field}`, expr, loc };
+    }),
+  ];
+}
+
+const isObject = (type: ts.Type): boolean =>
+  type.isUnion() ? type.types.every(isObject) : !!(type.flags & ts.TypeFlags.Object);
+
+/** `pick(a, b).name`, a field of such a result without a name for the object. */
+export function resultField(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  let call: ts.Expression = node.expression;
+  // `first(xs)!.x` and `identity(xs)[0].x` lead to the call too, which says why its result has no field to read.
+  while (ts.isParenthesizedExpression(call) || ts.isNonNullExpression(call) || ts.isElementAccessExpression(call))
+    call = call.expression;
+  const { checker } = lowering;
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(call));
+  // `pick(a, b).at.x` reads `pick(a, b).at` first, which says why it cannot be read.
+  if (ts.isPropertyAccessExpression(call) && isObject(type)) return void resultField(lowering, call, scope, mode);
+  const target = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
+  if (!target || !isGeneric(sortParts(target.fn.sort).base) || !isObject(type)) return;
+  // A method or a field of a built-in object is not the field of a record.
+  const property = checker.getPropertyOfType(type, node.name.text);
+  const elements = checker.isArrayType(type) && isObject(checker.getTypeArguments(type as ts.TypeReference)[0]!);
+  if (!elements && (checker.isArrayType(type) || !property || !(property.flags & ts.SymbolFlags.Property))) return;
+  const value = lowering.expression(call, scope, mode);
+  const field = recordFields(value.sort)?.find(({ name }) => name === node.name.text);
+  let object: ts.Expression = node.expression;
+  while (ts.isParenthesizedExpression(object)) object = object.expression;
+  if (!field || object !== call)
+    return fail(
+      node,
+      `Cannot read ${node.name.text} of the result of ${declaredName(target.fn.name)}, which is a value of its type parameter ${parameterName(sortParts(target.fn.sort).base!)}. Only a required field of type number, int, bigint, boolean or string of a result that is always one object can be read`,
+    );
+  return {
+    sort: field.sort,
+    expr: { kind: 'apply', loc: location(node), name: '.' + node.name.text, sort: field.sort, args: [value.expr] },
+  };
+}

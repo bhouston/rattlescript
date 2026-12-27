@@ -1,0 +1,400 @@
+{
+  "date-fns": {
+    "repository": "https://github.com/date-fns/date-fns",
+    "tag": "v4.4.0",
+    "commit": "cd53d2538cfa318404eff7ade6449b49bf34562e",
+    "tsconfig": "pkgs/core/tsconfig.json",
+    "source": "pkgs/core/src",
+    "functions": [
+      {
+        "file": "_lib/addLeadingZeros/index.ts",
+        "name": "addLeadingZeros",
+        "contract": [
+          "@requires Number.isSafeInteger(number) && Number.isSafeInteger(targetLength) && targetLength <= 100",
+          "@ensures result.length >= targetLength",
+          "@ensures result.startsWith('-') === (number < 0)"
+        ],
+        "wrong": "@ensures result.length === targetLength"
+      },
+      {
+        "file": "differenceInMinutes/index.ts",
+        "name": "differenceInMinutes",
+        "contract": ["@ensures Number.isNaN(result) || Number.isInteger(result)"],
+        "wrong": "@ensures Number.isNaN(result) || result >= 0"
+      },
+      {
+        "file": "getDaysInMonth/index.ts",
+        "name": "getDaysInMonth",
+        "contract": ["@ensures Number.isNaN(result) || (28 <= result && result <= 31)"],
+        "wrong": "@ensures Number.isNaN(result) || result <= 30"
+      },
+      {
+        "file": "getQuarter/index.ts",
+        "name": "getQuarter",
+        "contract": ["@ensures Number.isNaN(result) || (1 <= result && result <= 4)"],
+        "wrong": "@ensures Number.isNaN(result) || result <= 3"
+      },
+      {
+        "file": "isBefore/index.ts",
+        "name": "isBefore",
+        "contract": ["@ensures implies(date === dateToCompare, !result)"],
+        "wrong": "@ensures implies(date === dateToCompare, result)"
+      },
+      {
+        "file": "isSameDay/index.ts",
+        "name": "isSameDay",
+        "contract": ["@requires Math.abs(+laterDate) <= 8e15", "@ensures implies(laterDate === earlierDate, result)"],
+        "wrong": "@ensures implies(laterDate === earlierDate, !result)"
+      },
+      {
+        "file": "isSameWeek/index.ts",
+        "name": "isSameWeek",
+        "contract": ["@requires Math.abs(+laterDate) <= 8e15", "@ensures implies(laterDate === earlierDate, result)"],
+        "wrong": "@ensures implies(laterDate === earlierDate, !result)"
+      },
+      {
+        "file": "isWithinInterval/index.ts",
+        "name": "isWithinInterval",
+        "contract": [
+          "@requires Math.abs(+date) <= 8e15 && Math.abs(+interval.end) <= 8e15",
+          "@ensures implies(date === interval.start, result)"
+        ],
+        "wrong": "@ensures implies(date === interval.start, !result)"
+      },
+      {
+        "file": "millisecondsToHours/index.ts",
+        "name": "millisecondsToHours",
+        "contract": [
+          "@numeric int",
+          "@requires milliseconds >= 0",
+          "@ensures result * 3600000 <= milliseconds",
+          "@ensures milliseconds - result * 3600000 < 3600000"
+        ],
+        "wrong": "@ensures result * 3600000 === milliseconds"
+      },
+      {
+        "file": "quartersToYears/index.ts",
+        "name": "quartersToYears",
+        "contract": [
+          "@numeric int",
+          "@requires quarters >= 0",
+          "@ensures result * 4 <= quarters",
+          "@ensures quarters - result * 4 < 4"
+        ],
+        "wrong": "@ensures result * 4 === quarters"
+      }
+    ]
+  },
+  "pixijs": {
+    "repository": "https://github.com/pixijs/pixijs",
+    "tag": "v8.24.0",
+    "commit": "faa85b9db4656c4cfcca7ad21a2d0049b18ff85b",
+    "tsconfig": "tsconfig.json",
+    "source": "src",
+    "functions": [
+      {
+        "file": "assets/resolver/Resolver.ts",
+        "name": "getUrlExtension",
+        "contract": ["@ensures !result.includes('.') && !result.includes('?') && !result.includes('#')"],
+        "wrong": "@ensures result.length > 0"
+      },
+      {
+        "file": "assets/utils/copySearchParams.ts",
+        "name": "copySearchParams",
+        "contract": [
+          "@ensures result.startsWith(targetUrl)",
+          "@ensures implies(!sourceUrl.includes('?'), result === targetUrl)"
+        ],
+        "wrong": "@ensures result === targetUrl"
+      },
+      {
+        "file": "compressed-textures/ktx2/utils/glFormatToGPUFormat.ts",
+        "name": "glFormatToGPUFormat",
+        "contract": ["@ensures implies(glInternalFormat === 33321, result === 'r8unorm')"],
+        "wrong": "@ensures result === 'r8unorm'"
+      },
+      {
+        "file": "math-extras/util.ts",
+        "name": "floatEqual",
+        "contract": ["@ensures result === (a === b || Math.abs(a - b) < epsilon)"],
+        "wrong": "@ensures result === (a === b)"
+      },
+      {
+        "file": "rendering/renderers/gl/shader/migrateFragmentFromV7toV8.ts",
+        "name": "migrateFragmentFromV7toV8",
+        "contract": ["@ensures result.includes('out vec4 finalColor;') && !result.includes('gl_FragColor')"],
+        "wrong": "@ensures result.startsWith(fragmentShader)"
+      },
+      {
+        "file": "rendering/renderers/shared/renderTarget/isRenderingToScreen.ts",
+        "name": "isRenderingToScreen",
+        "contract": ["@ensures implies(renderTarget.colorAttachments.length === 0, !result)"],
+        "wrong": "@ensures !result"
+      },
+      {
+        "file": "rendering/renderers/shared/texture/utils/isIntegerFormat.ts",
+        "name": "isIntegerFormat",
+        "contract": [
+          "@ensures implies(format === 'r8uint', result)",
+          "@ensures implies(format === 'r8unorm', !result)"
+        ],
+        "wrong": "@ensures implies(format === 'r8sint', !result)"
+      },
+      {
+        "file": "scene/graphics/shared/svg/parseSVGFloatAttribute.ts",
+        "name": "parseSVGFloatAttribute",
+        "contract": [
+          "@requires !Number.isNaN(defaultValue)",
+          "@ensures implies(!svg.hasAttribute(id), result === defaultValue)"
+        ],
+        "wrong": "@ensures result === defaultValue"
+      },
+      {
+        "file": "scene/text/canvas/utils/textTokenization.ts",
+        "name": "isNewline",
+        "contract": ["@ensures implies(char === '\\n', result)", "@ensures implies(char === 'a', !result)"],
+        "wrong": "@ensures implies(char === '\\n', !result)"
+      },
+      {
+        "file": "scene/text/canvas/utils/textTokenization.ts",
+        "name": "collapseSpaces",
+        "contract": [
+          "@ensures implies(whiteSpace === 'normal', result)",
+          "@ensures implies(whiteSpace === 'pre', !result)"
+        ],
+        "wrong": "@ensures implies(whiteSpace === 'pre-line', !result)"
+      }
+    ]
+  },
+  "hono": {
+    "repository": "https://github.com/honojs/hono",
+    "tag": "v5.0.5",
+    "commit": "10314ab3bf8d90105a520dda1090aebeafc322e8",
+    "tsconfig": "tsconfig.build.json",
+    "source": "src",
+    "functions": [
+      {
+        "file": "client/utils.ts",
+        "name": "mergePath",
+        "contract": [
+          "@ensures result.includes('/') && result.length <= base.length + path.length + 1",
+          "@ensures implies(base === '', result.startsWith('/'))"
+        ],
+        "wrong": "@ensures result.startsWith('/')"
+      },
+      {
+        "file": "helper/adapter/index.ts",
+        "name": "checkUserAgentEquals",
+        "contract": ["@ensures implies(platform === '', result)"],
+        "wrong": "@ensures result"
+      },
+      {
+        "file": "helper/ssg/utils.ts",
+        "name": "dirname",
+        "contract": ["@ensures result.length <= path.length", "@ensures implies(path === '', result === '')"],
+        "wrong": "@ensures result.length < path.length"
+      },
+      {
+        "file": "jsx/base.ts",
+        "name": "isUntrustedObject",
+        "contract": ["@ensures implies(value === null, !result)"],
+        "wrong": "@ensures implies(value === null, result)"
+      },
+      {
+        "file": "jsx/intrinsic-element/common.ts",
+        "name": "isStylesheetLinkWithPrecedence",
+        "contract": ["@ensures implies(props.rel !== 'stylesheet', !result)"],
+        "wrong": "@ensures implies(props.rel === 'stylesheet', result)"
+      },
+      {
+        "file": "middleware/language/language.ts",
+        "name": "detectFromCookie",
+        "contract": ["@ensures implies(options.supportedLanguages.length === 0, result === undefined)"],
+        "wrong": "@ensures result === undefined"
+      },
+      {
+        "file": "utils/buffer.ts",
+        "name": "bufferToString",
+        "contract": ["@ensures implies(buffer.byteLength === 0, result === '')"],
+        "wrong": "@ensures result === ''"
+      },
+      {
+        "file": "utils/handler.ts",
+        "name": "isMiddleware",
+        "contract": ["@ensures implies(handler.length === 0, !result)"],
+        "wrong": "@ensures implies(handler.length === 1, result)"
+      },
+      {
+        "file": "utils/ipaddr.ts",
+        "name": "isIPv4MappedIPv6",
+        "contract": [
+          "@ensures implies(ipv6binary < 0xffff00000000n, !result)",
+          "@ensures implies(ipv6binary >= 0x1000000000000n, !result)",
+          "@ensures implies(ipv6binary === 0xffff7f000001n, result)"
+        ],
+        "wrong": "@ensures implies(ipv6binary >= 0xffff00000000n, result)"
+      },
+      {
+        "file": "utils/url.ts",
+        "name": "tryDecodeURI",
+        "contract": ["@ensures implies(!str.includes('%'), result === str)"],
+        "wrong": "@ensures result === str"
+      }
+    ]
+  },
+  "es-toolkit": {
+    "repository": "https://github.com/toss/es-toolkit",
+    "tag": "v1.54.0",
+    "commit": "7a60c332e2f5a69667d8d03661136350f3ed746f",
+    "tsconfig": "tsconfig.json",
+    "source": "src",
+    "functions": [
+      {
+        "file": "_internal/bigIntRangeLength.ts",
+        "name": "bigIntRangeLength",
+        "contract": [
+          "@requires step !== 0n",
+          "@ensures result >= 0",
+          "@ensures implies(start === end, result === 0)",
+          "@ensures implies(step > 0n && end > start, result >= 1)"
+        ],
+        "wrong": "@ensures implies(end > start, result >= 1)"
+      },
+      {
+        "file": "compat/_internal/isIterateeCall.ts",
+        "name": "isIterateeCall",
+        "contract": ["@ensures implies(object === null, !result)"],
+        "wrong": "@ensures implies(object === null, result)"
+      },
+      {
+        "file": "compat/math/mean.ts",
+        "name": "mean",
+        "contract": ["@ensures implies(nums === null || nums === undefined, Number.isNaN(result))"],
+        "wrong": "@ensures implies(nums === null || nums === undefined, result === 0)"
+      },
+      {
+        "file": "compat/predicate/isNaN.ts",
+        "name": "isNaN",
+        "contract": ["@ensures implies(value === undefined, !result)"],
+        "wrong": "@ensures implies(value === undefined, result)"
+      },
+      {
+        "file": "compat/string/padEnd.ts",
+        "name": "padEnd",
+        "contract": ["@ensures implies(length <= 0, result === (str ?? ''))"],
+        "wrong": "@ensures result === (str ?? '')"
+      },
+      {
+        "file": "compat/util/toInteger.ts",
+        "name": "toInteger",
+        "contract": ["@ensures Number.isInteger(result)"],
+        "wrong": "@ensures Number.isSafeInteger(result)"
+      },
+      {
+        "file": "predicate/isBlob.ts",
+        "name": "isBlob",
+        "contract": ["@ensures implies(x === null, !result)"],
+        "wrong": "@ensures implies(x === null, result)"
+      },
+      {
+        "file": "predicate/isSet.ts",
+        "name": "isSet",
+        "contract": ["@ensures implies(value === null, !result)"],
+        "wrong": "@ensures implies(value === null, result)"
+      },
+      {
+        "file": "server/colors/bgYellowBright.ts",
+        "name": "bgYellowBright",
+        "contract": [
+          "@ensures result.startsWith('\\x1b[103m') && result.endsWith('\\x1b[49m')",
+          "@ensures result.length >= text.length + 11"
+        ],
+        "wrong": "@ensures result.length === text.length + 11"
+      },
+      {
+        "file": "server/colors/yellow.ts",
+        "name": "yellow",
+        "contract": [
+          "@ensures result.startsWith('\\x1b[33m') && result.endsWith('\\x1b[39m')",
+          "@ensures result.length >= text.length + 10"
+        ],
+        "wrong": "@ensures result.length === text.length + 10"
+      }
+    ]
+  },
+  "recharts": {
+    "repository": "https://github.com/recharts/recharts",
+    "tag": "v3.11.3",
+    "commit": "c4491f11774a0d1272df4e6adb5fd3c3fb15d658",
+    "tsconfig": "tsconfig.json",
+    "source": "src",
+    "functions": [
+      {
+        "file": "animation/CSSTransitionAnimate.tsx",
+        "name": "extractCssEasing",
+        "contract": [
+          "@ensures implies(easingInput === 'spring', result === undefined)",
+          "@ensures implies(easingInput === 'ease', result === 'ease')"
+        ],
+        "wrong": "@ensures result === undefined"
+      },
+      {
+        "file": "context/chartLayoutContext.tsx",
+        "name": "selectChartLayout",
+        "contract": ["@ensures result === state.layout.layoutType"],
+        "wrong": "@ensures result === 'horizontal'"
+      },
+      {
+        "file": "fill/fillDefinitions.tsx",
+        "name": "hasEntryFillObjects",
+        "contract": ["@ensures implies(payloads.length === 0, !result)"],
+        "wrong": "@ensures !result"
+      },
+      {
+        "file": "state/selectors/barStackSelectors.ts",
+        "name": "combineMaxStrokeWidthOfStack",
+        "contract": ["@ensures implies(allBars.length === 0, result === 0)"],
+        "wrong": "@ensures result === 0"
+      },
+      {
+        "file": "state/selectors/rootPropsSelectors.ts",
+        "name": "selectBarGap",
+        "contract": ["@ensures result === state.rootProps.barGap"],
+        "wrong": "@ensures result === 4"
+      },
+      {
+        "file": "state/selectors/selectTooltipEventType.ts",
+        "name": "selectDefaultTooltipEventType",
+        "contract": ["@ensures result === state.options.defaultTooltipEventType"],
+        "wrong": "@ensures result === 'axis'"
+      },
+      {
+        "file": "util/ChartUtils.ts",
+        "name": "isCategoricalAxis",
+        "contract": [
+          "@ensures implies(layout === 'horizontal', result === (axisType === 'xAxis'))",
+          "@ensures implies(layout === 'vertical', result === (axisType === 'yAxis'))"
+        ],
+        "wrong": "@ensures result === (axisType === 'xAxis')"
+      },
+      {
+        "file": "util/DataUtils.ts",
+        "name": "isNotNil",
+        "contract": ["@ensures implies(value === null || value === undefined, !result)"],
+        "wrong": "@ensures implies(value === null, result)"
+      },
+      {
+        "file": "util/isDomainSpecifiedByUser.ts",
+        "name": "isWellFormedNumberDomain",
+        "contract": ["@ensures implies(v === null, !result)"],
+        "wrong": "@ensures implies(v === null, result)"
+      },
+      {
+        "file": "util/types.ts",
+        "name": "isNonEmptyArray",
+        "contract": ["@ensures implies(arr === null || arr === undefined, !result)"],
+        "wrong": "@ensures implies(arr === null, result)"
+      }
+    ]
+  }
+}

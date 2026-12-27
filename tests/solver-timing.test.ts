@@ -1,5 +1,57 @@
-import { expect, test } from 'vitest';
-import { createVerificationSession, type QueryTiming } from '../packages/core/src/verify.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test, vi } from 'vitest';
+import type { Solver } from 'z3-solver';
+import { getContext } from '../packages/core/src/engine.js';
+import { limitSolver, resourceCount } from '../packages/core/src/solver-limits.js';
+import {
+  createVerificationSession,
+  verify,
+  verifyWithEvidence,
+  type Options,
+  type QueryTiming,
+} from '../packages/core/src/verify.js';
+import { sharedContext } from './shared-context.js';
+
+const directory = mkdtempSync(join(tmpdir(), 'rattlescript-limits-'));
+afterAll(() => rmSync(directory, { force: true, recursive: true }));
+// True, but not settled by a few hundred thousand solver steps.
+const hard = join(directory, 'cubes.rts');
+writeFileSync(
+  hard,
+  `export function cubes(a: bigint, b: bigint, c: bigint): boolean
+     requires a > 0n && b > 0n && c > 0n;
+     ensures !result;
+   { return a * a * a + b * b * b === c * c * c; }`,
+);
+async function trace(options: Options) {
+  const events: QueryTiming[] = [];
+  const report = await verify([hard], { ...options, onQuery: (event) => events.push(event) });
+  const main = events.findLast((event) => event.strategy === 'solver')!;
+  return { report, main };
+}
+
+// This must stay the first test: it uses a context that later tests share, where earlier work can change the count.
+test('Z3 takes a known number of steps on every platform', async () => {
+  const ctx = await getContext();
+  const sort = ctx.Float.sort64();
+  const rounding = ctx.FloatRM.RNE();
+  const [x, y] = ['x', 'y'].map((name) => ctx.Float.const(name, sort));
+  const solver = new ctx.Solver();
+  try {
+    limitSolver(solver, 5_000_000);
+    solver.add(x.gt(1), x.lt(1.5), y.gt(0), y.lt(0.5));
+    solver.push();
+    solver.add(x.add(rounding, y).ge(2));
+    const before = resourceCount(solver);
+    expect(await solver.check()).toBe('unsat');
+    // If only this number changes after a z3-solver upgrade, recalibrate solver-limits.ts.
+    expect(resourceCount(solver) - before).toBe(764906);
+  } finally {
+    solver.release();
+  }
+});
 
 test('reports attempts and reuses completed proofs even with a different trace listener', async () => {
   const session = createVerificationSession();
@@ -23,15 +75,267 @@ test('reports attempts and reuses completed proofs even with a different trace l
   expect(warm.reused).toBe(cold.checked);
 });
 
-test('explicit solver budgets apply to main queries and invalidate session reuse', async () => {
+test('the work for a function does not depend on earlier checks', async () => {
+  const options = { queryResourceLimit: 200_000 };
+  const work = async () => {
+    const events: QueryTiming[] = [];
+    await verify([hard], { ...options, onQuery: (event) => events.push(event) });
+    return events.map(({ strategy, outcome, resources }) => ({ strategy, outcome, resources }));
+  };
+  const first = await work();
+  await verify(['examples/native/samples.rts']);
+  expect(await work()).toEqual(first);
+});
+
+test('an ordering shows cheaply that a sum of squares is not NaN', async () => {
+  const file = join(directory, 'squares.js');
+  writeFileSync(
+    file,
+    `/**
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ * @param {number} r
+ * @returns {boolean}
+ * @ensures !result
+ */
+export function f(x, y, z, r) { const s = x * x + y * y + z * z; return s > r * r && Number.isNaN(s); }`,
+  );
+  const report = await verify([file], { numericMode: 'float64', queryResourceLimit: 10_000 });
+  expect(report.diagnostics).toEqual([]);
+});
+
+test('explicit solver limits apply to main queries and invalidate session reuse', async () => {
   const session = createVerificationSession();
   const paths = ['examples/native/samples.rts'];
-  for (const queryTimeoutMs of [5000, 6000]) {
+  for (const options of [{ queryTimeoutMs: 50000 }, { queryResourceLimit: 500000 }, { queryResourceLimit: 600000 }]) {
     const events: QueryTiming[] = [];
-    const result = await session.verify(paths, { queryTimeoutMs, onQuery: (e) => events.push(e) });
+    const result = await session.verify(paths, { ...options, onQuery: (e) => events.push(e) });
     expect(result.diagnostics).toEqual([]);
-    expect(events.some((e) => e.timeoutMs === queryTimeoutMs)).toBe(true);
+    expect(result.reused).toBe(0);
+    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 8000000 } = options as Options;
+    expect(events).toContainEqual(expect.objectContaining({ strategy: 'solver', timeoutMs, resourceLimit }));
   }
-  for (const queryTimeoutMs of [0, -1, 1.5, NaN, Infinity, 2147483648])
-    await expect(session.verify(paths, { queryTimeoutMs })).rejects.toThrow('queryTimeoutMs');
+  for (const name of ['queryTimeoutMs', 'queryResourceLimit'])
+    for (const value of [0, -1, 1.5, NaN, Infinity, 2147483648])
+      await expect(session.verify(paths, { [name]: value })).rejects.toThrow(name);
+});
+
+test('a resource limit stops the same query at the same step whatever ran before', async () => {
+  const first = await trace({ queryResourceLimit: 200000 });
+  expect(first.report.verified).toEqual([]);
+  expect(first.report.diagnostics.map((d) => d.message)).toEqual([
+    'Inconclusive solver result for Postcondition failed. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help',
+  ]);
+  expect(first.main).toMatchObject({ outcome: 'unknown', resourceLimit: 200000, resources: 200000 });
+  // The context counts every query, but each check has its own limit.
+  await verify(['examples/native/samples.rts']);
+  const second = await trace({ queryResourceLimit: 200000 });
+  expect(second.report).toEqual(first.report);
+  expect(second.main.resources).toBe(200000);
+});
+
+test('the time limit is reported separately from the resource limit', async () => {
+  const { report, main } = await trace({ queryResourceLimit: 2147483647, queryTimeoutMs: 50 });
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toEqual([
+    'Inconclusive solver result for Postcondition failed. The solver used its processor time before its resource limit. Tighter bounds may help',
+  ]);
+  expect(main.outcome).toBe('unknown');
+  expect(main.resources).toBeLessThan(main.resourceLimit);
+});
+
+test('a check that is interrupted does not cancel the ones after it', async () => {
+  const later = join(directory, 'later.ts');
+  writeFileSync(
+    later,
+    Array.from(
+      { length: 5 },
+      (_, i) => `/** @ensures result === x + ${i}n */\nexport function f${i}(x: bigint): bigint { return x; }`,
+    ).join('\n'),
+  );
+  for (const queryTimeoutMs of [20, 50, 100]) {
+    const { diagnostics } = await verify([hard, later], { queryResourceLimit: 2147483647, queryTimeoutMs });
+    expect(diagnostics).toHaveLength(5);
+    expect(diagnostics[0]!.message).toContain('used its processor time');
+  }
+});
+
+// The boolean, sample and retry attempts have limits of their own. Exhaust
+// each one: none may turn a false or undecided contract into a proof.
+test('an exhausted attempt never proves a contract', async () => {
+  const file = join(directory, 'false.js');
+  writeFileSync(
+    file,
+    `/**
+ * @param {float64} a
+ * @param {float64} b
+ * @param {float64} c
+ * @param {float64} d
+ * @returns {float64}
+ * @requires Number.isFinite(a + b + c + d)
+ * @ensures wrong: result > a
+ */
+export function f(a, b, c, d) { return Math.sqrt(a * a + b * b + c * c + d * d); }`,
+  );
+  const ctx = await sharedContext();
+  const set = ctx.Solver.prototype.set;
+  const spy = vi.spyOn(ctx.Solver.prototype, 'set').mockImplementation(function (
+    this: Solver,
+    key: unknown,
+    value?: unknown,
+  ) {
+    return Reflect.apply(set, this, [key, key === 'rlimit' ? 1 : value]);
+  });
+  try {
+    const report = await verify([file], { isolated: true });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/^Inconclusive solver result/)]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test('Z3 applies the resource limit to each check, not to the shared context', async () => {
+  const ctx = await getContext();
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => ctx.Int.const(name));
+  const cube = (x: typeof a) => x.mul(x).mul(x);
+  const solver = new ctx.Solver();
+  try {
+    solver.add(a.gt(0), b.gt(0), c.gt(0), cube(a).add(cube(b)).eq(cube(c)));
+    for (const limit of [1000, 1000, 50000]) {
+      limitSolver(solver, limit);
+      const before = resourceCount(solver);
+      expect(await solver.check()).toBe('unknown');
+      expect(resourceCount(solver) - before).toBe(limit);
+    }
+  } finally {
+    solver.release();
+  }
+});
+
+// These checks only find mistakes in contracts, and used most of the time of such functions.
+test('simple inputs show in few steps that a contract is possible', async () => {
+  const file = join(directory, 'possible.ts');
+  writeFileSync(
+    file,
+    `type DateArg<D extends Date> = D | number | string;
+/** @trusted
+ * @fresh
+ * @ensures date: implies(argument instanceof Date, Object.is(+result, +argument))
+ * @ensures number: implies(typeof argument === 'number', Object.is(+result, +new Date(argument))) */
+export function toDate<T extends Date>(argument: DateArg<T>): T { return Reflect.construct(Date, [argument]) as T; }
+/** @fresh
+ * @ensures implies(date instanceof Date && Number.isNaN(+date), Number.isNaN(+result)) */
+export function startOfHour<T extends Date>(date: DateArg<T>): T { const d = toDate(date); d.setMinutes(0, 0, 0); return d; }
+/** @ensures Number.isInteger(precision) */
+export function round(value: number, precision: number): number {
+  if (!Number.isInteger(precision)) throw new Error();
+  const multiplier = Math.pow(10, precision);
+  const scaled = value * multiplier;
+  if (Math.abs(scaled) >= 2 ** 52) return value;
+  const rounded = Math.round(scaled);
+  return ((rounded + 0.5) / multiplier <= value ? rounded + 1 : rounded) / multiplier;
+}`,
+  );
+  const events: QueryTiming[] = [];
+  const { verified } = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(verified).toEqual(['startOfHour', 'round']);
+  const checks = events.filter(({ message }) => /^(?:No result can|Every permitted input)/.test(message));
+  expect(checks.map(({ strategy, outcome }) => [strategy, outcome])).toEqual(
+    Array.from({ length: 3 }, () => ['sample', 'sat']),
+  );
+  for (const { resources } of checks) expect(resources).toBeLessThan(100_000);
+});
+
+// The contract of `toDate` for a number is about a float64, and the goals are about a Date.
+test('facts about a float64 that a goal does not name leave it provable and refutable', async () => {
+  const file = join(directory, 'unrelated.ts');
+  const code = (hours: number) => `import type { int } from '@rattlescript/core';
+type DateArg<D extends Date> = D | number | string;
+/** @trusted
+ * @fresh
+ * @ensures date: implies(argument instanceof Date, Object.is(+result, +argument))
+ * @ensures number: implies(typeof argument === 'number', Object.is(+result, +new Date(argument))) */
+export function toDate<T extends Date>(argument: DateArg<T>): T { return Reflect.construct(Date, [argument]) as T; }
+/** @fresh
+ * @ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15 && hours >= 0 && hours <= 23, +result >= +date - ${hours} * 3600000) */
+export function setHours<T extends Date>(date: DateArg<T>, hours: int): T { const d = toDate(date); d.setHours(hours); return d; }
+/** @fresh
+ * @ensures implies(date instanceof Date && !Number.isNaN(+date) && !Number.isNaN(+result), +result < +date + ${hours} * 3600000) */
+export function startOfHour<T extends Date>(date: DateArg<T>): T { const d = toDate(date); d.setMinutes(0, 0, 0); return d; }`;
+  const run = async (hours: number) => {
+    writeFileSync(file, code(hours));
+    const { verified, diagnostics } = await verify([file], { queryResourceLimit: 300_000 });
+    return { verified, diagnostics: diagnostics.map(({ message, counterexample }) => ({ message, counterexample })) };
+  };
+  expect(await run(75)).toEqual({ verified: ['setHours', 'startOfHour'], diagnostics: [] });
+  const failed = {
+    message: 'Postcondition failed',
+    counterexample: expect.objectContaining({ date: expect.stringContaining('new Date(') }),
+  };
+  expect(await run(-24)).toEqual({ verified: [], diagnostics: [failed, failed] });
+
+  // Evidence and certificates are about the goal with all of its facts, whichever attempt proved it.
+  writeFileSync(file, code(75));
+  const { evidence } = await verifyWithEvidence([file], { queryResourceLimit: 300_000 });
+  const goals = evidence.map(({ goals }) => goals.find(({ violation }) => violation === 'Postcondition failed'));
+  const proved = expect.objectContaining({
+    result: 'unsat',
+    support: expect.objectContaining({ used: [{ kind: 'callee', name: 'toDate' }] }),
+  });
+  expect(goals).toEqual([proved, proved]);
+  const certified = await verify([file], { queryResourceLimit: 300_000, requireCertificates: true });
+  expect(certified.verified).toEqual([]);
+  expect(certified.diagnostics).toHaveLength(2);
+});
+
+test('a violation without the facts about a float64 is no counterexample', async () => {
+  const file = join(directory, 'needed.ts');
+  // The result is 1 only because the cube of a number from 1 to 2 is at least 1, which takes many steps.
+  writeFileSync(
+    file,
+    `import type { int } from '@rattlescript/core';
+/** @trusted
+ * @ensures result >= 1 && result <= 2 */
+function some(): number { return 1; }
+/** @trusted
+ * @ensures implies(x * x * x >= 1, result === 1) */
+function pick(x: number): int { return 1; }
+/** @ensures result === 1 */
+export function one(): int { return pick(some()); }`,
+  );
+  const events: QueryTiming[] = [];
+  const { diagnostics } = await verify([file], { queryResourceLimit: 100_000, onQuery: (event) => events.push(event) });
+  expect(events).toContainEqual(expect.objectContaining({ strategy: 'retry', outcome: 'sat' }));
+  expect(diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringMatching(/^Inconclusive solver result for Postcondition failed/) }),
+  ]);
+  expect(diagnostics[0]).not.toHaveProperty('counterexample');
+});
+
+test('an impossible contract is found if that takes millions of steps', async () => {
+  const file = join(directory, 'impossible.ts');
+  writeFileSync(
+    file,
+    `/** @trusted
+ * @ensures result === x / 3
+ * @ensures result > x
+ * @ensures x > 1 */
+function third(x: number): number { return x / 3; }
+/** @ensures false */
+export function caller(x: number): number { return third(x); }
+/** @requires x >= 1
+ * @ensures false */
+export function thrower(x: number): number { if (Math.floor(x) >= 1) throw new Error(); return 1; }`,
+  );
+  const events: QueryTiming[] = [];
+  const { verified, diagnostics } = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    'No result can satisfy the contract of third for this call',
+    'Every permitted input throws, so the postconditions say nothing',
+  ]);
+  const steps = events.filter((event) => event.strategy === 'solver' && event.outcome === 'unsat');
+  expect(Math.max(...steps.map((event) => event.resources))).toBeGreaterThan(1_000_000);
 });

@@ -1,8 +1,45 @@
 import type { ExternalMethod } from './external.js';
+import type { TypeArguments } from './generics.js';
 import type { Range, ReadMethod } from './library.js';
 // 'number' is the original exact safe-integer sort. Float32 values
 // are represented by binary64 terms constrained to the binary32 subset.
-export type Sort = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
+// 'object' is a reference or null. Only method-lowering.ts produces it.
+// 'unknown' is any JavaScript value. It already admits null and undefined.
+export type Sort = Scalar | Generic | 'object' | 'unknown' | Nullable;
+export type Scalar = 'bigint' | 'number' | 'boolean' | 'float64' | 'float32' | 'string';
+/** The kinds of values that have a text. Every number is a `float64` where the sort is 'unknown'. */
+export type Kind = Scalar | 'null' | 'undefined';
+/**
+ * The values of a type parameter, such as `<T>`. If its constraint leaves out null, undefined or every number, the sort
+ * says so, as in `<T without null, undefined>`.
+ */
+export type Generic = `<${string}>`;
+export function isGeneric(sort: string | undefined): sort is Generic {
+  return !!sort?.startsWith('<') && sort.endsWith('>');
+}
+export function excluded(sort: Generic): string[] {
+  return / without (.*)>$/.exec(sort)?.[1]!.split(', ') ?? [];
+}
+type Nil = 'null' | 'undefined' | 'null|undefined';
+/** A scalar that can also be null or undefined, such as `number|null`. An expression without a scalar, such as `null`, has no base. */
+export type Nullable = Nil | `${Scalar | Generic}|${Nil}`;
+export function isNullable(sort: string | undefined): sort is Nullable {
+  return /(?:^|\|)(?:null|undefined)$/.test(sort ?? '');
+}
+/** A sort whose values have no single encoding. */
+export type Mixed = Nullable | Generic | 'unknown';
+export const isMixed = (sort: string | undefined): sort is Mixed =>
+  sort === 'unknown' || isNullable(sort) || isGeneric(sort);
+/** What a sort admits besides its base. */
+export function sortParts(sort: Sort): { base?: Exclude<Sort, Nullable>; null: boolean; undefined: boolean } {
+  const parts = sort.split('|');
+  const base = parts.find((part) => !isNullable(part)) as Exclude<Sort, Nullable> | undefined;
+  return { ...(base && { base }), null: parts.includes('null'), undefined: parts.includes('undefined') };
+}
+export function nullable(base: Sort | undefined, nil: { null: boolean; undefined: boolean }): Sort {
+  if (base === 'unknown') return base;
+  return [base, nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join('|') as Sort;
+}
 export type StringMethod =
   | 'length'
   | 'index'
@@ -15,17 +52,51 @@ export type StringMethod =
   | 'slice'
   | 'substring'
   | 'replace'
+  | 'replaceAll'
+  // args[2] is the literal index of the part that is read, or -1 for the last one.
+  | 'split'
+  // The number of parts.
+  | 'split().length'
+  | 'lastIndexOf'
+  | 'at'
+  | 'repeat'
+  | 'padStart'
+  | 'padEnd'
+  | 'trim'
+  | 'trimStart'
+  | 'trimEnd'
+  | 'toLowerCase'
+  | 'toUpperCase'
   | 'test'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
-export type ArraySort = 'bigint[]' | 'number[]' | 'float64[]' | 'float32[]';
+/** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
+export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
+export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
-  return sort === 'bigint[]' || sort === 'number[]' || sort === 'float64[]' || sort === 'float32[]';
+  return !!sort?.endsWith('[]');
+}
+export function arrayOf(element: Exclude<Sort, 'object' | 'unknown'>): ArraySort {
+  return isNullable(element) ? `(${element})[]` : `${element}[]`;
+}
+export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'> {
+  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object' | 'unknown'>;
 }
 
-// A JS Map or Set with scalar keys compared by SameValueZero. Parameters are
+/**
+ * The parameter that an array belongs to. An array of records is one array for each leaf field, all of one length and
+ * named by the path of the field, such as `xs[].price`.
+ */
+export const arrayName = (name: string) => name.split('[]')[0]!;
+/** The array that has a number for each object in an array of records. No field has this name. */
+export const identities = (name: string) => name + '[]#id';
+/** How the source reads an element: `xs[i]`, or `xs[i].price` in an array of records. */
+export const elementName = (name: string, index: string) =>
+  name.includes('[]') ? name.replace(/\[\](#id$)?/, () => `[${index}]`) : `${name}[${index}]`;
+
+// A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
 // readonly; locals are created empty and never escape.
-export type CollectionSort = `Map<${Sort},${Sort}>` | `Set<${Sort}>`;
+export type CollectionSort = `Map<${Scalar},${string}>` | `Set<${Scalar}>`;
 export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
   return !!sort && (sort.startsWith('Map<') || sort.startsWith('Set<'));
 }
@@ -43,6 +114,8 @@ export interface Location {
   /** One-based column number. */
   column: number;
 }
+/** Compares two places in one file. A negative number says that the first one is before the other. */
+export const byPlace = (a: Location, b: Location) => a.line - b.line || a.column - b.column;
 /** An error or an obligation that the verifier could not establish. */
 export interface Diagnostic extends Location {
   /** Description of the problem or failed obligation. */
@@ -53,39 +126,118 @@ export interface Diagnostic extends Location {
   abstract?: boolean;
   /** Model values keyed by name and formatted as strings, when available. */
   counterexample?: Record<string, string>;
+  /** Names in `counterexample` that this failure does not depend on. It happens for every value of these inputs. */
+  irrelevant?: string[];
+  /** What to change when only unusual floating-point values fail, or a narrower type that helps. */
+  hint?: string;
+}
+/** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'other';
+/** The wording of the kinds that an isolated projection can turn into another. */
+export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
+/** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
+export interface ProofDiagnostic extends Diagnostic {
+  /** Present on every failure from the solver, and absent on code that never reached it. */
+  kind?: FailureKind;
+}
+/**
+ * A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. Or
+ * a field of an object that can be null or undefined. The tag is then the input that says whether there is one.
+ */
+export interface When {
+  tag: string;
+  sort: Sort;
+  values: string;
 }
 export interface Param {
   refinement?: string;
+  /** The value means something, and has the refinement, only then. */
+  when?: When;
+  /** The refinements of a field that has another type in some members of a tagged union. */
+  cases?: { refinement: string; when: When }[];
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
+  /** The class of an object, if the class has invariants. */
+  class?: string;
 }
 export interface ExternalCall {
   kind: 'external';
   loc: Location;
   receiver: string;
   spec: ExternalMethod;
+  /** Can be shorter than the parameters, if the others are optional. */
   args: Expr[];
+  guard?: Guard;
+  /** The time value of the receiver, if it is a Date. The result is NaN exactly if this is. */
+  date?: Expr;
 }
+/**
+ * Boolean inputs that must be true before a value can be read: the `ok` of a record result, or a
+ * flag named after its meaning, such as `node.parentNode !== null`.
+ */
+export type Guard = string[];
 export type Expr = { loc: Location } & (
   | ExternalCall
-  | { kind: 'literal'; value: bigint | boolean | number | string; floating?: boolean; intrinsic?: string }
-  | { kind: 'convert'; target: 'number' | 'float64' | 'float32'; operand: Expr; message?: string }
-  | { kind: 'var'; name: string; guard?: string }
+  | {
+      kind: 'literal';
+      value: bigint | boolean | number | string | null | undefined;
+      floating?: boolean;
+      intrinsic?: string;
+    }
+  // `message` names the place that needs an integer, or explains why a value can be null.
+  // A 'bigint' is an integer without a limit, for layouts in contracts.
+  // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
+  // `hint` names a type that makes the conversion unnecessary.
+  | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
+  // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
+  // asks whether that global exists, and has no operand.
+  | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
+  // `x.length` of an unknown value. Oblige it not to be null or undefined.
+  | { kind: 'lengthOf'; operand: Expr }
+  // The time value of a Date, or of `new Date(x)` for a number, a string or a Date. Oblige the operand to be one.
+  // The operand can also be the time value of a Date that the function makes itself. `own` is that value, `get` the value
+  // of a getter in UTC, and `set` the time value after a setter. Their names have no `set` or `get`, as in `UTCHours`.
+  // `made` is a new object with that time value.
+  | { kind: 'date'; of: 'time' | 'new' | 'own' | 'made'; operand: Expr }
+  | { kind: 'date'; of: 'get' | 'set'; name: string; operand: Expr; args: Expr[] }
+  | { kind: 'var'; name: string; guard?: Guard }
+  // `==`, `!=` and `??` have an operand that can be null or undefined. Other operands compare with `===` and `!==`.
   | { kind: 'binary'; op: string; left: Expr; right: Expr }
   | { kind: 'unary'; op: string; operand: Expr }
   | { kind: 'conditional'; test: Expr; yes: Expr; else: Expr }
+  // Evaluate the initializer once, then evaluate the body in its extended scope.
+  | {
+      kind: 'binding';
+      name: string;
+      value: Expr;
+      body: Expr;
+      check?: { expr: Expr; refinement?: string; message?: string };
+    }
   | { kind: 'length'; name: string }
   | { kind: 'index'; name: string; index: Expr }
-  | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod }
-  // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division.
+  | { kind: 'read'; name: string; method: string; offset: Expr; littleEndian?: Expr; spec: ReadMethod; guard?: Guard }
+  // `quotient` marks Math.floor/ceil/trunc/round of a safe integer division, or
+  // of a constant initialized with one.
+  // `Number` of a bigint and `BigInt` of a number are methods here too.
   | { kind: 'math'; method: string; args: Expr[]; quotient?: boolean }
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
-  // `regex` is the literal of a RegExp test, whose only argument is the subject.
+  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace` and `split` it stands
+  // for args[1], which has its text.
   | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
-  | { kind: 'call'; name: string; bind?: string; args: Expr[]; callback?: { name: string; loc: Location } }
+  | {
+      kind: 'call';
+      name: string;
+      /** What the type parameters of a generic function stand for in this call. */
+      types?: TypeArguments;
+      bind?: string;
+      args: Expr[];
+      callback?: { name: string; loc: Location };
+      /** What the call passes to each parameter that is a function. */
+      functions?: { [parameter: string]: FunctionArgument };
+    }
   // An inline pure arrow over a readonly dense array. `map` is array-valued and
   // appears only as a const initializer, a return value or inside another array value.
   | {
@@ -108,31 +260,179 @@ export type Expr = { loc: Location } & (
       init: Expr;
       body: Expr;
       invariants: Expr[];
+      /** Only in contracts: the exact value after this number of elements. */
+      upper?: Expr;
     }
-  // Array-valued forms: an existing binding or a literal.
+  // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own.
+  | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
+  // An object as a value of a type parameter: a value that has these fields, in the order of `recordFields`. Nothing
+  // says that it is another object than any other. With `elements`, it is the array of the objects in an array of
+  // records: the values are the arrays of the fields, and `elements` is the array of `identities`.
+  | { kind: 'record'; sort: Generic; values: Expr[]; elements?: string }
+  // Array-valued forms: an existing binding, a literal, a join or a slice.
   | { kind: 'array'; name: string }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
+  // The elements of several arrays of one sort in order, as in `[...xs, x]`.
+  | { kind: 'join'; arrays: Expr[]; sort: ArraySort }
+  // `name.slice(from, to)`. The positions are safe integers and can be negative.
+  | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
+  // The length of a `slice` or a `filter` that has no name.
+  | { kind: 'count'; array: Expr }
+  // The elements of `name` at the positions in the array `at`, which are all inside.
+  | { kind: 'pick'; name: string; at: string }
+  // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
+  | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
-  | { kind: 'store'; name: string; index: Expr; value: Expr }
+  /** `append` lets the index be the length, where the store adds an element. */
+  | { kind: 'store'; name: string; index: Expr; value: Expr; append?: boolean }
+  // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
+  // last argument. Only the fact that it is a function is known.
+  | { kind: 'sequence'; op: string; args: Expr[] }
   // Map and Set reads. `get` without a fallback obliges the key to be present,
   // as in `m.get(k)!`; with one it is `m.get(k) ?? fallback`.
   | { kind: 'size'; name: string }
   | { kind: 'has'; name: string; key: Expr }
-  | { kind: 'get'; name: string; key: Expr; fallback?: Expr }
+  // An `optional` one is `m.get(k)`, which is undefined for a missing key.
+  | { kind: 'get'; name: string; key: Expr; fallback?: Expr; optional?: true }
   // A new empty local Map or Set and the values of the assignments that lower
   // its mutation statements.
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
+  | { kind: 'null' }
+  // A new object without any field. Only the first argument of a call of a constructor is one.
+  | { kind: 'new' }
+  // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view.
+  | { kind: 'field'; object: Expr; field: string; index?: Expr; entry?: boolean }
 );
-export type ArrayMethod = 'every' | 'some' | 'findIndex' | 'map' | 'filter';
-export type Stmt = { loc: Location } & (
+/**
+ * Rebuild an expression with `f` applied to each expression directly inside it, in the order that
+ * `children` returns them. Every traversal of `Expr` depends on this function. A nested call that
+ * it leaves out is not checked for a verified callee.
+ */
+export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
+  switch (e.kind) {
+    case 'literal':
+    case 'var':
+    case 'length':
+    case 'array':
+    case 'pick':
+    case 'size':
+    case 'collection':
+    case 'null':
+    case 'new':
+      return e;
+    case 'external':
+      return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
+    case 'math':
+    case 'string':
+    case 'sequence':
+    case 'apply':
+      return { ...e, args: e.args.map((x) => f(x)) };
+    case 'call': {
+      const args = e.args.map((x) => f(x));
+      if (!e.functions) return { ...e, args };
+      const functions = Object.entries(e.functions).map(([name, given]) => [
+        name,
+        'body' in given ? { ...given, body: f(given.body) } : given,
+      ]);
+      return { ...e, args, functions: Object.fromEntries(functions) };
+    }
+    case 'elements':
+    case 'fresh':
+    case 'push':
+    case 'record':
+      return { ...e, values: e.values.map((x) => f(x)) };
+    case 'join':
+      return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'count':
+      return { ...e, array: f(e.array) };
+    case 'slice':
+      return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
+    case 'date':
+      return { ...e, operand: f(e.operand), ...('args' in e && { args: e.args.map((x) => f(x)) }) };
+    case 'convert':
+    case 'lengthOf':
+    case 'unary':
+    case 'increase':
+    case 'parts':
+      return { ...e, operand: f(e.operand) };
+    case 'test':
+      return e.operand ? { ...e, operand: f(e.operand) } : e;
+    case 'binary':
+      return { ...e, left: f(e.left), right: f(e.right) };
+    case 'conditional':
+      return { ...e, test: f(e.test), yes: f(e.yes), else: f(e.else) };
+    case 'binding':
+      return {
+        ...e,
+        value: f(e.value),
+        ...(e.check && { check: { ...e.check, expr: f(e.check.expr) } }),
+        body: f(e.body),
+      };
+    case 'index':
+      return { ...e, index: f(e.index) };
+    case 'field':
+      return { ...e, object: f(e.object), ...(e.index && { index: f(e.index) }) };
+    case 'read':
+      return { ...e, offset: f(e.offset), ...(e.littleEndian && { littleEndian: f(e.littleEndian) }) };
+    case 'quantifier':
+      return { ...e, lower: f(e.lower), upper: f(e.upper), body: f(e.body) };
+    case 'iterate':
+      return { ...e, body: f(e.body) };
+    case 'reduce':
+      return {
+        ...e,
+        init: f(e.init),
+        body: f(e.body),
+        invariants: e.invariants.map((x) => f(x)),
+        ...(e.upper && { upper: f(e.upper) }),
+      };
+    case 'store':
+      return { ...e, index: f(e.index), value: f(e.value) };
+    case 'has':
+      return { ...e, key: f(e.key) };
+    case 'get':
+      return { ...e, key: f(e.key), ...(e.fallback && { fallback: f(e.fallback) }) };
+    case 'update':
+      return { ...e, ...(e.key && { key: f(e.key) }), ...(e.value && { value: f(e.value) }) };
+    default: {
+      // A new kind is a compile error here until it has a case above.
+      const missing: never = e;
+      return missing;
+    }
+  }
+}
+
+/** The fields that an expression reads from any object. */
+export const fieldsRead = (e: Expr): string[] => [
+  ...(e.kind === 'field' ? [e.field] : []),
+  ...children(e).flatMap(fieldsRead),
+];
+
+/** The expressions directly inside an expression. */
+export function children(e: Expr): Expr[] {
+  const found: Expr[] = [];
+  mapChildren(e, (child) => {
+    found.push(child);
+    return child;
+  });
+  return found;
+}
+
+export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'map' | 'filter';
+/** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
+export type Stmt = { loc: Location; calls?: boolean } & (
   | ExternalCall
-  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr }
+  // A build erases a `ghost`.
+  | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr; ghost?: true }
   | { kind: 'lemma'; expr: Expr }
+  // Without a value, the field gets an unknown one.
+  | { kind: 'write'; object: Expr; field: string; index?: Expr; value?: Expr }
   | { kind: 'return' | 'assert'; expr: Expr; fields?: Expr[]; refinement?: string }
   | {
       kind: 'while';
@@ -141,54 +441,237 @@ export type Stmt = { loc: Location } & (
       decreases: Expr;
       inferred: { invariant?: string; decreases?: string };
       body: Stmt[];
+      /** The last statements of the body, which run after a `continue` too. */
+      update: Stmt[];
       // Inferred guesses. Verification keeps only those it proves inductive.
       candidates?: Expr[];
+      /** The candidates about an array that the loop fills, which get fewer solver steps. */
+      filled?: Set<Expr>;
     }
   | { kind: 'if'; test: Expr; yes: Stmt[]; else: Stmt[] }
-  // Unlabeled jumps to the innermost loop. A counted `for` or `for...of`
-  // continue is preceded by a copy of the loop update.
+  // Ends the path. The values only make the message, so nothing depends on them but their own checks.
+  | { kind: 'throw'; values: Expr[] }
+  // The caught value is unknown. A rethrow is a `throw` without values.
+  | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
+  // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
+  | { kind: 'switch'; body: Stmt[] }
+  // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
 );
+/** The statement lists directly inside a statement. Every traversal of statements depends on it. */
+export function blocks(s: Stmt): Stmt[][] {
+  if (s.kind === 'while' || s.kind === 'switch') return [s.body];
+  if (s.kind === 'if') return [s.yes, s.else];
+  return s.kind === 'try' ? [s.body, s.catch ?? [], s.finally ?? []] : [];
+}
+/** A list of statements with all that are inside them. */
+export function* statements(body: Stmt[]): Generator<Stmt> {
+  for (const s of body) {
+    yield s;
+    for (const inner of blocks(s)) yield* statements(inner);
+  }
+}
+/** The expressions of a statement, without those of the statements inside it. */
+export function expressions(s: Stmt): Expr[] {
+  switch (s.kind) {
+    case 'while':
+      return [s.test, ...s.invariants, s.decreases];
+    case 'if':
+      return [s.test];
+    case 'write':
+      return [s.object, s.index, s.value].filter((e) => e !== undefined);
+    case 'throw':
+      return s.values;
+    case 'external':
+      return [s];
+    case 'return':
+    case 'assert':
+      return [s.expr, ...(s.fields ?? [])];
+    case 'const':
+    case 'let':
+    case 'assign':
+    case 'lemma':
+      return [s.expr];
+    case 'try':
+    case 'switch':
+    case 'break':
+    case 'continue':
+      return [];
+    default: {
+      // A new kind is a compile error here until it has a case above.
+      const missing: never = s;
+      return missing;
+    }
+  }
+}
 export interface Field {
   name: string;
   sort: Sort;
+  // A numeric type such as uint8 that restricts the sort.
+  refinement?: string;
   payload?: boolean;
+  optional?: true;
+}
+/**
+ * A data field that a method or its callees use. Objects of different classes can be one object, so
+ * a name has one sort and one declared type in all of them.
+ */
+export interface HeapField {
+  name: string;
+  sort: Sort;
+  /** A numeric type such as uint8 that every value has at entry. The lowering checks it at every write. */
+  refinement?: string;
+  /** Whether a reference can be null. */
+  nullable?: boolean;
+  /** The class of a reference, if the class has invariants. */
+  class?: string;
 }
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
-export type Shape = { name: string; sort: Sort | Shape }[];
+// An `optional` one can be absent, which reads as undefined.
+// In a tagged union, the `tag` is in each member, and `when` says which members have a field.
+export type Shape = {
+  name: string;
+  sort: Sort | Shape;
+  refinement?: string;
+  optional?: true;
+  /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
+  indexed?: true;
+  tag?: true;
+  when?: When;
+  cases?: { refinement: string; when: When }[];
+}[];
+/** The identifier of a function whose name also gives its file, as in `clamp (volume.ts)`. */
+export const declaredName = (name: string) => name.split(' ')[0]!;
+
+/** The name of a function in reports, where a method is `Line3.at` instead of `Line3$at`. */
+export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {
+  if (!methodNames) return name;
+  const method = declaredName(name);
+  return method.replaceAll('$', '.') + name.slice(method.length);
+}
+
+/** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
+export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
+
+/**
+ * A function that a call passes: a function parameter of the caller, or an expression over parameters of its own and
+ * values of the caller. The expression changes nothing, and the engine proves that it has a value for all arguments.
+ */
+export type FunctionArgument = { parameter: string } | { params: { name: string; sort: Sort }[]; body: Expr };
+
+/** The type of a parameter that is a function. */
+export interface FunctionType {
+  params: (Sort | ArraySort)[];
+  sort: Sort;
+  void?: true;
+  /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
+  promise?: true;
+}
+
 export interface Fn {
   effectKey?: string;
-  // Record parameters by source name, in declaration order.
-  records?: Shape;
+  /** Set if a proof can rely on a field that the constraint of a type parameter declares, which no guard checks. */
+  constrained?: true;
+  /** The parameters that are functions, which are not in `params`. */
+  functions?: { [name: string]: FunctionType };
+  // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
+  // an input of the sort `nil` under its own name, which is a boolean if there is an object.
+  records?: (Shape[number] & { array?: true; nil?: Nullable })[];
+  /** The property chains of parameters that the body copies into fields which the called function cannot read. */
+  copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];
   // A private function may take one abstract callback before its scalar parameters.
   callback?: string;
   callbackContext?: string;
-  // The result is a fresh readonly array. `sort` is then 'number' and stands for its length.
+  // The result is an array. `sort` is then 'number' and stands for its length.
   arrayResult?: ArraySort;
+  // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
+  newArray?: true;
+  // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
+  // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
+  // element.
+  recordResult?: { sort: Shape; array?: true; optional?: boolean };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;
   lemma?: boolean;
+  // The fields of the objects that a method uses, shared with its callees.
+  heap?: HeapField[];
+  // What every object of a class satisfies at entry, over a variable `this`. Shared like the heap.
+  invariants?: { class: string; expr: Expr }[];
+  // For each class whose invariant a write to an object in a field can break: one more object of the class, which the
+  // method does not know. `shared` says how the object can hold an array that the method changes.
+  others?: { class: string; shared?: string }[];
+  // The private objects of the module, by the variable that holds each one everywhere. They have only these fields.
+  globals?: { name: string; fields: [string, Expr][] }[];
+  // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
+  preserves?: { object: Expr; field: string; path: string }[];
+  // A method that is only a callee. Each call runs its body, and it has no proof of its own.
+  expanded?: boolean;
+  // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
+  constructs?: boolean;
+  /** Whether the object that a method returns can be null. */
+  nullable?: boolean;
+  /** A call uses the body together with the guarantees, at any depth. */
+  inline?: boolean;
+  // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
+  void?: boolean;
+  // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
+  trusted?: boolean;
+  /** Marked with `@fresh`: each call makes the object that it returns, and nothing else holds it. */
+  fresh?: true;
   loc: Location;
+  // Unique in a run, and shown in reports. See functionNames.
   name: string;
   params: Param[];
   sort: Sort;
   requires: Expr[];
   decreases?: Expr;
-  ensures: { result: string; expr: Expr; refinement?: string }[];
+  /** A guarantee that another clause implies has its own `message`. */
+  ensures: { result: string; expr: Expr; refinement?: string; message?: string }[];
   body: Stmt[];
 }
 /** Common result of a verification run. An empty diagnostics array means the check passed. */
 export interface Report {
   /** Names of functions whose obligations were established. */
   verified: string[];
+  /** Names of the functions with `@trusted`, whose contracts were assumed and not checked. Absent if there are none. */
+  trusted?: string[];
   /** Source errors, unsupported constructs and unsuccessful proof obligations. */
   diagnostics: Diagnostic[];
-  /** Top-level functions skipped because their module group could not be checked. */
+  /** The names in `verified` whose code can throw, itself or in a call. Their postconditions hold whenever they return. */
+  mayThrow?: string[];
+  /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
   unchecked?: number;
+  /** With `contractsOnly`, how many functions have no contract, are not needed by one that has, and were not checked. */
+  withoutContract?: number;
+  /**
+   * With `contractsOnly`, the type errors that contracts depend on, with the number of these contracts. The error with
+   * the most contracts comes first.
+   */
+  typeErrors?: (Diagnostic & {
+    /** How many contracts depend on the error. */
+    contracts: number;
+  })[];
+  /** Where code without a contract calls or names a function with a precondition. Nothing checks that it holds there. */
+  uncheckedCalls?: (Location & {
+    /** The name that the code uses. */
+    name: string;
+  })[];
+  /** Files with contracts that were not checked because only their types are imported. They count in `unchecked`. */
+  typesOnly?: {
+    /** Path of the file. */
+    file: string;
+    /** Number of functions and class members with a contract. */
+    contracts: number;
+  }[];
+  /** With `warnNumberTypes`, the numbers without a numeric type. They change neither `verified` nor `diagnostics`. */
+  warnings?: Diagnostic[];
+}
+export interface ProofReport extends Report {
+  diagnostics: ProofDiagnostic[];
 }

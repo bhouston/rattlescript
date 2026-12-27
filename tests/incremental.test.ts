@@ -12,11 +12,12 @@ function write(name: string, source: string) {
   return path;
 }
 
-function edits(file: string) {
+function edits(...files: string[]) {
   const session = createVerificationSession();
   return async (checked: number, reused: number, options: Options = {}) => {
-    const result = await session.verify([file], options);
-    expect(result).toEqual({ ...(await verify([file], options)), checked, reused });
+    const result = await session.verify(files, options);
+    const declarations = files.filter((path) => path.endsWith('.d.ts'));
+    expect(result).toEqual({ ...(await verify(files, options)), checked, reused, declarations });
     return result;
   };
 }
@@ -81,12 +82,12 @@ test('a changed pack at the same path invalidates its clients', async () => {
       `
     function read(d: Device): number ensures result === 1; { return d.read(); }`,
     ),
+    pack(1),
   );
-  const options = { contracts: [pack(1)] };
-  await check(1, 0, options);
-  await check(0, 1, options);
+  await check(1, 0);
+  await check(0, 1);
   pack(2);
-  expect((await check(1, 0, options)).diagnostics[0]?.message).toBe('Postcondition failed');
+  expect((await check(1, 0)).diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('numeric mode switches force new obligations and sessions are independent', async () => {

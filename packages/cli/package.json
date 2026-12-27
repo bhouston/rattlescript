@@ -1,9 +1,28 @@
 {
   "name": "@rattlescript/cli",
   "version": "0.1.0",
-  "description": "Check and compile RattleScript contracts from the command line",
+  "description": "Write a contract in a comment on a JavaScript or TypeScript function and get an input that breaks it. Experimental static verifier.",
+  "keywords": [
+    "cli",
+    "contracts",
+    "counterexample",
+    "design-by-contract",
+    "formal-verification",
+    "javascript",
+    "jsdoc",
+    "rattlescript",
+    "smt",
+    "static-analysis",
+    "typescript",
+    "verifier",
+    "z3"
+  ],
   "homepage": "https://bhouston.github.io/rattlescript/",
+  "bugs": {
+    "url": "https://github.com/bhouston/rattlescript/issues"
+  },
   "license": "MIT",
+  "author": "Ben Houston",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bhouston/rattlescript.git",

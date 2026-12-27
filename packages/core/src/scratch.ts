@@ -9,24 +9,8 @@ export class Scratch {
   private objects = new Map<string, { root: string; type: ClassRef }>();
   private values = new Map<string, Map<string, string>>();
 
-  owns(root: string) {
-    return this.values.has(root);
-  }
-
-  resolve(node: ts.Identifier, methods: Methods) {
-    const file = node.getSourceFile();
-    const name = node.text;
-    // Do not accidentally resolve a read in a local temporal dead zone
-    // to a module declaration with the same spelling.
-    for (let scope: ts.Node = node.parent; scope !== file; scope = scope.parent) {
-      if (
-        ts.isBlock(scope) &&
-        scope.statements.some(
-          (s) => ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.name.getText() === name),
-        )
-      )
-        return;
-    }
+  /** The object of a private constant that the statements of the file declare. */
+  declared(file: ts.SourceFile, name: string, methods: Methods) {
     const id = file.fileName + '#' + name;
     const cached = this.objects.get(id);
     if (cached) return cached;
@@ -79,13 +63,8 @@ export class Scratch {
         )
           throw new Error('Cannot export a scratch object');
       }
-      const escapes = (n: ts.Node): boolean => {
-        if (ts.isReturnStatement(n) && n.expression?.getText() === name) return true;
-        if (ts.isVariableDeclaration(n) && n.initializer?.getText() === name && ts.isSourceFile(n.parent.parent.parent))
-          return true;
-        return !!ts.forEachChild(n, escapes);
-      };
-      if (escapes(file)) throw new Error('Scratch objects cannot escape through a return or module alias');
+      if (!fixed && escapes(file, name))
+        throw new Error('Scratch objects cannot escape through a return or module alias');
       const type = { file, name: value.expression.text };
       const cls = methods.resolve(type);
       if (fixed) checkFixed(cls, fixed, decl);
@@ -97,7 +76,7 @@ export class Scratch {
       if (fixed) {
         value.arguments!.forEach((n, i) => {
           if (!ts.isNumericLiteral(n)) throw new Error('Expected literal @fixed arguments');
-          cells.set(fixed[i]!, n.getText());
+          cells.set(fixed[i]!, n.text);
         });
         this.fixed.add(root);
       }
@@ -106,19 +85,46 @@ export class Scratch {
     }
   }
 
-  // Keep only snapshots created during this invocation. A field must be
-  // initialized before it can be read, even if an earlier invocation set it.
-  read(root: string, key: string) {
-    const value = this.values.get(root)?.get(key);
-    if (!value) throw new Error('Scratch field read before initialization: ' + key);
-    return value;
+  /** The fields that nothing changes. */
+  fixedFields(root: string) {
+    return this.fixed.has(root) ? this.values.get(root)! : new Map<string, string>();
   }
+}
 
-  write(root: string, key: string, value: string, guard: string) {
-    if (this.fixed.has(root)) throw new Error('Cannot mutate a @fixed object');
-    if (guard) throw new Error('Conditional scratch writes are unsupported');
-    this.values.get(root)!.set(key, value);
+// Whether code gives the object `name` to something that outlives a call: a
+// result, a property, a literal or a module variable. A local alias is followed.
+// Arguments may be kept by the callee, which remains an assumption.
+function escapes(node: ts.Node, name: string): boolean {
+  if (ts.isIdentifier(node) && node.text === name) {
+    let value: ts.Node = node;
+    for (;;) {
+      const { parent } = value;
+      const arm =
+        ts.isParenthesizedExpression(parent) ||
+        (ts.isConditionalExpression(parent) && parent.condition !== value) ||
+        (ts.isBinaryExpression(parent) &&
+          (['&&', '||', '??'].includes(parent.operatorToken.getText()) ||
+            (parent.right === value && [',', '='].includes(parent.operatorToken.getText()))));
+      if (!arm) break;
+      if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return true;
+      value = parent;
+    }
+    const { parent } = value;
+    if (ts.isVariableDeclaration(parent) && parent.initializer === value) {
+      const block = parent.parent.parent.parent;
+      if (ts.isSourceFile(block) || !ts.isIdentifier(parent.name)) return true;
+      return parent.name.text !== name && escapes(block, parent.name.text);
+    }
+    return (
+      ts.isReturnStatement(parent) ||
+      ts.isYieldExpression(parent) ||
+      (ts.isArrowFunction(parent) && parent.body === value) ||
+      ts.isArrayLiteralExpression(parent) ||
+      ts.isShorthandPropertyAssignment(parent) ||
+      ((ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) && parent.initializer === value)
+    );
   }
+  return !!ts.forEachChild(node, (child) => escapes(child, name));
 }
 
 const isThis = (n: ts.Node) => n.kind === ts.SyntaxKind.ThisKeyword;
@@ -164,7 +170,7 @@ function checkFixed(cls: ts.ClassDeclaration, fixed: string[], decl: ts.Variable
     cls.heritageClauses?.length ||
     ctors.length !== 1 ||
     params.length !== fixed.length ||
-    params.some((p) => p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
+    params.some((p) => p.dotDotDotToken ?? !ts.isIdentifier(p.name)) ||
     stores.length !== fixed.length ||
     !stores.every(stored) ||
     !cls.members.every(inert)

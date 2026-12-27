@@ -12,6 +12,8 @@ function check(body: string, post: string, pre = 'i === 0 || i === 1', selectorT
   writeFileSync(
     file,
     `class Point {
+    x = 0;
+    y = 0;
     /** @param {${selectorType}} i
      * @param {number} v
      * @requires ${pre}

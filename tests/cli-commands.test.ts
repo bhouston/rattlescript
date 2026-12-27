@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { format } from 'node:util';
 import { expect, test, vi } from 'vitest';
 import { commandLine, extendMatchers, scratchDirectory } from 'vitest-command-line';
@@ -10,6 +10,7 @@ import { command as check } from '../packages/cli/src/commands/check.js';
 import { command as build } from '../packages/cli/src/commands/build.js';
 import { command as aliases } from '../packages/cli/src/commands/explore-aliases.js';
 import { command as numerics } from '../packages/cli/src/commands/explore-numerics.js';
+import { command as suggest } from '../packages/cli/src/commands/suggest.js';
 
 extendMatchers();
 
@@ -22,7 +23,7 @@ const cli = commandLine({
     const error = vi.spyOn(console, 'error').mockImplementation((...args) => io.stderr.write(format(...args) + '\n'));
     try {
       process.exitCode = 0;
-      await runCli(command.slice(1), async () => [check, build, aliases, numerics] as Commands);
+      await runCli(command.slice(1), async () => [check, build, aliases, numerics, suggest] as Commands);
       return Number(process.exitCode);
     } finally {
       log.mockRestore();
@@ -42,8 +43,8 @@ test('reports proof inputs, goals and alternative returns', async () => {
     refund,
     '--evidence',
     '--trace-solver',
-    '--contracts',
-    'es',
+    '--lib',
+    'es2022,dom',
     '--approved-contracts',
     'es',
   ]);
@@ -53,10 +54,31 @@ test('reports proof inputs, goals and alternative returns', async () => {
   expect(review).toHaveStdout(/alternative returns checked/);
 });
 
+test('lists the numbers without a numeric type, which do not change the exit code', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'same.ts');
+  writeFileSync(file, '/** @ensures true */\nexport function same(x: number): number { return x; }');
+  const found = await cli.run(['check', file, '--warn-number-types']);
+  expect(found).toSucceed();
+  expect(found).toHaveStderr(/same\.ts:2:22  Warning: x has the type number\. Declare it as int/);
+  expect(found).toHaveStdout(/^2 declarations without a numeric type$/m);
+  const json = await cli.run(['check', file, '--warn-number-types', '--json']);
+  expect(json).toSucceed();
+  expect(json.json()).toMatchObject({
+    warnings: [
+      { line: 2, column: 22 },
+      { line: 2, column: 34 },
+    ],
+  });
+  expect((await cli.run(['check', file, '--json'])).json()).not.toHaveProperty('warnings');
+});
+
 test('usage and command errors return status 2', async () => {
   for (const [args, pattern] of [
-    [['check'], /Usage/],
-    [['check', refund, '--contracts', 'es,,dom'], /comma-separated/],
+    [['check', '--nope'], /Usage/],
+    [['check', refund, '--approved-contracts', 'es,,dom'], /comma-separated/],
+    [['check', refund, '--lib', 'es2022,mod'], /Argument for '--lib' option must be/],
     [['check', refund, '--gen-tests', 'bad.js'], /\.mjs/],
     [['build', refund, '--outDir='], /output directory/],
   ] as const) {
@@ -64,6 +86,26 @@ test('usage and command errors return status 2', async () => {
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toMatch(pattern);
   }
+});
+
+test('suggests preconditions without failing', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const file = join(dir.path, 'average.ts');
+  writeFileSync(file, 'export function average(total: bigint, count: bigint): bigint {\n  return total / count;\n}\n');
+  const text = await cli.run(['suggest', file]);
+  expect(text).toSucceed();
+  expect(text.stdout).toContain(':2:10  average: Division by zero');
+  expect(text.stdout).toContain('Counterexample  count = 0');
+  expect(text.stdout).toContain('Suggestion  @requires count !== 0n');
+  expect(text.stdout).toContain('1 suggestions, 0 not checked');
+  expect((await cli.run(['suggest', file, '--json'])).json()).toMatchObject({
+    suggestions: [{ name: 'average', kind: 'failure', requires: 'count !== 0n' }],
+    unsupported: [],
+  });
+  const none = await cli.run(['suggest']);
+  expect(none.exitCode).toBe(2);
+  expect(none.stderr).toContain('Provide at least one source file');
 });
 
 test('writes guarded modules and declarations only after verification', async () => {
@@ -76,9 +118,43 @@ test('writes guarded modules and declarations only after verification', async ()
   const result = await run('examples/native/samples.rts', '--checked-exports');
   expect(result).toSucceed();
   expect(result).toHaveStdout(/Checked export scans sample.values/);
+  expect(result.stdout).toContain(`Wrote ${join(out, 'samples.js')} and ${join(out, 'samples.d.ts')}`);
   expect(readFileSync(join(out, 'samples.js'), 'utf8')).toContain('TypeError');
   expect(readFileSync(join(out, 'samples.d.ts'), 'utf8')).toContain('sample');
   expect(await run('examples/native/clamp.rts')).toSucceed();
+});
+
+test('writes nothing if two sources have the same output', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const save = (name: string, text: string) => {
+    mkdirSync(dirname(join(dir.path, name)), { recursive: true });
+    writeFileSync(join(dir.path, name), text);
+    return join(dir.path, name);
+  };
+  const out = join(dir.path, 'out');
+  const run = (...files: string[]) => cli.run(['build', '--outDir', out, ...files]);
+  const one = 'export function one(): int ensures result === 1; { return 1; }';
+  const type = save('a/point.rts', 'export type Point = { readonly x: int };');
+  const same = save('b/point.rts', one);
+  const use = save(
+    'use.rts',
+    `import type { Point } from './a/point.rts';
+export function x(p: Point): int ensures result === p.x; { return p.x; }`,
+  );
+  // The second build reaches one of the files only through an import.
+  for (const files of [
+    [type, same],
+    [use, same],
+  ]) {
+    const result = await run(...files);
+    expect(result.exitCode).toBe(2);
+    for (const text of [type, same, 'both compile to point.js']) expect(result.stderr).toContain(text);
+    expect(existsSync(out)).toBe(false);
+  }
+  const { stdout } = await run(use);
+  for (const name of ['use', 'point'])
+    expect(stdout).toContain(`Wrote ${join(out, name + '.js')} and ${join(out, name + '.d.ts')}`);
 });
 
 test('writes replayable failures once, without overwriting a test', async () => {
@@ -119,7 +195,7 @@ test('reports concrete and abstract models and review detail', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('inconclusive (timeout)'));
     expect(error).toHaveBeenCalledWith('  Counterexample  x = 0');
     expect(error).toHaveBeenCalledWith('  Solver model (may be abstract)  x = 0');
-    expect(error).toHaveBeenCalledWith(refund + ':2:3  failed [positive]');
+    expect(error).toHaveBeenCalledWith(join('examples', 'refund.js') + ':2:3  failed [positive]');
   } finally {
     process.exitCode = exitCode;
   }
@@ -264,6 +340,12 @@ function zero(){return 0n;}`,
       })),
     });
   }
+});
+
+test('names the current directory in a diagnostic', async () => {
+  const result = await cli.run(['check', '.']);
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).toMatch(/^\.:1:1 {2}This is a directory\. Pass files instead, for example \*\.js$/m);
 });
 
 test('strict builds reject uncovered private helpers before emission', async () => {

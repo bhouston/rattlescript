@@ -1,0 +1,193 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-function-parameters-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let index = 0;
+async function check(code: string, ext = 'ts', isolated = false) {
+  const path = join(dir, `case${++index}.${ext}`);
+  writeFileSync(path, code);
+  const { verified, diagnostics } = await verify([path], { isolated });
+  return { verified, messages: diagnostics.map((d) => d.message).join('\n') };
+}
+const int = "import type { int, uint8 } from '@rattlescript/core';\n";
+
+test.each([
+  ['a call', 'f(g: (n: bigint) => bigint, x: bigint): bigint { return g(x); }', 'result === g(x)'],
+  ['a number', 'f(g: (n: number) => number, x: number): number { return g(x); }', 'Object.is(result, g(x))'],
+  ['an integer', 'f(g: (n: int) => int): int { return g(0) + 0; }', 'Number.isSafeInteger(result)'],
+  ['a fraction', 'f(g: (n: number) => number): number { return g(1.5); }', 'Object.is(result, g(1.5))'],
+  ['a large number', 'f(g: (n: number) => number): number { return g(1e300); }', 'Object.is(result, g(1e300))'],
+  ['a text', 'f(g: (s: string) => string): string { return g("a"); }', 'result === g("a")'],
+  ['a truth value', 'f(g: (b: boolean) => boolean): boolean { return g(true); }', 'result === g(true)'],
+  ['a string', 'f(g: (s: string) => string, s: string): string { return g(s + ""); }', 'result === g(s)'],
+  ['a type parameter', 'f<T>(g: (x: T) => T, x: T): T { return g(g(x)); }', 'Object.is(result, g(g(x)))'],
+  ['a void function', 'f<T>(g: (x: T) => void, x: T): T { g(x); return x; }', 'Object.is(result, x)'],
+  [
+    'a callback',
+    'f(xs: readonly string[], g: (x: string) => boolean): boolean { return xs.some((x) => g(x)); }',
+    'result === exists(0, xs.length, (i) => g(xs[i]!))',
+  ],
+  [
+    'an array',
+    'f(g: (xs: readonly number[]) => boolean, xs: readonly number[]): boolean { return g(xs); }',
+    'result === g(xs)',
+  ],
+])('verifies %s of a pure function', async (_, code, ensures) => {
+  const result = await check(`${int}/** @pure g\n * @ensures ${ensures} */\nexport function ${code}\n`);
+  expect(result).toEqual({ verified: ['f'], messages: '' });
+});
+
+test.each([
+  ['another argument', 'f(g: (n: bigint) => bigint, x: bigint): bigint { return g(x + 1n); }', 'result === g(x)'],
+  [
+    'another function',
+    'f(h: (n: bigint) => bigint, g: (n: bigint) => bigint, x: bigint): bigint { return h(x); }',
+    'result === g(x)',
+  ],
+  ['0 and -0', 'f(g: (n: number) => bigint, x: number): bigint { return x === 0 ? g(0) : g(x); }', 'result === g(x)'],
+  [
+    'the integers 0 and -0',
+    'f(g: (n: int) => bigint, x: int): bigint { return x === 0 ? g(0) : g(x); }',
+    'result === g(x)',
+  ],
+  [
+    'another array',
+    'f(g: (xs: readonly number[]) => boolean, xs: readonly number[], ys: readonly number[]): boolean { return g(ys); }',
+    'result === g(xs)',
+  ],
+  ['a result of NaN', 'f(g: (n: bigint) => number): number { return g(1n); }', 'result === g(1n)'],
+  ['a guess', 'f(g: (n: bigint) => bigint): bigint { return g(1n); }', 'result > 0n'],
+  [
+    'a literal result',
+    "f(g: (n: bigint) => 'a' | 'b'): boolean { const x = g(1n); return x === 'a' || x === 'b'; }",
+    'result',
+  ],
+])('rejects %s', async (_, code, ensures) => {
+  const { verified, messages } = await check(
+    `${int}/** @pure g\n * @pure h\n * @ensures ${ensures} */\nexport function ${code}\n`.replace(
+      code.includes('h:') ? '\0' : ' * @pure h\n',
+      '',
+    ),
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toContain('Postcondition failed');
+});
+
+test.each([
+  ['', 'f(g: (n: number) => boolean): boolean { return g(1) === g(1); }', 'add @pure g to the contract'],
+  ['@pure h', 'f(g: (n: number) => boolean): boolean { return g(1); }', 'add @pure g to the contract'],
+  ['@pure g', 'f(g: (n: uint8) => boolean): boolean { return g(1); }', 'The type uint8 is unsupported'],
+  [
+    '@pure g',
+    'f(g: (n: number | null) => boolean): boolean { return g(1); }',
+    'number|null is unsupported'.replace('number', 'float64'),
+  ],
+  ['@pure g', 'f(g: (...n: number[]) => boolean): boolean { return g(1); }', 'Only simple required parameters'],
+  [
+    '@pure g',
+    'f(xs: readonly number[], g: (n: number) => boolean): boolean { return xs.every(g); }',
+    'one inline arrow',
+  ],
+  ['@pure g', 'f(g: (n: number) => boolean): boolean { return g.call(null, 1); }', 'call is unsupported on a function'],
+  [
+    '@pure g',
+    'f(g: (n: readonly number[]) => boolean): boolean { return g([1]); }',
+    'Expected the name of a parameter',
+  ],
+  [
+    '@pure g\n * @pure h',
+    'f(g: (n: number) => boolean, h: (n: number) => boolean): boolean { g = h; return g(1); }',
+    'Assignment only supported',
+  ],
+  ['@pure g', 'f(g: (n: number) => boolean): boolean { var g = (n: number) => true; return g(1); }', 'declared again'],
+])('refuses %s in %s', async (tag, code, message) => {
+  const { verified, messages } = await check(`${int}/** ${tag}\n * @ensures true */\nexport function ${code}\n`);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+});
+
+test('checks what a call passes to a function that takes a function', async () => {
+  const source = (argument: string) => `/** @pure g
+ * @ensures result === g(1) */
+export function inner(g: (n: number) => boolean): boolean { return g(1); }
+let calls = 0;
+/** @ensures result === false */
+export function outer(): boolean { return inner(${argument}); }
+`;
+  expect(await check(source('(n) => n > 1'))).toEqual({ verified: ['inner', 'outer'], messages: '' });
+  // A function that counts its calls is not the same function at each call. See tests/local-functions.test.ts.
+  const counting = await check(source('(n) => n > calls++'));
+  expect(counting.verified).toEqual(['inner']);
+  expect(counting.messages).toContain('calls is a module variable that can change');
+});
+
+const every = (argument: string) => `/**
+ * @template T
+ * @param {readonly T[]} array
+ * @param {(value: T, index: number, array: readonly T[]) => boolean} predicate
+ * @returns {boolean}
+ * @pure predicate
+ * @ensures result === array.every((v, i) => predicate(v, i, array))
+ */
+export function arrayEvery(array, predicate) {
+  var index = -1,
+    length = array == null ? 0 : array.length;
+  /** @invariant index >= 0 && index <= length
+   * @invariant forall(0, index, (k) => predicate(array[k], k, array)) */
+  while (++index < length) {
+    if (!predicate(array[index], ${argument}, array)) {
+      return false;
+    }
+  }
+  return true;
+}
+`;
+test.each([false, true])('checks a loop that calls a function, isolated: %s', async (isolated) => {
+  expect(await check(every('index'), 'js', isolated)).toEqual({ verified: ['arrayEvery'], messages: '' });
+  expect((await check(every('0'), 'js', isolated)).verified).toEqual([]);
+});
+
+test('a contract function keeps its meaning beside a parameter of its name', async () => {
+  const code = `/** @param {(a: number, b: number, c: (i: number) => boolean) => boolean} forall
+ * @pure forall
+ * @ensures forall(0, 1, (i) => i === 5) */
+export function f(forall) {}
+`;
+  expect((await check(code, 'js', true)).verified).toEqual([]);
+  expect((await check(code, 'js')).verified).toEqual([]);
+});
+
+test('a loop counter can only be -0 if it starts as one', async () => {
+  const code = (start: string, step: string) => `${int}/** @requires n >= 0 && n < 100
+ * @ensures !Object.is(result, -0) */
+export function f(n: int, from: int): int {
+  let i: int = ${start};
+  /** @invariant i >= -100 && i <= 100 */
+  while (i < n) i = ${step};
+  return i;
+}
+`;
+  expect((await check(code('0', 'i + 1'))).verified).toEqual(['f']);
+  expect((await check(code('from > 0 ? 0 : from < 0 ? 0 : from', 'i + 1'))).verified).toEqual([]);
+  expect((await check(code('-1', '-i - 0 > 0 ? -0 : i + 1'))).verified).toEqual([]);
+});
+
+test('a union of function types has no single result type', async () => {
+  const union = '((x: number) => int) | ((x: number) => number)';
+  const { verified, messages } = await check(
+    `${int}/** @pure g\n * @ensures Number.isInteger(result) */\nexport function f(g: ${union}): number { return g(1); }`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toContain('needs one signature');
+});
+
+test('words can follow the name of a pure function', async () => {
+  const code = `/** @pure g has no effects
+ * @ensures result === g(x) */
+export function f(g: (x: bigint) => bigint, x: bigint): bigint { return g(x); }`;
+  expect(await check(code)).toEqual({ verified: ['f'], messages: '' });
+});

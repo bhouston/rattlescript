@@ -1,0 +1,786 @@
+import {
+  Z3_decl_kind as Op,
+  type Arith,
+  type Bool,
+  type Context,
+  type Expr as Z3Expr,
+  type FP,
+  type IntNum,
+  type Model,
+  type Solver,
+} from 'z3-solver';
+import type { ArrayValue } from './arrays.js';
+import { certifyUnsat, type ProofTape } from './certificates.js';
+import type { Coll } from './collections.js';
+import * as fp from './float64.js';
+import type { IntegerTerm } from './float64.js';
+import { showGeneric } from './generics.js';
+import type { Heap } from './heap.js';
+import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
+import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
+import { support, type Assumption, type Support } from './premises.js';
+import { suggestWhole } from './number-types.js';
+import { simplestModel, type Special } from './simplest-model.js';
+import { defaultTimeoutMs, limitSolver, resourceCount, resourceLimits, simplerTimeoutMs } from './solver-limits.js';
+import { showString } from './strings.js';
+import { shows } from './tagged-unions.js';
+import { bool, isDate, stringIn, tags, timeOf, type AnyTerm, type Term } from './terms.js';
+import { queryDuration, sampleClock } from './verified-clock.js';
+import type { Settings } from './settings.js';
+import type { QueryTiming } from './verify.js';
+
+/** One successful query recorded by {@link verifyWithEvidence}. */
+export interface GoalEvidence extends Location {
+  /** Assumption groups sufficient to rule out a violation. Absent on satisfiability checks. */
+  support?: Support;
+  /** Violation ruled out or consistency condition checked. */
+  violation: string;
+  /** Source label for a named postcondition. */
+  clause?: string;
+  /** `sat` witnesses consistent preconditions or library contracts. `unsat` rules out a violation. */
+  result: 'sat' | 'unsat';
+  /** Whether the verifier used the solver alone or also checked a linear certificate. */
+  method: 'solver' | 'checked-linear-certificate';
+}
+
+/** Evidence inside the verifier. `analyze` removes the kind. */
+export interface ProofGoal extends GoalEvidence {
+  kind?: FailureKind;
+}
+
+export interface Query {
+  kind?: FailureKind;
+  suggestion?: string;
+  loc: Location;
+  message: string;
+  formula: Bool;
+  expectSat?: boolean;
+  /** A type that would make this obligation unnecessary. */
+  hint?: string;
+  /** Only a proof that nothing satisfies the formula is a failure, not an unknown answer. */
+  optional?: boolean;
+  /** Most inputs satisfy it if their strings are short. */
+  short?: boolean;
+  /** The formula says that a value is null or undefined where an expression needs another one. */
+  missing?: true;
+  // The path to a library call, whose contract must not contradict itself there.
+  library?: Bool;
+  result?: AnyTerm;
+  fields?: AnyTerm[];
+  // The violated clause and the comparisons in it by === or Object.is.
+  clause?: { test: Bool; equalities: Equality[] };
+  // Raised while checking this loop candidate. In a Houdini round its failure drops the candidate.
+  candidate?: [Expr, Loop];
+  // Labelled loop state shown with a counterexample.
+  state?: [string, AnyTerm][];
+}
+export type Loop = Extract<Stmt, { kind: 'while' }>;
+export type Equality = { op: '===' | 'is'; left: FP; right: FP; test: Bool };
+
+export const inconclusive = (q?: Query) =>
+  'Inconclusive solver result' +
+  (!q
+    ? ''
+    : q.short
+      ? ': could not confirm that any permitted input keeps its strings short enough'
+      : q.expectSat
+        ? ': could not confirm that any input satisfies the preconditions'
+        : ' for ' + q.message);
+
+export const failure = (q: Query, message: string): ProofDiagnostic => ({
+  ...q.loc,
+  message,
+  kind: q.kind ?? 'other',
+  ...(q.hint && { hint: q.hint }),
+});
+
+// Without a model, a satisfiable query is reported as inconclusive.
+function modelOf(solver: Solver): Model | undefined {
+  try {
+    return solver.model();
+  } catch (error) {
+    if ((error as Error).message !== 'there is no current model') throw error;
+    // Z3 keeps the error until its next call, where an asynchronous check would throw it again.
+    solver.numScopes();
+  }
+}
+
+/** The float64 constants of some formulas that no term defines. */
+function unknownFloats(...formulas: Z3Expr[]): FP[] {
+  const found = new Map<number, FP>();
+  const seen = new Set<number>();
+  const rest = [...formulas];
+  for (let term = rest.pop(); term; term = rest.pop()) {
+    const { ctx } = term;
+    if (seen.has(term.id()) || !ctx.isApp(term)) continue;
+    seen.add(term.id());
+    if (
+      ctx.isFP(term) &&
+      term.sort.ebits() === 11 &&
+      ctx.isConst(term) &&
+      term.decl().kind() === Op.Z3_OP_UNINTERPRETED
+    )
+      found.set(term.id(), term);
+    rest.push(...term.children());
+  }
+  return [...found.values()];
+}
+
+function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
+  if (term.sort === 'unknown') {
+    const evaluated = (z: Arith) => (model.eval(z, true) as IntNum).value();
+    const tag = tags[Number(evaluated(term.tag))]!;
+    if (tag === 'undefined' || tag === 'null') return tag;
+    const view = term.views[tag];
+    if (view) return display(ctx, model, view) + (tag === 'bigint' ? 'n' : '');
+    if (tag === 'object' && ctx.isTrue(model.eval(isDate(term), true)))
+      return `new Date(${fp.displayFloat(ctx, model, timeOf(term).z)})`;
+    return `${tag} ${term.identity ? evaluated(term.identity) : ''}`.trim();
+  }
+  if (term.sort === 'nullable') {
+    if (ctx.isTrue(model.eval(term.null, true))) return 'null';
+    return !term.value || ctx.isTrue(model.eval(term.undefined, true)) ? 'undefined' : display(ctx, model, term.value);
+  }
+  if (term.sort === 'string') return showString(ctx, model, term.z);
+  if (term.sort === 'number' && term.negativeZero && ctx.isTrue(model.eval(term.negativeZero, true))) return '-0';
+  const x = term.z;
+  if (ctx.isFP(x)) return fp.displayFloat(ctx, model, x);
+  const v = model.eval(x, true);
+  if (term.sort === 'generic' && ctx.isIntVal(v)) return showGeneric(v.value());
+  if (ctx.isIntVal(v)) return v.value().toString();
+  // oxlint-disable-next-line typescript/no-base-to-string -- Z3 expressions define toString
+  const text = v.toString();
+  // A term with a quantifier that the model does not decide.
+  return text.startsWith('(') ? 'unknown' : text;
+}
+
+/** The fields of an object as text. A nested object has fields of its own. */
+type Fields = Map<string, string | Fields>;
+
+function setField(fields: Fields, [key, ...rest]: string[], value: string) {
+  if (!rest.length) return void fields.set(key!, value);
+  const inner = (fields.get(key!) as Fields | undefined) ?? new Map();
+  fields.set(key!, inner);
+  setField(inner, rest, value);
+}
+
+const showFields = (fields: Fields): string =>
+  `{ ${[...fields].map(([key, value]) => `${key}: ${typeof value === 'string' ? value : showFields(value)}`).join(', ')} }`;
+
+// Print at most this many array cells in a counterexample.
+const CELLS = 8;
+
+export type Simpler = Omit<Diagnostic, 'message' | keyof Location>;
+
+/** The queries built for one function, in order, and what answering them needs to know about their terms. */
+export interface Problem {
+  fn: Fn;
+  /** The term of each parameter. */
+  args: (AnyTerm | Coll)[];
+  /** The objects of a method at entry. */
+  heap?: Heap;
+  /** What the type alone says about each parameter. */
+  domains: Bool[];
+  /** A query may rely on every assumption before it. */
+  queries: (Query | Assumption)[];
+  /** Candidate invariants refuted so far in this Houdini round. Answering adds to them. */
+  refuted: Map<Expr, Loop>;
+  /** Array values by name, parameters included. */
+  arrays: Map<string, ArrayValue>;
+  /** Array parameters and the concrete-index reads of them, for counterexamples. */
+  inputs: Map<ArrayValue, string>;
+  reads: { array: ArrayValue; index: Arith; path: Bool }[];
+  /** Accumulator symbols of reduce calls without an invariant. */
+  folds: Map<string, { name: string; known?: Bool }>;
+  /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
+  relaxed: [Bool | FP, Bool | FP][];
+  /** Some query uses a square root or a trigonometric function. */
+  hasExpensiveMath: boolean;
+  /** The array parameters that something reads. */
+  touched: Set<string>;
+  /** Some binary64 value was tested to be a safe integer. */
+  hasGuardedIntegers: boolean;
+  /** Some symbol is not an input, so a model can describe an unreachable state. */
+  hasFreshSymbols: boolean;
+}
+
+// Entry values and possible aliases take part in models like parameters.
+function withHeap(problem: Problem, { inputs, objects }: Heap): Problem {
+  const shown: [name: string, term: Term][] = [
+    ...inputs.map(({ name, value }): [string, Term] => [name, value]),
+    ...objects.flatMap((a, i) =>
+      objects.slice(i + 1).map((b): [string, Term] => [`alias.${a.name}.${b.name}`, bool(a.value.z.eq(b.value.z))]),
+    ),
+  ];
+  const { fn, args } = problem;
+  return {
+    ...problem,
+    fn: { ...fn, params: [...fn.params, ...shown.map(([name, { sort }]) => ({ name, sort: sort as Sort }))] },
+    args: [...args, ...shown.map(([, term]) => term)],
+  };
+}
+
+/** Sends the queries of one function to Z3 and turns the first failure into a diagnostic. */
+export class Answering {
+  /** The goal being checked, for the report when the solver fails. */
+  current?: Query;
+  /** Looks for an easier counterexample than the reported one. */
+  simplify?: () => Promise<Simpler>;
+
+  constructor(
+    private ctx: Context,
+    private problem: Problem,
+    private options: Partial<Settings>,
+    private houdini = false,
+  ) {
+    if (problem.heap) this.problem = withHeap(problem, problem.heap);
+  }
+
+  // A violation that mentions a fold without an invariant can hold only
+  // because its accumulator is arbitrary.
+  private foldHint(q: Query) {
+    const { folds } = this.problem;
+    if (!folds.size || q.kind === 'needed-integer') return '';
+    const uses = (formula: Bool | undefined, symbol: string) =>
+      formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
+    const name = [...folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
+    if (!name) return '';
+    return `. Nothing is known about ${sourceNames(name)} until the reduce callback has an invariant`;
+  }
+
+  // The parameters whose value cannot matter to this violation. Every value
+  // of a parameter satisfies its own domain, so the domain can become true. If
+  // its symbol then no longer occurs, the violation holds for every value.
+  // Arrays and collections are always shown.
+  private async irrelevant(violation: Bool) {
+    const { fn, domains, arrays, heap } = this.problem;
+    const domainFree = domains.map((domain): [Bool, Bool] => [domain, this.ctx.Bool.val(true)]);
+    const text = (await this.ctx.simplify(this.ctx.substitute(violation, ...domainFree))).sexpr();
+    return fn.params.flatMap(({ name, sort, range }, i) =>
+      isCollection(sort) ||
+      sort === 'object' ||
+      (heap && name.startsWith('alias.')) ||
+      arrays.has(name) ||
+      (range && range.min === range.max) ||
+      new RegExp('\\bp' + i + '(?!\\d)').test(text)
+        ? []
+        : [name],
+    );
+  }
+
+  private specialHint(special: Special, model: Model | undefined, clause: Query['clause']) {
+    const nan = special === 'NaN or infinite';
+    // Would the clause hold here with the other kind of equality?
+    const swaps = (clause?.equalities ?? []).flatMap(({ op, left, right, test }): [Bool, Bool][] =>
+      op === (nan ? '===' : 'is') ? [[test, fp.compare(nan ? 'is' : '===', left, right)!]] : [],
+    );
+    const other =
+      model && swaps.length && this.ctx.isTrue(model.eval(this.ctx.substitute(clause!.test, ...swaps), true));
+    const advice = nan
+      ? other
+        ? 'NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs'
+        : 'Require finite inputs, for example with Number.isFinite, or handle these values'
+      : other
+        ? 'Compare with === if the sign of zero does not matter'
+        : 'Exclude these inputs or handle them';
+    return `This failure needs an input that is ${special}. ${advice}`;
+  }
+
+  async check(goals?: ProofGoal[], tape?: ProofTape): Promise<ProofDiagnostic | undefined> {
+    const { problem } = this;
+    const { fn, args } = problem;
+    const { requireCertificates } = this.options;
+    const assumptions: Assumption[] = [];
+    const solver = new this.ctx.Solver();
+    let retry: typeof solver | undefined;
+    let witness: Model | undefined;
+    try {
+      const { queryResourceLimit: budget = resourceLimits.query, queryTimeoutMs: timeoutMs = defaultTimeoutMs } =
+        this.options;
+      limitSolver(solver, budget, timeoutMs);
+      let goal = 0;
+      const record = async (q: Query) =>
+        goals?.push({
+          ...q.loc,
+          ...(!q.expectSat && { support: await support(q.formula, assumptions) }),
+          violation: q.suggestion ?? q.message,
+          ...(q.kind && { kind: q.kind }),
+          result: q.expectSat ? 'sat' : 'unsat',
+          method: requireCertificates && !q.expectSat ? 'checked-linear-certificate' : 'solver',
+        });
+      for (const q of problem.queries) {
+        if ('assume' in q) {
+          solver.add(q.assume);
+          if (requireCertificates || goals) assumptions.push(q);
+          continue;
+        }
+        // Once a candidate falls, only other candidates matter in this round.
+        if (problem.refuted.size && !q.candidate) continue;
+        goal++;
+        this.current = q;
+        // A solver left by an earlier query has no model of this one.
+        retry?.release();
+        retry = undefined;
+        if (tape?.replay) {
+          const reason = tape.step(
+            fn.loc.file,
+            fn.name,
+            goal,
+            [...assumptions.map((a) => a.assume), q.formula],
+            !!q.expectSat,
+          );
+          if (reason) return failure(q, reason + ' for ' + q.message);
+          // Only feasibility still uses the solver during replay.
+          if (!q.expectSat) continue;
+        }
+        // Which limit stopped an attempt. Time wins, because then a rerun can
+        // end differently even if another attempt used up its resources.
+        let limit: 'resources' | 'time' | undefined;
+        const attempt = async <T extends string>(
+          strategy: QueryTiming['strategy'],
+          resourceLimit: number,
+          run: () => Promise<T>,
+          active = solver,
+        ) => {
+          const before = resourceCount(active);
+          const start = sampleClock(performance);
+          const outcome = await run();
+          const resources = (resourceCount(active) - before) >>> 0;
+          if (outcome === 'unknown') {
+            // Z3 gives the same reason for both limits.
+            if (resources >= resourceLimit) limit ??= 'resources';
+            else if (/^(?:interrupted|canceled)$/.test(active.reasonUnknown())) limit = 'time';
+          }
+          this.options.onQuery?.({
+            ...q.loc,
+            functionName: fn.name,
+            goal,
+            category: q.expectSat ? 'feasibility' : 'obligation',
+            message: q.message,
+            strategy,
+            resourceLimit,
+            resources,
+            timeoutMs,
+            elapsedMs: queryDuration(performance, start),
+            outcome,
+          });
+          return outcome;
+        };
+        if (
+          !requireCertificates &&
+          !q.expectSat &&
+          problem.hasExpensiveMath &&
+          (await attempt('boolean', resourceLimits.boolean, async () =>
+            (await fp.booleanContradiction(q.formula, timeoutMs)) ? 'unsat' : 'fallback',
+          )) === 'unsat'
+        ) {
+          if (goals) await record(q);
+          continue;
+        }
+        // Bit-blasting the rounded comparisons can use the whole limit even
+        // when the unit bound suffices. Freeing them only adds models, so unsat
+        // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
+        if (problem.relaxed.length && !requireCertificates && !q.expectSat) {
+          const relaxed = this.ctx.substitute(this.ctx.And(...solver.assertions(), q.formula), ...problem.relaxed);
+          const unit = new this.ctx.Solver();
+          try {
+            limitSolver(unit, resourceLimits.unit, timeoutMs);
+            unit.add(relaxed as Bool);
+            if ((await attempt('boolean', resourceLimits.unit, () => unit.check(), unit)) === 'unsat') {
+              if (goals) await record(q);
+              continue;
+            }
+          } finally {
+            unit.release();
+          }
+        }
+        solver.push();
+        // Simplify repeated FP expressions before bit-blasting. Certificate
+        // checking below always uses the original obligation.
+        solver.add(
+          this.options.simplifyGoals && !requireCertificates
+            ? ((await this.ctx.simplify(q.formula)) as Bool)
+            : q.formula,
+        );
+        // Finding one model is enough for a non-vacuity check. Try unit
+        // inputs before bit-blasting products of many symbolic coordinates.
+        // A float32 parameter also introduces a binary32 round-trip
+        // constraint. Guarded float indices can also make finding a single
+        // feasible value expensive because of the integer projection.
+        // The same goes for a check that only finds a mistake in a contract.
+        // Never carry the extra constraints into the guarantee checks.
+        const mistake = q.library ?? q.optional;
+        if (
+          !tape &&
+          q.expectSat &&
+          (q.short ||
+            mistake ||
+            problem.hasGuardedIntegers ||
+            fn.params.some((p) => p.sort === 'float32') ||
+            args.filter((a) => a.sort === 'float64').length >= 4)
+        ) {
+          const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+          const premises = this.ctx.And(...solver.assertions());
+          const values: [Z3Expr, Z3Expr][] = [];
+          const extra: Bool[] = [];
+          for (const arg of args) {
+            if (arg.sort === 'float64') values.push([arg.z, one]);
+            if (mistake && arg.sort === 'unknown') {
+              const { z, whole } = timeOf(arg);
+              const { number } = arg.views;
+              if (whole) values.push([whole.valid, this.ctx.Bool.val(true)], [whole.z, this.ctx.Int.val(0)]);
+              else values.push([z, one]);
+              // It is slow to find the whole number of a float64, and the argument can still be the Date.
+              if (number?.sort === 'float64')
+                values.push([number.z, whole ? this.ctx.Float.NaN(this.ctx.Float.sort64()) : one]);
+            }
+            const text = q.short && stringIn(arg);
+            if (text) extra.push(text.z.length().le(1));
+          }
+          // First with 1 for every float64 that the solver can choose, such as a result of Math.pow.
+          const steps = mistake ? resourceLimits.mistake : resourceLimits.sample;
+          const others = mistake ? unknownFloats(premises).filter((z) => !values.some(([x]) => x.eqIdentity(z))) : [];
+          let found = false;
+          for (const all of others.length ? [true, false] : [false]) {
+            const chosen = all ? [...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])] : values;
+            const sample = new this.ctx.Solver();
+            try {
+              limitSolver(sample, steps, timeoutMs);
+              sample.add(this.ctx.substitute(premises, ...chosen) as Bool, ...extra);
+              for (const [term, value] of chosen) sample.add(term.eq(value));
+              if ((await attempt('sample', steps, () => sample.check(), sample)) !== 'sat') continue;
+              // As below, the answer alone is enough where only a mistake counts.
+              const model = modelOf(sample);
+              if (!model && !mistake) continue;
+              witness?.release();
+              witness = model;
+              found = true;
+              break;
+            } finally {
+              sample.release();
+            }
+          }
+          if (found) {
+            if (goals) await record(q);
+            solver.pop();
+            continue;
+          }
+        }
+        const guessed = this.houdini && !!q.candidate;
+        const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
+        const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
+        if (filled) limitSolver(solver, allowed, timeoutMs);
+        const search = async (facts: Bool[], resources: number, seed = 0) => {
+          const other = new this.ctx.Solver();
+          limitSolver(other, resources, timeoutMs);
+          if (seed) other.set('random_seed', seed);
+          other.add(...facts);
+          const outcome = await attempt('retry', resources, () => other.check(), other);
+          if (outcome === 'sat') retry = other;
+          else other.release();
+          return outcome;
+        };
+        const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
+        // The length of such a string is a constant, so nothing is hard about it.
+        const short =
+          problem.relaxed.length && texts.length && !tape && !q.expectSat
+            ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
+            : 'unknown';
+        let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
+        if (filled) limitSolver(solver, budget, timeoutMs);
+        // A timeout shows no contradiction, and an unreachable call satisfies no contract.
+        let skipped = !!(q.library ?? q.optional) && status === 'unknown';
+        if (q.library && status === 'unsat') {
+          solver.pop();
+          solver.push();
+          solver.add(q.library);
+          skipped = (await attempt('solver', budget, () => solver.check())) === 'unsat';
+        }
+        if (skipped) status = 'sat';
+        else if (status === 'sat' && q.expectSat) {
+          witness?.release();
+          witness = modelOf(solver);
+          // The answer alone rules out a contradiction in a library contract.
+          if (!witness && (q.library ?? q.optional)) skipped = true;
+          else if (!witness) status = 'unknown';
+        }
+        if (guessed && status !== 'unsat') {
+          problem.refuted.set(...q.candidate!);
+          solver.pop();
+          continue;
+        }
+        // Without an answer, try a concrete violation at unit inputs or at the
+        // precondition witness, then with every array parameter at most three
+        // long: quantified array facts are much cheaper to model at small
+        // lengths. Then try strings of one character. Keep the original query and
+        // all assumptions, leaving alias choices symbolic. Restricted unsat proves
+        // nothing. These small ones come first: a main solver that took all its
+        // steps can hold 700 MB of the 1000 MB for Z3, and a larger retry that
+        // needs the rest can crash it.
+        if (status === 'unknown' && !q.expectSat) {
+          const all = [...solver.assertions()];
+          const restrictions: Bool[][] = [];
+          const floating = args.some((arg) => arg.sort === 'float64');
+          if (floating) {
+            const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
+            for (const sample of witness ? [undefined, witness] : [undefined])
+              restrictions.push(
+                args.flatMap((arg) =>
+                  arg.sort === 'float64' ? [arg.z.eq(sample ? sample.eval(arg.z, true) : one)] : [],
+                ),
+              );
+          }
+          const lengths = fn.params.flatMap(({ name }, i) =>
+            problem.arrays.has(name) ? [(args[i] as IntegerTerm).z] : [],
+          );
+          if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          if (texts.length) restrictions.push(texts);
+          for (const facts of restrictions) {
+            if ((await search([...all, ...facts], resourceLimits.restricted)) !== 'sat') continue;
+            status = 'sat';
+            break;
+          }
+          // Z3 turns a fact about a float64 into bits, which can take all the steps even if the goal does not depend on
+          // it. So try without the facts about those that the goal does not name. Only unsat proves something there. For
+          // a violation, all facts have to hold, and NaN is the simplest value for a fact about a cut to a whole number.
+          const fresh = Math.min(budget, resourceLimits.fresh);
+          // A new term here, such as a conjunction, can change which way Z3 goes in the last retry.
+          const named = unknownFloats(q.formula);
+          const others = unknownFloats(...all).filter((z) => !named.some((x) => x.eqIdentity(z)));
+          if (status === 'unknown' && others.length) {
+            const about = (fact: Bool) => !unknownFloats(fact).some((z) => others.some((x) => x.eqIdentity(z)));
+            const few = all.filter(about);
+            // Most proofs take few steps, but some choices of Z3 lead to many. So a second start helps more than a higher limit.
+            for (const seed of [0, 1]) if (status === 'unknown') status = await search(few, fresh, seed);
+            if (status === 'sat') {
+              retry!.release();
+              retry = undefined;
+              const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
+              const chosen = others.map((z): [Z3Expr, Z3Expr] => [z, nan]);
+              const facts = all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
+              status = await search([...facts, ...others.map((z) => z.eq(nan))], fresh);
+              if (status === 'unsat') status = 'unknown';
+            }
+          }
+          // Finally retry without restrictions: after push() Z3 solves incrementally, which can be far slower than
+          // bit-blasting the query once. Only this retry and the one with fewer facts can prove the goal.
+          if (status === 'unknown')
+            status = await search(all, floating ? Math.min(budget, resourceLimits.retry) : fresh);
+        }
+        const found = status === 'sat' && !q.expectSat ? modelOf(retry ?? solver) : undefined;
+        if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
+          // A rerun does not help code that needs an integer.
+          const advice =
+            q.kind === 'needed-integer'
+              ? ''
+              : limit === 'resources'
+                ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
+                : limit === 'time'
+                  ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
+                  : '. The solver gave up. Tighter bounds may help';
+          const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
+          return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
+        }
+        if (found) {
+          const describe = (model: Model) => {
+            // Objects are different unless a line says otherwise.
+            const distinct = (name: string, i: number) =>
+              !!problem.heap &&
+              name.startsWith('alias.') &&
+              !this.ctx.isTrue(model.eval((args[i] as Term).z as Bool, true));
+            const counterexample = Object.fromEntries(
+              fn.params.flatMap(({ name, sort, range }, i) =>
+                sort === 'object' || (range && range.min === range.max) || distinct(name, i)
+                  ? []
+                  : [
+                      [
+                        problem.arrays.has(name)
+                          ? arrayName(name) + '.length'
+                          : isCollection(sort)
+                            ? name + '.size'
+                            : name,
+                        display(this.ctx, model, args[i]!),
+                      ],
+                    ],
+              ),
+            );
+            // A field that the object does not have.
+            for (const { name, when } of fn.params)
+              if (when && !shows(when, counterexample[when.tag]!)) delete counterexample[name];
+            for (const { name, nil } of fn.records ?? [])
+              if (nil && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
+            const records = new Map<string, Fields[]>();
+            const objects: { at: string; id: string; fields: Fields }[] = [];
+            for (const [array, name] of problem.inputs) {
+              const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
+              const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
+              // Long arrays list only the cells read on the failing path. A quantifier in the path, such as the range
+              // of uint8 elements, can stay open in the model, so only a path that is false counts as another one.
+              const cells = new Set<number>(length <= CELLS ? Array(length).keys() : []);
+              for (const read of length <= CELLS ? [] : problem.reads) {
+                if (read.array !== array || this.ctx.isFalse(model.eval(read.path, true))) continue;
+                const k = Number(display(this.ctx, model, { sort: 'number', z: read.index }));
+                if (Number.isInteger(k) && k >= 0 && k < length) cells.add(k);
+              }
+              if (name === identities(arrayName(name))) {
+                if (!problem.touched.has(name)) continue;
+                const fields = [...problem.inputs].filter(([, other]) => other.startsWith(arrayName(name) + '[].'));
+                for (const k of cells)
+                  objects.push({
+                    at: elementName(name, String(k)),
+                    id: cell(k),
+                    fields: new Map(
+                      fields.map(([from, own]) => [
+                        own.split('[]')[1]!,
+                        display(this.ctx, model, from.read(this.ctx.Int.val(k))),
+                      ]),
+                    ),
+                  });
+                continue;
+              }
+              if (length <= CELLS) {
+                const values = [...cells].map(cell);
+                const [root, path] = name.split('[].') as [string, string?];
+                // Each field of an array of records is an array of its own.
+                if (path && !records.has(root))
+                  records.set(
+                    root,
+                    values.map((): Fields => new Map()),
+                  );
+                // An element has no value for a field that its tag excludes.
+                const when = path ? fn.params.find((p) => p.name === name)?.when : undefined;
+                const tagged = when && [...problem.inputs].find(([, other]) => other === when.tag)?.[0];
+                const has = (k: number) =>
+                  !tagged || shows(when!, display(this.ctx, model, tagged.read(this.ctx.Int.val(k))));
+                if (path)
+                  records.get(root)!.forEach((fields, k) => has(k) && setField(fields, path.split('.'), values[k]!));
+                counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : values).join(', ') + ']';
+                continue;
+              }
+              for (const k of [...cells].toSorted((a, b) => a - b).slice(0, CELLS))
+                counterexample[elementName(name, String(k))] = cell(k);
+              if (cells.size > CELLS) counterexample[elementName(name, '…')] = '…';
+            }
+            // Elements are different objects unless a line says otherwise.
+            type Element = (typeof objects)[number];
+            const same = (a: Element, b: Element) =>
+              a.id === b.id && [...a.fields].every(([field, value]) => (b.fields.get(field) ?? value) === value);
+            for (const [i, one] of objects.entries()) {
+              const other = objects.slice(0, i).find((o) => same(o, one));
+              if (other) counterexample[`${other.at} === ${one.at}`] = 'true';
+            }
+            // Of elements with different types, the first can be equal to the second and the second to the third, but
+            // the first not to the third. No objects are like that.
+            const impossible = objects.some((b) => {
+              const equal = objects.filter((o) => same(o, b));
+              return equal.some((a) => equal.some((c) => !same(a, c)));
+            });
+            for (const [key, value] of q.state ?? [])
+              counterexample[sourceNames(key)] = display(this.ctx, model, value);
+            q.fields?.forEach((value, i) => {
+              const field = fn.fields![i];
+              if (field.payload && counterexample['$result.ok'] === 'false') return;
+              counterexample['$result.' + field.name] = display(this.ctx, model, value);
+            });
+            // Identities say which object a method returns.
+            if (q.result && q.result.sort !== 'object') {
+              let key = '$result';
+              while (Object.hasOwn(counterexample, key)) key = '$' + key;
+              counterexample[key] = display(this.ctx, model, q.result);
+            }
+            // Inputs are concrete only when every array is a fully printed parameter.
+            const partial = [...problem.arrays.values()].some(
+              (array) =>
+                !problem.inputs.has(array) || !Object.hasOwn(counterexample, arrayName(problem.inputs.get(array)!)),
+            );
+            const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
+            return { counterexample, ...(abstract ? { abstract: true } : {}) };
+          };
+          let shown: ReturnType<typeof describe>;
+          try {
+            shown = describe(found);
+          } finally {
+            found.release();
+          }
+          const simplify = async () => {
+            const facts = problem.queries
+              .slice(0, problem.queries.indexOf(q))
+              .flatMap((earlier) => ('assume' in earlier ? [earlier.assume] : []));
+            const violation = this.ctx.And(q.formula, ...facts);
+            const simplified = (await this.ctx.simplify(violation)) as Bool;
+            // Extra facts only choose which violation to show.
+            let left: number = resourceLimits.simplest;
+            const deadline = performance.now() + Math.min(timeoutMs, simplerTimeoutMs);
+            const arrays = [...problem.inputs];
+            const short = arrays.every(([, name]) => Object.hasOwn(shown.counterexample, arrayName(name)));
+            const long = (m: Model) => arrays.some(([array]) => !this.ctx.isTrue(m.eval(array.length.le(CELLS), true)));
+            const irrelevant = await this.irrelevant(violation);
+            const { model, special } = await simplestModel(
+              fn.params.flatMap(({ name }, i): [FP, number][] => {
+                const arg = args[i]!;
+                return arg.sort === 'float64' && !irrelevant.includes(name)
+                  ? [[arg.z, Number(shown.counterexample[name])]]
+                  : [];
+              }),
+              async (preferences) => {
+                const time = Math.floor(deadline - performance.now());
+                if (left <= 0 || time <= 0) return { outcome: 'unknown' };
+                const simpler = new this.ctx.Solver();
+                try {
+                  const resources = Math.min(left, resourceLimits.simpler);
+                  limitSolver(simpler, resources, time);
+                  simpler.add(simplified, ...preferences);
+                  const before = resourceCount(simpler);
+                  const outcome = await attempt('simplify', resources, () => simpler.check(), simpler);
+                  left -= (resourceCount(simpler) - before) >>> 0;
+                  const candidate = outcome === 'sat' ? modelOf(simpler) : undefined;
+                  // An array too long to print would make a concrete violation abstract.
+                  if (!candidate || !short || !long(candidate)) return { outcome, model: candidate };
+                  candidate.release();
+                  return { outcome: 'unknown' };
+                } finally {
+                  simpler.release();
+                }
+              },
+            );
+            try {
+              return {
+                ...(model ? describe(model) : shown),
+                ...(irrelevant.length ? { irrelevant } : {}),
+                ...(special && !q.hint ? { hint: this.specialHint(special, model, q.clause) } : {}),
+              };
+            } finally {
+              model?.release();
+            }
+          };
+          this.simplify = simplify;
+          return { ...failure(q, q.message + this.foldHint(q)), ...shown };
+        }
+        if (status === 'unsat' && q.expectSat) return failure(q, q.message);
+        if (tape && !tape.replay) {
+          const reason = tape.step(
+            fn.loc.file,
+            fn.name,
+            goal,
+            [...assumptions.map((a) => a.assume), q.formula],
+            !!q.expectSat,
+          );
+          if (reason) return failure(q, reason + ' for ' + q.message);
+        }
+        if (
+          !tape &&
+          requireCertificates &&
+          status === 'unsat' &&
+          !certifyUnsat([...assumptions.map((a) => a.assume), q.formula])
+        )
+          return failure(q, 'No checked linear certificate for ' + q.message);
+        if (goals && !skipped) await record(q);
+        solver.pop();
+      }
+    } finally {
+      witness?.release();
+      retry?.release();
+      solver.release();
+    }
+  }
+}

@@ -5,8 +5,6 @@ import ts from 'typescript';
 // Deliberately independent of solver models, the IR and certificate arithmetic.
 export type Witness = Record<string, string>;
 export const witnesses: Record<string, Witness> = {
-  safeInterval: { min: '0n', max: '1n' },
-  remainderLower: { min: '0n', divisor: '1n' },
   matchesEncodingRange: { min: '0', max: '255', half: '128' },
   fitsCoefficient: { value: '0n', limit: '1n' },
   fitsConjunction: { left: '0', right: '0' },

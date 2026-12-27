@@ -1,13 +1,36 @@
-import { relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { styleText } from 'node:util';
 import type { Argv } from 'yargs';
-import type { ContractSummary, Options, Report, ReviewCase } from '@rattlescript/core';
+import {
+  loadProject,
+  type ContractSummary,
+  type Diagnostic,
+  type Options,
+  type Project,
+  type ProjectSettings,
+  type Report,
+  type ReviewCase,
+} from '@rattlescript/core';
 
 export function sourceOptions(parser: Argv, describe: string) {
-  return parser.positional('files', { type: 'string', array: true, demandOption: true, describe }).options({
+  return parser.positional('files', { type: 'string', array: true, default: [] as string[], describe }).options({
+    project: {
+      alias: 'p',
+      type: 'string',
+      requiresArg: true,
+      describe: 'Check the project of this tsconfig.json, or of the folder that contains it',
+    },
+    lib: {
+      type: 'string',
+      requiresArg: true,
+      describe: 'Override lib, e.g. es2022,dom. DOM loads the browser contracts',
+    },
+    types: { type: 'string', requiresArg: true, describe: 'Override types, e.g. node, which loads the Node contracts' },
     float64: {
       type: 'boolean',
       conflicts: 'mixed',
-      describe: 'Use float64 mode with the ES pack (the isolated default)',
+      describe: 'Use float64 mode (the isolated default without array parameters)',
     },
     mixed: { type: 'boolean', describe: 'Use binary64 numbers with integer support (the module default)' },
     'safe-integer': {
@@ -15,11 +38,11 @@ export function sourceOptions(parser: Argv, describe: string) {
       conflicts: ['mixed', 'float64'],
       describe: 'Use legacy safe-integer semantics for unannotated functions',
     },
-    contracts: { type: 'string', requiresArg: true, describe: 'Load comma-separated contract packs, e.g. es,dom,node' },
     'approved-contracts': {
       type: 'string',
       requiresArg: true,
-      describe: 'Allow only these comma-separated packs, including implicit es, or none',
+      describe:
+        'Trust only these comma-separated contracts: es, dom, node, package names, paths of .d.ts files or of files with @trusted, or none',
     },
     'require-postconditions': {
       type: 'boolean',
@@ -46,13 +69,23 @@ function packs(value: string) {
   return names;
 }
 
-export function verificationOptions(args: Awaited<ReturnType<typeof sourceOptions>['argv']>) {
+type SourceArguments = Awaited<ReturnType<typeof sourceOptions>['argv']>;
+
+/** Find the files and compiler options, as `tsc` does. `only` limits the files taken from a project. */
+export const projectOf = ({ files, project, lib, types }: SourceArguments, only?: ProjectSettings['only']) =>
+  loadProject(files, { project, lib, types, only });
+
+// ponytail: only an explicit setting counts. Before TypeScript 6, a project without `strict` has it off too.
+/** Reports `strictNullChecks` if the project turns it off, because its callers can then break the types of a proof. */
+export const nullChecks = ({ strictNullChecks, strict }: Project['compilerOptions']) =>
+  (strictNullChecks ?? strict) === false && { strictNullChecks: false as const };
+
+export function verificationOptions(args: SourceArguments) {
   const summaries: ContractSummary[] = [];
   const options: Options = {
     requirePostconditions: args.requirePostconditions,
     onSummary: (summary) => summaries.push(summary),
     numericMode: args.safeInteger ? 'safe-integer' : args.mixed ? 'mixed' : args.float64 ? 'float64' : undefined,
-    contracts: args.contracts === undefined ? [] : packs(args.contracts),
     approvedContracts:
       args.approvedContracts === undefined
         ? undefined
@@ -68,13 +101,73 @@ export function verificationOptions(args: Awaited<ReturnType<typeof sourceOption
 
 const count = (n: number, label: string) => n + ' ' + label + (n === 1 ? '' : 's');
 
-export function printReport(report: Report & { review?: ReviewCase[]; summaries?: ContractSummary[] }, json = false) {
+export const model = (d: Diagnostic) =>
+  (d.abstract ? 'Solver model (may be abstract)  ' : 'Counterexample  ') +
+  (Object.entries(d.counterexample!)
+    .filter(([key]) => !d.irrelevant?.includes(key))
+    .map(([key, value]) => key + ' = ' + value)
+    .join(', ') || 'any input');
+
+const style = (format: 'dim' | 'red', value: string) => styleText(format, value, { stream: process.stderr });
+
+/** Quote the source line with a caret, or return nothing when it cannot be read. */
+export function codeFrame({ file, line, column }: Diagnostic) {
+  let source: string | undefined;
+  try {
+    source = readFileSync(file, 'utf8').split(/\r\n|[\n\r\u2028\u2029]/)[line - 1];
+  } catch {
+    return;
+  }
+  if (!source?.trim()) return;
+  // Show a window of a long line, without passing control characters to the terminal.
+  const start = source.length > 160 ? Math.max(0, column - 80) : 0;
+  const text = source.slice(start, start + 160).replace(/[^\P{Cc}\t]/gu, ' ');
+  const indent = text.slice(0, column - 1 - start).replace(/[^\t]/g, ' ');
+  const gutter = String(line);
+  return (
+    `${style('dim', `  ${gutter} |`)} ${text}\n` +
+    `${style('dim', `  ${' '.repeat(gutter.length)} |`)} ${indent}${style('red', '^')}`
+  );
+}
+
+const escapeData = (value: string) => value.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+const escapeProperty = (value: string) => escapeData(value).replaceAll(':', '%3A').replaceAll(',', '%2C');
+
+function annotation(d: Diagnostic) {
+  // GitHub resolves paths from the repository root, which may not be the working directory.
+  const file = relative(process.env.GITHUB_WORKSPACE || process.cwd(), resolve(d.file)).replaceAll('\\', '/');
+  const message =
+    d.message +
+    (d.clause ? ` [${d.clause}]` : '') +
+    (d.counterexample ? '\n' + model(d) : '') +
+    (d.hint ? '\n' + d.hint : '');
+  return `::error file=${escapeProperty(file)},line=${d.line},col=${d.column}::${escapeData(message)}`;
+}
+
+/** What a report says about the project files that are not checked. */
+export const leftOut = ({ skipped, tests }: Project) => ({
+  skippedFiles: skipped.length || tests.length ? [...skipped, ...tests] : undefined,
+  testFiles: tests.length ? tests : undefined,
+});
+
+export function printReport(
+  report: Report & {
+    review?: ReviewCase[];
+    summaries?: ContractSummary[];
+    skippedFiles?: string[];
+    testFiles?: string[];
+    strictNullChecks?: false;
+  },
+  json = false,
+  github = false,
+) {
   const { review } = report;
   if (json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
     for (const [i, name] of report.verified.entries()) {
       console.log('✓ ' + name);
+      if (report.mayThrow?.includes(name)) console.log('  May throw. Its postconditions hold whenever it returns');
       const summary = report.summaries?.[i];
       if (!summary) continue;
       const { preconditions, postconditions, trivialPostconditions, returnRefinements } = summary;
@@ -92,6 +185,7 @@ export function printReport(report: Report & { review?: ReviewCase[]; summaries?
       if (summary.requiresPostcondition && postconditions === trivialPostconditions)
         console.log('  No functional guarantee from explicit postconditions');
     }
+    for (const name of report.trusted ?? []) console.log(`? ${name} is trusted, not checked`);
     if (review) {
       for (const item of review) {
         if (item.status === 'allowed' || item.status === 'inconclusive') {
@@ -103,21 +197,67 @@ export function printReport(report: Report & { review?: ReviewCase[]; summaries?
     }
     for (const d of report.diagnostics) {
       console.error(
-        `${relative(process.cwd(), d.file)}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
+        `${relative(process.cwd(), d.file) || '.'}:${d.line}:${d.column}  ${d.message}${d.clause ? ' [' + d.clause + ']' : ''}`,
       );
-      if (d.counterexample) {
-        console.error(
-          (d.abstract ? '  Solver model (may be abstract)  ' : '  Counterexample  ') +
-            Object.entries(d.counterexample)
-              .map(([key, value]) => key + ' = ' + value)
-              .join(', '),
-        );
-      }
+      const frame = codeFrame(d);
+      if (frame) console.error(frame);
+      if (d.counterexample) console.error('  ' + model(d));
+      if (d.hint) console.error('  ' + d.hint);
+      if (github) console.log(annotation(d));
     }
+    for (const d of report.warnings ?? [])
+      console.error(`${relative(process.cwd(), d.file)}:${d.line}:${d.column}  Warning: ${d.message}`);
+    for (const { file, contracts } of report.typesOnly ?? [])
+      console.log(
+        `${relative(process.cwd(), file)}: ${count(contracts, 'contract')} not checked. Only its types are imported`,
+      );
     console.log(
-      `${report.verified.length} verified, ${report.diagnostics.length} diagnostics` +
+      `${report.verified.length} verified, ` +
+        (report.trusted ? `${report.trusted.length} trusted, ` : '') +
+        `${report.diagnostics.length} diagnostics` +
         (report.unchecked ? `, ${report.unchecked} not checked` : ''),
     );
+    if (report.withoutContract) {
+      const [verb, them] =
+        report.withoutContract === 1 ? ['has no contract and was', 'it'] : ['have no contract and were', 'them'];
+      console.log(`${count(report.withoutContract, 'function')} ${verb} not checked (--all checks ${them} too)`);
+    }
+    const errors = report.typeErrors ?? [];
+    if (errors.length) {
+      console.log(`${count(errors.length, 'type error')} ${errors.length === 1 ? 'stops' : 'stop'} contracts:`);
+      for (const { file, line, message, contracts } of errors.slice(0, 10))
+        console.log(
+          `  ${relative(process.cwd(), file)}:${line} stops ${count(contracts, 'contract')}. ${message.split('\n')[0]}`,
+        );
+      if (errors.length > 10) console.log(`  and ${errors.length - 10} more`);
+      if (report.strictNullChecks === false)
+        console.log('  RattleScript checks with strictNullChecks, so tsc may not report these errors in this project');
+    }
+    if (report.warnings)
+      console.log(
+        report.warnings.length
+          ? `${count(report.warnings.length, 'declaration')} without a numeric type`
+          : 'Every number has a numeric type',
+      );
+    const calls = report.uncheckedCalls ?? [];
+    if (calls.length) {
+      const [{ name, file, line, column }] = calls as [(typeof calls)[number]];
+      console.log(
+        `Code without a contract uses a function with a precondition in ${count(calls.length, 'place')}, where nothing checks it. ` +
+          `The first is ${name} at ${relative(process.cwd(), file)}:${line}:${column}`,
+      );
+    }
+    if (report.skippedFiles?.length)
+      console.log(
+        `Not checked: ${count(report.skippedFiles.length, 'other project file')}` +
+          (report.testFiles?.length
+            ? `, of which ${count(report.testFiles.length, 'test file')} assumed not to run with the program`
+            : ''),
+      );
+    if (report.strictNullChecks === false)
+      console.log(
+        'Warning: strictNullChecks is off in this project, so tsc accepts null for a number. No proof covers such a call',
+      );
   }
   if (report.diagnostics.length) process.exitCode = 1;
 }

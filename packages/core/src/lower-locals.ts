@@ -1,0 +1,313 @@
+import ts from 'typescript';
+import { innerDeclaration } from './local-functions.js';
+import { arraySort, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
+import { elementSort, isArray, isCollection, isNullable, nullable, sortParts } from './ir.js';
+import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import type { Scope } from './loop-inference.js';
+import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
+import { newCollection } from './lower-collections.js';
+import { newDate } from './lower-dates.js';
+import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
+import { heldRecord } from './generic-fields.js';
+import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
+import { chained, createdLocal, unnamed } from './record-results.js';
+import { splitLocal, splitPattern } from './lower-strings.js';
+import { storedTypeof, typeofLocal } from './lower-unknown.js';
+import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
+import { binary as scalarBinary, common, compoundOperator, numeric, type Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+import { unsupportedStyle } from './unsupported-styles.js';
+import { localDeclaration } from './var-scope.js';
+import { parsedLocal } from './zod-schemas.js';
+
+export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
+  const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
+  const flags = list.flags & ts.NodeFlags.BlockScoped;
+  // A var here behaves like let. See `checkVars`.
+  if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
+  const lower = (d: ts.VariableDeclaration): Stmt[] => {
+    if (!ghost && innerDeclaration(lowering, d, scope)) return [];
+    const record =
+      !ghost &&
+      d.initializer &&
+      (parsedLocal(lowering, d, scope) ?? createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
+    if (record) return record;
+    const kept = !ghost && typeofLocal(lowering, d, scope);
+    if (kept) return kept;
+    const parts = !ghost && splitPattern(lowering, d, scope);
+    if (parts) return parts;
+    if (!ts.isIdentifier(d.name)) return fail(d, 'Expected local with initializer');
+    if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
+    // A const can name a library object. Reads through it use the same inputs.
+    if (!ghost && flags === ts.NodeFlags.Const) {
+      const object = objectPath(lowering, d.initializer);
+      const field = object || d.type || ts.getJSDocType(d) ? undefined : fieldPath(lowering, d.initializer);
+      const path = object ?? (field && presence(lowering, d.initializer) && field.join('.'));
+      if (path) {
+        lowering.introduce(d.name, scope, false, path);
+        // The path itself can be null, but not the objects before it.
+        const guard = guardOf(lowering, path.slice(0, path.lastIndexOf('.')));
+        const checked = guard.length && input(lowering, location(d), guard.at(-1)!, guard);
+        return checked ? [{ loc: location(d), kind: 'const', name: '#checked', expr: checked }] : [];
+      }
+    }
+    const shadowed = scope.has('#' + d.name.text);
+    const outer = scope.get(d.name.text);
+    const scalarOnly = (isScalar: boolean) => {
+      if (projected && shadowed && !isScalar)
+        fail(d.name, 'Shadowing is supported only for scalar locals in isolated mode');
+    };
+    scalarOnly(!!outer && !isArray(outer) && !isCollection(outer));
+    const name = lowering.introduce(d.name, scope, true);
+    const symbol = checker.getSymbolAtLocation(d.name);
+    // An element of an array on the heap is a field.
+    const reference = !ghost && lowering.methods?.refers(lowering, d.initializer, scope, executable);
+    if (symbol && mutated.has(symbol) && !reference) {
+      scalarOnly(false);
+      return mutableLocal(lowering, d, name, scope);
+    }
+    const date = !ghost && newDate(lowering, d, name, scope);
+    if (date) return date;
+    const collection = !ghost && newCollection(lowering, d, name, scope);
+    if (collection) {
+      scalarOnly(false);
+      return collection;
+    }
+    const split = !ghost && splitLocal(lowering, d, name, scope);
+    if (split) {
+      scalarOnly(false);
+      return split;
+    }
+    const note = d.type ?? ts.getJSDocType(d);
+    // The first element does not show that others can be null or undefined, so the declared type decides.
+    const plain = arraySort(note, checker, policy, 'parameter');
+    const target = plain && isNullable(elementSort(plain)) ? plain : arraySort(note, checker, policy);
+    const before: Stmt[] = [];
+    const array =
+      !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
+    if (array) {
+      scalarOnly(false);
+      if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+      if (lowering.nullable) refuseAny(d, checker);
+      scope.set(name, array.sort);
+      return [...before, { loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
+    }
+    const initial = lowering.expression(d.initializer, scope, ghost ? contract : executable, {
+      bind: !ghost && !d.type && flags === ts.NodeFlags.Const ? name : undefined,
+    });
+    const held = !ghost && heldRecord(lowering, d, name, initial, scope, flags === ts.NodeFlags.Const);
+    if (held) return held;
+    if (initial.expr.kind === 'call' && initial.expr.bind) {
+      scalarOnly(false);
+      bindRecord(lowering, d.name, signatures.get(initial.expr.name)!.fn.fields!);
+      return [{ loc: location(d), kind: 'const', name, expr: initial.expr } as Stmt];
+    }
+    const annotation = d.type ?? ts.getJSDocType(d);
+    const type = checker.getTypeAtLocation(d);
+    let sort = !annotation
+      ? initial.sort
+      : lowering.nullable
+        ? scalarSort(type, d, annotation, checker, policy, true)
+        : declared(primitive(type, d), annotation, checker, policy);
+    if (!sortParts(sort).base)
+      fail(d, 'Declare the type of a local that starts without a value, such as number | null');
+    const { floats, whole, names } = lowering.numbers;
+    const range = numericAnnotationName(annotation, checker);
+    if (!ghost && flags !== ts.NodeFlags.Const && initial.sort === 'number' && !range && numeric(sort)) {
+      names.set(d, name);
+      // A declared type changes only a counter that no loop accepts as any number.
+      if (whole.has(d)) sort = 'number';
+      else if (floats.has(d)) sort = 'float64';
+    }
+    const expr = convert(initial, sort, d);
+    if (flags === ts.NodeFlags.Const) lowering.noteQuotient(d.name, { sort, expr });
+    if (ghost) {
+      const binding = checker.getSymbolAtLocation(d.name);
+      if (!binding) fail(d, 'Unbound ghost local');
+      ghosts.add(binding);
+    }
+    if (sort === 'object') {
+      if (!initial.object) return fail(d, 'Expected an object of a known class');
+      const path = flags === ts.NodeFlags.Const ? initial.object.path : undefined;
+      lowering.methods!.known.set(name, { ...initial.object, path });
+    }
+    scope.set(name, sort);
+    return lowering.write(
+      {
+        loc: location(d),
+        kind: flags === ts.NodeFlags.Const ? 'const' : 'let',
+        name,
+        expr,
+        ...(ghost && { ghost: true as const }),
+      },
+      annotation,
+      name,
+      d,
+      sort,
+    );
+  };
+  return list.declarations.flatMap((d) => {
+    const made = !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d);
+    noteArrays(lowering, made);
+    return made;
+  });
+}
+
+/** A local that starts as undefined. Each read where TypeScript leaves undefined out has to prove that it has a value. */
+function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier, scope: Scope, ghost: boolean): Stmt {
+  const { checker, policy } = lowering;
+  // A method has no undefined values.
+  if (ghost || !lowering.nullable)
+    return fail(d, 'Expected local with initializer. Give the local a value where it is declared');
+  const note = d.type ?? ts.getJSDocType(d);
+  const symbol = checker.getSymbolAtLocation(id)!;
+  // Without a declared type, the values that the function stores decide.
+  const stored: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left) &&
+      checker.getSymbolAtLocation(node.left) === symbol
+    )
+      stored.push(node.right);
+    ts.forEachChild(node, visit);
+  };
+  if (!note) visit(lowering.declaration);
+  const types = note ? [checker.getTypeAtLocation(d)] : stored.map((value) => checker.getTypeAtLocation(value));
+  const sortOf = (type: ts.Type) =>
+    checker.getNonNullableType(type).flags & ts.TypeFlags.Never
+      ? nullable(undefined, nilOf(type))
+      : scalarSort(checker.getBaseTypeOfLiteralType(type), d, note, checker, policy, true);
+  const declare = (): never =>
+    fail(d, 'Declare the type of a local that starts without a value, such as number | string');
+  const found = types.map(sortOf).reduce((a, b) => common(a, b, d, declare), 'undefined' as Sort);
+  const name = lowering.introduce(id, scope, true);
+  const { base, ...nil } = sortParts(found);
+  const sort = found === 'unknown' ? found : nullable(base, { ...nil, undefined: true });
+  scope.set(name, sort);
+  lowering.unset.add(name);
+  const loc = location(d);
+  return { loc, kind: 'let', name, expr: convert(nothing(undefined, loc), sort, d) };
+}
+
+/** Whether code writes `r[n++] = e` or `r[r.length] = e`, which can add an element to an array. */
+function appends({ expression, argumentExpression: index }: ts.ElementAccessExpression) {
+  return ts.isPostfixUnaryExpression(index)
+    ? index.operator === ts.SyntaxKind.PlusPlusToken
+    : ts.isPropertyAccessExpression(index) &&
+        index.name.text === 'length' &&
+        index.expression.getText() === expression.getText();
+}
+
+// Returns undefined when `update` is not an assignment, ++ or -- expression.
+export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node, scope: Scope): Stmt[] | undefined {
+  const { checker, declaration, mixed, float64, mutable } = lowering;
+  const loc = location(node);
+  const assignment =
+    ts.isBinaryExpression(update) &&
+    (update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
+      ? update
+      : undefined;
+  // `x++`, `++x`, `x--` and `--x` as whole statements desugar to `x = x ± 1`.
+  const step =
+    (ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update)) && compoundOperator(update.operator)
+      ? update
+      : undefined;
+  if (!assignment && !step) return;
+  const left = assignment ? assignment.left : step!.operand;
+  const stored = assignment && elementAssign(lowering, assignment, scope);
+  if (stored) return stored;
+  if (ofRecord(lowering, left)) changedRecord(left);
+  if (ts.isElementAccessExpression(left)) {
+    const receiver = left.expression;
+    const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
+    if (!mutable.has(name)) fail(left, aliasing('Index assignment'));
+    if (assignment?.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+      fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
+    const sort = scope.get(name) as ArraySort;
+    const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
+    const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    return [{ loc, kind: 'assign', name, expr: { kind: 'store', loc, name, index, value, append: appends(left) } }];
+  }
+  if (!ts.isIdentifier(left))
+    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
+  if (lowering.nullable && storedTypeof(left, checker))
+    fail(left, 'A local that keeps typeof cannot be assigned again');
+  const binding = localDeclaration(left, checker);
+  const parameter = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
+  const name = lowering.irName(left);
+  const sort = scope.get(name);
+  if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
+  if (sort === 'object') fail(left, 'Expected a let local');
+  if (isCollection(sort)) fail(left, 'A Map or Set cannot be reassigned. Use its update methods');
+  if (
+    !sort ||
+    isArray(sort) ||
+    !binding ||
+    // Postconditions read parameters at entry, so reassigning one is a plain local update.
+    (!(ts.isParameter(parameter!) && parameter.parent === declaration && !left.text.includes('$')) &&
+      (!ts.isVariableDeclaration(binding) ||
+        !ts.isVariableDeclarationList(binding.parent) ||
+        !!(binding.parent.flags & ts.NodeFlags.Const)))
+  )
+    fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
+  let expr: Expr;
+  let value: Typed;
+  if (assignment?.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    value = lowering.expression(assignment.right, scope, executable);
+    expr = convert(value, sort, assignment.right);
+  } else {
+    // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
+    const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
+    const one: Typed =
+      sort === 'bigint'
+        ? { sort, expr: { loc, kind: 'literal', value: 1n } }
+        : {
+            sort: float64 && !mixed ? 'float64' : 'number',
+            expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
+          };
+    const right = assignment ? assignment.right : left;
+    value = scalarBinary(
+      update!,
+      loc,
+      op,
+      left,
+      lowering.expression(left, scope, executable),
+      right,
+      assignment ? lowering.expression(right, scope, executable) : one,
+      float64,
+      mixed,
+      fail,
+    );
+    // `+` joins a string, but `++` makes a number of it.
+    if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
+    expr = convert(value, sort, update);
+  }
+  const { names, whole, widened } = lowering.numbers;
+  if (
+    sort === 'number' &&
+    value.sort !== sort &&
+    numeric(value.sort) &&
+    ts.isVariableDeclaration(binding) &&
+    names.has(binding)
+  ) {
+    widened.add(binding);
+    const need = whole.get(binding);
+    // Name the place that needs an integer. The value is only a problem there.
+    if (need && expr.kind === 'convert')
+      expr = {
+        ...expr,
+        loc: need.loc,
+        message:
+          `${left.text} has to be a safe integer here, and the value that it gets on line ${loc.line} may not be one` +
+          (need.loop ? '. A loop with an invariant and a decreases clause accepts any number' : ''),
+      };
+  }
+  const type =
+    ts.isVariableDeclaration(binding) || ts.isParameter(binding)
+      ? (binding.type ?? ts.getJSDocType(binding))
+      : undefined;
+  return lowering.write({ loc, kind: 'assign', name, expr }, type, name, node, sort);
+}

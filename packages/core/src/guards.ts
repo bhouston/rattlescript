@@ -1,10 +1,46 @@
 import { errorChecks } from './error-budget.js';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { isArray, isCollection, type Diagnostic, type Expr, type Fn, type Location, type Shape } from './ir.js';
+import {
+  arrayName,
+  children,
+  declaredName,
+  elementName,
+  elementSort,
+  excluded,
+  isArray,
+  isCollection,
+  isConversion,
+  isGeneric,
+  isNullable,
+  sortParts,
+  sourceNames,
+  type Diagnostic,
+  type Expr,
+  type Fn,
+  type Location,
+  type Nullable,
+  type Param,
+  type Shape,
+  type When,
+} from './ir.js';
+import { present } from './tagged-unions.js';
+import { inertArrowBinding } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 
 function scalar(name: string, sort: string): string {
+  if (isNullable(sort)) {
+    const { base, ...nil } = sortParts(sort);
+    const missing = (['null', 'undefined'] as const).filter((value) => nil[value]);
+    return [...missing.map((value) => `${name} === ${value}`), `(${scalar(name, base!)})`].join(' || ');
+  }
+  // Every value has the type of a type parameter, except those that the proof relies on its constraint to exclude.
+  if (isGeneric(sort))
+    return (
+      excluded(sort)
+        .map((value) => (value === 'number' ? `typeof ${name} !== "number"` : `${name} !== ${value}`))
+        .join(' && ') || 'true'
+    );
   switch (sort) {
     case 'number':
       return `globalThis.Number.isSafeInteger(${name})`;
@@ -17,9 +53,21 @@ function scalar(name: string, sort: string): string {
   }
 }
 
+/** Whether an expression reads an array of records by a name that a callback around it gives to something else. */
+const hidesRecords = (e: Expr, names: (string | undefined)[]): boolean =>
+  (e.kind === 'index' && e.name.includes('[]') && names.some((n) => n && sourceNames(n) === arrayName(e.name))) ||
+  children(e).some((child) => hidesRecords(child, names));
+
+/** A name as a guard writes it. The names with # are those of the result and of the position in `numericRefinement`. */
+const written = (name: string) =>
+  sourceNames(name)
+    .replace(/^#return\b/, returned)
+    .replace(/^#element$/, '__rattlescript_i');
+
 // Emit only the executable fragment. In particular, a verified specification
 // call cannot be retained because its definition is erased from the module.
 function predicate(e: Expr): string | undefined {
+  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
   switch (e.kind) {
     case 'literal':
       if (e.value === -Infinity) return '(-globalThis.Infinity)';
@@ -28,15 +76,44 @@ function predicate(e: Expr): string | undefined {
       if (typeof e.value === 'string') return JSON.stringify(e.value);
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
     case 'var':
-      return e.name;
+      return written(e.name);
     case 'length':
-      return e.name + '.length';
+      return written(arrayName(e.name)) + '.length';
+    case 'count': {
+      const array = predicate(e.array);
+      return array && array + '.length';
+    }
     case 'index': {
       const i = predicate(e.index);
-      return i && `${e.name}[${i}]`;
+      return i && elementName(written(e.name), i);
+    }
+    case 'quantifier': {
+      // The type of the elements of an array. The checks before this one have found that each is there.
+      const body = e.name === '#element' && e.upper.kind === 'length' && predicate(e.body);
+      if (!body) return;
+      const array = written(arrayName((e.upper as Expr & { kind: 'length' }).name));
+      return `globalThis.Array.prototype.every.call(${array}, (__rattlescript_cell, __rattlescript_i) => ${body})`;
     }
     case 'convert':
       return predicate(e.operand);
+    case 'test': {
+      if (!e.operand) return `(typeof ${e.of} !== "undefined")`;
+      const value = predicate(e.operand);
+      if (!value) return;
+      if (e.test === 'typeof') return `(typeof ${value} === ${JSON.stringify(e.of)})`;
+      return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
+    }
+    case 'lengthOf': {
+      const value = predicate(e.operand);
+      return value && `(${value}).length`;
+    }
+    case 'date': {
+      if (e.of !== 'time' && e.of !== 'new') return;
+      const value = predicate(e.operand);
+      return (
+        value && `globalThis.Date.prototype.getTime.call(${e.of === 'new' ? `new globalThis.Date(${value})` : value})`
+      );
+    }
     case 'unary': {
       const value = predicate(e.operand);
       return value && `(${e.op}(${value}))`;
@@ -53,121 +130,315 @@ function predicate(e: Expr): string | undefined {
       const c = predicate(e.else);
       return a && b && c && `(${a} ? ${b} : ${c})`;
     }
+    case 'binding': {
+      const value = predicate(e.value);
+      const body = predicate(e.body);
+      return value && body && `((${e.name}) => ${body})(${value})`;
+    }
     case 'string': {
       const [receiver, ...args] = e.args.map(predicate);
       if (!receiver || args.includes(undefined)) return;
+      if (e.method === 'test') return `${e.regex}.test(${receiver})`;
+      // A replacement with a callback, whose text is not here.
+      if (args.length > 2) return;
+      if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
       if (e.method === 'String') return `globalThis.String(${receiver})`;
       if (e.method === 'length') return `${receiver}.length`;
       if (e.method === 'index') return `${receiver}[${args[0]}]`;
-      if (e.regex) return `${e.regex}.test(${receiver})`;
+      if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
+      if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
     }
     case 'iterate': {
       // Call the intrinsic, never a method an argument could override.
       const body = predicate(e.body);
-      if (!body || e.method === 'map') return;
+      if (!body || e.method === 'map' || hidesRecords(e.body, [e.element, e.position])) return;
       const params = e.position ? `${e.element}, ${e.position}` : e.element;
-      return `globalThis.Array.prototype.${e.method}.call(${e.name}, (${params}) => ${body})`;
+      // The clause nests its scopes in the same way, so each name can shadow again.
+      return (
+        sourceNames(`globalThis.Array.prototype.${e.method}.call(${arrayName(e.name)}, (${params}) => `) + `${body})`
+      );
+    }
+    case 'slice': {
+      const args = [e.from, e.to].flatMap((x) => (x ? [predicate(x)] : []));
+      if (args.includes(undefined)) return;
+      return `globalThis.Array.prototype.slice.call(${[written(arrayName(e.name)), ...args].join(', ')})`;
     }
     case 'math': {
       if (errorChecks.includes(e.method)) return;
       const args = e.args.map(predicate);
       if (args.includes(undefined)) return;
+      if (isConversion(e.method)) return `globalThis.${e.method}(${args.join(', ')})`;
       const owner = e.method.startsWith('is') ? 'Number' : 'Math';
       return `globalThis.${owner}.${e.method}(${args.join(', ')})`;
     }
   }
 }
 
+/** Whether the tag of an object says that it has a field. */
+const selected = (path: string, when: When) =>
+  predicate(present(when, { kind: 'var', name: path + '.' + when.tag, loc: { file: '', line: 0, column: 0 } }))!;
+
+// Statements that throw unless a value has its sort. A record must be an object whose fields are own data
+// properties. Accessors are rejected before any field is read.
+function sortChecks(
+  path: string,
+  sort: Param['sort'] | Shape,
+  fail: (path: string) => string,
+  array = false,
+): string[] {
+  if (array) {
+    const at = '__rattlescript_i';
+    const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${at})`;
+    return [
+      `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
+      `for (let ${at} = 0; ${at} < ${path}.length; ${at}++) {
+        if (!${cell} || !globalThis.Object.hasOwn(${cell}, "value")) ${fail(path)}
+        ${sortChecks(`${path}[${at}]`, sort, (inner) => fail(inner.replace(at, 'i'))).join('\n        ')}
+    }`,
+    ];
+  }
+  if (typeof sort !== 'string')
+    return [
+      `if (typeof ${path} !== "object" || ${path} === null) ${fail(path)}`,
+      ...sort.flatMap((field) => {
+        const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(field.name)})`;
+        const value = path + '.' + field.name;
+        // An optional field can be absent, but not inherited.
+        const none = field.optional ? `${JSON.stringify(field.name)} in ${path}` : 'true';
+        const checks = [
+          `if (${cell} ? !globalThis.Object.hasOwn(${cell}, "value") : ${none}) ${fail(value)}`,
+          ...sortChecks(value, field.sort, fail),
+        ];
+        // The tag is the first field, so it is checked already.
+        return field.when ? [`if (${selected(path, field.when)}) {`, ...checks, '}'] : checks;
+      }),
+    ];
+  const base = isArray(sort) || isCollection(sort) ? undefined : sortParts(sort).base;
+  if (base === 'unknown' || (isGeneric(base) && !excluded(base).length)) return [];
+  if (!isArray(sort)) return [`if (!(${scalar(path, sort)})) ${fail(path)}`];
+  const check = scalar('__rattlescript_cell.value', elementSort(sort));
+  return [
+    `if (!globalThis.Array.isArray(${path})) ${fail(path)}`,
+    `for (let __rattlescript_i = 0; __rattlescript_i < ${path}.length; __rattlescript_i++) {
+        const __rattlescript_cell = globalThis.Object.getOwnPropertyDescriptor(${path}, __rattlescript_i);
+        if (!__rattlescript_cell || !globalThis.Object.hasOwn(__rattlescript_cell, "value") || !(${check})) ${fail(path)}
+    }`,
+  ];
+}
+
+/** Checks of an object that can be null or undefined, which count only if there is one. */
+const unlessMissing = (path: string, nil: string, checks: string[]) => {
+  const parts = sortParts(nil as Nullable);
+  const none = (['null', 'undefined'] as const).filter((value) => parts[value]);
+  return [`if (${none.map((value) => `${path} !== ${value}`).join(' && ')}) {`, ...checks, '}'];
+};
+
+// The value of a parameter at entry. A record is copied, because the body can pass it to code that a package gives.
+const entry = (path: string, sort: Param['sort'] | Shape): string =>
+  typeof sort === 'string'
+    ? path
+    : `{ ${sort
+        .map((field) => {
+          const copy = `${field.name}: ${entry(path + '.' + field.name, field.sort)}`;
+          return field.when ? `...(${selected(path, field.when)} && { ${copy} })` : copy;
+        })
+        .join(', ')} }`;
+
+// A field that the body copies must be data too, or its getter could change what the guard has checked.
+const copyChecks = (
+  steps: NonNullable<Fn['copied']>[number],
+  fail: (path: string) => string,
+  nil?: Nullable,
+): string[] => {
+  if (nil) return unlessMissing(steps[0]!.name, nil, copyChecks(steps, fail));
+  return steps.slice(1).flatMap(({ name, optional }, i) => {
+    const object = steps
+      .slice(0, i + 1)
+      .map((step) => step.name)
+      .join('.');
+    const [data] = sortChecks(object, [{ name, sort: [] }], fail).slice(1);
+    return [
+      ...(i ? sortChecks(object, [], fail) : []),
+      optional ? `if (${JSON.stringify(name)} in ${object}) { ${data} }` : data!,
+    ];
+  });
+};
+
+const returned = '__rattlescript_result';
+const reserved = new Set(['globalThis', '__rattlescript_i', '__rattlescript_cell', returned]);
+/** A name in a module that could stand for another value inside a guard. */
+export const guardName = (node: ts.Node): ts.Identifier | undefined =>
+  ts.isIdentifier(node) && reserved.has(node.text) ? node : ts.forEachChild(node, guardName);
+
+const quantified = (e: Expr): boolean => e.kind === 'quantifier' || children(e).some(quantified);
+
+// The functions that a module exports, also through `export { f as g }` and `export default f`.
+function exportedFunctions(source: ts.SourceFile) {
+  const names = new Set(
+    source.statements.flatMap((s) => {
+      if (ts.isExportAssignment(s)) return ts.isIdentifier(s.expression) ? s.expression.text : [];
+      if (!ts.isExportDeclaration(s) || s.moduleSpecifier || !s.exportClause || !ts.isNamedExports(s.exportClause))
+        return [];
+      return s.exportClause.elements.map((e) => (e.propertyName ?? e.name).text);
+    }),
+  );
+  return source.statements
+    .flatMap((s): ts.Declaration[] =>
+      ts.isVariableStatement(s) ? [...s.declarationList.declarations] : ts.isFunctionDeclaration(s) ? [s] : [],
+    )
+    .flatMap((node) => {
+      const fn = ts.isFunctionDeclaration(node) ? node : inertArrowBinding(node) ? node.initializer : undefined;
+      const name = fn && (node as ts.FunctionDeclaration | ts.VariableDeclaration).name?.getText();
+      if (!name || !fn.body) return [];
+      const exported = ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export;
+      return exported || names.has(name) ? [{ name, parameters: fn.parameters, body: fn.body }] : [];
+    });
+}
+
 // Insert guards only in the JavaScript output. Leave the proof AST and
 // declaration emitter untouched, and preserve names and default exports.
-export function guardExports(javascript: string, functions: Fn[], parsed: Parsed) {
+export function guardExports(
+  javascript: string,
+  functions: Fn[],
+  parsed: Pick<Parsed, 'original'>,
+  postconditions = false,
+) {
   const source = ts.createSourceFile('output.js', javascript, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   const diagnostics: Diagnostic[] = [];
   const scans: string[] = [];
   let output = '';
   let cursor = 0;
-  for (const node of source.statements) {
-    if (
-      !ts.isFunctionDeclaration(node) ||
-      !node.name ||
-      !node.body ||
-      !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
-    )
-      continue;
-    const fn = functions.find((f) => f.name === node.name!.text)!;
+  const insert = (at: number, text: string) => {
+    output += javascript.slice(cursor, at) + text;
+    cursor = at;
+  };
+  for (const { name, parameters, body } of exportedFunctions(source)) {
+    const fn = functions.find((f) => declaredName(f.name) === name);
+    // A function with a parameter of type never is not checked.
+    if (!fn) continue;
     const error = (loc: Location, message: string) => parsed.original({ ...loc, message });
     const failure = (loc: Location, message: string) => {
       const d = error(loc, message);
-      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${fn.name} ${message}`)});`;
+      const label = d.clause ? ` [${d.clause}]` : '';
+      return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name} ${message}${label}`)});`;
     };
-    if (
-      functions.some((f) => f.name === 'globalThis') ||
-      node.parameters.some((p) => p.name.getText() === 'globalThis') ||
-      node.body.statements.some(
-        (s) =>
-          ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.name.getText() === 'globalThis'),
-      )
-    ) {
-      diagnostics.push(error(fn.loc, 'Checked exports cannot shadow globalThis'));
+    // The guards run at once and would read the promise, not the value that the contract describes.
+    if (ts.getCombinedModifierFlags(body.parent as ts.Declaration) & ts.ModifierFlags.Async) {
+      diagnostics.push(
+        error(fn.loc, 'Checked exports do not support async functions. Check it without --checked-exports'),
+      );
       continue;
     }
-    const inputs = [...new Set(fn.params.map((p) => p.name.split('.')[0]!))];
+    if (fn.constrained) {
+      diagnostics.push(
+        error(
+          fn.loc,
+          'Checked exports cannot check the fields of a value of a type parameter. Declare the parameter with the object type itself',
+        ),
+      );
+      continue;
+    }
+    if (parameters.some((p) => !ts.isIdentifier(p.name))) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot destructure a parameter. Name it and read its fields'));
+      continue;
+    }
+    // A guard would have to check each object that the function reaches, and keep the values of `old`.
+    if (fn.heap) {
+      diagnostics.push(error(fn.loc, 'Checked exports cannot change an object parameter. Return the new values'));
+      continue;
+    }
+    const root = (p: Param) => p.name.split(/[.[]/)[0]!;
+    const inputs = parameters.map((p) => p.name.getText());
+    // An object from which the function reads no key has no input.
+    const known = new Set([...fn.params.map(root), ...(fn.records ?? []).map((r) => r.name)]);
     if (
       fn.params.some(
         (p) =>
-          p.range ||
-          isCollection(p.sort) ||
-          (p.name.includes('.') && !fn.records?.some((r) => p.name.startsWith(r.name + '.'))),
+          (p.range ?? isCollection(p.sort)) || (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
       ) ||
-      node.parameters.length !== inputs.length ||
-      inputs.some((name, i) => name !== node.parameters[i].name.getText())
+      known.size !== inputs.length ||
+      inputs.some((input) => !known.has(input))
     ) {
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;
     }
-    const offset = node.body.getStart() + 1;
-    const checks: string[] = [];
-    // A record argument must be an object whose fields are own data
-    // properties. Accessors are rejected before any field is read.
-    const record = (path: string, shape: Shape) => {
-      const fail = failure(fn.loc, 'invalid argument ' + path);
-      checks.push(`if (typeof ${path} !== "object" || ${path} === null) ${fail}`);
-      for (const { name, sort } of shape) {
-        const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(name)})`;
-        const value = path + '.' + name;
-        checks.push(
-          `if (!${cell} || !globalThis.Object.hasOwn(${cell}, "value")) ${failure(fn.loc, 'invalid argument ' + value)}`,
-        );
-        if (typeof sort === 'string')
-          checks.push(`if (!(${scalar(value, sort)})) ${failure(fn.loc, 'invalid argument ' + value)}`);
-        else record(value, sort);
-      }
+    const clause = (e: Expr, kind: string, condition: (text: string) => string) => {
+      const text = predicate(e);
+      if (text) return `if (!(${condition(text)})) ${failure(e.loc, kind + ' failed')}`;
+      const hint = quantified(e)
+        ? '. Quantifiers and helpers such as noNaN do not run. Use every or some on an array'
+        : '';
+      diagnostics.push(error(e.loc, `Unsupported ${kind} in checked export ${fn.name}${hint}`));
+      return '';
     };
-    for (const shape of fn.records ?? []) record(shape.name, shape.sort as Shape);
-    for (const p of fn.params) {
-      if (p.name.includes('.')) continue;
-      const fail = failure(fn.loc, 'invalid argument ' + p.name);
-      if (isArray(p.sort)) {
-        scans.push(fn.name + '.' + p.name);
-        const check = scalar('__rattlescript_cell.value', p.sort.slice(0, -2));
-        checks.push(
-          `if (!globalThis.Array.isArray(${p.name})) ${fail}`,
-          `for (let __rattlescript_i = 0; __rattlescript_i < ${p.name}.length; __rattlescript_i++) {
-        const __rattlescript_cell = globalThis.Object.getOwnPropertyDescriptor(${p.name}, __rattlescript_i);
-        if (!__rattlescript_cell || !globalThis.Object.hasOwn(__rattlescript_cell, "value") || !(${check})) ${fail}
-    }`,
-        );
-      } else checks.push(`if (!(${scalar(p.name, p.sort)})) ${fail}`);
+    const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
+    const record = (input: string) => fn.records?.find((r) => r.name === input);
+    const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[]/.test(p.name) && !record(p.name))];
+    const checks = [
+      ...values.flatMap((p) => {
+        const found = sortChecks(p.name, p.sort, argument, 'array' in p);
+        return 'nil' in p && p.nil ? unlessMissing(p.name, p.nil, found) : found;
+      }),
+      ...new Set(fn.copied?.map((steps) => copyChecks(steps, argument, record(steps[0]!.name)?.nil).join('\n    '))),
+      ...fn.requires.map((e) => clause(e, 'precondition', (text) => text)),
+    ];
+    for (const p of values)
+      if ('array' in p || (typeof p.sort === 'string' && isArray(p.sort))) scans.push(name + '.' + p.name);
+
+    const concise = !ts.isBlock(body);
+    const start = body.getStart() + (concise ? 0 : 1);
+    const end = body.end - (concise ? 0 : 1);
+    if (!postconditions || !fn.ensures.length) {
+      if (checks.length)
+        insert(start, (concise ? '{' : '') + '\n    ' + checks.join('\n    ') + (concise ? '\n    return ' : ''));
+      if (checks.length && concise) insert(end, ';\n}');
+      continue;
     }
-    for (const req of fn.requires) {
-      const expr = predicate(req);
-      if (!expr) diagnostics.push(error(req.loc, 'Unsupported precondition in checked export ' + fn.name));
-      else checks.push(`if (!(${expr})) ${failure(req.loc, 'precondition failed')}`);
-    }
-    output += javascript.slice(cursor, offset);
-    if (checks.length) output += '\n    ' + checks.join('\n    ');
-    cursor = offset;
+    // An array is not copied, and neither are the records in it.
+    const atEntry = (input: string) => {
+      const value = values.find((p) => p.name === input)!;
+      if ('array' in value) return input;
+      const made = entry(input, value.sort);
+      return 'nil' in value ? `${input} == null ? ${input} : ${made}` : made;
+    };
+    // The clauses read the parameters at entry, so they are arguments that JavaScript evaluates before the body.
+    // An arrow function keeps `this` and `arguments`, and a body that throws has no result to check.
+    const fail = (path: string) => failure(fn.loc, 'invalid result' + path.slice(returned.length));
+    const payload = fn.fields?.filter((f) => f.payload) ?? [];
+    const { recordResult: records } = fn;
+    if (fn.arrayResult ?? records?.array) scans.push(name + '.result');
+    // The clauses read an element as the only one of an array.
+    const read = records && !records.array ? `(${returned} === undefined ? [] : [${returned}])` : returned;
+    const guarantees = [
+      ...(records?.optional ? [`if (${returned} !== undefined) {`] : []),
+      ...(records ? sortChecks(returned, records.sort, fail, records.array) : []),
+      ...(records?.optional ? ['}'] : []),
+      ...(fn.void || fn.lemma || records
+        ? []
+        : sortChecks(returned, fn.fields?.filter((f) => !f.payload) ?? fn.arrayResult ?? fn.sort, fail)),
+      // Only the success arm of a tagged result has the other fields.
+      ...(payload.length ? [`if (${returned}.ok) {`, ...sortChecks(returned, payload, fail), '}'] : []),
+      ...fn.ensures.map(({ expr, refinement, result }) =>
+        clause(expr, 'postcondition', (text) =>
+          refinement
+            ? read === returned
+              ? (payload.length ? `!${returned}.ok || ` : '') + text
+              : `((${returned}) => ${text})(${read})`
+            : `((${sourceNames(result)}) => ${text})(${read})`,
+        ),
+      ),
+      `return ${returned};`,
+    ];
+    insert(
+      start,
+      `${concise ? '{' : ''}
+    ${checks.join('\n    ')}
+    return ((${[...inputs, returned].join(', ')}) => {
+    ${guarantees.join('\n    ')}
+    })(${inputs.map((input) => atEntry(input) + ', ').join('')}${concise ? '' : '(() => {'}`,
+    );
+    insert(end, concise ? ');\n}' : '})());\n');
   }
   return { javascript: output + javascript.slice(cursor), diagnostics, scans };
 }

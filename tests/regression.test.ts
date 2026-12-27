@@ -1,7 +1,7 @@
 import { methodReplay } from '../packages/core/src/method-replay.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { expect, test } from 'vitest';
 import { verifyWithTests } from '../packages/core/src/verify.js';
 
@@ -155,6 +155,7 @@ test.each([
   writeFileSync(
     files.source,
     `export class Point {
+    x = 0;
     /** @param {Point} a
      * @param {Point} b
      * @requires ${requires}
@@ -166,6 +167,32 @@ test.each([
   );
   const report = await verifyWithTests([files.source], files.output, options);
   expect(report.tests).toContain('.call(' + args + ')');
+});
+
+test('a postcondition without a counterexample keeps its wording and position but has no test', async () => {
+  using files = fixture();
+  writeFileSync(
+    files.source,
+    `export class Point {
+  /** @param {number} v
+   * @requires 0 <= v && v <= 9
+   * @ensures xSet: this.x % 3 < 3
+   */
+  set(v) { this.x = v; return this; }
+}`,
+  );
+  const certified = { ...options, numericMode: 'safe-integer', requireCertificates: true } as const;
+  const report = await verifyWithTests([files.source], files.output, certified);
+  expect(report.diagnostics).toEqual([
+    {
+      file: resolve(files.source),
+      line: 4,
+      column: 21,
+      clause: 'xSet',
+      message: 'No checked linear certificate for Postcondition failed',
+    },
+  ]);
+  expect(report.generation.reasons).toEqual([{ diagnostic: 0, reason: 'not-postcondition' }]);
 });
 
 test('skips non-exported isolated classes', async () => {
@@ -205,4 +232,30 @@ test('skips incomplete field sets on shared objects', () => {
   expect(
     methodReplay(swap, { ...d, counterexample: { ...d.counterexample, 'this.y': '2' } }, './point.js', 0),
   ).toContain('.call(object0, object0)');
+});
+
+test('replays a masked isolated method postcondition', () => {
+  const source = `export class Point {
+  /** @ensures (this.x & 5) === 0 */
+  update() { this.x = 5; }
+}`;
+  const d = {
+    file: 'point.js',
+    line: 2,
+    column: 8,
+    message: 'Postcondition failed',
+    counterexample: { 'this.x': '1' },
+  };
+  using files = fixture();
+  const generated = methodReplay(source, d, './price%20%2350%25.js', 0);
+  expect(generated).toContain('(object0["x"] & 5)');
+  writeFileSync(files.source, source);
+  writeFileSync(
+    files.output,
+    "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n" + generated,
+  );
+  const run = () => spawnSync(process.execPath, ['--test', files.output], { encoding: 'utf8' });
+  expect(run().status).toBe(1);
+  writeFileSync(files.source, source.replace('this.x = 5', 'this.x = 0'));
+  expect(run().status).toBe(0);
 });

@@ -1,0 +1,118 @@
+import ts from 'typescript';
+import { parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import { isArray, isCollection, isNullable, type Expr, type FunctionType } from './ir.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import type { Scope } from './loop-inference.js';
+import { pureParameters } from './module-writes.js';
+import { parameterName, type Lowering, type Mode } from './lowering.js';
+import type { Typed } from './scalar.js';
+import { fail, location } from './unsupported.js';
+
+/** The declaration of the type of a parameter that is a function, as in `test: (x: number) => boolean`. */
+function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const type = checker.getTypeAtLocation(param);
+  // A type parameter keeps its meaning, and `.rts` has rules of its own for the callbacks of this package.
+  if (
+    type.flags & ts.TypeFlags.TypeParameter ||
+    ['IncreasingBigInt', 'GrowingStep'].includes(type.aliasSymbol?.name ?? '')
+  )
+    return;
+  const signatures = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
+  if (!signatures.length) return;
+  const [signature] = signatures;
+  if (
+    signatures.length > 1 ||
+    // TypeScript gives a union one signature, with the declaration of its first member.
+    type.isUnion() ||
+    signature!.typeParameters?.length ||
+    checker.getSignaturesOfType(type, ts.SignatureKind.Construct).length ||
+    type.getProperties().length
+  )
+    fail(param, 'A function parameter needs one signature, without type parameters or properties of its own');
+  const { declaration } = signature!;
+  const owner =
+    declaration && ts.findAncestor(declaration, (n) => !!(n as { typeParameters?: unknown }).typeParameters);
+  if (!declaration || ts.isJSDocSignature(declaration) || (owner && owner !== param.parent))
+    fail(param, 'Write the type of a function parameter itself, as in test: (x: number) => boolean');
+  return { signature: signature!, declaration };
+}
+
+/** The arguments and the result of a parameter that is a function, or undefined for any other parameter. */
+export function functionType(
+  param: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): FunctionType | undefined {
+  const found = functionDeclaration(param, checker);
+  if (!found) return;
+  const { signature, declaration } = found;
+  if (!ts.isIdentifier(param.name) || !pureParameters(param.parent).includes(param.name.text))
+    fail(
+      param,
+      `A call of ${param.name.getText()} could change something or give another result each time. If callers only pass functions that change nothing, always return and give the same result for the same arguments, add @pure ${param.name.getText()} to the contract`,
+    );
+  // The solver knows nothing of a narrower type here, so a proof would lack it without saying why.
+  const plain = (type: ts.TypeNode | undefined, node: ts.Node) => {
+    const name = numericAnnotationName(type, checker);
+    if (name && name !== 'int' && name !== 'float64')
+      fail(node, `The type ${name} is unsupported in the type of a function parameter. Use number or int`);
+  };
+  const refuse = (node: ts.Node, sort: string) =>
+    fail(node, `A value of the type ${sort} is unsupported as an argument or a result of a function parameter`);
+  const params = declaration.parameters.map((p) => {
+    // `function(number): boolean` in a comment has no names.
+    if ((p as { name?: ts.Node }).name) parameterName(p);
+    else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
+    plain(p.type, p);
+    const sort = parameterSort(p, checker, policy, true);
+    if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')
+      return refuse(p, sort);
+    return sort;
+  });
+  const result = checker.getReturnTypeOfSignature(signature);
+  if (result.flags & ts.TypeFlags.Void) return { params, sort: 'boolean', void: true };
+  plain(declaration.type, declaration);
+  const sort = scalarSort(result, declaration, declaration.type, checker, policy);
+  if (sort === 'unknown' || isNullable(sort) || sort === 'float32') return refuse(declaration, sort);
+  return { params, sort };
+}
+
+/** The name of the parameter that a call calls, if it is one of the function that is checked. */
+export function calledParameter({ checker, declaration, fn }: Lowering, node: ts.CallExpression): string | undefined {
+  const param = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  if (!param || !ts.isParameter(param) || param.parent !== declaration) return;
+  const name = param.name.getText();
+  return fn.functions?.[name] && name;
+}
+
+/** A call of a parameter that is a function. */
+export function parameterCall(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+  statement: boolean | undefined,
+): Typed | undefined {
+  const { fn, mutable } = lowering;
+  const name = calledParameter(lowering, node);
+  if (!name) return;
+  const type = fn.functions![name]!;
+  if (type.void && !statement) fail(node, 'Void functions cannot be used as values');
+  if (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
+    fail(node, `Pass exactly the ${type.params.length} arguments that the type of ${name} declares`);
+  const arrays: string[] = [];
+  const args = node.arguments.flatMap((arg, i): Expr[] => {
+    const sort = type.params[i]!;
+    if (!isArray(sort)) return [lowering.expected(arg, scope, mode, sort)];
+    const array = ts.isIdentifier(arg) ? lowering.irName(arg) : '';
+    if (!fn.params.some((p) => p.name === array && p.sort === sort) || scope.get(array) !== sort || mutable.has(array))
+      fail(arg, `Expected the name of a parameter of type ${sort}`);
+    arrays.push(`${i} ${array}`);
+    return [];
+  });
+  // Each array that it gets makes it another function, because nothing changes a parameter.
+  return {
+    sort: type.sort,
+    expr: { kind: 'apply', loc: location(node), name: [name, ...arrays].join(', '), sort: type.sort, args },
+  };
+}

@@ -1,3 +1,4 @@
+import { platforms } from './platforms.js';
 import { Buffer } from 'node:buffer';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,14 +9,14 @@ import { compile, verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-web-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function check(source: string, pack: string) {
+function check(source: string, pack: keyof typeof platforms) {
   const file = join(dir, 'test.rts');
   writeFileSync(file, source);
-  return verify([file], { numericMode: 'safe-integer', contracts: [pack] });
+  return verify([file], { numericMode: 'safe-integer', compilerOptions: platforms[pack] });
 }
 
-async function load(example: string, pack: string) {
-  const report = await compile([`examples/platform/${example}.rts`], { contracts: [pack] });
+async function load(example: string, pack: keyof typeof platforms) {
+  const report = await compile([`examples/platform/${example}.rts`], { compilerOptions: platforms[pack] });
   expect(report.diagnostics).toEqual([]);
   expect(report.outputs).toHaveLength(1);
   return import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(report.outputs[0].javascript));

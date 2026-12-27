@@ -1,29 +1,165 @@
-import { jsdocNumericName } from './jsdoc-numeric.js';
-import { stringFields } from './string-tokens.js';
+import type { MethodSources, Misfit } from './method-source.js';
+import { hasBase, superCall } from './subclasses.js';
+import {
+  boundNames,
+  constantClaim,
+  jsdocNumericName,
+  lostSignature,
+  rejectLostType,
+  typedef,
+} from './jsdoc-numeric.js';
+import {
+  changes,
+  classBinding,
+  intrinsics,
+  foreignWrites,
+  memberKey,
+  moduleWrites,
+  reflected,
+  refuseTrustedCode,
+  instanceClass,
+  returnsOnly,
+  shadowed,
+  shadows,
+  storing,
+  type Stored,
+  wrapper,
+} from './module-writes.js';
+import { hasContractTag, trustedBody } from './contract-expression.js';
+import { declaredType, stringFields } from './string-tokens.js';
+import {
+  anyType,
+  type Member,
+  castType,
+  changed,
+  fieldChanges,
+  foreignName,
+  placesOf,
+  replaces,
+  placeType,
+  placeValue,
+  reassigned,
+  rejectLostValueType,
+  unionMembers,
+  unwrapped,
+  type TypedPlace,
+} from './field-types.js';
+import { contains } from './var-scope.js';
+import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
+import { extensionOf, importedScript, javascriptFile, relativePath, sourceCandidates } from './extensions.js';
+import { nullableDomain } from './null-guard.js';
+import { visitAll } from './untrusted.js';
+import { integerDomain } from './numeric-refinement.js';
+import { isEnumValue } from './refused-features.js';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
-export type ClassRef = { file: ts.SourceFile; name: string; element?: ClassRef; record?: ReadonlySet<string> };
+// `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
+// where the type was declared, if that is a field of a class. `hidden` is the
+// name of a type parameter or of a type in an inner scope, which is no class of the file.
+export type ClassRef = {
+  file: ts.SourceFile;
+  name: string;
+  hidden?: string;
+  element?: ClassRef;
+  record?: ReadonlySet<string>;
+  generic?: boolean;
+  field?: { owner: ClassRef; key: string };
+};
+
+/** Whether a name in a type is that of a type parameter, or of a type in an inner scope, instead of one of the file. */
+function hides(type: ts.Node, name: string): boolean {
+  let inTypedef = false;
+  for (let at = type.parent; at && !ts.isSourceFile(at); at = at.parent) {
+    // TypeScript also reads a `@template` in a comment before the last one.
+    const docs = ts.isJSDoc(at) ? [at] : at.getChildren().filter(ts.isJSDoc);
+    const templates = [...docs.flatMap((doc) => [...(doc.tags ?? [])]), ...ts.getJSDocTags(at)]
+      .filter(ts.isJSDocTemplateTag)
+      .flatMap((tag) => [...tag.typeParameters]);
+    const statements = ts.isBlock(at) || ts.isModuleBlock(at) || ts.isCaseOrDefaultClause(at) ? at.statements : [];
+    const typedefs = [...statements].flatMap((s) => s.getChildren().filter(ts.isJSDoc));
+    const declared = [
+      ...((at as ts.SignatureDeclaration).typeParameters ?? []),
+      ...templates,
+      ...statements,
+      ...typedefs.flatMap((doc) =>
+        [...(doc.tags ?? [])].filter((tag) => ts.isJSDocTypedefTag(tag) || ts.isJSDocCallbackTag(tag)),
+      ),
+      ...(ts.isClassExpression(at) ? [at] : []),
+    ];
+    if (declared.some((d) => (d as ts.NamedDeclaration).name?.getText() === name)) return true;
+    // Like TypeScript, leave out the declaration after the comment. Its type parameters are not those of a typedef.
+    if (ts.isJSDoc(at) && inTypedef) at = at.parent;
+    inTypedef = ts.isJSDocTypedefTag(at) || ts.isJSDocCallbackTag(at);
+  }
+  return false;
+}
+
+/** Whether two types have the same text and mean the same in one file. */
+function sameSpelling(a: ts.TypeNode, b: ts.TypeNode) {
+  const spelling = (type: ts.TypeNode) => type.getText().replaceAll(/\s/g, '').replaceAll('"', "'");
+  const hidden = (type: ts.TypeNode) => {
+    const found: boolean[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isTypeReferenceNode(node)) found.push(hides(node, node.typeName.getText()));
+      ts.forEachChild(node, visit);
+    };
+    visit(type);
+    return found;
+  };
+  return spelling(a) === spelling(b) && String(hidden(a)) === String(hidden(b));
+}
+
+/** Whether an import gives something the name in the file. */
+function importsName(clause: ts.ImportClause | undefined, name: string) {
+  const bindings = clause?.namedBindings;
+  if (clause?.name?.text === name) return true;
+  if (!bindings) return false;
+  return ts.isNamespaceImport(bindings)
+    ? bindings.name.text === name
+    : bindings.elements.some((e) => e.name.text === name);
+}
+
+/** The module of a class that the JavaScript form of a TypeScript file cannot show. */
+export const otherClass = 'class without a JavaScript form';
+export const supportedClass =
+  'In TypeScript, a method can only use a class without decorators, computed names, ' +
+  'static blocks, parameter properties and optional fields';
+
+/** The name of a type if it is a global one, such as that of a built-in object, and none that its file declares. */
+const globalName = ({ file, name, hidden }: ClassRef) =>
+  hidden ||
+  typedef({ file, name }) ||
+  file.statements.some((s) => declares(s, name) || (ts.isImportDeclaration(s) && importsName(s.importClause, name))) ||
+  importTags(file).some((tag) => importsName(tag.importClause, name))
+    ? undefined
+    : name;
+
+/** The type of the elements, if the type is an array. */
+function elementType(type: ts.TypeNode) {
+  if (ts.isArrayTypeNode(type)) return type.elementType;
+  if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Array' || type.typeArguments?.length !== 1) return;
+  const ref = { file: type.getSourceFile(), name: 'Array' };
+  return hides(type, 'Array') || !globalName(ref) ? undefined : type.typeArguments[0];
+}
 
 export function namedType(type: ts.TypeNode | undefined): ClassRef | undefined {
-  if (
-    type &&
-    ts.isTypeReferenceNode(type) &&
-    ts.isIdentifier(type.typeName) &&
-    type.typeName.text === 'Array' &&
-    type.typeArguments?.length === 1
-  ) {
-    const element = namedType(type.typeArguments[0]);
-    if (element) return { file: type.getSourceFile(), name: 'Array', element };
-  }
-  if (type && ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName))
-    return { file: type.getSourceFile(), name: type.typeName.text };
+  const element = type && ts.isTypeReferenceNode(type) && namedType(elementType(type));
+  if (element) return { file: type.getSourceFile(), name: 'Array', element };
+  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
+  const file = type.getSourceFile();
+  const { text } = type.typeName;
+  // No declaration can have this name.
+  if (hides(type, text)) return { file, name: 'the inner type ' + text, hidden: text };
+  return { file, name: text, generic: !!type.typeArguments };
 }
 
 // Inline numeric record types describe stable storage, not class instances.
 function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined {
+  // A declared boolean is a scalar field with its own sort, never a number.
+  if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
   if (!type || !ts.isTypeLiteralNode(type)) return jsdocNumericName(type) ?? namedType(type);
   const record = new Set<string>();
   for (const field of type.members) {
@@ -42,46 +178,46 @@ function fieldType(type: ts.TypeNode | undefined): ClassRef | string | undefined
   return { file: type.getSourceFile(), name: '<record>', record };
 }
 
-// A top-level inert class whose JSDoc carries contract tags. Ordinary checks
+// A top-level plain class whose JSDoc carries contract tags. Ordinary checks
 // hand such a class to the isolated method checker.
 export function contractClass(node: ts.Node): node is ts.ClassDeclaration {
-  return (
-    ts.isClassDeclaration(node) &&
-    inert(node) &&
-    /@(?:requires|ensures|invariant|snapshot|reads|writes|preserves)\b/.test(node.getFullText())
-  );
+  return plainClass(node) && hasContractTag(node);
 }
+
+/** The invariants that every method of a class assumes. */
+export const classInvariants = (cls: ts.ClassDeclaration) =>
+  ts.getJSDocTags(cls).filter(({ tagName }) => tagName.text === 'invariant');
+
+const isStaticValue = (m: ts.ClassElement) => ts.isPropertyDeclaration(m) && !!m.initializer && isStaticMember(m);
 
 // Declarations that run no code when the module loads, so no proof can
 // depend on them. They are reported but do not stop other functions.
-export function inert(node: ts.Node) {
-  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return true;
-  return (
-    ts.isClassDeclaration(node) &&
-    !node.heritageClauses &&
-    !ts.getDecorators(node) &&
-    node.members.every(
-      (m) =>
-        (ts.isMethodDeclaration(m) ||
-          ts.isConstructorDeclaration(m) ||
-          ts.isGetAccessorDeclaration(m) ||
-          ts.isSetAccessorDeclaration(m) ||
-          (ts.isPropertyDeclaration(m) &&
-            !(m.initializer && ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static))) &&
-        !(m.name && ts.isComputedPropertyName(m.name)) &&
-        !(ts.canHaveDecorators(m) && ts.getDecorators(m)),
-    )
-  );
+export const inert = (node: ts.Node) =>
+  ts.isInterfaceDeclaration(node) ||
+  ts.isTypeAliasDeclaration(node) ||
+  (plainClass(node) && !node.members.some(isStaticValue));
+
+/** A class whose methods can be checked. The value of a static field is code of the module, like that of a constant. */
+export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
+  ts.isClassDeclaration(node) && !uncheckedPart(node);
+
+/** What the default check does not support in a class, in words that follow "because it". */
+export function uncheckedPart(cls: ts.ClassDeclaration) {
+  if (ts.getDecorators(cls)) return 'has a decorator';
+  for (const m of cls.members) {
+    if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
+    if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
+    if (m.name && ts.isComputedPropertyName(m.name)) return 'has the computed member name ' + m.name.getText();
+    if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
+    if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
+  }
 }
 
-export function isNumberArray(type: ts.TypeNode | undefined) {
-  return (
-    !!type &&
-    ts.isTypeReferenceNode(type) &&
-    type.typeName.getText() === 'Array' &&
-    type.typeArguments?.length === 1 &&
-    type.typeArguments[0]?.kind === ts.SyntaxKind.NumberKeyword
-  );
+/** The type of the elements of `Array<number>` or of an array of a numeric type. */
+export function numberElement(type: ts.TypeNode | undefined): string | undefined {
+  const element = type && ts.isTypeReferenceNode(type) && elementType(type);
+  if (!element) return;
+  return element.kind === ts.SyntaxKind.NumberKeyword ? 'number' : jsdocNumericName(element);
 }
 
 export function hasMethodCall(node: ts.Node): boolean {
@@ -93,65 +229,446 @@ export function hasMethodCall(node: ts.Node): boolean {
 }
 
 export function iteratorKey(name: ts.ComputedPropertyName) {
-  // checkBindings rejects local Symbol bindings. The well-known iterator
-  // symbol cannot equal the string name of a method or accessor.
+  // The well-known iterator symbol cannot equal the string name of a method or accessor.
   const key = name.expression;
   return (
     ts.isPropertyAccessExpression(key) &&
     !key.questionDotToken &&
     ts.isIdentifier(key.expression) &&
     key.expression.text === 'Symbol' &&
-    key.name.text === 'iterator'
+    key.name.text === 'iterator' &&
+    isGlobal(key.expression)
   );
 }
 
-function isStaticMember(member: ts.ClassElement) {
-  return ts.canHaveModifiers(member) && ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+// A computed key may equal any name, except for the well-known iterator symbol.
+function couldBe(name: ts.PropertyName, key: string) {
+  const own = memberKey(name);
+  return own === undefined ? !iteratorKey(name as ts.ComputedPropertyName) : own === key;
 }
 
-// A computed key can replace a method even if its spelling differs. Only
-// disjoint literal keys and the well-known iterator symbol are safe to skip.
-export function methodConflict(cls: ts.ClassDeclaration, method: ts.MethodDeclaration) {
-  return cls.members.find((other) => {
-    const key = other.name;
-    if (!key || other === method || isStaticMember(other)) return false;
-    if (!ts.isComputedPropertyName(key)) return key.text === method.name.getText();
-    if (ts.isStringLiteralLike(key.expression)) return key.expression.text === method.name.getText();
-    return !iteratorKey(key);
+// Another member that could take the place of `member` when the class is
+// created. A getter and a setter of one name belong together.
+function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.AccessorDeclaration) {
+  return cls.members.some(
+    (m) =>
+      m !== member &&
+      m.name &&
+      !isStaticMember(m) &&
+      couldBe(m.name, memberKey(member.name)!) &&
+      !(ts.isAccessor(member) && ts.isAccessor(m) && m.kind !== member.kind),
+  );
+}
+
+const shortName = ({ fileName }: ts.SourceFile) =>
+  fileName
+    .split('/')
+    .at(-1)!
+    .replace(/(\.(?:[cm]?ts|tsx))\.js$/, '$1');
+
+// Whether an expression is the member `key` of the receiver, however it is spelled.
+function isOwnField(givenNode: ts.Expression, key: string) {
+  let node = givenNode;
+  node = unwrapped(node);
+  return isMember(node, key) && unwrapped(node.expression).kind === ts.SyntaxKind.ThisKeyword;
+}
+
+function isMember(node: ts.Node, key: string): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  return (
+    (ts.isPropertyAccessExpression(node) && node.name.text === key) ||
+    (ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      node.argumentExpression.text === key)
+  );
+}
+
+const isAbsent = (node: ts.Expression) =>
+  node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined' && isGlobal(node));
+
+/** Whether a name is that of a built-in, but denotes something else. */
+const renames = (name: ts.Identifier) => intrinsics.has(name.text) && !isGlobal(name);
+
+/** Whether a pattern or the head of a loop gives a field its value, as in `[this.x] = xs`. */
+function fromPattern(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return fromPattern(parent);
+  // The default in a pattern, as in `[this.x = 1] = xs`.
+  if (ts.isBinaryExpression(parent)) return parent.left === node && isPatternPart(parent);
+  return (
+    isPatternPart(node) || ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === node)
+  );
+}
+
+const isPatternPart = ({ parent }: ts.Node) =>
+  ts.isArrayLiteralExpression(parent) ||
+  ts.isPropertyAssignment(parent) ||
+  ts.isSpreadElement(parent) ||
+  ts.isSpreadAssignment(parent);
+
+// Every value that a class gives its own field `key`.
+function storedValues(cls: ts.ClassDeclaration, key: string) {
+  const values: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyDeclaration(node) && node.initializer && !isStaticMember(node) && memberKey(node.name) === key)
+      values.push(node.initializer);
+    if (assigns(node) && isOwnField(node.left, key)) values.push(node.right);
+    ts.forEachChild(node, visit);
+  };
+  visit(cls);
+  return values;
+}
+
+/** Every relative path that a file writes, since `import`, `require` and functions made from it can load each of them. */
+function relativeNames(file: ts.SourceFile) {
+  const names = new Set<string>();
+  // JSDoc can import a class too.
+  visitAll(file, (node) => {
+    if (ts.isStringLiteralLike(node) && relativePath(node.text)) names.add(node.text);
+  });
+  return names;
+}
+
+function assigns(node: ts.Node): node is ts.BinaryExpression {
+  return ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText());
+}
+
+// The values an expression may produce: both arms of a conditional or a
+// logical operator, and the value that an assignment stores.
+function results(givenNode: ts.Expression): ts.Expression[] {
+  let node = givenNode;
+  node = unwrapped(node);
+  if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse].flatMap(results);
+  if (ts.isBinaryExpression(node)) {
+    if (['=', ','].includes(node.operatorToken.getText())) return results(node.right);
+    if (['??', '||', '&&'].includes(node.operatorToken.getText())) return [node.left, node.right].flatMap(results);
+  }
+  return [node];
+}
+
+// The built-in container that a value certainly is, or undefined if its
+// spelling does not tell.
+function containerOf(node: ts.Expression): string | undefined {
+  if (ts.isArrayLiteralExpression(node)) return 'Array';
+  const made = ts.isNewExpression(node)
+    ? node.expression
+    : ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ['from', 'of'].includes(node.expression.name.text) &&
+      container.test(node.expression.expression.getText()) &&
+      node.expression.expression;
+  if (made && ts.isIdentifier(made)) return renames(made) ? undefined : made.text;
+  const param = ts.isIdentifier(node) && enclosingParameter(node);
+  return param ? containerType(ts.getJSDocType(param)) : undefined;
+}
+
+function containerType(type: ts.TypeNode | undefined) {
+  if (type && ts.isArrayTypeNode(type)) return 'Array';
+  const ref = namedType(type);
+  return ref && container.test(ref.name) ? globalName(ref)?.replace('Readonly', '') : undefined;
+}
+
+function enclosingParameter(name: ts.Identifier) {
+  let node: ts.Node = name;
+  while (!ts.isFunctionLike(node) && !ts.isSourceFile(node)) node = node.parent;
+  const param = ts.isFunctionLike(node) ? node.parameters.find((p) => p.name.getText() === name.text) : undefined;
+  const lost = param && lostSignature(param.parent);
+  if (lost) throw new Error(lost);
+  return param;
+}
+
+// Where a value comes from. `type` is what a comment declares, `cls` the class
+// of an instance and `literal` an expression that shows its own kind. A source without any of these is unknown.
+type Origin = { types?: Member[]; cls?: ts.ClassLikeDeclaration; literal?: ts.Expression };
+
+const typed = (type: ts.TypeNode): Origin => (anyType(type) ? {} : { types: unionMembers(type) });
+
+const logical = new Set(['===', '!==', '==', '!=', '<', '>', '<=', '>=', 'in', 'instanceof']);
+
+// The arms of a conditional or a logical operator, or the value of an assignment.
+function arms(node: ts.Expression): ts.Expression[] | undefined {
+  if (ts.isConditionalExpression(node)) return [node.whenTrue, node.whenFalse];
+  if (!ts.isBinaryExpression(node)) return;
+  const operator = node.operatorToken.getText();
+  if (['=', ','].includes(operator)) return [node.right];
+  if (['??', '||', '&&'].includes(operator)) return [node.left, node.right];
+}
+
+const syntax = ts.SyntaxKind;
+const literalKinds = new Map<ts.SyntaxKind, string>([
+  [syntax.NumberKeyword, 'number'],
+  [syntax.NumericLiteral, 'number'],
+  [syntax.PrefixUnaryExpression, 'number'],
+  [syntax.StringKeyword, 'string'],
+  [syntax.StringLiteral, 'string'],
+  [syntax.NoSubstitutionTemplateLiteral, 'string'],
+  [syntax.TemplateExpression, 'string'],
+  [syntax.TypeOfExpression, 'string'],
+  [syntax.BooleanKeyword, 'boolean'],
+  [syntax.TrueKeyword, 'boolean'],
+  [syntax.FalseKeyword, 'boolean'],
+  [syntax.BigIntKeyword, 'bigint'],
+  [syntax.BigIntLiteral, 'bigint'],
+  [syntax.NullKeyword, 'null'],
+  [syntax.VoidExpression, 'undefined'],
+  [syntax.ArrayLiteralExpression, 'Array'],
+]);
+
+// The name of a built-in type, or undefined for one that any object may have.
+function builtin(name: string) {
+  if (['Object', 'Proxy', 'Function', 'globalThis'].includes(name) || !intrinsics.has(name)) return;
+  if (['Number', 'String', 'Boolean'].includes(name)) return name.toLowerCase();
+  return name.replace(/^Readonly/, '').replace(/^\w+Error$/, 'Error');
+}
+
+// The kind of value that a literal is, in the words of `kindOf`.
+function literalKind(node: ts.Expression) {
+  if (ts.isIdentifier(node)) return node.text === 'undefined' ? 'undefined' : undefined;
+  if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) return builtin(node.expression.text);
+  if (ts.isBinaryExpression(node)) return 'boolean';
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return 'boolean';
+  return literalKinds.get(node.kind);
+}
+
+const isNumeric = (literal: ts.Expression) => literalKind(literal) === 'number';
+const primitive = new Set(['number', 'string', 'boolean', 'bigint', 'null', 'undefined']);
+
+// Expressions whose spelling alone shows that they are not numbers.
+function notNumber(value: ts.Expression): boolean {
+  const [node, ...more] = results(value) as [ts.Expression, ...ts.Expression[]];
+  if (more.length) return notNumber(node) || more.some(notNumber);
+  return (
+    (ts.isBinaryExpression(node) && logical.has(node.operatorToken.getText())) ||
+    (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) ||
+    ts.isTypeOfExpression(node) ||
+    ts.isVoidExpression(node) ||
+    ts.isStringLiteralLike(node) ||
+    ts.isTemplateExpression(node) ||
+    ts.isBigIntLiteral(node) ||
+    ts.isRegularExpressionLiteral(node) ||
+    ts.isArrayLiteralExpression(node) ||
+    ts.isObjectLiteralExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isClassExpression(node) ||
+    [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind) ||
+    (ts.isIdentifier(node) && node.text === 'undefined')
+  );
+}
+
+// A constructor may end with `return this` or with a call to a method of its
+// class that only returns `this`. Any other result replaces the instance.
+function returnsInstance(cls: ts.ClassDeclaration, constructor: ts.ConstructorDeclaration) {
+  const isThis = (value: ts.Expression) => value.kind === ts.SyntaxKind.ThisKeyword;
+  return returnsOnly(constructor.body!, (value) => {
+    if (isThis(value)) return true;
+    if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return false;
+    const { expression, name } = value.expression;
+    const targets = cls.members.filter((m) => m.name && !isStaticMember(m) && couldBe(m.name, name.text));
+    const target = targets[0];
+    return (
+      isThis(expression) &&
+      targets.length === 1 &&
+      !!target &&
+      ts.isMethodDeclaration(target) &&
+      !target.modifiers?.length &&
+      !target.asteriskToken &&
+      !!target.body &&
+      !moduleWrites(cls.getSourceFile()).properties.has(name.text) &&
+      returnsOnly(target.body, isThis)
+    );
   });
 }
 
-const relativeModule = /^\.\.?\/.*\.js$/;
+export function isStaticMember(member: ts.ClassElement) {
+  return ts.canHaveModifiers(member) && ts.getModifiers(member)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+}
+
+// A property `key` that a file only ever sets to something else than a number,
+// on any receiver, as in `Point.prototype.isPoint = true`.
+function contradiction(file: ts.SourceFile, key: string) {
+  const values: ts.Expression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (assigns(node) && isMember(unwrapped(node.left), key)) values.push(node.right);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return values.every(notNumber) ? values[0] : undefined;
+}
 
 // The module and exported name behind a named import from a relative file.
 function importedName(file: ts.SourceFile, name: string) {
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     const bindings = node.importClause?.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings) || !relativeModule.test(node.moduleSpecifier.text)) continue;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
     const binding = bindings.elements.find((item) => item.name.text === name);
-    if (binding)
-      return {
-        path: resolve(dirname(file.fileName), node.moduleSpecifier.text),
-        name: (binding.propertyName ?? binding.name).text,
-      };
+    const path = binding && importedScript(file.fileName, node.moduleSpecifier.text);
+    if (path) return { path, name: (binding.propertyName ?? binding.name).text };
   }
 }
 
+// Whether a statement at the top level of a module declares a name.
+const declares = (s: ts.Statement, name: string) =>
+  ts.isVariableStatement(s)
+    ? s.declarationList.declarations.some((d) => boundNames(d.name).some(({ text }) => text === name))
+    : (s as ts.DeclarationStatement).name?.text === name;
+
+// The declaration a name denotes only if the module never binds it again.
+export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
+  if (node.name && foreignWrites(node.getSourceFile()).bindings.has(node.name.text))
+    throw new Error(node.name.text + ' is assigned or declared again in this file, so its declaration may not run');
+  return node;
+}
+
+// Names every object inherits. Reading one yields a function or runs an
+// accessor, unless the object has a field of the same name.
+const inherited = new Set(Object.getOwnPropertyNames(Object.prototype));
+
+// The file of the class that a JSDoc alias imports under its own name.
+function typedefFile(ref: ClassRef) {
+  const tag = typedef(ref);
+  const type = tag && ts.isJSDocTypedefTag(tag) && tag.typeExpression;
+  if (!type || !ts.isJSDocTypeExpression(type) || !ts.isImportTypeNode(type.type)) return;
+  const { argument, qualifier } = type.type;
+  if (qualifier?.getText() !== ref.name || !ts.isLiteralTypeNode(argument)) return;
+  return importedScript(ref.file.fileName, (argument.literal as ts.StringLiteral).text);
+}
+
+// The `@import` tags at the top level of a file.
+const importTags = (file: ts.SourceFile) =>
+  [...file.statements, file.endOfFileToken].flatMap((node) =>
+    node
+      .getChildren(file)
+      .filter(ts.isJSDoc)
+      .flatMap((doc) => [...(doc.tags ?? [])].filter((tag) => ts.isJSDocImportTag(tag))),
+  );
+
+// The types without a name whose values are objects, functions or symbols.
+const objectTypes = new Set([
+  ts.SyntaxKind.TypeLiteral,
+  ts.SyntaxKind.JSDocTypeLiteral,
+  ts.SyntaxKind.FunctionType,
+  ts.SyntaxKind.ConstructorType,
+  ts.SyntaxKind.JSDocFunctionType,
+  ts.SyntaxKind.TupleType,
+  ts.SyntaxKind.ObjectKeyword,
+  ts.SyntaxKind.SymbolKeyword,
+]);
+
+// `new source.constructor()` creates an object of the class of `source`.
+const cloned = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && node.name.text === 'constructor';
+
+const declareClass = 'Declare the field with a class that can be found';
+
+// Built-in containers whose length is data.
+const container = /^(?:(?:Readonly)?Array|(?:Uint8Clamped|(?:Big)?(?:Ui|I)nt(?:8|16|32|64)|Float(?:32|64))Array)$/;
+
+// The size of a built-in collection changes only when the collection does.
+const holdsSize = (name: string, key: string) =>
+  key === 'length' ? container.test(name) : key === 'size' && /^(?:Readonly)?(?:Map|Set)$/.test(name);
+
+// The interfaces of the browser. A file can name them without an import.
+let browser: Map<string, ts.InterfaceDeclaration[]> | undefined;
+function browserInterfaces(name: string) {
+  if (!browser) {
+    browser = new Map();
+    const path = resolve(dirname(ts.getDefaultLibFilePath({})), 'lib.dom.d.ts');
+    for (const node of ts.createSourceFile(path, ts.sys.readFile(path) ?? '', ts.ScriptTarget.ES2022).statements)
+      if (ts.isInterfaceDeclaration(node)) browser.set(node.name.text, [...(browser.get(node.name.text) ?? []), node]);
+  }
+  return browser.get(name) ?? [];
+}
+
+// Whether a browser interface or one that it extends declares a property.
+const browserProperty = (name: string, key: string): boolean =>
+  browserInterfaces(name).some(
+    (node) =>
+      node.members.some((m) => (ts.isPropertySignature(m) || ts.isAccessor(m)) && memberKey(m.name) === key) ||
+      node.heritageClauses?.some(({ types }) =>
+        types.some(({ expression }) => ts.isIdentifier(expression) && browserProperty(expression.text, key)),
+      ),
+  );
+
+// Whether a type that is not imported and no class still says that `key` is data:
+// a list of properties in its file, or a built-in or browser type. JavaScript has
+// no global `TypedArray`, but its specification gives all typed arrays that name.
+const declaresData = (type: ClassRef, key: string) => {
+  const name = globalName(type);
+  if (!name) return !!typedef(type);
+  return ['Object', key === 'length' && 'TypedArray'].includes(name) || !!builtin(name) || browserProperty(name, key);
+};
+
+/**
+ * Where a class is written. A module can be read twice, and a TypeScript file also has a generated JavaScript form, so
+ * neither a node nor its position identifies a class.
+ */
+/** A name for a class that is the same in each program of a run. */
+export const classPlace = (cls: ts.ClassLikeDeclaration) =>
+  resolve(cls.getSourceFile().fileName).replace(/(\.[cm]?tsx?)\.js$/, '$1') +
+  ':' +
+  (ts.isClassDeclaration(cls) && cls.name && ts.isSourceFile(cls.parent) ? cls.name.text : cls.pos);
+const includesClass = (classes: ts.ClassLikeDeclaration[], cls: ts.ClassLikeDeclaration) =>
+  classes.some((c) => c === cls || classPlace(c) === classPlace(cls));
+
+/** The key of an element whose index the code calculates. It is no name of a field. */
+export const anyIndex = '[]';
+
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
+  private readonly parsed: Map<string, ts.SourceFile>;
+
+  constructor(
+    private roots: ts.SourceFile[] = [],
+    private checked?: MethodSources,
+  ) {
+    this.parsed = checked?.parsed ?? new Map();
+  }
 
   private load(path: string) {
-    const cached = this.files.get(path);
+    if (!this.consulting) this.checked?.used.add(resolve(path));
+    const known = this.files.get(path);
+    if (known) return known;
+    const source = this.read(path);
+    // A name that a module declares changes nothing in another file, so it only matters where the file is checked.
+    if (this.consulting) for (const problem of foreignWrites(source).refused.values()) throw problem;
+    else {
+      refuseTrustedCode(source);
+      this.files.set(path, source);
+    }
+    return source;
+  }
+
+  /** The syntax of a file, whatever its code does. */
+  private read(path: string) {
+    const cached = this.files.get(path) ?? this.parsed.get(path);
     if (cached) return cached;
-    const text = ts.sys.readFile(path);
+    const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) throw new Error('Cannot resolve method dependency ' + path);
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+    const source = ts.createSourceFile(
+      path,
+      text,
+      ts.ScriptTarget.ES2022,
+      true,
+      javascriptFile.test(path) ? ts.ScriptKind.JS : path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
     if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
       throw new Error('Invalid JavaScript in ' + path);
-    checkBindings(source);
-    this.files.set(path, source);
+    this.parsed.set(path, source);
     return source;
+  }
+
+  // Finding where a stored value comes from may read modules that the checked
+  // method does not depend on. They must not affect any other check.
+  private consulting = false;
+  private consult<T>(find: () => T): T {
+    const outer = this.consulting;
+    this.consulting = true;
+    try {
+      return find();
+    } finally {
+      this.consulting = outer;
+    }
   }
 
   // Every dependency file whose declarations may reach a projection.
@@ -162,42 +679,99 @@ export class Methods {
   private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
     { file, name }: ClassRef,
     match: (s: ts.Statement) => s is T,
+    imports: readonly (ts.Statement | ts.JSDocImportTag)[] = file.statements,
+    seen: readonly string[] = [],
   ): T | undefined {
     const local = file.statements.filter(match).filter((c) => c.name?.text === name);
-    if (local.length === 1) return local[0]!;
-    for (const node of file.statements) {
-      if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
-      const path = node.moduleSpecifier.text;
+    if (local.length === 1) return stable(local[0]!);
+    for (const node of imports) {
+      if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
+        continue;
       const bindings = node.importClause?.namedBindings;
-      if (!bindings || !ts.isNamedImports(bindings) || !/^\.\.?\/.*\.js$/.test(path)) continue;
-      const binding = bindings.elements.find((item) => item.name.text === name);
-      if (!binding) continue;
-      const source = this.load(resolve(dirname(file.fileName), path));
-      const exported = (binding.propertyName ?? binding.name).text;
-      const candidates = source.statements.filter(match).filter((c) => c.name?.text === exported);
-      const cls = candidates[0];
-      const direct =
-        cls?.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
-        !cls.modifiers.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
-      const listed = source.statements.some(
-        (s) =>
-          ts.isExportDeclaration(s) &&
-          !s.moduleSpecifier &&
-          s.exportClause &&
-          ts.isNamedExports(s.exportClause) &&
-          s.exportClause.elements.some((e) => !e.propertyName && e.name.text === exported),
-      );
-      if (cls && candidates.length === 1 && (direct || listed)) return cls;
+      const binding =
+        bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
+      const exported = binding
+        ? (binding.propertyName ?? binding.name).text
+        : node.importClause?.name?.text === name
+          ? 'default'
+          : undefined;
+      const path = exported && importedScript(file.fileName, node.moduleSpecifier.text);
+      if (!path) continue;
+      this.load(path);
+      const found = this.consult(() => this.exported(path, exported, match, seen));
+      if (!found) continue;
+      this.load(found.getSourceFile().fileName);
+      return stable(found);
     }
   }
 
+  // The modules through which a class was found. They run with it and can change it.
+  private between = new Set<ts.SourceFile>();
+
+  /**
+   * The declaration that a module exports under a name, also through other modules. It is null if the name can mean
+   * something else, and undefined if the module does not export it. `seen` stops at modules that lead back to each other.
+   */
+  private exported<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
+    path: string,
+    name: string,
+    match: (s: ts.Statement) => s is T,
+    seen: readonly string[] = [],
+  ): T | null | undefined {
+    const place = name + ':' + path;
+    if (seen.includes(place)) return;
+    const inner = [...seen, place];
+    const file = this.load(path);
+    // A type of that name takes its place in comments.
+    if (typedef({ file, name })) return null;
+    const through = (found: T | null | undefined) => {
+      if (found && found.getSourceFile() !== file) this.between.add(file);
+      return found;
+    };
+    const own = (name: string) => through(this.declaration({ file, name }, match, file.statements, inner) ?? null);
+    const from = (module: ts.Expression, name: string) => {
+      const target = ts.isStringLiteral(module) && importedScript(path, module.text);
+      return target ? through(this.exported(target, name, match, inner)) : null;
+    };
+    for (const s of file.statements) {
+      if (ts.isExportAssignment(s) && name === 'default')
+        return ts.isIdentifier(s.expression) && !s.isExportEquals ? own(s.expression.text) : null;
+      if (ts.isExportDeclaration(s)) {
+        if (s.exportClause && ts.isNamespaceExport(s.exportClause) && s.exportClause.name.text === name) return null;
+        const item =
+          s.exportClause &&
+          ts.isNamedExports(s.exportClause) &&
+          s.exportClause.elements.find((e) => e.name.text === name);
+        if (!item) continue;
+        const { text } = item.propertyName ?? item.name;
+        return s.moduleSpecifier ? from(s.moduleSpecifier, text) : own(text);
+      }
+      const flags = ts.canHaveModifiers(s) ? ts.getCombinedModifierFlags(s as ts.Declaration & ts.Statement) : 0;
+      if (!(flags & ts.ModifierFlags.Export)) continue;
+      if (flags & ts.ModifierFlags.Default) {
+        if (name === 'default') return match(s) ? s : null;
+      } else if (declares(s, name)) return own(name);
+    }
+    // A name that the module exports itself hides those of `export *`, and never the default export.
+    if (name === 'default') return;
+    let found: T | null | undefined;
+    for (const s of file.statements) {
+      if (!ts.isExportDeclaration(s) || s.exportClause) continue;
+      const other = from(s.moduleSpecifier!, name);
+      if (other === null || (found && other && other !== found)) return null;
+      found ??= other;
+    }
+    return found;
+  }
+
   // Expand a closed, exported const without running the imported module.
-  numericImport(id: ts.Identifier) {
-    const file = id.getSourceFile();
+  /** The value of an imported constant. Set `at` for a name in a comment, to the node with the comment. */
+  numericImport(id: ts.Identifier, at: ts.Node = id) {
+    const file = at.getSourceFile();
     const binding = importedName(file, id.text);
     if (!binding) return;
     const method = ts.findAncestor(
-      id,
+      at,
       (n) => ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isAccessor(n),
     );
     if (!method) return;
@@ -224,8 +798,8 @@ export class Methods {
       if (!item) continue;
       const local = (item.propertyName ?? item.name).text;
       if (!s.moduleSpecifier) return this.moduleNumber(source, local, inner, new Set());
-      if (!ts.isStringLiteral(s.moduleSpecifier) || !relativeModule.test(s.moduleSpecifier.text)) return;
-      return this.exportedNumber(resolve(dirname(path), s.moduleSpecifier.text), local, inner);
+      const module = ts.isStringLiteral(s.moduleSpecifier) && importedScript(path, s.moduleSpecifier.text);
+      return module ? this.exportedNumber(module, local, inner) : undefined;
     }
   }
 
@@ -244,46 +818,111 @@ export class Methods {
       const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === name);
       if (!decl) continue;
       if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) throw new Error('Mutable numeric import ' + name);
-      if (!decl.initializer || !ts.isIdentifier(decl.initializer)) return numericExpression(decl.initializer);
-      const value = this.moduleNumber(source, decl.initializer.text, modules, aliases);
+      const value =
+        decl.initializer && ts.isIdentifier(decl.initializer)
+          ? this.moduleNumber(source, decl.initializer.text, modules, aliases)
+          : numericExpression(decl.initializer);
       if (value === undefined) throw new Error('Expected a closed numeric import');
+      // Without a use of the value, only its being a number matters.
+      const claim = this.consulting ? undefined : constantClaim(decl, value);
+      if (claim) throw new Error(claim);
       return value;
     }
     const binding = importedName(source, name);
     if (binding) return this.exportedNumber(binding.path, binding.name, modules);
   }
 
-  private classDeclaration(type: ClassRef) {
+  classDeclaration(type: ClassRef) {
     if (type.record) return;
-    let cls = this.declaration(type, ts.isClassDeclaration);
-    if (!cls && /^\w+$/.test(type.name)) {
-      // A JSDoc-only type can name a class in a sibling module.
-      const path = resolve(dirname(type.file.fileName), type.name + '.js');
-      if (ts.sys.fileExists(path))
+    // `@import` names a type only, so `new` and `extends` do not use it.
+    let cls =
+      this.declaration(type, ts.isClassDeclaration) ??
+      this.declaration(type, ts.isClassDeclaration, importTags(type.file));
+    if (!cls && !this.checked?.generated && /^\w+$/.test(type.name) && !this.bound(type)) {
+      // A type that only JSDoc names can be a class in a sibling module.
+      const { fileName } = type.file;
+      const path = [extensionOf(fileName), '.js', '.mjs', '.cjs', '.jsx']
+        .map((extension) => resolve(dirname(fileName), type.name + extension))
+        .find((candidate) => ts.sys.fileExists(candidate));
+      if (path && (!this.imported(type) || typedefFile(type) === path))
         cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
     return cls;
   }
 
-  invariants(type: ClassRef) {
+  /**
+   * The invariants of a class and of its base classes, those of the base classes first. The methods of a base class
+   * assume its invariants for an object of a subclass too, so the subclass has to keep them.
+   */
+  invariants(type: ClassRef): ts.JSDocTag[] {
     const cls = this.classDeclaration(type);
     if (!cls) return [];
-    return ts
-      .getJSDocTags(cls)
-      .filter(
-        (t) =>
-          t.tagName.text === 'invariant' &&
-          !(typeof t.comment === 'string' && t.comment.startsWith('boundedSequence(')),
-      );
+    const above = this.above(cls);
+    return [...(above ? this.invariants(above) : []), ...classInvariants(cls)];
+  }
+
+  /** The base class, if it can be found. Each member of a class with another base class is rejected. */
+  above(cls: ts.ClassDeclaration): ClassRef | undefined {
+    try {
+      const [, base] = this.chain(cls);
+      return base && { file: base.getSourceFile(), name: base.name!.text };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Why a class expression or a class in a function can break the invariants of a class: it may extend the class, and
+   * only a class that is declared at the top level of a file is checked member by member.
+   */
+  uncheckedSubclass(cls: ts.ClassDeclaration) {
+    const found = this.derived(cls, (other) => {
+      const checked = ts.isClassDeclaration(other) && ts.isSourceFile(other.parent);
+      if (checked || other.members.every(isStaticMember)) return false;
+      const base = other.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      const file = other.getSourceFile();
+      // A base class that is found says whether the class derives from this one. Any other may be an alias of it.
+      const above = base && ts.isIdentifier(base) && this.known(() => this.classDeclaration({ file, name: base.text }));
+      return !above || this.known(() => [...this.chain(above)].includes(cls)) !== false;
+    });
+    if (!found) return;
+    const name = cls.name?.text;
+    // `Anonymous$` stands for a class expression in the JavaScript form of a TypeScript file.
+    const label = found.name?.text.replace(/\$$/, '') ?? 'Anonymous';
+    const other = label === 'Anonymous' ? 'a class expression' : 'the class ' + label;
+    return (
+      `Cannot use the invariant of ${name}, because ${other} may extend ${name} and is not declared at the top level ` +
+      `of its file, so its members are not checked. Declare it there, as in \`class D extends ${name} { … }\``
+    );
+  }
+
+  /** Why code that is not checked can break the invariants of a class. */
+  brokenInvariant(cls: ts.ClassDeclaration) {
+    return this.checked?.wrongStore?.(cls);
   }
 
   private tokens = new Map<ts.ClassDeclaration, Set<string>>();
-  stringFields(type: ClassRef) {
+  stringFields(type: ClassRef): Set<string> | undefined {
     const cls = this.classDeclaration(type);
     if (!cls) return;
-    const fields = this.tokens.get(cls) ?? stringFields(cls);
+    const cached = this.tokens.get(cls);
+    if (cached) return cached;
+    const fields = stringFields(cls);
     this.tokens.set(cls, fields);
+    const base = this.base(cls);
+    for (const field of (base && this.stringFields(base)) ?? []) fields.add(field);
+    // Reading a field whose types disagree is an error, so it is no string either.
+    for (const field of fields) {
+      const declared = this.lineage(cls).map((c) => this.ownTypeNode(c, field));
+      if (this.disagreement(cls, field, declared.find(Boolean))) fields.delete(field);
+    }
     return fields;
+  }
+
+  // The named base class of a declaration, whether or not it can be resolved.
+  private base(cls: ts.ClassLikeDeclaration): ClassRef | undefined {
+    const base = cls.heritageClauses?.[0]?.types[0]?.expression;
+    return base && ts.isIdentifier(base) ? { file: cls.getSourceFile(), name: base.text } : undefined;
   }
 
   resolve(type: ClassRef, requireBinding = false) {
@@ -292,65 +931,1458 @@ export class Methods {
     return cls;
   }
 
+  /** A top-level function that a method calls. Its body is checked in each call, like that of a method. */
   helper(type: ClassRef) {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
-    const stmt = fn?.body?.statements[0];
     if (
-      !fn ||
+      !fn?.body ||
       fn.asteriskToken ||
       fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
-      fn.body?.statements.length !== 1 ||
-      !stmt ||
-      !ts.isReturnStatement(stmt) ||
-      !stmt.expression ||
-      hasMethodCall(stmt.expression) ||
-      /[$\\]/.test(fn.getText()) ||
       ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a pure single-return helper: ' + type.name);
-    return { fn, body: stmt.expression };
+      throw new Error('Expected a synchronous top-level function: ' + type.name);
+    // A hidden type error in the body would reach the method.
+    if (trustedBody(fn))
+      throw new Error(
+        `A method runs the body of a function that it calls, so it cannot call ${type.name}, which has @trusted. Take its result as a parameter`,
+      );
+    if (reserved(fn)) throw new Error(`Names and comments in the function ${type.name} cannot contain $ or an escape`);
+    const shadowing = (node: ts.Node): void => {
+      if (shadows(node)) throw new Error(shadowed(node.text));
+      ts.forEachChild(node, shadowing);
+    };
+    shadowing(fn);
+    rejectLostType(fn);
+    return fn;
   }
 
-  method(type: ClassRef, name: string) {
-    const cls = this.resolve(type);
-    const m = cls.members.find(
-      (member) => member.name && ts.isIdentifier(member.name) && member.name.text === name && !isStaticMember(member),
-    );
+  /** Set `inherited` to look in the base classes too, or `user` to the class with the code `super.name()`. */
+  method(type: ClassRef, name: string, inherited = false, user?: ts.ClassDeclaration) {
+    const own = this.resolve(type);
+    const find = (cls: ts.ClassDeclaration) =>
+      cls.members.find(
+        (member) =>
+          member.name &&
+          (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) &&
+          member.name.text === name &&
+          !isStaticMember(member),
+      );
+    const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
+    if (user && !above) throw new Error('Expected a base class of ' + user.name?.text);
+    const from = above ? [above, ...others] : inherited ? [...this.chain(own)] : [];
+    const cls = from.find(find) ?? above ?? own;
+    const m = find(cls);
     if (
       !m ||
       !ts.isMethodDeclaration(m) ||
-      methodConflict(cls, m) ||
+      duplicate(cls, m) ||
       !m.body ||
       m.modifiers?.length ||
       m.asteriskToken ||
-      /[$\\]/.test(m.getText()) ||
       ts.getJSDocTags(m).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a unique synchronous instance method ' + type.name + '.' + name);
+      throw new Error('Expected a unique synchronous instance method ' + (above?.name?.text ?? type.name) + '.' + name);
+    if (reserved(m))
+      throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
+    this.checkMember(cls, m, above ?? own, !!above);
     return m;
   }
 
+  // The constructor that `new C(...)` runs. `new this.constructor(...)` can also run that of a derived class.
+  // ponytail: a class without a constructor has no node to lower. Add an empty one to its copy if methods need it.
+  creator(type: ClassRef, inherited: boolean) {
+    const cls = this.resolve(type, !inherited);
+    const [found, ...more] = cls.members.filter(ts.isConstructorDeclaration);
+    if (!found?.body || more.length)
+      throw new Error(
+        hasBase(cls) && !found
+          ? `Expected a constructor in ${type.name}, which has a base class. Write it out, as in \`constructor() { super(); }\``
+          : 'Expected a class with one constructor and no base class: ' + type.name,
+      );
+    if (hasBase(cls)) superCall(found);
+    const key = 'constructor';
+    if (
+      inherited &&
+      (this.derived(cls, () => true) ||
+        cls.members.some((m) => m.name && couldBe(m.name, key)) ||
+        [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
+    )
+      throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
+    return found;
+  }
+
+  /**
+   * The class of a default such as `v = new Vector3()` or `v ||= new Vector3()`. To the method, the new object is like
+   * any other of its class if making it has no effect, cannot throw and gives every field a value of the kind that its
+   * constructor declares.
+   */
+  freshDefault(value: ts.Expression | undefined, method: ts.SignatureDeclaration): ClassRef | undefined {
+    if (!value || !ts.isNewExpression(value) || !ts.isIdentifier(value.expression)) return;
+    const { text } = value.expression;
+    const type = { file: value.getSourceFile(), name: text };
+    // A parameter can hide the class.
+    if (value.arguments?.length || method.parameters.some(({ name }) => name.getText() === text)) return;
+    return this.known(() => (this.invariants(type).length || !this.storesOnly(type) ? undefined : type));
+  }
+
+  /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
+  private storesOnly(type: ClassRef) {
+    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const plain = (p: ts.ParameterDeclaration) =>
+      scalarDefault(p) || (!!p.initializer && ts.isNumericLiteral(p.initializer));
+    if (hasContractTag(creator) || !creator.parameters.every(plain)) return false;
+    const params = new Set(creator.parameters.map(({ name }) => name.getText()));
+    // A parameter, or its value as a number in `Number(x)`.
+    const given = (node: ts.Expression): boolean =>
+      ts.isIdentifier(node)
+        ? params.has(node.text)
+        : ts.isCallExpression(node) &&
+          node.expression.getText() === 'Number' &&
+          isGlobal(node.expression as ts.Identifier) &&
+          node.arguments.length === 1 &&
+          ts.isIdentifier(node.arguments[0]!) &&
+          given(node.arguments[0]!);
+    const simple = (node: ts.Expression): boolean =>
+      ts.isLiteralExpression(node) ||
+      [syntax.TrueKeyword, syntax.FalseKeyword, syntax.NullKeyword].includes(node.kind) ||
+      given(node) ||
+      (ts.isPrefixUnaryExpression(node) && node.operator === syntax.MinusToken && ts.isNumericLiteral(node.operand));
+    // Nothing compares a parameter with a narrower type of the field, such as uint8.
+    const wide = (field?: ts.TypeNode) =>
+      !field || field.kind === syntax.NumberKeyword || jsdocNumericName(field) === 'float64';
+    const stores = (statement: ts.Statement) => {
+      const node = ts.isExpressionStatement(statement) ? statement.expression : undefined;
+      return (
+        !!node &&
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === syntax.EqualsToken &&
+        ts.isPropertyAccessExpression(node.left) &&
+        node.left.expression.kind === syntax.ThisKeyword &&
+        !this.accessor(type, node.left.name.text) &&
+        simple(node.right) &&
+        (!given(node.right) || wide(this.fieldTypeNode(type, node.left.name.text)))
+      );
+    };
+    const idle = (member: ts.ClassElement) =>
+      !ts.isPropertyDeclaration(member) || isStaticMember(member) || !member.initializer || simple(member.initializer);
+    return creator.body!.statements.every(stores) && creator.parent.members.every(idle);
+  }
+
+  /** Whether `new C()` of a `freshDefault` gives the field a value. */
+  givesField(type: ClassRef, key: string) {
+    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const given = (member: ts.ClassElement) =>
+      ts.isPropertyDeclaration(member) &&
+      !isStaticMember(member) &&
+      !!member.initializer &&
+      member.name.getText() === key;
+    const stored = (statement: ts.Statement) =>
+      ((statement as ts.ExpressionStatement).expression as ts.BinaryExpression).left.getText() === 'this.' + key;
+    return creator.parent.members.some(given) || creator.body!.statements.some(stored);
+  }
+
+  // The classes an instance is built from, most derived first. The whole chain
+  // must be known: a base class can add accessors and replace methods.
+  private *chain(givenCls: ts.ClassDeclaration) {
+    let cls = givenCls;
+    const seen = new Set<ts.ClassDeclaration>();
+    for (;;) {
+      const name = cls.name?.text ?? 'class';
+      if (ts.getDecorators(cls)) throw new Error('Decorated class ' + name + ' is unsupported in isolated mode');
+      const constructor = cls.members.find(ts.isConstructorDeclaration);
+      if (constructor?.body && !returnsInstance(cls, constructor))
+        throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
+      yield cls;
+      seen.add(cls);
+      const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      if (!base) return;
+      const parent = ts.isIdentifier(base)
+        ? this.declaration({ file: cls.getSourceFile(), name: base.text }, ts.isClassDeclaration)
+        : undefined;
+      if (!parent || seen.has(parent))
+        throw new Error(
+          'Cannot resolve ' + base.getText() + ', the base class of ' + name + ', which may redefine its members',
+        );
+      cls = parent;
+    }
+  }
+
+  /**
+   * Whether an object of the class `type` can stand where its base class `base` is declared. The code there knows only
+   * `base`. So it must find each override, which it looks for in the checked files and the files of `base` and
+   * its base classes. It would not check an invariant of a derived class, and a derived class does not keep that of `base`.
+   */
+  derives(type: ClassRef, base: ClassRef) {
+    const [cls, above] = [type, base].map((ref) => this.classDeclaration(ref));
+    if (!cls || !above || cls === above) return false;
+    const chain = [...this.chain(cls)];
+    const index = chain.indexOf(above);
+    if (index < 0 || chain.slice(0, index + 1).some((c) => classInvariants(c).length)) return false;
+    const files = new Set(chain.slice(index).map((c) => c.getSourceFile()));
+    return chain
+      .slice(0, index)
+      .map((c) => c.getSourceFile())
+      .every((file) => this.roots.includes(file) || files.has(file));
+  }
+
+  /**
+   * A private name such as `#n` belongs to the class that declares it, so an object of a subclass can have two fields
+   * with this name. The heap has one field of each name, so only one class of an object may declare it, and the code
+   * that uses it must be in that class.
+   */
+  checkPrivate(type: ClassRef, key: string, node: ts.Node) {
+    if (!key.startsWith('#')) return;
+    const declares = (c: ts.ClassLikeDeclaration) =>
+      c.members.some((m) => m.name && ts.isPrivateIdentifier(m.name) && m.name.text === key);
+    const user = ts.findAncestor(node, ts.isClassLike);
+    const [owner, ...more] = [...this.chain(this.resolve(type))].filter(declares);
+    if (!owner || !user?.name || owner.name?.text !== user.name.text)
+      throw new Error(`Expected an object of the class that declares ${key}`);
+    const other = more[0] ?? this.derived(owner, declares);
+    if (other)
+      throw new Error(
+        `${key} is a private field of ${owner.name.text} and of ${other.name?.text ?? 'a class expression'}, and an object can have both. Give one of them another name`,
+      );
+  }
+
+  /** The classes with an invariant in the files of the run. */
+  withInvariants() {
+    return this.program()
+      .filter((file) => javascriptFile.test(file.fileName))
+      .flatMap((file) => file.statements.filter(ts.isClassDeclaration))
+      .filter((cls) => cls.name && classInvariants(cls).length);
+  }
+
+  /** Whether an object of one type may be one of the other. An interface or an unknown class may stand for any. */
+  mayBeSame(a: ClassRef | undefined, b: ClassRef | undefined) {
+    const [x, y] = [a, b].map((ref) => ref && this.kindOfName(ref));
+    return !x || !y || typeof x === 'string' || typeof y === 'string' || this.related(x, y) || this.related(y, x);
+  }
+
+  /**
+   * How the array in a field can be one that another field holds too, or undefined if every store in the field makes a
+   * new array.
+   */
+  sharedArray(field: { owner?: ClassRef; key: string } | undefined) {
+    const cls = field?.owner && this.kindOfName(field.owner);
+    if (!cls || typeof cls === 'string')
+      return 'an array that the method changes can be the one in it. Limit the new value in @requires, or use a constant limit in the invariant';
+    const id = classPlace(cls) + ' ' + field.key;
+    if (!this.sharedArrays.has(id)) {
+      const store = this.consult(() => this.oldArray(cls, field.key));
+      const place = store && (ts.isClassLike(store) ? 'no code' : this.place(store));
+      this.sharedArrays.set(
+        id,
+        place &&
+          `${place} can store an array in ${field.key} that another object holds. Store a new array there, as in [...array], or limit the new value in @requires`,
+      );
+    }
+    return this.sharedArrays.get(id);
+  }
+
+  private sharedArrays = new Map<string, string | undefined>();
+  /** The first place that may store an array in the field which is not new. */
+  private oldArray(cls: ts.ClassDeclaration, field: string): ts.Node | undefined {
+    const files = this.program();
+    // The generated form of a TypeScript file has its checked classes, and restates the writes of the rest. So only the
+    // classes count there. The original counts as a whole, as only it has the constants and types of the module.
+    const generated = files.filter((file) => this.checked?.generated?.has(resolve(file.fileName)));
+    const kept = new Set(
+      generated.flatMap((file) => file.statements.filter(ts.isClassDeclaration).map((c) => classPlace(c))),
+    );
+    const counts = (node: ts.Node) => {
+      const file = node.getSourceFile();
+      const top = ts.findAncestor(node, ({ parent }) => parent === file)!;
+      const checked = ts.isClassDeclaration(top) && kept.has(classPlace(top));
+      return !generated.includes(file) || checked;
+    };
+    // `this.a = this.b = []` stores one array twice. A method such as `slice` can be one of the program.
+    const isNew = (value: ts.Expression) =>
+      !contains(value, assigns) &&
+      results(value).every(
+        (v) => v.kind === ts.SyntaxKind.NullKeyword || (!ts.isIdentifier(v) && containerOf(v) === 'Array'),
+      );
+    // `Object.assign(q, { xs })` and `Object.defineProperty(q, 'xs', { value })`.
+    const reflects = (node: ts.Node): ts.Node | undefined => {
+      const call = reflected(node) ?? '';
+      if (ts.isCallExpression(node) && ['assign', 'defineProperties', 'defineProperty', 'set'].includes(call)) {
+        const [target, ...rest] = node.arguments;
+        // `Object.assign(...[q, { xs }])` and `Reflect.set({}, 'xs', ...[xs, q])`
+        if ((call === 'set' ? node.arguments : [target]).some((a) => a && ts.isSpreadElement(a))) return node;
+        const objects = call === 'defineProperty' || call === 'set' ? undefined : rest;
+        const other = objects
+          ? objects.every(
+              (object) =>
+                ts.isObjectLiteralExpression(object) &&
+                object.properties.every(
+                  (p) =>
+                    (p.name && ![undefined, field].includes(memberKey(p.name))) ||
+                    (ts.isPropertyAssignment(p) && isNew(p.initializer)),
+                ),
+            )
+          : !!rest[0] && ts.isStringLiteralLike(rest[0]) && rest[0].text !== field;
+        const receiver = (call === 'set' && rest[2]) || target;
+        if (!other && (!receiver || this.mayBe(receiver, cls))) return node;
+      }
+      return ts.forEachChild(node, reflects);
+    };
+    const changes = files
+      .flatMap(fieldChanges)
+      .filter(({ node }) => counts(node))
+      // A store in an element, or a call such as `push`, keeps the array. A calculated key can be of any field.
+      .filter(({ key, node }) => (key === undefined || key === field) && replaces(node))
+      .filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer)
+      .filter(({ object, node }) => this.mayBe(object, cls, node));
+    if (!changes.length) return cls;
+    const old = changes.find((change) => {
+      const value = change.key === undefined ? undefined : placeValue(change);
+      return !value || !isNew(value);
+    });
+    if (old) return old.node;
+    for (const statement of files.flatMap((file) => [...file.statements])) {
+      const found = counts(statement) && reflects(statement);
+      if (found) return found;
+    }
+  }
+
+  /**
+   * The fields that a read of `key` may read: the field itself, or those that a getter of that name reads, with
+   * `anyIndex` for an element.
+   */
+  dataKeys(key: string, seen = new Set<string>()): Set<string> {
+    if (seen.has(key)) return seen;
+    seen.add(key);
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(node)) this.dataKeys(node.name.text, seen);
+      if (ts.isElementAccessExpression(node)) seen.add(anyIndex);
+      ts.forEachChild(node, visit);
+    };
+    for (const file of this.program())
+      for (const cls of file.statements.filter(ts.isClassDeclaration))
+        for (const member of cls.members)
+          if (ts.isGetAccessor(member) && memberKey(member.name) === key && member.body) visit(member.body);
+    return seen;
+  }
+
+  /** The files of the run, with those that they import. What a method relies on is not known if one cannot be read. */
+  private program() {
+    if (this.all) return this.all;
+    const files = new Map(this.roots.map((file) => [resolve(file.fileName), file]));
+    const add = (path: string) => {
+      if (files.has(path) || !(this.checked?.generated?.has(path) || ts.sys.fileExists(path))) return;
+      files.set(path, this.read(path));
+    };
+    for (const path of this.checked?.inputs ?? []) add(resolve(path));
+    // The loop also reaches the files that it adds.
+    for (const file of files.values()) {
+      if (this.checked?.generated?.has(resolve(file.fileName + '.js'))) add(resolve(file.fileName + '.js'));
+      for (const name of relativeNames(file))
+        for (const path of sourceCandidates(resolve(dirname(file.fileName), name))) add(path);
+    }
+    return (this.all = [...files.values()]);
+  }
+  private all?: ts.SourceFile[];
+
+  // The files beside its own that may change or derive from a class: the checked files and the modules between.
+  private others() {
+    return [...this.roots, ...this.between];
+  }
+
+  private *writers(chain: Iterable<ts.ClassDeclaration>) {
+    const own = new Set([...chain].map((c) => c.getSourceFile()));
+    for (const file of own) yield { file, ...moduleWrites(file) };
+    for (const file of this.others())
+      if (!own.has(file)) yield { file, ...moduleWrites(file), properties: new Set(moduleWrites(file).foreign.keys()) };
+  }
+
+  // What replaces the member `key` of a class, which is given with its base classes.
+  private replacement(chain: ts.ClassDeclaration[], key: string, kind: 'properties' | 'accessors' | 'redefined') {
+    for (const { file, ...writes } of this.writers(chain)) {
+      if (writes[kind].has(key)) return `${shortName(file)} writes a property ${key}`;
+      const changed = writes.classes.find((c) => changes(c, key, kind) && this.mayName(c.name, chain));
+      if (changed?.key) return `${shortName(file)} writes a property ${key}`;
+      if (changed) return `${shortName(file)} changes members of ${changed.name.text} without naming them`;
+    }
+  }
+
+  // Whether a name in a file may be that of one of these classes, or of a class derived from the first one.
+  private mayName(name: ts.MemberName | ts.LiteralExpression, chain: ts.ClassDeclaration[]) {
+    const file = name.getSourceFile();
+    const places = chain.map(classPlace);
+    const binding = classBinding(name);
+    let cls: ts.ClassLikeDeclaration | undefined;
+    if (binding && ts.isClassLike(binding)) cls = binding;
+    else {
+      const { parent } = name;
+      const object = ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent) ? parent : undefined;
+      const module =
+        object?.expression !== name &&
+        object &&
+        ts.isIdentifier(object.expression) &&
+        bindingOf(object.expression)?.parent;
+      const from = binding ?? (module && ts.isNamespaceImport(module) ? module : undefined);
+      if (!from) return chain.some((c) => c.name?.text === name.text);
+      const { moduleSpecifier } = ts.findAncestor(from, ts.isImportDeclaration)!;
+      const { text } = moduleSpecifier as ts.StringLiteral;
+      // The classes of a package do not derive from those of the program.
+      if (!relativePath(text)) return false;
+      const exported = ts.isImportSpecifier(from)
+        ? (from.propertyName ?? from.name).text
+        : ts.isImportClause(from)
+          ? 'default'
+          : name.text;
+      try {
+        const path = importedScript(file.fileName, text);
+        cls = (path && this.consult(() => this.exported(path, exported, ts.isClassDeclaration))) || undefined;
+      } catch {}
+    }
+    // An export that is not found may be any class.
+    if (!cls || places.includes(classPlace(cls))) return true;
+    try {
+      return this.consult(() => [...this.chain(cls as ts.ClassDeclaration)].some((c) => classPlace(c) === places[0]));
+    } catch {
+      return true;
+    }
+  }
+
+  // Whether a class in the file of `cls` or of a base class, a checked file or a module between them derives from
+  // `cls` and declares `key`.
+  private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
+    return this.derived(cls, ({ members }) =>
+      members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)),
+    );
+  }
+
+  private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
+    const visit = (other: ts.Node): ts.ClassLikeDeclaration | undefined => {
+      if (
+        ts.isClassLike(other) &&
+        other !== cls &&
+        other.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) &&
+        match(other) &&
+        // The base of a nested class or a class expression can be a parameter
+        // or a local alias, so it is assumed to be this class.
+        (!ts.isClassDeclaration(other) || !ts.isSourceFile(other.parent) || [...this.chain(other)].includes(cls))
+      )
+        return other;
+      return ts.forEachChild(other, visit);
+    };
+    for (const file of this.filesOf(cls)) {
+      const found = visit(file);
+      if (found) return found;
+    }
+  }
+
+  // A method or accessor runs as declared only if nothing in the file, the
+  // class or its base classes can replace it.
+  // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if it runs through
+  // `super`, which looks in `receiver` first. Then no derived class can override it.
+  checkMember(
+    cls: ts.ClassDeclaration,
+    member: ts.MethodDeclaration | ts.AccessorDeclaration,
+    receiver = cls,
+    above = false,
+  ) {
+    rejectLostType(member);
+    const key = memberKey(member.name)!;
+    const label = (cls.name?.text ?? 'class') + '.' + key;
+    const accessor = !ts.isMethodDeclaration(member);
+    if (duplicate(cls, member)) throw new Error('Duplicate or potentially shadowed method in isolated class');
+    // Assigning to an accessor calls its setter and does not replace it.
+    const replaced = this.replacement([...this.chain(receiver)], key, accessor ? 'redefined' : 'properties');
+    if (replaced) throw new Error(label + ' may be replaced: ' + replaced);
+    for (const c of this.chain(receiver)) {
+      const elsewhere = this.checked?.replaced?.(c, key);
+      if (elsewhere) throw new Error(`${label} ${elsewhere}`);
+    }
+    let inherited = receiver !== cls;
+    for (const c of this.chain(receiver)) {
+      if (c === cls) inherited = false;
+      if (inherited && c.members.some((m) => m.name && !isStaticMember(m) && couldBe(m.name, key)))
+        throw new Error(label + ' is overridden in ' + c.name?.text);
+      if (c.members.some((m) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && couldBe(m.name, key)))
+        throw new Error(label + ' is replaced by a field of ' + c.name?.text);
+    }
+    const derived = above ? undefined : this.override(receiver, key, () => true);
+    if (derived)
+      throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
+  }
+
+  // What reading or writing `key` on an instance of `type` does. Plain data
+  // yields undefined. A getter is returned so that a caller can expand its
+  // body. Anything else that could run code or hold a function is refused.
+  accessor(type: ClassRef | undefined, key: string): ts.GetAccessorDeclaration | undefined {
+    if (type?.element) return;
+    // A declaration without a class says nothing about accessors, but the
+    // objects that the enclosing class stores may.
+    if (type?.field && (type.record || !this.classDeclaration(type)))
+      for (const value of this.stored(type.field.owner, type.field.key))
+        if (value !== 'unseen') this.plainValue(value, key, false);
+    if (type?.record) return;
+    if (inherited.has(key)) throw new Error('Expected a data field, but every object inherits ' + key);
+    if (type && holdsSize(globalName(type) ?? '', key)) return;
+    const cls = type && this.classDeclaration(type);
+    if (!cls) {
+      const problem = type && `Cannot resolve ${type.name}, so ${key} may be an accessor`;
+      if (type?.hidden)
+        throw new Error(
+          `${type.hidden} is a type parameter or a type of an inner scope here, so ${key} may be an accessor. Use the type of a class instead`,
+        );
+      if (type && (type.generic || this.imported(type) || this.bound(type)))
+        throw new Error(
+          key === 'length' && !type.generic
+            ? `${problem}. If ${type.name} is an array type, write it out, such as ${type.field ? '' : 'readonly '}number[]`
+            : problem + (this.hasNoForm(type) ? '. ' + supportedClass : ''),
+        );
+      this.undeclared(type, key);
+      if (type && !declaresData(type, key))
+        throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
+      return;
+    }
+    if (ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
+    const label = type.name + '.' + key;
+    let field = false;
+    const accessors: ts.AccessorDeclaration[] = [];
+    const redefined = this.replacement([...this.chain(cls)], key, 'accessors');
+    if (redefined) throw new Error(label + ' may be redefined as an accessor: ' + redefined);
+    for (const c of this.chain(cls)) {
+      for (const m of c.members) {
+        if (!m.name || isStaticMember(m) || !couldBe(m.name, key)) continue;
+        if (ts.isPropertyDeclaration(m) && memberKey(m.name) === key) field = true;
+        else if (ts.isAccessor(m) && memberKey(m.name) === key) accessors.push(m);
+        else throw new Error(label + ' may be a method or a computed member of ' + c.name?.text + ', not a data field');
+      }
+    }
+    const derived = this.override(cls, key, (m) => !ts.isPropertyDeclaration(m));
+    if (derived)
+      throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
+    if (!accessors.length) return;
+    const first = accessors.filter((m) => m.parent === accessors[0]!.parent);
+    const getters = first.filter(ts.isGetAccessorDeclaration);
+    if (field || getters.length !== 1 || first.length > 2)
+      throw new Error('Expected a data field, but ' + label + ' is an accessor without a single getter');
+    return getters[0]!;
+  }
+
+  // Whether reading `key` from a stored value yields plain data. Null and
+  // undefined have no fields, so no read of one completes. Unless `strict`, a
+  // value of unknown origin is taken to match the declared type of its field.
+  private plainValue(value: ts.Expression, key: string, strict: boolean): void {
+    for (const node of results(value)) {
+      const text = node.getText();
+      if (isAbsent(node) || holdsSize(containerOf(node) ?? '', key)) continue;
+      const param = ts.isIdentifier(node) ? enclosingParameter(node) : undefined;
+      const declared = param && ts.getJSDocType(param);
+      const type =
+        ts.isNewExpression(node) && ts.isIdentifier(node.expression)
+          ? { file: node.getSourceFile(), name: node.expression.text }
+          : namedType(declared);
+      const problem = type && this.unset(type, key);
+      if (problem) throw new Error(problem);
+      const plain = ts.isObjectLiteralExpression(node)
+        ? // A spread copies values. A computed key or a prototype may add an accessor.
+          node.properties.every(
+            (p) =>
+              ts.isSpreadAssignment(p) ||
+              ts.isShorthandPropertyAssignment(p) ||
+              (ts.isPropertyAssignment(p)
+                ? memberKey(p.name) !== '__proto__' && !(memberKey(p.name) === key && notNumber(p.initializer))
+                : (memberKey(p.name) ?? key) !== key),
+          )
+        : type
+          ? !this.accessor(type, key) && (!ts.isNewExpression(node) || !!this.declaration(type, ts.isClassDeclaration))
+          : !strict && !declared && (!ts.isNewExpression(node) || cloned(node.expression));
+      if (!plain) throw new Error('Cannot tell whether ' + key + ' is a data field of ' + text + '. ' + declareClass);
+    }
+  }
+
+  // The object in a field that has no modeled type must be known to hold `key`
+  // as data. A field that the module never stores is an input that the caller
+  // supplies, as is an object whose class cannot be found.
+  through(type: ClassRef | undefined, field: string, key: string) {
+    if (type && (type.record || type.element || this.field(type, field))) return;
+    const declared = type && this.fieldTypeNode(type, field);
+    if (declared) {
+      if (key === 'length' && containerType(declared)) return;
+      throw new Error(
+        'Cannot tell whether ' + key + ' is a data field of ' + field + ': ' + declared.getText() + '. ' + declareClass,
+      );
+    }
+    const values = this.stored(type, field);
+    if (values.includes('unseen'))
+      throw new Error(
+        `Cannot tell whether ${key} is a data field of ${field}, which this file also stores. ${declareClass}`,
+      );
+    const seen = values.filter((value) => value !== 'unseen');
+    for (const value of seen) this.plainValue(value, key, true);
+    // A field declared without a value holds undefined.
+    const cls = type && this.classDeclaration(type);
+    const mentioned = seen.length > 0 || (!!cls && [...this.chain(cls)].some((c) => this.fieldDeclaration(c, field)));
+    if (mentioned && seen.flatMap(results).every(isAbsent))
+      throw new Error(
+        `Cannot tell whether ${key} is a data field of ${field}, which only holds null or undefined. ${declareClass}`,
+      );
+  }
+
+  // Every value that a class and its base classes give the field `key`, and
+  // every value that their files or a checked file store under that name.
+  private stored(type: ClassRef | undefined, key: string): Stored[] {
+    const cls = type && this.classDeclaration(type);
+    const chain = cls ? [...this.chain(cls)] : [];
+    const files = new Set([...chain.map((c) => c.getSourceFile()), ...this.others()]);
+    return [
+      ...chain.flatMap((c) => storedValues(c, key)),
+      ...[...files]
+        .flatMap((file) => moduleWrites(file).stores.get(key) ?? [])
+        .filter((value) => value === 'unseen' || !type || this.mayStore(value, type)),
+    ];
+  }
+
+  // Whether a module-wide store may reach an instance of `type`. In a class,
+  // `this.key = value` only reaches instances of that class and of `type` if
+  // the class derives from it.
+  private mayStore(value: ts.Expression, type: ClassRef) {
+    const { left } = value.parent as Partial<ts.BinaryExpression>;
+    let cls: ts.ClassLikeDeclaration | undefined =
+      left && (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left))
+        ? instanceClass(left.expression)
+        : undefined;
+    const target = this.classDeclaration(type);
+    const seen = new Set<ts.ClassLikeDeclaration>();
+    while (cls && !seen.has(cls)) {
+      seen.add(cls);
+      if (cls === target || !cls.heritageClauses) return cls === target;
+      const base = this.base(cls);
+      if (!base || (!target && base.name === type.name)) return true;
+      cls = this.classDeclaration(base);
+    }
+    return true;
+  }
+
+  // The name denotes a class expression, a function, or another type, in its own file.
+  private bound({ file, name }: ClassRef) {
+    const aliases = (tag: ts.JSDocTag) => {
+      if (!ts.isJSDocTypedefTag(tag) || tag.name?.getText() !== name) return false;
+      const type = tag.typeExpression;
+      // Only a list of properties, or an object type, declares data. `imported`
+      // answers for an import.
+      return (
+        !!type &&
+        !ts.isJSDocTypeLiteral(type) &&
+        !ts.isTypeLiteralNode(type.type) &&
+        !/^Object$|^import\s*\(/.test(type.type.getText())
+      );
+    };
+    return [...file.statements, file.endOfFileToken].some(
+      (node) =>
+        (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => d.name.getText() === name)) ||
+        (ts.isFunctionDeclaration(node) && node.name?.text === name) ||
+        node
+          .getChildren(file)
+          .filter(ts.isJSDoc)
+          .some((doc) => doc.tags?.some(aliases)),
+    );
+  }
+
+  /** Whether the name is that of a class that the JavaScript form of a TypeScript file cannot show. */
+  hasNoForm({ file, name }: ClassRef) {
+    return file.statements.some(
+      (node) =>
+        ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text === otherClass &&
+        importsName(node.importClause, name),
+    );
+  }
+
+  // The name comes from another module, through an import or a JSDoc typedef.
+  private imported({ file, name }: ClassRef) {
+    return [...file.statements, file.endOfFileToken].some(
+      (node) =>
+        (ts.isImportDeclaration(node) && importsName(node.importClause, name)) ||
+        node
+          .getChildren(file)
+          .filter(ts.isJSDoc)
+          .flatMap((doc) => [...(doc.tags ?? [])])
+          .some(
+            (tag) =>
+              (ts.isJSDocImportTag(tag) && importsName(tag.importClause, name)) ||
+              (ts.isJSDocTypedefTag(tag) && tag.name?.getText() === name && /\bimport\s*\(/.test(tag.getText())),
+          ),
+    );
+  }
+
+  // Without a class, or for an interface, a field is data by assumption. Do
+  // not assume it when a class at hand says otherwise.
+  private undeclared(type: ClassRef | undefined, key: string) {
+    for (const file of new Set([...(type ? [type.file] : []), ...this.roots, ...this.files.values()]))
+      for (const cls of file.statements)
+        if (ts.isClassDeclaration(cls) && cls.members.some((m) => ts.isAccessor(m) && memberKey(m.name) === key))
+          throw new Error(
+            key +
+              ' is an accessor of ' +
+              (cls.name?.text ?? 'a class') +
+              '. Declare the class of the object it is read from',
+          );
+  }
+
   // Only explicitly typed object fields can be receivers. Bare numeric
-  // coordinates continue to use the ordinary stable-field model.
+  // coordinates continue to use the ordinary stable-field model. A string
+  // result names a scalar: a numeric type or `boolean`.
   field(type: ClassRef, key: string) {
-    return fieldType(this.fieldTypeNode(type, key));
+    const declared = fieldType(this.fieldTypeNode(type, key));
+    return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
   }
 
-  // A field declared `@type {Array<number>}` is dense numeric storage.
-  numberArray(type: ClassRef, key: string) {
-    return isNumberArray(this.fieldTypeNode(type, key));
+  /** Refuse a field of a generic class if some code gives it a value of another type. */
+  checkStores(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    if (!cls || this.fieldTypeNode(type, key)) return;
+    const problem = this.consult(() => this.misfit(cls, key));
+    if (problem) throw new Error(problem);
   }
 
+  // A field read as a number must not be declared as something else. A union
+  // of names may list numeric constants, as in `@type {(Once|Repeat)}`.
+  checkNumber(type: ClassRef | undefined, key: string) {
+    const node = type && this.fieldTypeNode(type, key);
+    const cls = type && this.classDeclaration(type);
+    if (node && !unionMembers(node).every((t) => this.numeric(t)))
+      throw new Error(
+        `Field ${key} has the type ${node.getText()}, which is not modeled as a number. ` +
+          'If it lists numeric constants, import their names with `import` or `@import`',
+      );
+    if (!cls) return;
+    this.consult(() => this.checkStored(cls, key, node));
+    if (node) return;
+    const problem = this.consult(() => this.misfit(cls, key));
+    if (problem) throw new Error(problem);
+    for (const file of this.filesOf(cls))
+      for (const { key: name, node, object } of fieldChanges(file))
+        if (name === key && fromPattern(node) && this.consult(() => this.mayHold(object, cls)) === true)
+          throw new Error(
+            `Field ${key} gets a value from a pattern or a loop in ${this.place(node)}. Declare its type`,
+          );
+    // Without a declared type, the field must hold some value.
+    const chain = [...this.chain(cls)];
+    const values = chain.flatMap((c) => storedValues(c, key));
+    const bare = (m: ts.ClassElement) => ts.isPropertyDeclaration(m) && !isStaticMember(m) && memberKey(m.name) === key;
+    if (values.length) return;
+    if (chain.some((c) => c.members.some(bare)))
+      throw new Error('Field ' + key + ' is undefined until something assigns it. Declare its type');
+    for (const c of chain) {
+      const value = contradiction(c.getSourceFile(), key);
+      if (value)
+        throw new Error('Field ' + key + ' holds ' + value.getText() + ', which is not a number. Declare its type');
+    }
+  }
+
+  // The values that a class stores must not contradict that a field is a number.
+  // Without a declared type, a value that looks like something else counts too.
+  private checkStored(cls: ts.ClassDeclaration, key: string, node: ts.TypeNode | undefined) {
+    const own = node ? [] : [...this.chain(cls)].flatMap((c) => storedValues(c, key));
+    const held = this.program()
+      // TypeScript itself checks what the other files store.
+      .filter((file) => javascriptFile.test(file.fileName))
+      .flatMap((file) => placesOf(file).get(key) ?? [])
+      .filter((place) => this.mayHold(place.object, cls) === true)
+      .flatMap((place) => placeValue(place) ?? []);
+    const wrong = ({ types, cls: instance, literal }: Origin) =>
+      types
+        ? !types.every((t) => typeParameter(t) || this.numeric(t))
+        : !!instance || (!!literal && !isNumeric(literal));
+    const value = [...own, ...held].find((v) => (!node && notNumber(v)) || this.origins(v).some(wrong));
+    if (value)
+      throw new Error(
+        node
+          ? `Field ${key} is declared as ${node.getText()} but holds ${value.getText()}, which has another type. Declare one type`
+          : `Field ${key} holds ${value.getText()}, which is not a number. Declare its type`,
+      );
+  }
+
+  // A layout contract states the container of a field. The class must not say
+  // that the field holds another one: a store into it could round the value.
+  checkContainer(type: ClassRef | undefined, key: string, expected: 'Array' | 'Float64Array') {
+    if (!type || type.record || type.element) return;
+    const cls = this.classDeclaration(type);
+    if (!cls) return;
+    const declared = containerType(this.fieldTypeNode(type, key));
+    const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
+    for (const found of [declared, ...values.map(containerOf)])
+      if (found && found !== expected)
+        throw new Error('Field ' + key + ' holds ' + found + ', but the contract needs ' + expected);
+    // The declared type of a field is compared with every store where the field is found.
+    const problem =
+      !declared && this.consult(() => this.findDisagreement(cls, key, undefined, [expected]) ?? this.misfit(cls, key));
+    if (problem) throw new Error(problem);
+  }
+
+  // Both names denote the same declaration, or the same undeclared host type.
+  // The checked file is read again if another module leads back to it.
+  sameType(a: ClassRef, b: ClassRef) {
+    if (a.record || b.record) return false;
+    const [x, y] = [this.classDeclaration(a), this.classDeclaration(b)];
+    if (!x || !y) return x === y && a.name === b.name;
+    return (
+      x === y ||
+      (x.name?.text === y.name?.text && resolve(x.getSourceFile().fileName) === resolve(y.getSourceFile().fileName))
+    );
+  }
+
+  /** Why a field can have no value in a new object, although its type does not say so. */
+  unset(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    return cls && this.checked?.unsetField?.(cls.getSourceFile().fileName, cls.name!.text, key);
+  }
+
+  // A field holds null or undefined only if its declaration says so.
+  nullable(type: ClassRef, key: string) {
+    return nullableDomain(this.fieldTypeNode(type, key));
+  }
+
+  // Where a class creates one of its own fields: a property declaration or a
+  // top-level constructor assignment. `value` is the initial value, if any.
+  private fieldDeclaration(cls: ts.ClassDeclaration, key: string): { value?: ts.Expression } | undefined {
+    for (const m of cls.members) {
+      if (ts.isPropertyDeclaration(m) && !isStaticMember(m) && ts.isIdentifier(m.name) && m.name.text === key)
+        return { value: m.initializer };
+      if (!ts.isConstructorDeclaration(m)) continue;
+      for (const s of m.body?.statements ?? [])
+        if (
+          ts.isExpressionStatement(s) &&
+          ts.isBinaryExpression(s.expression) &&
+          s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          isOwnField(s.expression.left, key)
+        )
+          return { value: s.expression.right };
+    }
+  }
+
+  // Whether reading `key` from an instance of a known class yields plain data.
+  // A base class could supply an accessor, and so could any other member of
+  // that name, so both are refused. Instances are assumed not to be redefined.
+  dataField(type: ClassRef, key: string) {
+    const cls = this.classDeclaration(type);
+    return (
+      !!cls &&
+      !cls.heritageClauses &&
+      key !== '__proto__' &&
+      cls.members.every(
+        (m) =>
+          !m.name ||
+          (!ts.isComputedPropertyName(m.name) &&
+            (m.name.text !== key || (ts.isPropertyDeclaration(m) && !isStaticMember(m)))),
+      ) &&
+      !!this.fieldDeclaration(cls, key) &&
+      !this.accessor(type, key)
+    );
+  }
+
+  // A field holds an ordinary array if its declared type says so. Without a
+  // declared type, a declaration that creates an array literal says the same.
+  arrayField(type: ClassRef, key: string) {
+    const declared = this.fieldTypeNode(type, key);
+    const ref = namedType(declared);
+    if (declared) return ts.isArrayTypeNode(declared) || (!!ref && globalName(ref) === 'Array');
+    const cls = this.classDeclaration(type);
+    const value = cls && this.fieldDeclaration(cls, key)?.value;
+    return !!value && ts.isArrayLiteralExpression(value);
+  }
+
+  // The declared type of a field. It must cover every other type that the
+  // checked code gives the field, since the field may hold any of them.
   fieldTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
     const cls = this.classDeclaration(type);
     if (!cls) return;
-    for (const m of cls.members) {
-      if (
-        ts.isPropertyDeclaration(m) &&
-        !m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.StaticKeyword) &&
-        m.name.getText() === key
+    const declared = this.initialTypeNode(type, key);
+    const problem = this.disagreement(cls, key, declared);
+    if (problem) throw new Error(problem);
+    return declared;
+  }
+
+  private disagreement(cls: ts.ClassDeclaration, key: string, declared: ts.TypeNode | undefined) {
+    const id = cls.getSourceFile().fileName + ' ' + cls.pos + ' ' + key;
+    if (this.problems.has(id)) return this.problems.get(id);
+    const problem = this.consult(
+      () => this.findDisagreement(cls, key, declared) ?? (declared && this.misfit(cls, key)),
+    );
+    if (!this.resolving.size) this.problems.set(id, problem);
+    return problem;
+  }
+
+  // `members` are the types that the field may hold, if a contract or an array literal says it instead of a comment.
+  private findDisagreement(
+    cls: ts.ClassDeclaration,
+    key: string,
+    declared: ts.TypeNode | undefined,
+    members = declared && unionMembers(declared),
+  ) {
+    for (const place of this.places(cls, key)) {
+      const { node, object } = place;
+      const held = this.mayHold(object, cls);
+      // A contract can state the container of a field whose type the analysis does not know, such as TypedArray.
+      const type = held === false || (members && !declared) ? undefined : placeType(node);
+      const at = held === 'unknown' ? this.resolveReceiver(node, object as ts.Expression) : '';
+      if (type) {
+        if (declared && !this.covers(declared, type))
+          return (
+            `Field ${key} is declared as ${declared.getText()} and also as ${type.getText()}. ` +
+            (at || 'Declare one type')
+          );
+        // A plain number is what a field without a type holds.
+        if (!declared && type.kind !== ts.SyntaxKind.NumberKeyword)
+          return (
+            `Field ${key} is declared as ${type.getText()} outside the top level of the constructor of its class. ` +
+            (at || 'Declare the type there or on a class field')
+          );
+      }
+      // A value stored through an unknown receiver is assumed to fit, since `data.color = this.color.getHex()` commonly
+      // fills a plain object.
+      if (!members || held !== true) continue;
+      const value = placeValue(place);
+      const clash = value && this.origins(value).find((origin) => this.clashes(members, origin));
+      if (clash || (value && !hasContract(node) && members.every((type) => excludes(type, value))))
+        return (
+          `Field ${key} is ${declared ? 'declared as ' + declared.getText() : 'an array'} but holds ${value.getText()}, which ` +
+          (!clash || clash.types || !this.namesClass(members)
+            ? 'has another type. Declare one type'
+            : 'is not an instance of that class. Store one made with new. If plain objects are meant, declare an interface')
+        );
+    }
+  }
+
+  // A type error of TypeScript in code that stores a value in the field, or in a variable that such code uses.
+  private misfit(cls: ts.ClassDeclaration, key: string) {
+    for (const file of this.filesOf(cls)) {
+      const misfits = this.checked?.read(file).misfits() ?? [];
+      if (!misfits.length) continue;
+      for (const { key: name, node, object } of fieldChanges(file)) {
+        if (name !== key) continue;
+        const first = misfitOf(node, misfits);
+        if (!first || this.mayHold(object, cls) !== true) continue;
+        return `Field ${key} is given a value of another type in ${this.place(node)}: ${first.message}`;
+      }
+    }
+    return this.checked?.wrongStore?.(cls, key);
+  }
+
+  private filesOf(cls: ts.ClassDeclaration) {
+    return new Set([...this.lineage(cls).map((c) => c.getSourceFile()), ...this.others()]);
+  }
+
+  private places(cls: ts.ClassDeclaration, key: string) {
+    return [...this.filesOf(cls)].flatMap((file) => placesOf(file).get(key) ?? []);
+  }
+
+  // The line of a node, for a message about the checked file.
+  private place(node: ts.Node) {
+    const file = node.getSourceFile();
+    const line =
+      this.checked?.line(file, node.getStart()) ?? file.getLineAndCharacterOfPosition(node.getStart()).line + 1;
+    return `line ${line}` + (this.roots.includes(file) ? '' : ` of ${shortName(file)}`);
+  }
+
+  // How to settle that the class of a receiver is unknown.
+  private resolveReceiver(node: ts.Node, object: ts.Expression) {
+    const name = object.getText();
+    return (
+      `The assignment to ${node.getText()} in ${this.place(node)} may reach this field, because the class of ${name} is unknown. ` +
+      (name === 'this' ? 'Use an arrow function here' : `Declare the type of ${name} with a class that can be found`)
+    );
+  }
+
+  // Whether an object may be an instance of `cls` or share its fields. A class
+  // stands for its instances.
+  private mayHold(object: TypedPlace['object'], cls: ts.ClassDeclaration): boolean | 'unknown' {
+    if (ts.isClassLike(object)) return this.related(object, cls);
+    const classes = this.classesOf(object);
+    return classes ? classes.some((c) => this.related(c, cls)) : 'unknown';
+  }
+
+  /** The same, also if the code gives the object the type of another class with the same shape. */
+  private mayBe(object: TypedPlace['object'], cls: ts.ClassDeclaration, node?: ts.Node) {
+    if (this.mayHold(object, cls) !== false) return true;
+    const classes = ts.isClassLike(object) ? [object] : (this.classesOf(object) ?? []);
+    // These run only for a new object of the other class.
+    const creates = node && ts.findAncestor(node, (n) => ts.isConstructorDeclaration(n) || ts.isPropertyDeclaration(n));
+    if (creates && classes.includes(creates.parent as ts.ClassLikeDeclaration)) return false;
+    const seen = this.checked?.seenAs?.(classPlace(cls));
+    return classes.some((c) => seen?.has(classPlace(c)));
+  }
+
+  private related(other: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) {
+    return includesClass(this.lineage(cls), other) || this.mayDerive(other, cls);
+  }
+
+  // The classes of which an object may be an instance, without their derived
+  // classes, or undefined if they are unknown.
+  private classesOf(object: ts.Expression): ts.ClassLikeDeclaration[] | undefined {
+    const all: ts.ClassLikeDeclaration[] = [];
+    for (const { types, cls, literal } of this.origins(object)) {
+      const found = cls ? [cls] : types ? this.typeClasses(types) : literal && [];
+      if (!found) return;
+      all.push(...found);
+    }
+    return all;
+  }
+
+  private typeClasses(types: Member[]): ts.ClassLikeDeclaration[] | undefined {
+    const all: ts.ClassLikeDeclaration[] = [];
+    for (const member of types) {
+      const kind = this.kindOf(member);
+      if (!kind) return;
+      if (typeof kind !== 'string') all.push(kind);
+    }
+    return all;
+  }
+
+  // The class that a type names, or the kind of value it holds, if it is known.
+  private kindOf(type: Member): ts.ClassDeclaration | string | undefined {
+    if (typeof type === 'string') return type;
+    // A type of TypeScript under a numeric name says nothing about the value, and is no error in a file that is not checked.
+    const own = (s: ts.Statement) =>
+      (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) && s.name.text === type.getText();
+    if (!type.getSourceFile().statements.some(own) && jsdocNumericName(type)) return 'number';
+    const kind = literalKinds.get(ts.isLiteralTypeNode(type) ? type.literal.kind : type.kind);
+    if (kind) return kind;
+    if (elementType(type)) return 'Array';
+    const ref = namedType(type);
+    return ref && this.kindOfName(ref);
+  }
+
+  private kindOfName(ref: ClassRef): ts.ClassDeclaration | string | undefined {
+    if (this.bound(ref) || typedef(ref)) return;
+    let cls: ts.ClassDeclaration | undefined;
+    try {
+      cls = this.classDeclaration(ref);
+    } catch {
+      // It is a class that cannot be read, also under the name of a built-in object.
+      return;
+    }
+    // Any object of its shape may stand for an interface.
+    if (cls) return ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural') ? undefined : cls;
+    const name = globalName(ref);
+    return name && builtin(name);
+  }
+
+  // The class or function that a name denotes, or undefined if its module
+  // cannot be read or may replace it.
+  private known<T>(find: () => T): T | undefined {
+    try {
+      return find();
+    } catch {
+      return;
+    }
+  }
+
+  private namesClass(types: Member[]) {
+    return types.some((type) => typeof this.kindOf(type) === 'object');
+  }
+
+  /** Whether a type names a class or a built-in object, such as an array. */
+  private namesObject(types: Member[]) {
+    return types.some((type) => {
+      const kind = this.kindOf(type);
+      return !!kind && !(typeof kind === 'string' && primitive.has(kind));
+    });
+  }
+
+  // Whether the declared type or the class of a value is certainly outside the
+  // declared type of its field. A literal is no instance of a class, even if it
+  // has the same members. Projections judge null and undefined in a field for an
+  // object where they read the field.
+  private clashes(declared: Member[], { types, cls, literal }: Origin): boolean {
+    const kinds = declared.map((m) => this.kindOf(m));
+    if (!kinds.every(Boolean)) return false;
+    const outside = (kind: ts.ClassLikeDeclaration | string | undefined) =>
+      !!kind &&
+      !kinds.some((k) =>
+        typeof k === 'string' || typeof kind === 'string' ? k === kind : this.related(kind, k as ts.ClassDeclaration),
+      );
+    if (cls) return outside(cls);
+    if (literal) return !(isAbsent(literal) && this.namesObject(declared)) && outside(literalKind(literal) ?? 'object');
+    const element = (type: Member) => (typeof type === 'string' ? undefined : elementType(type));
+    const elements = declared.map(element).filter((type) => !!type);
+    return !!types?.some((type) => {
+      const own = element(type);
+      const items = own && { types: unionMembers(own) };
+      return (
+        (typeof type !== 'string' && outside(this.kindOf(type))) ||
+        (!!items && elements.length > 0 && elements.every((e) => this.clashes(unionMembers(e), items)))
+      );
+    });
+  }
+
+  // Whether a type names a number. With `some`, whether a value of the type may be a number, null or undefined.
+  private numeric(type: Member, members?: 'every' | 'some', seen?: readonly ts.Node[]): boolean {
+    const some = members === 'some';
+    const kind = this.kindOf(type);
+    if (kind) return kind === 'number' || (some && (kind === 'null' || kind === 'undefined'));
+    if (typeof type === 'string') return false;
+    if (some && ts.isIntersectionTypeNode(type)) return type.types.some((t) => this.numeric(t, members, seen));
+    if (!ts.isTypeReferenceNode(type)) return some && !objectTypes.has(type.kind);
+    if (type.typeArguments && !some) return false;
+    const ref = namedType(type);
+    if (typeParameter(type)) return some;
+    return ref ? this.numericName(ref, members, seen) : some;
+  }
+
+  // Whether a value of a named type may be a number, null or undefined.
+  mayBeNumber(ref: ClassRef) {
+    if (ref.record || ref.element) return false;
+    const kind = this.kindOfName(ref);
+    return kind ? kind === 'number' : !ref.generic && this.numericName(ref, 'some');
+  }
+
+  private numericName(ref: ClassRef, members: 'every' | 'some' = 'every', seen: readonly ts.Node[] = []): boolean {
+    if (['Object', 'Function'].includes(globalName(ref) ?? '') || this.classDeclaration(ref)) return false;
+    const alias = typedef(ref);
+    if (
+      !alias ||
+      (ts.isJSDocTypedefTag(alias) && alias.typeExpression && !ts.isJSDocTypeLiteral(alias.typeExpression))
+    ) {
+      const target = alias && (alias as ts.JSDocTypedefTag).typeExpression;
+      const inner = target && !ts.isJSDocTypeLiteral(target) ? target.type : undefined;
+      if (!inner || /\bimport\s*\(/.test(inner.getText()))
+        return members === 'some' || this.shownNumber(ref, inner, seen);
+      if (seen.includes(inner)) return members === 'some';
+      return unionMembers(inner)[members]((m) => this.numeric(m, members, [...seen, inner]));
+    }
+    // A `@typedef` without a type can be anything.
+    return members === 'some' && ts.isJSDocTypedefTag(alias) && !alias.typeExpression;
+  }
+
+  // Whether a name that is no class and no type of its file is a numeric constant or a numeric type. A module that the
+  // file imports can show that, also if it is another name that the file imports from there.
+  private shownNumber({ file, name }: ClassRef, type: ts.TypeNode | undefined, seen: readonly ts.Node[]): boolean {
+    const shows = (from: ts.SourceFile, module: ts.Expression | undefined, name: string, paths: string[]): boolean => {
+      const path = module && ts.isStringLiteral(module) && importedScript(from.fileName, module.text);
+      if (!path) return false;
+      const target = paths.includes(path) ? undefined : this.known(() => this.load(path));
+      if (!target) return false;
+      const ref = { file: target, name };
+      if (typedef(ref)) return this.numericName(ref, 'every', seen);
+      if (this.known(() => this.exportedNumber(path, name, new Set([from.fileName])))) return true;
+      return target.statements.some(
+        (s) => ts.isExportDeclaration(s) && !s.exportClause && shows(target, s.moduleSpecifier, name, [...paths, path]),
+      );
+    };
+    return this.consult(() => {
+      if (type) {
+        const { argument, qualifier } = ts.isImportTypeNode(type) ? type : {};
+        const module = argument && ts.isLiteralTypeNode(argument) ? (argument.literal as ts.Expression) : undefined;
+        return !!qualifier && shows(file, module, qualifier.getText(), []);
+      }
+      if (file.statements.some((s) => ts.isModuleDeclaration(s) && s.name.text === name && isEnumValue(s))) return true;
+      const imports = [...file.statements.filter(ts.isImportDeclaration), ...importTags(file)].map((node) => {
+        const bindings = node.importClause?.namedBindings;
+        const names = bindings && ts.isNamedImports(bindings) ? [...bindings.elements] : [];
+        return { module: node.moduleSpecifier, item: names.find((item) => item.name.text === name) };
+      });
+      const own = imports.find(({ item }) => item);
+      if (own) return shows(file, own.module, (own.item!.propertyName ?? own.item!.name).text, []);
+      if (this.known(() => this.moduleNumber(file, name, new Set([file.fileName]), new Set()))) return true;
+      return (
+        !this.imported({ file, name }) &&
+        !this.bound({ file, name }) &&
+        imports.some(({ module }) => shows(file, module, name, []))
+      );
+    });
+  }
+
+  // Where the values that an expression may produce come from. `seen` stops at
+  // a value that depends on itself.
+  private origins(node: ts.Expression, givenSeen: ReadonlySet<ts.Node> = new Set()): Origin[] {
+    let seen = givenSeen;
+    const cast = castType(node);
+    if (cast && !anyType(cast)) return [typed(cast)];
+    if (seen.has(node)) return [{}];
+    seen = new Set([...seen, node]);
+    if (ts.isParenthesizedExpression(node)) return this.origins(node.expression, seen);
+    const [first, ...more] = arms(node) ?? [];
+    if (first) {
+      const sources = this.origins(first, seen);
+      const operator = ts.isBinaryExpression(node) && more.length ? node.operatorToken.getText() : '';
+      return [...(operator ? this.passed(sources, operator) : sources), ...more.flatMap((n) => this.origins(n, seen))];
+    }
+    if (node.kind === ts.SyntaxKind.ThisKeyword) {
+      const cls = instanceClass(node);
+      const member = cls && ts.findAncestor(node, ts.isClassElement);
+      if (!member) return [{}];
+      // In a static member, `this` is the class itself.
+      return isStaticMember(member) || ts.isClassStaticBlockDeclaration(member) ? [{ literal: node }] : [{ cls }];
+    }
+    if (ts.isIdentifier(node)) return this.nameOrigins(node, seen);
+    if (ts.isNewExpression(node)) return [this.created(node)];
+    if (ts.isCallExpression(node)) return this.callOrigins(node, seen);
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return this.fieldOrigins(node, seen);
+    return [notNumber(node) || ts.isNumericLiteral(node) ? { literal: node } : {}];
+  }
+
+  // The values of the left side that a logical operator lets through.
+  private passed(sources: Origin[], operator: string): Origin[] {
+    const passes = (kind: ts.ClassLikeDeclaration | string | undefined) =>
+      operator === '&&'
+        ? !kind || (typeof kind === 'string' && primitive.has(kind))
+        : kind !== 'null' && kind !== 'undefined';
+    return sources.flatMap((source) => {
+      if (source.cls) return operator === '&&' ? [] : source;
+      if (source.literal) return passes(literalKind(source.literal)) ? source : [];
+      const types = source.types?.filter((type) => passes(this.kindOf(type)));
+      return types && !types.length ? [] : { ...source, types };
+    });
+  }
+
+  // Values that a name or a field held at some time, in no known order. Only a
+  // declared type or a class tells what it may still hold.
+  private earlier(values: ts.Expression[], seen: ReadonlySet<ts.Node>) {
+    return this.unordered(values.flatMap((value) => this.origins(value, seen)));
+  }
+
+  private unordered(sources: Origin[]) {
+    return sources
+      .filter(({ literal }) => !literal || !isAbsent(literal))
+      .map((source) => (source.literal && !ts.isNewExpression(source.literal) ? {} : source));
+  }
+
+  private nameOrigins(node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
+    const names = bindingsOf(node);
+    if (!names.length) return [isAbsent(node) ? { literal: node } : {}];
+    const sources = names.flatMap((name) => this.declarationOrigins(name, node, seen));
+    // A `var` that is declared again holds the value of either declaration.
+    return names.length > 1 ? [{}, ...this.unordered(sources)] : sources;
+  }
+
+  private declarationOrigins(name: ts.Identifier, node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
+    const { parent } = name;
+    if (ts.isClassLike(parent) && !foreignWrites(name.getSourceFile()).bindings.has(name.text))
+      return [{ literal: node }];
+    if (!(ts.isParameter(parent) || ts.isVariableDeclaration(parent)) || parent.name !== name) return [{}];
+    const type = ts.getJSDocType(parent) ?? parent.type;
+    if (type) {
+      // A default takes the place of undefined.
+      const types = unionMembers(type).filter((member) => member !== 'undefined' || !parent.initializer);
+      return [ts.isVariableDeclaration(parent) ? typed(type) : { types }];
+    }
+    rejectLostValueType(name);
+    const initial = parent.initializer ? [parent.initializer] : [];
+    const later = reassigned(name);
+    if (later) return [{}, ...this.earlier([...initial, ...later], seen)];
+    const sources = initial.flatMap((value) => this.origins(value, seen));
+    // An argument may take the place of a default.
+    return ts.isParameter(parent) || !initial.length ? [{}, ...sources] : sources;
+  }
+
+  private created(node: ts.NewExpression): Origin {
+    const expression = unwrapped(node.expression);
+    let cls: ts.ClassLikeDeclaration | undefined;
+    if (ts.isClassExpression(expression)) cls = expression;
+    else if (ts.isIdentifier(expression)) {
+      const { text } = expression;
+      if (renames(expression)) return {};
+      const binding = bindingOf(expression);
+      if (!binding) return builtin(text) ? { literal: node } : {};
+      const file = node.getSourceFile();
+      const { parent } = binding;
+      const value = ts.isVariableDeclaration(parent) && parent.initializer ? unwrapped(parent.initializer) : parent;
+      if (ts.isClassLike(value) && !foreignWrites(file).bindings.has(text)) cls = value;
+      else if (ts.findAncestor(binding, (n) => ts.isFunctionLike(n) || ts.isBlock(n))) return {};
+      else cls = this.known(() => this.declaration({ file, name: text }, ts.isClassDeclaration));
+    }
+    const itself = (c: ts.ClassLikeDeclaration) => {
+      const constructor = c.members.find(ts.isConstructorDeclaration);
+      return !constructor?.body || returnsInstance(c as ts.ClassDeclaration, constructor);
+    };
+    return cls && this.lineage(cls).every(itself) ? { cls } : {};
+  }
+
+  // The declared result of a function of the module or of a method.
+  private callOrigins(node: ts.CallExpression, seen: ReadonlySet<ts.Node>): Origin[] {
+    const callee = unwrapped(node.expression);
+    let found: (ts.SignatureDeclaration | undefined)[] | undefined;
+    if (ts.isIdentifier(callee)) {
+      const name = bindingOf(callee);
+      const parent = name?.parent;
+      if (parent && ts.isFunctionDeclaration(parent)) found = [parent];
+      else if (
+        parent &&
+        ts.isVariableDeclaration(parent) &&
+        parent.initializer &&
+        ts.isFunctionLike(parent.initializer)
       )
-        return ts.getJSDocType(m);
+        found = [parent.initializer];
+      else if (parent && (ts.isImportSpecifier(parent) || ts.isImportClause(parent))) {
+        const fn = this.known(() =>
+          this.declaration({ file: node.getSourceFile(), name: callee.text }, ts.isFunctionDeclaration),
+        );
+        found = fn && [fn];
+      }
+    } else if (ts.isPropertyAccessExpression(callee)) found = this.members(callee.expression, callee.name.text, seen);
+    if (!found?.length) return [{}];
+    return found.map((fn) => (fn ? this.resultOrigin(fn) : {}));
+  }
+
+  private resultOrigin(fn: ts.SignatureDeclaration): Origin {
+    // The result is a promise or a generator.
+    if (
+      ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async ||
+      (fn as ts.MethodDeclaration).asteriskToken
+    )
+      return {};
+    const type = ts.getJSDocReturnType(fn) ?? ts.getJSDocType(fn) ?? fn.type;
+    const lost = type ? undefined : lostSignature(fn);
+    if (lost) throw new Error(lost);
+    return type ? typed(type) : {};
+  }
+
+  // The methods or getters of a name that an object may have.
+  private members(object: ts.Expression, key: string, seen: ReadonlySet<ts.Node>) {
+    const owners = this.owners(object, seen);
+    return owners?.flatMap((owner) => {
+      for (const cls of this.lineage(owner)) {
+        const named = cls.members.filter((m) => m.name && !isStaticMember(m) && memberKey(m.name) === key);
+        if (!named.length) continue;
+        const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
+        // A call can take any overload, so the result is known only if all declare the same one.
+        const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
+        return new Set(overloads.map((m) => (ts.getJSDocReturnType(m) ?? m.type)?.getText())).size > 1
+          ? [undefined]
+          : overloads.slice(0, 1);
+      }
+      return [];
+    });
+  }
+
+  private owners(object: ts.Expression, seen: ReadonlySet<ts.Node>) {
+    const all: ts.ClassLikeDeclaration[] = [];
+    for (const { types, cls } of this.origins(object, seen)) {
+      const found = cls ? [cls] : types && this.typeClasses(types);
+      if (!found) return;
+      all.push(...found);
+    }
+    return all;
+  }
+
+  // The fields whose types are being found, and what is known without them.
+  private resolving = new Set<string>();
+  private fields = new Map<string, Origin[]>();
+  private problems = new Map<string, string | undefined>();
+  private fieldOrigins(
+    node: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+    seen: ReadonlySet<ts.Node>,
+  ): Origin[] {
+    const key = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : undefined;
+    if (key === undefined)
+      return this.origins(node.expression, seen).flatMap(({ types }) =>
+        (types ?? ['null' as const]).map((type) => {
+          const element = typeof type === 'string' ? undefined : elementType(type);
+          return element ? typed(element) : {};
+        }),
+      );
+    const owners = this.owners(node.expression, seen);
+    if (!owners?.length) return [{}];
+    const getters = this.members(node.expression, key, seen)!.filter((m) => !!m && ts.isGetAccessorDeclaration(m));
+    if (getters.length) return getters.map((getter) => this.resultOrigin(getter));
+    return owners.flatMap((owner) => this.declaredOrigins(owner, key));
+  }
+
+  private declaredOrigins(owner: ts.ClassLikeDeclaration, key: string): Origin[] {
+    if (!ts.isClassDeclaration(owner) || !owner.name || owner.parent !== owner.getSourceFile()) return [{}];
+    const ref = { file: owner.getSourceFile(), name: owner.name.text };
+    const id = ref.file.fileName + ' ' + ref.name + ' ' + key;
+    const cached = this.fields.get(id);
+    if (cached) return cached;
+    // A field that is needed to find itself is unknown.
+    // ponytail: so is one behind more than two others, which bounds the search. Declare its type to go further.
+    if (this.resolving.has(id) || this.resolving.size > 2) return [{}];
+    this.resolving.add(id);
+    try {
+      const found = this.findOrigins(owner, ref, key);
+      if (this.resolving.size === 1) this.fields.set(id, found);
+      return found;
+    } finally {
+      this.resolving.delete(id);
+    }
+  }
+
+  private findOrigins(owner: ts.ClassDeclaration, ref: ClassRef, key: string): Origin[] {
+    const type = this.initialTypeNode(ref, key);
+    if (type) return [this.disagreement(owner, key, type) ? {} : typed(type)];
+    const places = this.places(owner, key).filter(({ object }) => this.mayHold(object, owner) !== false);
+    const values = places.filter(({ node }) => !ts.isPropertyDeclaration(node) || node.initializer).map(placeValue);
+    const known = values.filter((value) => !!value);
+    const unseen = !known.length || known.length < values.length || this.stored(ref, key).includes('unseen');
+    return [...(unseen ? [{}] : []), ...this.earlier(known, new Set())];
+  }
+
+  private mayDerive(from: ts.ClassLikeDeclaration, cls: ts.ClassDeclaration) {
+    const classes = this.lineage(from);
+    if (includesClass(classes, cls)) return true;
+    const last = classes.at(-1)!;
+    const base = last.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+    // A parameter or a local alias may denote this class. A global or a class of a package does not.
+    let root = base;
+    while (root && ts.isPropertyAccessExpression(root)) root = root.expression;
+    return !!root && !(ts.isIdentifier(root) && foreignName(last.getSourceFile(), root.text));
+  }
+
+  // A class and those of its base classes that can be found, most derived first.
+  private lineage(cls: ts.ClassLikeDeclaration) {
+    const classes: ts.ClassLikeDeclaration[] = [cls];
+    for (;;) {
+      const base = this.base(classes.at(-1)!);
+      const next = base && this.known(() => this.classDeclaration(base));
+      if (!next || includesClass(classes, next)) return classes;
+      classes.push(next);
+    }
+  }
+
+  // Whether every value of `type` is also a value of `declared`.
+  private covers(declared: ts.TypeNode, type: ts.TypeNode): boolean {
+    const same = (a: Member, b: Member): boolean => {
+      if (typeof a === 'string' || typeof b === 'string') return a === b;
+      // One spelling means one thing in a file, also if its module cannot be loaded.
+      if (a.getSourceFile() === b.getSourceFile() && sameSpelling(a, b)) return true;
+      const [x, y] = [elementType(a), elementType(b)];
+      return x && y ? this.covers(x, y) && this.covers(y, x) : this.sameDeclaredType(a, b);
+    };
+    const members = unionMembers(declared);
+    return unionMembers(type).every((t) => members.some((d) => same(d, t)));
+  }
+
+  // The type that a class field or the top level of a constructor declares. It
+  // holds for every class derived from the one that declares it, also where a
+  // derived class assigns the field without a type.
+  private initialTypeNode(type: ClassRef, key: string): ts.TypeNode | undefined {
+    const cls = this.classDeclaration(type);
+    if (!cls) return;
+    const own = this.ownTypeNode(cls, key);
+    const base = this.base(cls);
+    const inherited = base && this.initialTypeNode(base, key);
+    if (own && inherited && !(this.covers(own, inherited) && this.covers(inherited, own)))
+      throw new Error(
+        `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
+          'Declare one type',
+      );
+    return own ?? inherited;
+  }
+
+  private sameDeclaredType(a: ts.TypeNode, b: ts.TypeNode) {
+    const [x, y] = [namedType(a), namedType(b)];
+    if (x && y && !x.element && !x.generic && !y.element && !y.generic) return this.sameType(x, y);
+    return sameSpelling(a, b);
+  }
+
+  private ownTypeNode(cls: ts.ClassLikeDeclaration, key: string): ts.TypeNode | undefined {
+    for (const m of cls.members) {
+      if (ts.isPropertyDeclaration(m) && !isStaticMember(m) && memberKey(m.name) === key) {
+        const type = declaredType(m);
+        if (type) return type;
+      }
       if (!ts.isConstructorDeclaration(m)) continue;
       for (const s of m.body?.statements ?? []) {
         if (
@@ -380,31 +2412,126 @@ export class Methods {
             entry.initializer.properties.filter((p) => p.name?.getText() === 'value').length !== 1
           )
             throw new Error('Expected an unambiguous data descriptor for ' + key);
-          return ts.getJSDocType(entry);
+          return declaredType(entry);
         }
-        if (
-          !ts.isExpressionStatement(s) ||
-          !ts.isBinaryExpression(s.expression) ||
-          s.expression.left.getText() !== 'this.' + key
-        )
+        if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression) || !isOwnField(s.expression.left, key))
           continue;
-        return ts.getJSDocType(s) ?? ts.getJSDocType(s.expression);
+        const type = declaredType(s);
+        if (type) return type;
       }
     }
   }
 }
 
-// Omitting declarations must not turn a local binding into a built-in.
-export function checkBindings(node: ts.Node): void {
-  if (
-    ts.isIdentifier(node) &&
-    /^(Math|Number|Object|Symbol|NaN|Infinity|undefined)$/.test(node.text) &&
-    'name' in node.parent &&
-    node.parent.name === node &&
-    !ts.isPropertyAccessExpression(node.parent)
+/**
+ * Whether code has a `$` or an escape in a name or a comment. The names of a projection use `$`, and an escape can spell
+ * any name. In the text of a string, a template or a regular expression they are harmless, unless a string names a member.
+ */
+export function reserved(code: ts.Node): boolean {
+  const start = code.getStart();
+  const chars = code.getText().split('');
+  const visit = (node: ts.Node): void => {
+    let outer = node;
+    while (wrapper(outer.parent)) outer = outer.parent;
+    const { parent } = outer;
+    const key =
+      ts.isComputedPropertyName(parent) ||
+      (ts.isElementAccessExpression(parent) && parent.argumentExpression === outer) ||
+      ('name' in parent && parent.name === node);
+    if ((ts.isLiteralExpression(node) && !key) || ts.isTemplateMiddleOrTemplateTail(node) || ts.isTemplateHead(node))
+      chars.fill('', node.getStart() - start, node.end - start);
+    ts.forEachChild(node, visit);
+  };
+  visit(code);
+  return /[$\\]/.test(chars.join(''));
+}
+
+// Whether a type is a parameter that a `@template` tag around it declares.
+function typeParameter(type: Member) {
+  const declares = (tag: ts.JSDocTag) =>
+    ts.isJSDocTemplateTag(tag) && tag.typeParameters.some(({ name }) => name.text === (type as ts.TypeNode).getText());
+  return typeof type !== 'string' && !!ts.findAncestor(type, (node) => ts.getJSDocTags(node).some(declares));
+}
+
+// Whether the solver checks the stores in the class member or function around a node.
+function hasContract(node: ts.Node) {
+  const member = ts.findAncestor(node, (n) => ts.isClassElement(n) || ts.isFunctionDeclaration(n));
+  return !!member && hasContractTag(member);
+}
+
+// Whether a numeric literal is outside an integer type.
+function excludes(type: Member, value: ts.Expression) {
+  const domain = typeof type === 'string' ? undefined : integerDomain(jsdocNumericName(type));
+  const negative = ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.MinusToken;
+  const literal = negative ? value.operand : value;
+  if (!ts.isNumericLiteral(literal)) return false;
+  const number = Number(literal.text) * (negative ? -1 : 1);
+  return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
+}
+
+/**
+ * An error in the code around a store, or where a variable that this code uses gets a wrong value. Set `value` to follow
+ * only the variables in it.
+ */
+export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.Expression) {
+  const whole = around(node);
+  // The code that gives a variable its value, without the functions in it, which do not run there.
+  const givers = new Set<ts.Node>();
+  const add = (giver: ts.Node): void => {
+    if (giver === whole || givers.has(giver)) return;
+    givers.add(giver);
+    const { parent } = ts.isVariableDeclaration(giver) ? giver.parent : giver;
+    if (ts.isForOfStatement(parent)) add(parent.expression);
+    follow(giver);
+  };
+  const follow = (inner: ts.Node): void => {
+    const binding = ts.isIdentifier(inner) && bindingOf(inner);
+    if (binding)
+      for (const use of namesOf(inner.getSourceFile()).get(inner.text)!)
+        if (use === binding || (bindingOf(use) === binding && fills(use))) add(around(use));
+    ts.forEachChild(inner, (child) =>
+      ts.isFunctionLike(child) && !(whole.pos <= child.pos && child.end <= whole.end) ? undefined : follow(child),
+    );
+  };
+  const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
+  if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
+  follow(value ?? whole);
+  const given = (giver: ts.Node, misfit: Misfit): boolean =>
+    within(giver, misfit) &&
+    !ts.isFunctionLike(giver) &&
+    !ts.forEachChild(giver, (child) => within(child, misfit) && !given(child, misfit));
+  // The solver knows the contract, as in `@requires value !== null`.
+  const proven = hasContract(node);
+  // `const te = this.elements; te[0] = n11` is how math code stores its parameters. If a parameter has several types or is
+  // optional, it is trusted that the caller gives one that fits. A store in the field itself is not.
+  const alias = ts.isIdentifier(node);
+  return misfits.find(
+    (misfit) =>
+      !(proven && misfit.provable) &&
+      !(alias && misfit.parameter) &&
+      (within(whole, misfit) || [...givers].some((giver) => given(giver, misfit))),
+  );
+}
+
+/** Whether code gives a variable or a part of the object in it another value, as in `o.a.b = 1`. */
+function fills(use: ts.Expression): boolean {
+  const { parent } = use;
+  const part =
+    (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === use;
+  return changed(use) || (part && fills(parent));
+}
+
+/** The statement or variable that a node belongs to, without a keyword such as `return`. */
+function around(node: ts.Node) {
+  let whole = node;
+  while (
+    !ts.isVariableDeclaration(whole) &&
+    !ts.isStatement(whole.parent) &&
+    !ts.isFunctionLike(whole.parent) &&
+    !ts.isClassLike(whole.parent)
   )
-    throw new Error('Shadowed intrinsics are unsupported in isolated mode');
-  ts.forEachChild(node, checkBindings);
+    whole = whole.parent;
+  return whole;
 }
 
 function numericExpression(node: ts.Expression | undefined): string {
@@ -412,7 +2539,9 @@ function numericExpression(node: ts.Expression | undefined): string {
   if (ts.isNumericLiteral(node)) return node.getText();
   if (ts.isPropertyAccessExpression(node) && node.getText() === 'Math.PI') return String(Math.PI);
   if (ts.isParenthesizedExpression(node)) return numericExpression(node.expression);
-  if (ts.isBinaryExpression(node) && ['+', '-', '*', '/'].includes(node.operatorToken.getText()))
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
+    return '(-' + numericExpression(node.operand) + ')';
+  if (ts.isBinaryExpression(node) && ['+', '-', '*', '/', '<<', '|'].includes(node.operatorToken.getText()))
     return (
       '(' +
       numericExpression(node.left) +
@@ -480,62 +2609,4 @@ export function overloadDefault(target: ts.MethodDeclaration, id: string) {
     !ts.getJSDocTags(target).some((t) => t.tagName.text === 'requires')
   )
     return assign.right;
-}
-
-function hasNumericType(child: ts.Node): boolean {
-  return (ts.isTypeNode(child) && !!jsdocNumericName(child)) || !!ts.forEachChild(child, hasNumericType);
-}
-
-function isFieldDeclaration(owner: ts.Node) {
-  if (ts.isPropertyDeclaration(owner)) return true;
-  const expr = ts.isExpressionStatement(owner) ? owner.expression : owner;
-  if (
-    !ts.isExpressionStatement(expr.parent) ||
-    !ts.isBlock(expr.parent.parent) ||
-    !ts.isConstructorDeclaration(expr.parent.parent.parent)
-  )
-    return false;
-  if (ts.isCallExpression(expr))
-    return (
-      expr.expression.getText() === 'Object.defineProperty' &&
-      expr.arguments[0]?.kind === ts.SyntaxKind.ThisKeyword &&
-      expr.arguments.length === 3 &&
-      ts.isStringLiteral(expr.arguments[1])
-    );
-  return (
-    ts.isBinaryExpression(expr) &&
-    expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isPropertyAccessExpression(expr.left) &&
-    expr.left.expression.kind === ts.SyntaxKind.ThisKeyword
-  );
-}
-
-// Specialized projections replace ordinary JavaScript numeric values with
-// other representations. Reject annotations they cannot carry through.
-export function rejectNumericProjection(
-  node: ts.Node,
-  { allowParams, allowFloat64 }: { allowParams?: boolean; allowFloat64?: boolean } = {},
-) {
-  function visit(child: ts.Node): void {
-    for (const tag of ts.getJSDocTags(child)) {
-      if (allowParams && ts.isJSDocParameterTag(tag)) continue;
-      // In a binary64 projection, spelling the default explicitly is exact.
-      // Do not exempt nested annotations or other refinements.
-      if (
-        allowFloat64 &&
-        ((ts.isJSDocTypeTag(tag) && isFieldDeclaration(tag.parent.parent)) ||
-          (ts.isJSDocReturnTag(tag) && tag.parent.parent === node)) &&
-        jsdocNumericName(tag.typeExpression?.type) === 'float64'
-      )
-        continue;
-      if (hasNumericType(tag)) throw new Error('Numeric annotations are unsupported in this specialized projection');
-    }
-    ts.forEachChild(child, visit);
-  }
-  visit(node);
-  if (ts.isMethodDeclaration(node) && ts.isClassDeclaration(node.parent))
-    for (const member of node.parent.members) {
-      if (ts.isPropertyDeclaration(member)) visit(member);
-      if (ts.isConstructorDeclaration(member) && member.body) visit(member.body);
-    }
 }

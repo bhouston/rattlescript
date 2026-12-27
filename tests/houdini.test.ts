@@ -152,7 +152,7 @@ test.each([
   expect(report.diagnostics).toEqual([
     expect.objectContaining({
       line: 3,
-      message: 'Postcondition failed. No inferred invariant proves it. Write invariant(...) for the loop at line 5',
+      message: 'Postcondition failed. No inferred invariant proves it. Write an invariant for the loop at line 5',
       counterexample: expect.objectContaining(counterexample),
     }),
   ]);
@@ -291,3 +291,28 @@ test('infers uint32 accumulator bounds and rejects a write outside them', async 
   const rejected = await verify([fixture(bad)], { numericMode: 'safe-integer' });
   expect(rejected.verified).not.toContain('hash');
 });
+
+test.each([
+  ['remainder', 'h = (h * 100000000 + 1) % 101;', 'h = 1000000000;'],
+  ['upper clamp', 'h = Math.min(h * 100000000 + 1, 100);', 'h = 1000000000;'],
+  ['lower clamp', 'h = Math.max(h * 100000000 - 1, 0);', 'h = -1000000000;'],
+])(
+  'infers %s bounds and drops candidates invalidated by another write',
+  async (_name, update, invalid) => {
+    const source = `export function bounded(s: string): int {
+    ${_name === 'lower clamp' ? 'ensures((r: int) => r <= 0);' : ''}
+    let h = 0;
+    for (let i = 0; i < s.length; i++) { ${update} }
+    return h;
+  }`;
+    const report = await verify([fixture(source)], { numericMode: 'mixed' });
+    expect(report.diagnostics).toEqual([]);
+    expect(report.verified).toEqual(['bounded']);
+    const bad = await verify([fixture(source.replace(update, `${update} if (i === 0) ${invalid}`))], {
+      numericMode: 'mixed',
+    });
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics.map((d) => d.message).join(' ')).toContain('Unsafe integer arithmetic');
+  },
+  30000,
+);

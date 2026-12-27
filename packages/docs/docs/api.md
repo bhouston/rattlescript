@@ -4,22 +4,41 @@ Browse the [generated API reference](api/core/index.md) for function signatures,
 
 `check` accepts mixed sources and optional `--json`. `build` accepts native files and writes to `build/` by default. Any failed verification blocks all emission for that invocation. Old files from earlier builds remain on disk. The CLI exits with 0 for success, 1 for diagnostics, and 2 for usage or configuration errors.
 
+Without files, both commands use the [nearest `tsconfig.json`](tsconfig.md) to choose them.
+
 Use `@rattlescript/core` directly from Node.js without installing the CLI.
+
+```sh
+npm install --save-dev @rattlescript/core
+```
+
+The examples on this page use files from the [example gallery](https://github.com/bhouston/rattlescript/blob/main/examples/README.md). The `rts` commands need the [CLI](tutorial.md#1-install).
 
 ```ts
 import { compile, verify } from '@rattlescript/core';
 
-const report = await verify(['examples/transfer.ts', 'examples/refund.js']);
-const { outputs, diagnostics } = await compile(['examples/platform/pixel.rts'], { contracts: ['es'] });
+const report = await verify(['transfer.ts', 'refund.js']);
+const { outputs, diagnostics } = await compile(['pixel.rts']);
 ```
 
-The programmatic compiler returns JavaScript and declarations in memory. Use `pnpm --dir packages/core pack` to try the package locally in another project.
+`verify` and `compile` do not search for a `tsconfig.json`. Use `loadProject` to read one as the CLI does:
+
+```ts
+import { loadProject, verify } from '@rattlescript/core';
+
+const { files, compilerOptions, skipped } = loadProject([], { project: 'packages/a' });
+const report = await verify(files, { compilerOptions, otherFiles: skipped });
+```
+
+`otherFiles` names files that are not checked. Without it, `verify` does not see [code in them that makes a proof wrong](tsconfig.md#which-files-are-checked), such as a subclass that overrides a method.
+
+The programmatic compiler returns JavaScript and declarations in memory.
 
 ## Check which guarantees were proved
 
 `check` and `build` show the number of explicit preconditions and postconditions for each verified function. Each entry also shows the effective default for plain `number` after applying per-function annotations. Explicit numeric types keep their own semantics. The counts reflect source clauses even when several return paths create separate proof obligations. Parameter refinements do not count as explicit preconditions. Return refinements and the status of applicable built-in checks, such as index bounds and safe arithmetic, appear separately. A function with no postconditions can pass those checks without establishing its intended result.
 
-For CI, run `pnpm check --require-postconditions examples/discount.js`. This policy requires at least one explicit postcondition other than literal `true` on every checked executable function returning a value, including private and imported helpers. It exempts void functions, specification functions and lemmas. Return refinements alone do not qualify. Isolated mode applies the policy to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
+For CI, run `rts check --require-postconditions discount.js`. This policy requires at least one explicit postcondition other than literal `true` on every checked executable function returning a value, including private and imported helpers. It exempts void functions, specification functions and lemmas. Return refinements alone do not qualify. Isolated mode applies the policy to the selected projections and counts the original JSDoc tags, including guarantees about writes. Unannotated methods outside that selection remain unchecked.
 
 A missing guarantee produces a diagnostic and exit code 1. The same flag on `build` prevents emission. Omit the flag to allow safety-only checks. This is a syntax check for the presence of a clause. More complicated tautologies and incomplete specifications can still pass.
 
@@ -29,7 +48,7 @@ A missing guarantee produces a diagnostic and exit code 1. The same flag on `bui
 import { verify, type ContractSummary } from '@rattlescript/core';
 
 const summaries: ContractSummary[] = [];
-const report = await verify(['examples/discount.js'], {
+const report = await verify(['discount.js'], {
   requirePostconditions: true,
   onSummary: (summary) => summaries.push(summary),
 });
@@ -44,7 +63,7 @@ For editors and watch processes, keep one session per project. Pass the full set
 import { createVerificationSession } from '@rattlescript/core';
 
 const session = createVerificationSession();
-const files = ['examples/native/scan.rts'];
+const files = ['scan.rts'];
 await session.verify(files);
 const report = await session.verify(files);
 console.log(report.checked, report.reused); // 0 1 for an unchanged scan
@@ -52,29 +71,46 @@ console.log(report.checked, report.reused); // 0 1 for an unchanged scan
 
 Each call rereads the sources and contract packs, checks types and rebuilds the verification input. A successful proof from the previous completed call is reusable when the settings, lowered function (including locations and library assumptions) and all its dependencies match. Even an implementation edit that preserves a callee’s public contract can trigger a fresh proof of its callers. Moving code to a new line can also invalidate a proof. The session keeps this data in memory and discards failed results.
 
-The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count.
+The report includes the usual `verified` names and `diagnostics`. The `checked` count records functions submitted for fresh verification and `reused` counts successful proofs carried forward. Functions blocked by a frontend error or a failed dependency contribute to neither count. The `declarations` list names the declaration files that the check read, so that a watcher can follow them.
 
-## Inspect proof evidence and restrict trusted packs
+## Limit the solver
+
+Every solver attempt has two limits. Reaching either one can make a check inconclusive, never verified, and the diagnostic says which one it was.
+
+| Option               | Default                                   | Unit                           | Depends on the machine |
+| -------------------- | ----------------------------------------- | ------------------------------ | ---------------------- |
+| `queryResourceLimit` | 8,000,000, or 12,000,000 in isolated mode | Z3 resource units              | No                     |
+| `queryTimeoutMs`     | 60,000                                    | Milliseconds of processor time | Only on its speed      |
+
+Use `queryResourceLimit` to give a hard query more work, or to fail faster. It applies to the main attempt at each query. Sampling, retries and the [search for a simple counterexample](diagnostics.md#read-a-model) have fixed limits. Z3 counts a resource unit for each internal step, so checking the same function with the same options stops at the same point, however fast or busy the machine is and whatever else is checked. The count for a query can change with another Z3 version.
+
+`queryTimeoutMs` applies to every attempt. It counts the processor time of the whole process, so other programs on the machine do not use it up. A browser cannot measure that, so there it is time on the clock. A low value makes the result depend on the speed of the machine. Some steps of Z3 look at neither limit. If an attempt uses half the time limit more, but at least five seconds, the checker stops the solver. It also does so after ten times the limit on the clock. That function is then inconclusive, with `The solver did not stop at its time limit`, and the others are still checked.
+
+The solver can also run out of memory, at 1 GB. That function is then inconclusive, and the others are still checked. Counterexamples found before that point are reported without the search for simpler values.
+
+`onQuery` and `rts check --trace-solver` report `resources`, `resourceLimit` and `timeoutMs` for each attempt.
+
+## Inspect proof evidence and restrict trusted contracts
 
 ```sh
-pnpm rts check --evidence --require-certificates examples/native/clamp.rts
-pnpm rts build --contracts node --approved-contracts node examples/platform/buffer.rts
+rts check --evidence --require-certificates clamp.rts
+rts build --types node --approved-contracts es,node buffer.rts
 ```
 
 Use `verifyWithEvidence(paths, options)` from `@rattlescript/core` or `check --evidence` for a JSON report. Each verified function has an `evidence` entry with its proof inputs and ordered `goals`. Each goal identifies the source location, the potential `violation` ruled out, the query result and the proof method. For example, clamp's preconditions have a `sat` witness from the solver. Each postcondition has an `unsat` result for its violation, marked `checked-linear-certificate` when certificate checking succeeds or `solver` under default settings. Several paths may generate goals at the same location. Failed functions appear in diagnostics and have no evidence entry.
 
-For an `unsat` goal, inspect `support.used` to see which groups of assumptions suffice to prove it. These groups cover external return contracts, receiver field bounds, abstract reads, the growth contract and callee summaries. For example, a goal can depend on `Meter.sample` while another in the same function needs only the lower bound on `m.capacity`. The audit removes one group at a time and asks a separate solver whether the violation remains impossible. If `support.minimal` is true, removing any remaining group admits a violation. Other sufficient sets may exist. If a query is inconclusive or the audit reaches its time budget, the remaining set is conservative. Witnesses have no support report.
+For an `unsat` goal, inspect `support.used` to see which groups of assumptions suffice to prove it. These groups cover external return contracts, receiver field bounds, abstract reads, the growth contract and callee summaries. For example, a goal can depend on `Meter.sample` while another in the same function needs only the lower bound on `m.capacity`. The audit removes one group at a time and asks a separate solver whether the violation remains impossible. If `support.minimal` is true, removing any remaining group admits a violation. Other sufficient sets may exist. If a query is inconclusive or the audit reaches its limits, the remaining set is conservative. Witnesses have no support report.
 
 This audit uses the solver even for certified proofs. The certificate covers the original query. Entry requirements, path conditions and the semantics of primitives such as byte decoding remain fixed. An empty list therefore does not imply freedom from trusted code. The enclosing function's `trusted` declarations and `callees` still enumerate conservative transitive dependencies. A method's preconditions generate caller obligations. Its declared guarantees remain trusted even when the caller's goals have certificates.
 
-By default all requested packs are allowed. Set `approvedContracts` to a list of allowed names or paths, or use `--approved-contracts es,node`. To reject all packs use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. The policy checks every requested pack, even unused ones, and the implicit `es` pack in float64 mode. An unapproved pack prevents verification and emission. Approval compares resolved paths only. Review pack contents and any changes separately.
+By default all [packs that `lib` and `types` select](contracts.md) are allowed, and so are contracts in the `.d.ts` files of the project and of the [packages you import](contracts.md#limit-what-is-trusted). So are the functions with [`@trusted`](contracts.md#trust-a-function-of-your-own). Set `approvedContracts` to a list of pack names, package names, `.d.ts` paths or paths of files with trusted functions, or use `--approved-contracts es,node`. To reject all of them use `approvedContracts: []` or `--approved-contracts none`. Approval alone loads nothing. An unapproved bundled pack is not loaded, so code that needs it fails. An unapproved contract declaration in the project always fails the check, and so does an import from an unapproved package. Approving a pack also approves the files it references. Approval compares names and resolved paths only. Review pack contents and any changes separately.
 
 ## Save and replay a linear proof
 
 ```ts
 import { generateLinearProof, replayLinearProof } from '@rattlescript/core';
 
-const files = ['examples/native/clamp.rts'];
+const files = ['clamp.rts'];
 const { proof, diagnostics } = await generateLinearProof(files);
 if (!proof) throw new Error(JSON.stringify(diagnostics));
 const saved = JSON.stringify(proof);
@@ -88,7 +124,7 @@ Use the same resolved file paths, source order and numeric settings. Changing ev
 ## Require checked linear certificates
 
 ```ts
-const report = await verify(['examples/native/clamp.rts'], { requireCertificates: true });
+const report = await verify(['clamp.rts'], { requireCertificates: true });
 ```
 
 Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), RattleScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. This option checks certificates in memory.
@@ -97,19 +133,15 @@ If any proof lacks a certificate, verification fails and compilation emits nothi
 
 ## Strided writes in isolated JavaScript
 
-Run `pnpm rts check --isolated examples/isolated/strided-write.js` or use `verify` with `{ isolated: true }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
+Run `rts check --isolated strided-write.js` or use `verify` with `{ isolated: true }`. The [example](https://github.com/bhouston/rattlescript/blob/main/examples/isolated/strided-write.js) writes three coordinates into an arbitrary row. The checker also accepts the [original setXYZ bodies](https://github.com/bhouston/rattlescript/blob/main/tests/strided-store.test.ts) from both Three.js attribute classes under replacement contracts.
 
 - `@requires stridedFloat64(this.array, this.stride, this.offset, 3, index)` describes a fixed, attached Float64Array with ordinary stable fields. The index, stride and offset are nonnegative safe integers in elements. The positive literal width must fit in the stride after the offset. The offset may be a sum of fields, literals and integer parameters, so `stridedFloat64(this.array, this.stride, this.offset + component, 1, index)` with `@ensures writesRow(this.array, value)` specifies a single-component store such as `setComponent(index, component, value)`.
 - `@requires completeRow(this.array)` requires the indexed row through its last stride element to fit the view. Without this clause the actual writes still have to prove their bounds. An impossible layout or a complete-row claim on an empty view fails the precondition consistency check.
-- `@ensures writesRow(this.array, x, y, z)` requires the values in order starting at `index * this.stride + this.offset`. Every write must stay within this interval. A universally quantified backing-cell address checks the final value at each position, including preservation of every other cell, with `Object.is` semantics. Each address calculation is checked for safe integer arithmetic. Field permissions still apply. The evidence report includes the original range clauses under `permissions.ranges`.
+- `@ensures writesRow(this.array, x, y, z)` requires the values in order starting at `index * this.stride + this.offset`. At the end, every other element must have the value it had at the start. The comparison is that of `Object.is`. Every index must be inside the view. Each address calculation is checked for safe integer arithmetic. Field permissions still apply. The evidence report includes the original range clauses under `permissions.ranges`.
 - `@ensures unchangedRange(this.saved, 0, this.saved.length)` additionally protects a half-open interval of another fixed Float64Array. By default the views may overlap in either direction. `@requires sharedFloat64(this.saved, this.array, 4)` places the start of the saved view four elements after the array origin. `@requires disjointStorage(this.array, this.saved)` rules out overlapping cells.
 
-The supported body adjusts the row index at most once, stores numeric parameters directly and returns the receiver. A precondition `@requires this.flag === false` names a guard field: a branch `if (this.flag) ...` without `else` is then dead and skipped. For example, `@requires this.normalized === false` excludes a normalization branch. A guard field cannot also be the view or a layout field. This model excludes resizable or detached buffers, concurrent modification and user-defined property access.
+The body can use the supported statements of any other method. A precondition `@requires this.flag === false` names a guard field: a branch `if (this.flag) ...` without `else` is then dead and its statements are not checked. For example, `@requires this.normalized === false` excludes a normalization branch. A guard field cannot also be the view or a layout field. A method that calls another one with these clauses must state the views in its own contract. This model excludes resizable or detached buffers, concurrent modification and user-defined property access.
 
 ## Typed views
 
 For executable comparisons, `new TypedStore('Float32', 64).view(4, 8)` creates an eight-element view at byte offset four. Use the same store object for shared storage. `subarray(begin, end)` shares storage and `slice(begin, end)` copies. `set(source, offset)` snapshots the source. Indices and element ranges must be nonnegative, integral and in bounds. Use `get(index)` and `put(index, value, normalized?)` for scalar access. Supported homogeneous formats include Float32/64 and signed or unsigned 8/16/32-bit integers. Integer normalization accepts the Three.js unit range, signed for signed formats. Mixed formats, resizing, shared-memory races and NaN payload identity are outside the model.
-
-## Protocol checkers
-
-`verifyAsync(source, options)` and `verifyCleanup(body, options)` check a source string against one fixed protocol and do not verify general code. `verifyAsync` accepts one async function that calls only recognized helpers (`acquire`, `release`, `read`, `write`, `assert`, `await pause()` and buffer `transfer`, `detach` and `slice(0)`), and reports `unsupported` for anything else. `verifyCleanup` accepts a synchronous body that calls only `acquire()`, `use()` and `release()`. See [Check an async task](verification.md#check-an-async-task) for what each step models.

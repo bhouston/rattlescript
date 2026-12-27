@@ -2,15 +2,26 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-// Publish core first so the CLI's workspace:* range resolves to the same release.
-const packages = ['packages/core', 'packages/cli'];
+// Publish core first so the workspace:* range of the others resolves to the same release.
+const packages = ['packages/core', 'packages/cli', 'packages/typescript-plugin'];
 
 export default {
   branches: ['main'],
   repositoryUrl: 'https://github.com/bhouston/rattlescript.git',
   tagFormat: 'v${version}',
   plugins: [
-    ['@semantic-release/commit-analyzer', { preset: 'conventionalcommits' }],
+    [
+      '@semantic-release/commit-analyzer',
+      {
+        preset: 'conventionalcommits',
+        // While experimental, every release is a patch: 0.0.10, 0.0.11 and so on.
+        // Remove these rules to let features and breaking changes raise the version.
+        releaseRules: [
+          { breaking: true, release: 'patch' },
+          { type: 'feat', release: 'patch' },
+        ],
+      },
+    ],
     ['@semantic-release/release-notes-generator', { preset: 'conventionalcommits' }],
     ...packages.map((path) => ['@anolilab/semantic-release-pnpm', { pkgRoot: path }]),
     {

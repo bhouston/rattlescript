@@ -2,13 +2,47 @@
 
 A search that always reports “no match” can pass a weak contract. Try `pnpm rts check --review examples/native/scan.rts examples/native/first.rts` to see which guarantees rule out that implementation. Run `pnpm rts check --assumptions examples/lookup.js` to see what callers must supply.
 
+## How the JavaScript and TypeScript tools compare
+
+The [home page](https://bhouston.github.io/rattlescript/#comparison) has a table of what each tool does. RattleScript is not a superset of the others. This section has the evidence for that table and the open issue for each gap. Update both together.
+
+RattleScript is the version in this repository. The other revisions are [LemmaScript](https://github.com/midspiral/LemmaScript/tree/75f305e) `75f305e`, [Theorem](https://github.com/theoremts/theorem/tree/0551ca3) `0551ca3`, [formver-ts](https://github.com/n3m6/formver-ts/tree/a76c4eb) `a76c4eb`, [esverify](https://github.com/levjj/esverify/tree/183b077) `183b077` and [RefScript](https://github.com/UCSD-PL/refscript/tree/884306f) `884306f`. We ran small examples through RattleScript and Theorem 0.11.0, and generated Dafny with LemmaScript 0.6.24 without running Dafny. The formver-ts, esverify and RefScript columns come from their documentation, source and tests.
+
+### Where RattleScript does more
+
+- **Numbers.** RattleScript refutes `0.1 + 0.2 === 0.3`, and refutes `x + 1 > x` for a large integer `x`. Theorem proves both, because it models `number` as a real number. LemmaScript [documents](https://github.com/midspiral/LemmaScript/blob/75f305e/MODEL.md) unbounded integers and exact reals. esverify also uses integers and reals. formver-ts accepts only safe integers and checks their range.
+- **String methods.** RattleScript proves facts about the contents of the parts of `s.split(',')`, `replaceAll`, `repeat`, `padStart` and `padEnd`. LemmaScript [knows](https://github.com/midspiral/LemmaScript/blob/75f305e/SPEC.md) only how many parts `split` can have and how long they can be. Both support `trim`, and both know the exact case only of ASCII strings.
+- **Loops that never end.** Theorem accepts a `while (true)` loop with no `decreases` clause and then proves any postcondition. RattleScript requires a measure, or infers one.
+- **Errors.** RattleScript runs a `catch` or `finally` block with the state that the code has where it throws, and checks class invariants there. Theorem accepts `try`, but [starts the `catch`](https://github.com/theoremts/theorem/blob/0551ca3/packages/core/src/parser/expr.ts#L758) without the assignments of the block. LemmaScript treats a `throw` as unreachable. RefScript accepts `throw` and rejects `try`.
+- **Weak contracts.** `rts check --review` tries simpler implementations against a verified contract. LemmaScript’s `claimcheck` compares a contract with a description in prose.
+- **One tool for JavaScript and TypeScript.** The other tools read one or the other. LemmaScript needs Dafny or Lean, and formver-ts, esverify and RefScript need a separate Z3.
+
+### Where another tool does more
+
+| Gap in RattleScript                                               | Tools that do it                                                     | Issue                                                       |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `null` for records, `?.`, and methods                             | LemmaScript                                                          | [#525](https://github.com/bhouston/rattlescript/issues/525) |
+| Storing the objects of an array                                   | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598) |
+| Calls that give a type parameter a record                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
+| Closures and function parameters                                  | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
+| Calls to a method that a subclass overrides, static methods       | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811) |
+| Objects and arrays in async functions, `Promise.all`              | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/rattlescript/issues/894) |
+| `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
+| Iterating `Map` and `Set`                                         | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
+| Linear loop invariants                                            | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
+| Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910) |
+| Lemmas about specification functions outside `.rts` files         | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993) |
+| Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
+
+The home page also links [#932](https://github.com/bhouston/rattlescript/issues/932), for the annotations that cannot be a comment: an `assert` at the end of a block and the tolerance helpers.
+
 ## Implementation progress
 
 **Done** means the requested behavior works in the stated subset. **Partial** identifies the remaining gap. **Open** means the proposed capability still needs implementation. The studies preserve historical examples and link to current evidence in their action lists. Counts below cover the eight studies only. The six priorities at the end overlap with those studies.
 
 | Study                       | Done | Partial | Open |
 | --------------------------- | ---: | ------: | ---: |
-| [Rattle](rattle.md)         |    7 |       1 |    2 |
+| [Rattle](rattle.md)         |    7 |       2 |    1 |
 | [TheoremTS](theoremts.md)   |    3 |       0 |    0 |
 | [formver-ts](formver-ts.md) |    3 |       0 |    0 |
 | [RefScript](refscript.md)   |    1 |       1 |    1 |
@@ -16,7 +50,7 @@ A search that always reports “no match” can pass a weak contract. Try `pnpm 
 | [JaVerT](javert.md)         |    3 |       0 |    0 |
 | [Dafny](dafny.md)           |    3 |       0 |    0 |
 | [Verus](verus.md)           |    3 |       0 |    0 |
-| **Total**                   |   26 |       2 |    3 |
+| **Total**                   |   26 |       3 |    2 |
 
 The latest changes cover [record results, proof imports and bounded queues](rattle.md), [generic callbacks with readonly context](esverify.md) and [per-goal evidence](../../tests/evidence.test.ts). These milestones cover the specific examples in each action. The [Rattle capability tables](rattle.md) describe where support is still narrower.
 
@@ -49,7 +83,7 @@ Dafny                ensures x < low ==> result == low
 RattleScript JSDoc    @ensures lower: implies(x < low, result === low)
 ```
 
-[Dafny’s implication operator](https://dafny.org/dafny/DafnyRef/DafnyRef) lets the author write the triggering case directly. RattleScript now accepts the same condition in `implies`. A failed JSDoc guarantee can identify the clause as `lower`.
+[Dafny’s implication operator](https://dafny.org/dafny/DafnyRef/DafnyRef) lets the author write the triggering case directly. RattleScript accepts the same condition in `implies`. A failed JSDoc guarantee can identify the clause as `lower`.
 
 The translation needs care. Lower `implies(a, b)` to `!a || b` so the verifier checks an indexed read in `b` only when `a` holds. A normal JavaScript function evaluates both arguments first. Also, rewriting `!(x < low)` as `x >= low` changes the answer for `NaN`. Keep the logical negation in [floating-point mode](../../packages/docs/docs/numbers.md#check-floating-point-code).
 
@@ -81,7 +115,7 @@ export function clip(x: number): number {
 }
 ```
 
-For [TheoremTS](https://github.com/theoremts/theorem#writing-contracts), import `ensures` and `output` from `theoremts` and use `ensures(0 <= output() && output() <= 10)`. For the batch, keep one import and name the functions `clip0` through `clip19`. For the failure, replace `return 10` with `return x`. Both tools proved every correct copy and reported `x = 11` on the broken branch. TheoremTS also printed the branch decisions and fractional witnesses including `10.5`. RattleScript assumes safe integers by default. The same range check therefore covers different inputs. Neither contract requires the function to preserve in-range inputs.
+For [TheoremTS](https://github.com/theoremts/theorem#writing-contracts), import `ensures` and `output` from `theoremts` and use `ensures(0 <= output() && output() <= 10)`. For the batch, keep one import and name the functions `clip0` through `clip19`. For the failure, replace `return 10` with `return x`. Both tools proved every correct copy and reported `x = 11` on the broken branch. TheoremTS also printed the branch decisions and fractional witnesses including `10.5`. At that revision RattleScript assumed safe integers by default. It now uses binary64 numbers. The same range check therefore covers different inputs. Neither contract requires the function to preserve in-range inputs.
 
 To reproduce, use Node 26.3.0 on arm64, RattleScript at `ed6c78f` with `z3-solver` 5.5.0 and `theoremts-cli` 0.11.0 with `z3-solver` 4.16.0. Run the built files directly with `node dist/cli.js check file.ts` and `node node_modules/theoremts-cli/dist/index.js verify --strict file.ts` in the corresponding projects. For each workload, alternate which tool goes first, run sequentially, discard two warm-ups per tool and time ten runs each with a monotonic clock through process exit, capturing output. Round each sample to milliseconds before computing the median.
 

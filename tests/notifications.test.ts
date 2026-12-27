@@ -15,6 +15,7 @@ async function check(methods: string, callback = 'notify() {}') {
   writeFileSync(
     path,
     `class Vector {
+    x = 0;
     ${callback}
     ${methods}
   }`,
@@ -36,6 +37,17 @@ const reset = `
    */
   reset() { return this.set(0); }
 `;
+
+test.each(['void', 'Vector'])(
+  'a call of an empty method needs the requirement in a method that returns %s',
+  async (type) => {
+    const methods = update.replace(effect, `@returns {${type}}`);
+    const body =
+      type === 'void' ? methods.replace('return this;', '').replace('@ensures result === this', '') : methods;
+    expect((await check(body)).verified).toEqual([]);
+    expect((await check(body.replace('this.notify();', ''))).verified).toEqual(['Vector.set']);
+  },
+);
 
 test('the caller explicitly assumes the same notification preserves state', async () => {
   const report = await check(update + reset);
@@ -109,5 +121,5 @@ test('object literal methods cannot assume a notification contract', () => {
   expect(() => notification(method, new Set(), 'this')).toThrow(/class notification/);
   const assignment = method.body!.statements[0];
   if (!ts.isExpressionStatement(assignment)) throw Error('Expected an assignment');
-  expect(isNotification(method, assignment, 'notify')).toBe(false);
+  expect(isNotification(method.body!.statements, assignment, 'notify')).toBe(false);
 });

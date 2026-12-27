@@ -1,0 +1,185 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { getContext } from '../packages/core/src/engine.js';
+import { compile, verify } from '../packages/core/src/index.js';
+import { replacedMatches } from '../packages/core/src/string-functions.js';
+import { stringLiteral } from '../packages/core/src/terms.js';
+
+// replace and replaceAll whose result is not modeled exactly: the replacement is not a literal or has a `$`, or each
+// match of a regular expression is replaced that matches several texts.
+const root = mkdtempSync(join(tmpdir(), 'rattlescript-replacements-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+let id = 0;
+async function check(code: string) {
+  const path = join(root, `r${id++}.ts`);
+  writeFileSync(path, code);
+  const { verified, diagnostics } = await verify([path]);
+  return { verified, messages: diagnostics.map((d) => d.message), abstract: diagnostics.map((d) => !!d.abstract) };
+}
+const print = ([ensures, body]: readonly [string, string, ...unknown[]], k = 0) =>
+  `/** @ensures ${ensures} */\nexport function f${k}(s: string, t: string, v: string): string { ${body} }\n`;
+
+const wraps = 'result.startsWith(t) && result.endsWith(v)';
+const yes = [
+  // wrapAnsi and wrapAnsiBg of es-toolkit.
+  [wraps, 'if (s.includes(v)) s = s.replaceAll(v, v + t); return t + s + v;'],
+  [wraps, String.raw`if (s.includes('\n')) s = s.replaceAll(/\r?\n/g, match => v + match + t); return t + s + v;`],
+  ['s.includes(t) || result === s', 'return s.replaceAll(t, v);'],
+  ['s.includes(t) || result === s', "return s.replaceAll(t, '-');"],
+  ["s.includes('a') || result === s", "return s.replaceAll('a', '$&$&');"],
+  ["s.includes('a') || result === s", 'return s.replaceAll(/a+/g, v);'],
+  ["s.includes('a') || result === s", 'return s.replaceAll(/a+/g, (m) => `${v}${m}`);'],
+  ['s.includes(t) || result === s', 'return s.replace(t, v);'],
+  // Without a `$`, the replacement is the text itself.
+  ["v.includes('$') || result === v + s", "return s.replace('', v);"],
+  ["result.startsWith('a') && result.endsWith('c')", "return 'abc'.replace('b', v);"],
+  ["v.includes('$') || result === 'a' + v + 'c'", "return 'abc'.replace(/b+/, v);"],
+  ["!result.includes('$')", "return s.replaceAll('$', '-');"],
+  // Each match of a pattern that matches several texts, with a literal.
+  ['/\\s/.test(s) || result === s', String.raw`return s.replace(/\s+/g, ' ');`],
+  ['result.length <= s.length', String.raw`return s.replace(/\s+/g, ' ');`],
+  ["!result.includes(' ') && !result.includes('\\n')", String.raw`return s.replace(/\s+/g, '\t').replace(/\s/g, '');`],
+  ["!result.includes('<') && !result.includes('>') && result.length === s.length", "return s.replace(/[<>]/g, '_');"],
+  ['/^[a-z0-9-]*$/.test(result)', "return s.replaceAll(/[^a-z0-9]+/g, '-');"],
+  ["!s.includes('a') || result.length < s.length", "return s.replace(/[ab]/g, '');"],
+  ['result.length >= s.length', "return s.replace(/[&<]/g, '&amp;');"],
+  // The same call gives the same text.
+  ['result === s.replaceAll(t, v)', 'return s.replaceAll(t, v);'],
+  ['result === s.replaceAll(/a/g, (x) => t + x + v)', 'return s.replaceAll(/a/g, (m) => t + (m + v));'],
+  // The match hides a variable with its name, and another one has the value that it has now.
+  ['s.includes(v) || result === s', 'let b = t; const r = s.replaceAll(v, (t) => b + t); b = v; return r;'],
+] as const;
+test('proves what holds for every replacement', async () => {
+  const report = await check(yes.map(print).join(''));
+  expect(report).toMatchObject({ verified: yes.map((_, k) => `f${k}`), messages: [] });
+}, 60_000);
+
+const wrong = [
+  [wraps, 'if (s.includes(v)) s = s.replaceAll(v, v + t); return s + v;'],
+  ['result === s', String.raw`return s.replaceAll(/\r?\n/g, match => v + match + t);`],
+  ['result === s', 'return s.replaceAll(t, v);'],
+  ["result.includes(v) || !s.includes('a')", "return s.replaceAll('a', v);"],
+  ["result === 'a' + v + 'c'", "return 'abc'.replace('b', v);"],
+  ["result === 'a$&c'", "return 'abc'.replace('b', '$&');"],
+  // The empty string occurs everywhere, also in the empty string.
+  ["s !== '' || result === ''", 'return s.replaceAll(t, v);'],
+  ["t !== '' || result === s", "return s.replaceAll(t, '-');"],
+  ['result === s.replaceAll(/a/g, (m) => t + v + m)', 'return s.replaceAll(/a/g, (m) => t + m + v);'],
+  ['result === s.replaceAll(/a/g, v)', "return s.replaceAll('a', (m) => v + m);"],
+  ["!result.includes('  ')", String.raw`return s.replace(/\s+/g, ' ');`],
+  ["!result.includes('&')", "return s.replace(/[&<]/g, '&amp;');"],
+  // An `a` that has no `b` before it stays.
+  ["!result.includes('a')", "return s.replace(/ba+/g, 'c');"],
+  ['result.length === s.length', "return s.replace(/[ab]+/g, 'c');"],
+  ["result === s.replace('a', v)", "return s.replaceAll('a', v);"],
+] as const;
+test('rejects contracts that some replacement breaks, and marks the counterexample', async () => {
+  const report = await check(wrong.map(print).join(''));
+  expect(report).toEqual({
+    verified: [],
+    messages: wrong.map(() => 'Postcondition failed'),
+    abstract: wrong.map(() => true),
+  });
+}, 60_000);
+
+const form = 'A function as the replacement is supported only as (match) => open + match + close';
+test.each([
+  ["return s.replaceAll('a', () => v);", form],
+  ["return s.replaceAll('a', (m) => m.trim());", form],
+  ["return s.replaceAll('a', (m) => { return m; });", form],
+  ["return s.replaceAll('a', function (m) { return m; });", form],
+  ["return s.replaceAll('a', (m, k: number) => m + v);", form],
+  ["return s.replaceAll('a', (...m) => v + m);", form],
+  ["return s.replaceAll('a', (m = v) => v + m);", form],
+  ["const n = s.length; return s.replaceAll('a', (m) => m + n);", 'Expected string, got'],
+  ["const r = s.replaceAll('a', (m) => m + later); const later = ''; return r;", "unsupported variable 'later'"],
+  ['return s.replaceAll(/a|b/g, v);', 'alternatives'],
+  ['return s.replaceAll(/a+/, v);', 'replaceAll throws a TypeError without the g flag'],
+])('rejects %s', async (body, message) => {
+  const report = await check(print(['true', body]));
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join('\n')).toContain(message);
+});
+
+test('keeps the g flag in a runtime check', async () => {
+  const path = join(root, 'guard.ts');
+  const code = `/** @requires s.replaceAll(/[ab]+/g, t) === 'xcx'
+ * @ensures true */
+export function g(s: string, t: string): string { return s; }\n`;
+  writeFileSync(path, code);
+  const { outputs, diagnostics } = await compile([path], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const javascript = outputs[0]!.javascript.replaceAll(/^import .*$/gm, '').replaceAll('export ', '');
+  // oxlint-disable-next-line no-new-func
+  const g = new Function(`${javascript}\nreturn g;`)() as (s: string, t: string) => string;
+  expect(g('abcb', 'x')).toBe('abcb');
+  expect(() => g('abcc', 'x')).toThrow();
+});
+
+test('states only facts that hold for what Node.js gives', async () => {
+  const ctx = await getContext();
+  const alphabet = ['a', 'b', '\\', '\n', '\ud83d'];
+  let strings = [''];
+  for (let k = 0; k < 3; k++) strings = ['', ...strings.flatMap((s) => alphabet.map((c) => s + c))];
+  const patterns = ['a+', '[ab]', '[ab]+', '[^a]', 'ab*', 'ba+', 'b?a', '\\s+', '[\\n\\\\]{2}', '[ab]a*', 'a{2,3}'];
+  const pinned = ['^a+', '^a*', 'a$', '[ab]+$', 'a*$', '^[ab]*$', 'a?$'];
+  let count = 0;
+  for (const pattern of [...patterns, ...pinned])
+    for (const text of ['', 'a', 'c', '\\', '\n', 'ab', 'ccc', '\ud83d']) {
+      const matched = strings.filter((s) => new RegExp(pattern).test(s));
+      const facts = matched.flatMap((s) =>
+        replacedMatches(
+          stringLiteral(ctx, s),
+          stringLiteral(ctx, s.replaceAll(new RegExp(pattern, 'g'), text)),
+          text,
+          `/${pattern}/`,
+        ),
+      );
+      count += facts.length;
+      expect(ctx.isTrue(await ctx.simplify(ctx.And(...facts))), `/${pattern}/g ${JSON.stringify(text)}`).toBe(true);
+    }
+  expect(count).toBeGreaterThan(10_000);
+}, 300_000);
+
+test('agrees with Node.js on random inputs', async () => {
+  let state = 656;
+  const next = (n: number) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * n);
+  };
+  const text = (from: string[], max: number) =>
+    Array.from({ length: next(max + 1) }, () => from[next(from.length)]).join('');
+  const lines: string[] = [];
+  const right: string[] = [];
+  const calls = [
+    's.replace(t, v)',
+    's.replaceAll(t, v)',
+    's.replace(/a+/, v)',
+    's.replaceAll(/a+/g, v)',
+    's.replaceAll(/a+/g, (m) => v + m)',
+    's.replace(t, (m) => m + v)',
+  ];
+  for (let k = 0; k < 60; k++) {
+    const call = calls[k % calls.length]!;
+    const s = text(['a', 'b', '$'], 4);
+    const t = text(['a', 'b'], 2);
+    const v = text(['a', '$', '$&', '$$', "$'", '$`', '$1'], 2);
+    // oxlint-disable-next-line no-new-func
+    const value = new Function('s', 't', 'v', `return ${call};`)(s, t, v) as string;
+    const found = call.includes('/a') ? s.includes('a') : s.includes(t);
+    const known = !found || (call.startsWith('s.replace(') && !call.includes('=>') && !v.includes('$'));
+    for (const [name, sign] of [
+      ['right', '==='],
+      ['wrong', '!=='],
+    ])
+      lines.push(
+        `export function ${name}${k}(s: string, t: string, v: string): string { requires(s === ${JSON.stringify(s)} && t === ${JSON.stringify(t)} && v === ${JSON.stringify(v)}); ensures((r: string) => r ${sign} ${JSON.stringify(value)}); return ${call}; }`,
+      );
+    if (known) right.push(`right${k}`);
+  }
+  const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
+  expect(report.verified).toEqual(right);
+  expect(right.length).toBeGreaterThan(10);
+}, 300_000);

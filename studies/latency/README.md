@@ -40,7 +40,7 @@ The runner starts one verification process at a time. Seven trials per workload 
 3. **Contract** changes the upper bound from `result <= price` to `price >= result`. The equivalent expression changes the lowered contract and invalidates the caller.
 4. **Failure** returns the original price for a full discount. The runner checks for a concrete violating model. A blocked caller is neither checked nor reused.
 
-The external workload is an unchanged cross-check only. It uses binary64 with the implicit ES pack. The other inputs use default safe-integer mode, exact bigint operations and no packs. All runs use the default 3,000 ms main query budget. The project uses ordinary checking with no certificate requirement, so it measures a different policy from `pnpm check:core`.
+The external workload is an unchanged cross-check only. It uses binary64 with the implicit ES pack. The other inputs use safe-integer mode, exact bigint operations and no packs. All runs use the default 3,000 ms main query budget. The project uses ordinary checking with no certificate requirement, so it measures a different policy from `pnpm check:core`.
 
 Cold runs time a fresh Node process through exit, including loading the built CLI, checking, JSON output and a small [RSS hook](peak.mjs). The filesystem cache stays warm. Warm runs use one `createVerificationSession()` per workload. Before each timed call the worker restores and verifies the baseline outside the timer. File writes are excluded from both timings. The measured warm call includes reading, parsing, type checking, lowering, checking reuse and any necessary solver work. Cold and warm paths have different startup and output costs, so their difference cannot be attributed solely to proof reuse.
 

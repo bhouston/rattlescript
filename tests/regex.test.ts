@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { getContext } from '../packages/core/src/engine.js';
 import { parseRegex, regexTerm } from '../packages/core/src/regex.js';
-import { stringLiteral } from '../packages/core/src/strings.js';
+import { stringLiteral } from '../packages/core/src/terms.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattle-regex-'));
@@ -16,10 +16,8 @@ function fixture(text: string, ext = 'ts') {
   return file;
 }
 const prelude = "import { ensures, requires } from '@rattlescript/core';\n";
-// A generous budget keeps these semantic tests stable on a loaded machine.
-const budget = { queryTimeoutMs: 20_000 };
 async function check(body: string) {
-  const report = await verify([fixture(prelude + body)], budget);
+  const report = await verify([fixture(prelude + body)]);
   return {
     verified: report.verified,
     messages: report.diagnostics.map((d) => d.message),
@@ -243,6 +241,10 @@ test.each([
   ['/\\u{41}/', 'Unsupported regular expression /\\u{41}/: the escape \\u{41}'],
   ['/[\\d-z]/', 'Unsupported regular expression /[\\d-z]/: a range with a class escape'],
   ['/a{1001}/', 'Unsupported regular expression /a{1001}/: repetition counts above 1000'],
+  ['/(/', 'Unsupported regular expression /(/: an unbalanced parenthesis'],
+  ['/)/', 'Unsupported regular expression /)/: an unbalanced parenthesis'],
+  ['/a{3,2}/', 'Unsupported regular expression /a{3,2}/: an out-of-order repetition count'],
+  ['/a**/', 'Unsupported regular expression /a**/: a repeated quantifier'],
   [
     '/(a|^b)/',
     'Unsupported regular expression /(a|^b)/: anchors are only supported at the start or end of a top-level alternative',
@@ -284,10 +286,54 @@ test('checked exports evaluate regex preconditions at runtime', async () => {
 `,
     'rts',
   );
-  const { diagnostics, outputs } = await compile([file], { ...budget, checkedExports: true });
+  const { diagnostics, outputs } = await compile([file], { checkedExports: true });
   expect(diagnostics).toEqual([]);
   const { javascript } = outputs[0]!;
   const module = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(javascript));
   expect(module.code('ABC')).toBe('ABC');
   expect(() => module.code('ABCD')).toThrow('precondition failed');
+});
+
+const named = (declaration: string, rest = '', body = 'return re.test(s);', claim = "implies(s === '', !result)") =>
+  `${declaration}
+/** @param {string} s
+ * @returns {${body.includes('test') ? 'boolean' : 'string'}}
+ * @ensures ${claim} */
+export function f(s) { ${body} }
+${rest}`;
+const verified = async (code: string) => (await verify([fixture(code, 'js')])).verified;
+
+test('a top-level constant stands for its regular expression', async () => {
+  expect(await verified(named('const re = /\\s/;'))).toEqual(['f']);
+  expect(await verified(named('var re = /\\s/;'))).toEqual(['f']);
+  expect(await verified(named('const re = /\\s*/;'))).toEqual([]);
+  const replace = "return s.replace(re, '');";
+  expect(await verified(named('const re = /a/g;', '', replace, "!result.includes('a')"))).toEqual(['f']);
+  expect(await verified(named('const re = /a/;', '', replace, "!result.includes('a')"))).toEqual([]);
+  const split = 'return s.split(re)[0] ?? s;';
+  expect(await verified(named('const re = /,/;', '', split, "!result.includes(',')"))).toEqual(['f']);
+}, 60_000);
+
+test.each([
+  ['a flag with a state', 'const re = /\\s/g;', ''],
+  ['another value', 'var re = /\\s/;', 'export function h() { re = /x*/; }'],
+  ['let', 'let re = /\\s/;', ''],
+  ['another method', 'const re = /\\s/;', 're.test = () => true;'],
+  ['a computed name', 'const re = /\\s/;', "re['test'] = () => true;"],
+  ['a symbol', 'const re = /\\s/;', "re[Symbol.replace] = () => 'x';"],
+  ['compile', 'const re = /\\s/;', "re.compile('x*');"],
+  ['another name', 'const re = /\\s/;', 'const other = re; other.test = () => true;'],
+  ['an argument', 'const re = /\\s/;', 'Object.assign(re, { test: () => true });'],
+  ['a property', 'const re = /\\s/;', 'export const o = { re };'],
+  ['an export', 'export const re = /\\s/;', ''],
+  ['a later export', 'const re = /\\s/;', 'export { re };'],
+  ['eval', 'const re = /\\s/;', "eval('re.test = () => true');"],
+])('a regular expression that can change is no constant: %s', async (_, declaration, rest) => {
+  expect(await verified(named(declaration, rest))).toEqual([]);
+});
+
+test('another script could change the regular expression of a script', async () => {
+  const script = named('const re = /\\s/;').replace('export function', 'function');
+  expect(await verified(script)).toEqual([]);
+  expect(await verified(script + 'export {};')).toEqual(['f']);
 });

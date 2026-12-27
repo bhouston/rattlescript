@@ -1,3 +1,4 @@
+import { packErrors } from './platforms.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,11 +11,11 @@ let id = 0;
 function check(code: string) {
   const path = join(dir, 'sample' + ++id + '.rts');
   writeFileSync(path, code);
-  return verify([path], { numericMode: 'safe-integer', contracts: ['es'] });
+  return verify([path], { numericMode: 'safe-integer' });
 }
 
 test('emits a working PCM sample reader with both byte orders', async () => {
-  const { outputs, diagnostics } = await compile(['examples/platform/es.rts'], { contracts: ['es'] });
+  const { outputs, diagnostics } = await compile(['examples/platform/es.rts']);
   expect(diagnostics).toEqual([]);
   const { limitedSample } = await import('data:text/javascript,' + encodeURIComponent(outputs[0].javascript));
   const view = new DataView(new Uint8Array([0, 1, 255]).buffer);
@@ -133,16 +134,12 @@ test('number predicates do not coerce bigint or boolean', async () => {
 });
 
 test.each([
-  [
-    'interface NumberConstructor {\n/** @intrinsic */\nisInteger(value: number): number;\n}',
-    /Invalid NumberConstructor/,
-  ],
-  ['interface Math {\n/** @intrinsic */\nrandom(): number;\n}', /Invalid Math/],
-  ['interface Bad { readonly [index: number]: number; }', /@elements/],
+  ['interface Math {\n/** @intrinsic */\nrandom(): number;\n}', /cannot replace a member of the standard library/],
+  ['interface Bad {\n/** @range 0 1 */\nreadonly x: number;\nreadonly [index: number]: number; }', /@elements/],
   ['/** @elements 0 255 */\ninterface Bad { [index: number]: number; }', /readonly/],
-  ['interface DataView {\n/** @range 0 255\n * @reads 1 */\ngetUint8(offset:number):number;\n}', /byteLength/],
+  ['interface DataView {\n/** @range 0 255\n * @reads 1 */\nread(offset:number):number;\n}', /Duplicate interface/],
 ] as const)('rejects an invalid ES-style pack %s', async (declaration, reason) => {
   const file = join(dir, 'pack' + ++id + '.d.ts');
   writeFileSync(file, declaration);
-  await expect(verify(['examples/native/clamp.rts'], { contracts: [file] })).rejects.toThrow(reason);
+  expect(await packErrors(file)).toMatch(reason);
 });

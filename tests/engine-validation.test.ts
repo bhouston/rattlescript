@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
-import { getContext, solve } from '../packages/core/src/engine.js';
+import { solve } from '../packages/core/src/engine.js';
 import type { Expr, Fn } from '../packages/core/src/ir.js';
+import { sharedContext } from './shared-context.js';
 
 const loc = { file: 'input.ts', line: 2, column: 3 };
 const zero: Expr = { kind: 'literal', value: 0, loc };
@@ -33,11 +34,14 @@ test.each<[Expr, string]>([
     { kind: 'quantifier', op: 'forall', name: 'i', lower: zero, upper: float, body: bool, loc },
     'Expected safe integer bounds',
   ],
-  [{ kind: 'unary', op: '~', operand: float, loc }, 'Expected numeric negation'],
+  [{ kind: 'unary', op: '+', operand: float, loc }, 'Expected numeric negation'],
+  [{ kind: 'unary', op: '~', operand: bool, loc }, 'Unsupported unary operation ~'],
+  [{ kind: 'binary', op: '|', left: zero, right: bool, loc }, 'Bitwise operators require numbers'],
   [{ kind: 'unary', op: '-', operand: bool, loc }, 'Unsupported unary operation -'],
   [{ kind: 'binary', op: '+', left: zero, right: float, loc }, 'Mismatched operand types'],
   [{ kind: 'binary', op: '+', left: bool, right: bool, loc }, 'Expected integers'],
   [{ kind: 'binary', op: '/', left: zero, right: zero, loc }, 'Expected bigint division'],
+  [{ kind: 'fresh', values: [], sort: 'number[]', loc }, 'Expected a local array statement'],
   [{ kind: 'binary', op: '**', left: zero, right: zero, loc }, 'Unsupported operator **'],
   [{ kind: 'binary', op: '**', left: float, right: float, loc }, 'Unsupported floating-point operation **'],
   [{ kind: 'math', method: 'max', args: [float, zero], loc }, 'Expected binary64 operands'],
@@ -60,7 +64,7 @@ test.each<[Partial<Fn>, string]>([
   [{ growthObligation: loc }, 'Expected bigint callback'],
   [{ decreases: bool }, 'Expected integer recursion measure'],
   [
-    { body: [{ kind: 'while', test: bool, decreases: bool, invariants: [], inferred: {}, body: [], loc }] },
+    { body: [{ kind: 'while', test: bool, decreases: bool, invariants: [], inferred: {}, body: [], update: [], loc }] },
     'Expected integer loop measure',
   ],
 ])('rejects malformed function obligations: %s', async (fields, message) => {
@@ -170,10 +174,10 @@ test('only single-expression specifications may be expanded inside a quantifier'
   });
 });
 
-// Simulate the timeout of the incremental query and, without a witness, of
+// Simulate no answer from the incremental query and, without a witness, of
 // the final unrestricted retry. Every restricted retry uses the real solver.
 test.each([false, true])('checks whether a retry found a genuine violation (with witness: %s)', async (witness) => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check');
   const retries: string[] = [];
   try {
@@ -199,16 +203,113 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
       ]);
     } else {
       expect(retries).toEqual(['unsat', 'unknown']);
-      expect(report.diagnostics).toEqual([{ ...loc, message: 'Inconclusive solver result for Postcondition failed' }]);
+      expect(report.diagnostics).toEqual([
+        {
+          ...loc,
+          kind: 'postcondition',
+          message: 'Inconclusive solver result for Postcondition failed. The solver gave up. Tighter bounds may help',
+        },
+      ]);
     }
   } finally {
     check.mockRestore();
   }
 });
 
-// Only the unrestricted retry may prove a goal after an incremental timeout.
+test('an unanswered feasibility check does not claim that the preconditions conflict', async () => {
+  const ctx = await sharedContext();
+  const check = vi.spyOn(ctx.Solver.prototype, 'check').mockResolvedValueOnce('unknown');
+  try {
+    const candidate = fn(variable, {
+      params: [{ name: 'x', sort: 'float64' }],
+      sort: 'float64',
+      requires: [{ kind: 'binary', op: '===', left: variable, right: float, loc }],
+    });
+    expect((await solve([candidate])).diagnostics).toEqual([
+      {
+        ...loc,
+        kind: 'other',
+        message:
+          'Inconclusive solver result: could not confirm that any input satisfies the preconditions. The solver gave up. Tighter bounds may help',
+      },
+    ]);
+  } finally {
+    check.mockRestore();
+  }
+});
+
+// A solver that has not run yet gives Z3's own error for a missing model.
+test.each([
+  ['input sample', 'float32', 2, ': could not confirm that any input satisfies the preconditions'],
+  ['feasibility check', 'float64', 1, ': could not confirm that any input satisfies the preconditions'],
+  ['violation', 'number', 1, ' for Postcondition failed'],
+] as const)('a satisfiable %s without a model is inconclusive', async (_, sort, requests, subject) => {
+  const ctx = await sharedContext();
+  const empty = new ctx.Solver();
+  const getModel = ctx.Solver.prototype.model;
+  const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => getModel.call(empty));
+  try {
+    const candidate = fn(variable, {
+      params: [{ name: 'x', sort }],
+      sort: sort === 'number' ? sort : 'float64',
+      requires: sort === 'number' ? [] : [{ kind: 'binary', op: '===', left: variable, right: float, loc }],
+      ensures: sort === 'number' ? [{ result: 'r', expr: { ...bool, value: false } as Expr }] : [],
+    });
+    expect(await solve([candidate])).toEqual({
+      verified: [],
+      diagnostics: [
+        {
+          ...loc,
+          kind: sort === 'number' ? 'postcondition' : 'other',
+          message: `Inconclusive solver result${subject}. The solver gave up. Tighter bounds may help`,
+        },
+      ],
+    });
+    expect(model).toHaveBeenCalledTimes(requests);
+  } finally {
+    model.mockRestore();
+    empty.release();
+  }
+});
+
+test('a library contract that can hold needs no model', async () => {
+  const ctx = await sharedContext();
+  const empty = new ctx.Solver();
+  const getModel = ctx.Solver.prototype.model;
+  const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => getModel.call(empty));
+  try {
+    const next = fn(zero, {
+      name: 'next',
+      trusted: true,
+      body: [],
+      ensures: [{ result: 'x', expr: { kind: 'binary', op: '>', left: variable, right: zero, loc } }],
+    });
+    const caller = fn({ kind: 'call', name: 'next', args: [], loc }, { ensures: next.ensures });
+    expect(await solve([next, caller])).toEqual({ verified: ['example'], diagnostics: [] });
+    // One for the contract and one for a return of the caller.
+    expect(model).toHaveBeenCalledTimes(2);
+  } finally {
+    model.mockRestore();
+    empty.release();
+  }
+});
+
+test('an unexpected error while reading a model is not hidden', async () => {
+  const ctx = await sharedContext();
+  const model = vi.spyOn(ctx.Solver.prototype, 'model').mockImplementation(() => {
+    throw new Error('Unexpected solver state');
+  });
+  try {
+    const candidate = fn(zero, { ensures: [{ result: 'r', expr: { ...bool, value: false } as Expr }] });
+    await expect(solve([candidate])).rejects.toThrow('Unexpected solver state');
+  } finally {
+    model.mockRestore();
+  }
+});
+
+// Only the unrestricted retry may prove a goal after an incremental query without an answer.
 test.each([false, true])('an unrestricted retry decides a timed-out goal (holds: %s)', async (holds) => {
-  const ctx = await getContext();
+  const ctx = await sharedContext();
   const check = vi.spyOn(ctx.Solver.prototype, 'check');
   const retries: string[] = [];
   try {
@@ -291,6 +392,7 @@ test('rejects loop bodies that change the sort of the decreasing measure', async
         invariants: [],
         inferred: {},
         body: [{ kind: 'assign', name: 'x', expr: bool, loc }],
+        update: [],
         loc,
       },
     ],

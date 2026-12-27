@@ -1,36 +1,90 @@
 # Contributing
 
-For tracked changes, start with a GitHub issue describing the behavior and a testable acceptance criterion. Branch from current `main` using a name like `feat/42-array-contracts`. Use Conventional Commits and include a link to the issue and the checks you ran in your pull request. Wait for green CI before merging.
+Bug reports, small programs that RattleScript handles badly, documentation fixes and code are all welcome. A wrong "verified" is the most serious kind of bug. If you find one, include the program and an input that breaks its contract.
+
+## Set up
 
 Use the Node version in `.nvmrc` and the pnpm version in `package.json`.
 
 ```sh
+git clone https://github.com/bhouston/rattlescript.git
+cd rattlescript
+git submodule update --init --depth 1
 pnpm install --frozen-lockfile
 pnpm build
+```
+
+The submodule is a fork of Three.js that some tests read. You can skip it if you only change documentation.
+
+Check that the verifier runs, first on a correct program and then on one with a bug:
+
+```sh
+pnpm rts check examples/discount.js
+pnpm rts check examples/failing/clamp.ts
+```
+
+The second command reports `Postcondition failed` with a counterexample and exits with an error.
+
+`pnpm rts` runs the CLI from source but uses the built core package, so run `pnpm build` again after editing `packages/core`. Most tests import core from source. While you work, run only the files that cover your change, by name:
+
+```sh
+pnpm exec vitest run tests/diagnostic-hints.test.ts tests/syntax-gaps.test.ts --maxWorkers=2
+```
+
+Two workers leave room for other work on the machine. Do not choose the files with `vitest related` or `--changed`. Nearly every test imports the whole verifier, so a change in core selects most of the suite. A change to a contract pack selects nothing, and neither option sees tests that use the built packages or start the CLI. CI runs the full suite on every pull request.
+
+## Make a small first change
+
+Improving the message for unsupported syntax is a good way in. It touches one line of the frontend and one test. Here is a complete example that gives `switch` its own message.
+
+1. In [tests/diagnostic-hints.test.ts](tests/diagnostic-hints.test.ts), add a row to the first `test.each` table and run the file. It fails, because the message is still the general one.
+
+   ```ts
+   [
+     fn('number', 'number', 'result >= 0', 'switch (x) { default: return 0; }'),
+     'switch is unsupported. Use if and else',
+   ],
+   ```
+
+2. In [packages/core/src/frontend.ts](packages/core/src/frontend.ts), find `function statement` and add a line above the `ts.isIfStatement` case.
+
+   ```ts
+   if (ts.isSwitchStatement(node)) fail(node, 'switch is unsupported. Use if and else');
+   ```
+
+3. Run the test again. It passes.
+
+To choose your own, write a function you would like to check, run `pnpm rts check` on it and look for a message that does not tell you what to do next.
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) before a larger change. It follows one function from source text to diagnostic and lists the places to edit for a new syntax form, contract pack or diagnostic. [PLAN.md](PLAN.md) lists what is planned.
+
+## Open a pull request
+
+For tracked changes, start with a GitHub issue describing the behavior and a testable acceptance criterion. Branch from current `main` using a name like `feat/42-array-contracts`. Use Conventional Commits and include a link to the issue and the checks you ran in your pull request. Wait for green CI before merging.
+
+Run these checks first:
+
+```sh
 pnpm tsc
 pnpm lint
 pnpm exec oxfmt --check .
-pnpm test --coverage
+pnpm test
 pnpm check:core
 ```
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
 
-For verifier changes, add a positive case and a counterexample that would pass if the new check were missing. Exercise unsupported input as well. For compiler changes, run the emitted JavaScript. For new [contract packs](packages/core/contracts/README.md), link to the upstream specification and cover boundary values and failure cases.
+Coverage is optional. `pnpm test --coverage` runs the full suite with the thresholds in [vitest.config.ts](vitest.config.ts), and the [coverage workflow](.github/workflows/coverage.yml) does so every week. To run it on a branch, use `gh workflow run coverage.yml --ref <branch>`.
+
+Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/core/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite, `pnpm check:core` and `pnpm check:three`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
+
+What to test depends on the change:
+
+- **Verifier.** Add a positive case and a counterexample that would pass if the new check were missing. Exercise unsupported input as well.
+- **Compiler.** Run the emitted JavaScript.
+- **[Contract packs](packages/core/contracts/README.md).** Link to the upstream specification and cover boundary values and failure cases.
 
 CI runs `pnpm package:check` to test the packed library and CLI together. See [Releasing](RELEASING.md) for the manual release workflow.
-
-Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and load no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
-
-The certificate checker participates in checking its own arithmetic. These proofs cover witness terms, coefficient limits, strict inequalities, conjunction sizes and pivot multipliers. Independent runtime and mutation tests exercise the checker separately. This leaves translation and the overall checker in the trusted base.
-
-Binary64 budgets, hazard checks, array limits and float32 store rounding load the ES pack. The report lists the declarations referenced by each proof, including intrinsics such as `Math.fround` whose semantics are implemented by the verifier. These floating-point checks rely on the solver. Tests also compare stored values with a real `Float32Array`.
-
-The Node pack models [performance.now()](https://nodejs.org/api/perf_hooks.html#performancenow) as a fresh, finite, nonnegative sample in milliseconds. Core passes the actual clock to the deadline and query helpers. The verifier assumes no ordering between reads, so the duration proof guarantees finiteness but allows negative differences. Filesystem operations, paths and process effects remain outside the model.
-
-CLI exploration uses the ES pack to check budgets, seed validation, the unsigned generator step and shrinking decisions. Tests compare seeded sequences with the previous bitwise implementation. Neither the random distribution nor the behavior of user-provided fixtures is verified.
-
-CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
 
 ## Documentation
 
@@ -40,7 +94,25 @@ Edit the guides in `packages/docs/docs/`. Run `pnpm docs:dev` for a local previe
 
 The Pages workflow publishes the site from each published GitHub release tag. Set the repository’s Pages source to GitHub Actions and allow release tags in the `github-pages` environment. Run the workflow manually on a release tag to retry a deployment or on `main` to publish the current docs.
 
+## Self-verification
+
+You need this section when you change a `verified-*.js` file or when `pnpm check:core` fails.
+
+Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/rattlescript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
+
+The certificate checker participates in checking its own arithmetic. These proofs cover witness terms, coefficient limits, strict inequalities, conjunction sizes and pivot multipliers. Independent runtime and mutation tests exercise the checker separately. This leaves translation and the overall checker in the trusted base.
+
+Binary64 budgets, hazard checks, array limits and float32 store rounding use the ES pack. The report lists the declarations referenced by each proof, including intrinsics such as `Math.fround` whose semantics are implemented by the verifier. These floating-point checks rely on the solver. Tests also compare stored values with a real `Float32Array`.
+
+The Node pack models [performance.now()](https://nodejs.org/api/perf_hooks.html#performancenow) as a fresh, finite, nonnegative sample in milliseconds. Core passes the actual clock to the deadline and query helpers. The verifier assumes no ordering between reads, so the duration proof guarantees finiteness but allows negative differences. Filesystem operations, paths and process effects remain outside the model.
+
+CLI exploration uses the ES pack to check budgets, seed validation, the unsigned generator step and shrinking decisions. Tests compare seeded sequences with the previous bitwise implementation. Neither the random distribution nor the behavior of user-provided fixtures is verified.
+
+CI checks the names of verified functions, guarantees, explicit preconditions, numeric mode, certificate policy and trusted dependencies against `scripts/self-coverage.json`. After reviewing a deliberate change, run `pnpm exec tsx scripts/check-core.ts --update` and format the updated snapshot with `pnpm exec oxfmt scripts/self-coverage.json`.
+
 ## Differential checks against Node
+
+You need this section when a `generated-differential` test fails or when you add a construct that should be compared with Node.
 
 The default Vitest run generates four deterministic pairs of native and TypeScript programs in `tests/generated-differential.test.ts`. Each pair exercises guarded array reads and conversions in emitted JavaScript, then runtime contract helpers and bounded quantifiers in transpiled TypeScript. Add a new `Program` to `generate` with an exported `probe`, small inputs in increasing complexity order, an independent precondition and an independent expected result. Keep all execution bounded.
 

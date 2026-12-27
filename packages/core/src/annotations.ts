@@ -82,6 +82,16 @@ export function invariant(condition: boolean): void {
 }
 
 /**
+ * Use a lemma at this point of a function. A `@lemma name(a, b)` comment before a statement stands for this call,
+ * and only that form is read: the verifier proves the preconditions of the lemma there and then relies on its
+ * guarantees.
+ *
+ * @param _proof - The call of the lemma.
+ * The runtime helper performs no check.
+ */
+export function lemma(_proof: unknown): void {}
+
+/**
  * Provide a termination measure for a loop or recursive function.
  *
  * @param _measure - Integer expression the verifier checks for progress.
@@ -116,6 +126,105 @@ export function forall(lower: number, upper: number, test: (i: number) => boolea
  */
 export function exists(lower: number, upper: number, test: (i: number) => boolean): boolean {
   return !forall(lower, upper, (i) => !test(i));
+}
+
+/**
+ * Check whether a number is an integer from zero to a limit.
+ *
+ * As a whole precondition on a parameter, it also makes the function an integer function: the
+ * verifier computes with that parameter in exact safe integers instead of binary64.
+ *
+ * @param value - Number to test. Negative zero is in the range.
+ * @param limit - Inclusive bound. A contract needs a safe integer literal or a limit such as `Uint32.MAX_VALUE`.
+ * @returns True when the value is an integer in the range.
+ */
+export function uintRange(value: number, limit: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && value <= limit;
+}
+
+/**
+ * Check whether a number can be the length of an array: an integer from 0 to 4294967295.
+ *
+ * @param value - Number to test.
+ * @returns True when the value is an integer in the range.
+ */
+export function validCapacity(value: number): boolean {
+  return uintRange(value, 0xffffffff);
+}
+
+/**
+ * Check that a value is an ordinary dense array that a method can extend, shift and clear in place.
+ *
+ * As a precondition on a field, it also declares that the field holds an array of records. It cannot
+ * tell a proxy from an array.
+ *
+ * @param values - Array to test.
+ * @returns True when the array has no holes, a writable length, the standard `push` and `shift`, and only
+ * elements that can be changed and removed.
+ */
+export function writableRanges(values: readonly unknown[]): boolean {
+  return (
+    Array.isArray(values) &&
+    Object.isExtensible(values) &&
+    values.push === Array.prototype.push &&
+    values.shift === Array.prototype.shift &&
+    Object.getOwnPropertyDescriptor(values, 'length')!.writable === true &&
+    Array.from(values, (_, i) => Object.getOwnPropertyDescriptor(values, i)).every(
+      (element) => !!element?.writable && !!element.configurable,
+    )
+  );
+}
+
+/**
+ * Check that an array satisfies {@link writableRanges} and has no more elements than a capacity.
+ *
+ * @param values - Array to test.
+ * @param capacity - Largest number of elements. It must satisfy {@link validCapacity}.
+ * @returns True when the capacity is valid and the array fits.
+ */
+export function boundedSequence(values: readonly unknown[], capacity: number): boolean {
+  return writableRanges(values) && validCapacity(capacity) && values.length <= capacity;
+}
+
+/**
+ * Check that an array has no NaN element.
+ *
+ * @param values - Array to test.
+ * @returns True when no element is NaN.
+ */
+export function noNaN(values: readonly number[]): boolean {
+  return !values.some(Number.isNaN);
+}
+
+/**
+ * Check whether an element of an array reaches a limit.
+ *
+ * @param values - Array to test.
+ * @param limit - Smallest value that counts.
+ * @returns True when an element is greater than or equal to the limit. False for an empty array.
+ */
+export function someAtLeast(values: readonly number[], limit: number): boolean {
+  return values.some((x) => x >= limit);
+}
+
+/**
+ * Find the smallest element of an array. The first of several equal elements wins, so the sign of zero is exact.
+ *
+ * @param values - Array to search. A NaN element is never selected.
+ * @returns The first smallest element, or `Infinity` for an empty array.
+ */
+export function firstMinimum(values: readonly number[]): number {
+  return values.reduce((best, x) => (x < best ? x : best), Infinity);
+}
+
+/**
+ * Find the largest element of an array. The first of several equal elements wins, so the sign of zero is exact.
+ *
+ * @param values - Array to search. A NaN element is never selected.
+ * @returns The first largest element, or `-Infinity` for an empty array.
+ */
+export function firstMaximum(values: readonly number[]): number {
+  return values.reduce((best, x) => (x > best ? x : best), -Infinity);
 }
 
 /**

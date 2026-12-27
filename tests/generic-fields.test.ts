@@ -1,0 +1,423 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
+import { evaluate } from './adversarial-helpers.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-generic-fields-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let index = 0;
+async function check(code: string, ext = 'ts') {
+  const path = join(dir, `case${++index}.${ext}`);
+  writeFileSync(path, code);
+  const { verified, diagnostics } = await verify([path]);
+  return { verified, messages: diagnostics.map((d) => d.message).join('\n'), diagnostics };
+}
+const int = "import type { int, uint8 } from '@rattlescript/core';\n";
+const fn = (ensures: string, code: string, requires = 'true') =>
+  `${int}/** @requires ${requires}\n * @ensures ${ensures} */\nexport function ${code}\n`;
+/** The function as Node runs it. */
+const run = (source: string) =>
+  evaluate(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, 'f').f;
+
+test.each([
+  ['a number', 'f<T extends { readonly id: number }>(x: T): number { return x.id; }', 'Object.is(result, x.id)'],
+  ['an integer', 'f<T extends { readonly id: int }>(x: T): number { return x.id; }', 'Number.isSafeInteger(result)'],
+  ['a string', 'f<T extends { readonly name: string }>(x: T): number { return x.name.length; }', 'result >= 0'],
+  [
+    'a boolean',
+    'f<T extends { readonly on: boolean }>(x: T): int { return x.on ? 1 : 0; }',
+    'result === (x.on ? 1 : 0)',
+  ],
+  ['a bigint', 'f<T extends { readonly n: bigint }>(x: T): bigint { return x.n + 1n; }', 'result > x.n'],
+  [
+    'a field of its own type',
+    'f<T extends { readonly next: T }>(x: T): T { return x.next; }',
+    'Object.is(result, x.next)',
+  ],
+  [
+    'a field that is not readonly',
+    'f<T extends { id: number }>(x: T): number { return x.id; }',
+    'Object.is(result, x.id)',
+  ],
+  ['an interface', 'f<T extends Named>(x: T): string { return x.name; }', 'result === x.name'],
+  [
+    'the same field of one value',
+    'f<T extends { readonly name: string }>(a: T, b: T): boolean { return a.name === b.name; }',
+    'implies(a === b, result)',
+  ],
+  [
+    'a value that can be null',
+    "f<T extends { readonly name: string }>(x: T | null): string { return x === null ? '' : x.name; }",
+    "result === (x === null ? '' : x.name)",
+  ],
+  [
+    'an element',
+    `f<T extends { readonly key: string }>(xs: readonly T[], key: string): number {
+      /** @invariant 0 <= i && i <= xs.length */
+      for (let i = 0; i < xs.length; i++) if (xs[i]!.key === key) return i;
+      return -1;
+    }`,
+    'result === -1 || (0 <= result && result < xs.length && xs[result]!.key === key)',
+  ],
+  [
+    'the result of find',
+    'f<T extends { readonly key: string }>(xs: readonly T[], key: string): T | undefined { return xs.find((x) => x.key === key); }',
+    'result === undefined || result.key === key',
+  ],
+])('verifies a read of %s through a constraint', async (_, code, ensures) => {
+  const result = await check(`interface Named { readonly name: string }\n${fn(ensures, code)}`);
+  expect(result).toMatchObject({ verified: ['f'], messages: '' });
+});
+
+test('a field stays the same over a call of a pure function parameter', async () => {
+  const result = await check(
+    `/** @pure test\n * @ensures Object.is(result, x.id) */
+     export function f<T extends { id: number }>(x: T, test: (x: T) => boolean): number {
+       const before = x.id;
+       return test(x) ? x.id : before;
+     }`,
+  );
+  expect(result).toMatchObject({ verified: ['f'], messages: '' });
+});
+
+test('reads a field of a JSDoc template', async () => {
+  const result = await check(
+    `/**
+      * @template {{ readonly name: string }} T
+      * @param {T} x
+      * @returns {string}
+      * @ensures result === x.name
+      */
+     export function f(x) { return x.name; }`,
+    'js',
+  );
+  expect(result).toMatchObject({ verified: ['f'], messages: '' });
+});
+
+// Each wrong program breaks its contract in Node with `input`, and the twin with the correct contract verifies.
+test.each([
+  [
+    'NaN in a field',
+    fn('result === x.id', 'f<T extends { readonly id: number }>(x: T): number { return x.id; }'),
+    'result === x.id',
+    'Object.is(result, x.id)',
+    (f: (x: { id: number }) => number) => {
+      const x = { id: NaN };
+      return f(x) === x.id;
+    },
+  ],
+  [
+    '-0 in a field',
+    fn('Object.is(result, x.v)', 'f<T extends { readonly v: number }>(x: T): number { return x.v === 0 ? 0 : x.v; }'),
+    'Object.is(result, x.v)',
+    'x.v === 0 ? result === 0 : Object.is(result, x.v)',
+    (f: (x: { v: number }) => number) => Object.is(f({ v: -0 }), -0),
+  ],
+  [
+    'a fraction in a field of type number',
+    fn('Number.isInteger(result)', 'f<T extends { readonly id: number }>(x: T): number { return x.id; }'),
+    'id: number',
+    'id: int',
+    (f: (x: { id: number }) => number) => Number.isInteger(f({ id: 0.5 })),
+  ],
+  [
+    'two objects with equal fields',
+    fn(
+      'result',
+      'f<T extends { readonly name: string }>(a: T, b: T): boolean { return a === b; }',
+      'a.name === b.name',
+    ),
+    '@ensures result',
+    '@ensures implies(result, a.name === b.name)',
+    (f: (a: object, b: object) => boolean) => f({ name: 'a' }, { name: 'a' }),
+  ],
+  [
+    'the fields of two type parameters',
+    fn(
+      'result',
+      'f<T extends { readonly id: bigint }, U extends { readonly id: bigint }>(a: T, b: U): boolean { return a.id === b.id; }',
+    ),
+    '@ensures result',
+    '@ensures result === (a.id === b.id)',
+    (f: (a: object, b: object) => boolean) => f({ id: 1n }, { id: 2n }),
+  ],
+  [
+    'a search that returns another element',
+    fn(
+      'result === -1 || xs[result]!.key === key',
+      `f<T extends { readonly key: string }>(xs: readonly T[], key: string): number {
+        /** @invariant 0 <= i && i <= xs.length */
+        for (let i = 0; i < xs.length; i++) if (xs[i]!.key !== key) return i;
+        return -1;
+      }`,
+      'true',
+    ),
+    'xs[i]!.key !== key',
+    'xs[i]!.key === key',
+    (f: (xs: object[], key: string) => number) => f([{ key: 'a' }], 'b') === -1,
+  ],
+  [
+    'a field of a caller',
+    `/** @ensures result === x.name */
+     export function nameOf<T extends { readonly name: string }>(x: T): string { return x.name; }
+     /** @ensures result === '' */
+     export function f<U extends { readonly name: string; readonly age: number }>(y: U): string { return nameOf(y); }`,
+    "result === ''",
+    'result === y.name',
+    (f: (y: object) => string) => f({ name: 'a', age: 1 }) === '',
+  ],
+])('finds %s', async (_, wrong, from, to, holds) => {
+  const failed = await check(wrong);
+  expect(failed.verified).not.toContain('f');
+  expect(failed.messages).toContain('Postcondition failed');
+  expect(failed.diagnostics[0]!.counterexample).toBeDefined();
+  expect(holds(run(wrong))).toBe(false);
+  const twin = wrong.replace(from, to);
+  expect(twin).not.toBe(wrong);
+  expect(await check(twin)).toMatchObject({ messages: '' });
+});
+
+test('a value that can be null has no field', async () => {
+  const code = (requires: string) =>
+    fn(
+      'x === null || result === x.name',
+      'f<T extends { readonly name: string }>(x: T | null): string { return x!.name; }',
+      requires,
+    );
+  const { verified, messages } = await check(code('true'));
+  expect(verified).toEqual([]);
+  expect(messages).toContain('x can be null');
+  expect(() => run(code('true'))(null)).toThrow(TypeError);
+  expect(await check(code('x !== null'))).toMatchObject({ verified: ['f'], messages: '' });
+});
+
+test('a literal type of a field is not assumed', async () => {
+  const { verified, messages } = await check(
+    fn(
+      'result',
+      "f<T extends { readonly kind: 'a' | 'b' }>(x: T): boolean { return x.kind === 'a' || x.kind === 'b'; }",
+    ),
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toContain('Postcondition failed');
+});
+
+const mapped =
+  'its constraint declares it as a method, an accessor or a member of a class, a mapped type or a type with type arguments';
+const because = (field: string, why: string) =>
+  `Cannot read ${field} of a value of the type parameter T, because ${why}. Declare it in the constraint as a required field of type number, int, bigint, boolean or string, as in T extends { readonly id: number }`;
+
+test.each([
+  [
+    'an optional field',
+    'f<T extends { readonly id?: number }>(x: T): number { return x.id ?? 0; }',
+    because('id', 'it can be missing'),
+  ],
+  [
+    'a nested object',
+    'f<T extends { readonly at: { readonly x: number } }>(x: T): number { return x.at.x; }',
+    because('at', 'its type { readonly x: number; } is not a scalar'),
+  ],
+  [
+    'an array',
+    'f<T extends { readonly tags: readonly string[] }>(x: T): number { return x.tags.length; }',
+    because('tags', 'its type readonly string[] is not a scalar'),
+  ],
+  [
+    'a narrow numeric type',
+    'f<T extends { readonly id: uint8 }>(x: T): number { return x.id; }',
+    because('id', 'the type uint8 is unsupported there'),
+  ],
+  [
+    'an accessor',
+    'f<T extends Reader>(x: T): number { return x.id; }',
+    because(
+      'id',
+      'its constraint declares it as a method, an accessor or a member of a class, a mapped type or a type with type arguments',
+    ),
+  ],
+  [
+    'a member of a class',
+    'f<T extends Box>(x: T): number { return x.id; }',
+    because(
+      'id',
+      'its constraint declares it as a method, an accessor or a member of a class, a mapped type or a type with type arguments',
+    ),
+  ],
+  [
+    'a field of a union',
+    'f<T extends { readonly id: number } | { readonly id: bigint }>(x: T): boolean { return x.id === 0; }',
+    'Cannot read a property of a value of the type parameter T. Declare the parameter with an object type that has the fields it reads',
+  ],
+  ['a field of a mapped type', 'f<T extends Wide>(x: T): number { return x.id; }', because('id', mapped)],
+  [
+    'a field of a type with type arguments',
+    'f<T extends Cell<number>>(x: T): number { return x.id; }',
+    because('id', mapped),
+  ],
+  [
+    'a method',
+    'f<T extends { id(): number }>(x: T): number { return x.id(); }',
+    'Cannot read a property of a value of the type parameter T. Declare the parameter with an object type that has the fields it reads',
+  ],
+  [
+    'a write',
+    'f<T extends { id: number }>(x: T): number { x.id = 1; return x.id; }',
+    'Assignment only supported for let locals and parameters',
+  ],
+])('rejects %s of a type parameter', async (_, code, message) => {
+  const { verified, messages } = await check(
+    `interface Reader { get id(): number }\nclass Box { id = 0; }\ntype Wide = { [K in keyof { id: int }]: number };\ninterface Cell<V> { readonly id: V }\n${fn('true', code)}`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).toBe(message);
+});
+
+test('a class method cannot read a field of a type parameter', async () => {
+  const { verified, messages } = await check(
+    `export class Counter {
+       n: number = 0;
+       /** @ensures Object.is(result, x.n) */
+       read<T extends { n: number }>(x: T): number { const before = x.n; this.n = 5; return before; }
+     }`,
+  );
+  expect(verified).toEqual([]);
+  expect(messages).not.toBe('');
+});
+
+const reader = (type: string) =>
+  `${int}/** @ensures Object.is(result, x.id) */
+   export function idOf<T extends { readonly id: ${type} }>(x: T): number { return x.id; }\n`;
+
+test('a caller passes its own type parameter on', async () => {
+  const result = await check(
+    `${int}/** @ensures result === x.id */
+     export function idOf<T extends { readonly id: int }>(x: T): int { return x.id; }
+     /** @ensures result === y.id */
+     export function f<U extends { readonly id: int; readonly name: string }>(y: U): int { return idOf(y); }`,
+  );
+  expect(result).toMatchObject({ verified: ['idOf', 'f'], messages: '' });
+});
+
+test('a caller with an integer field proves nothing from a called function that declares a number', async () => {
+  const { verified, messages } = await check(
+    `${reader('number')}/** @ensures Object.is(result, y.id) */
+     export function f<U extends { readonly id: int }>(y: U): number { return idOf(y); }`,
+  );
+  expect(verified).toEqual(['idOf']);
+  expect(messages).toContain('Postcondition failed');
+});
+
+test('a caller has to declare an integer field as the called function does', async () => {
+  const wrong = `${reader('int')}/** @ensures Number.isSafeInteger(result) */
+     export function f<U extends { readonly id: number }>(y: U): number { return idOf(y); }`;
+  const { verified, messages } = await check(wrong);
+  expect(verified).toEqual(['idOf']);
+  expect(messages).toBe(
+    'The type parameter T of idOf declares the field id as an integer, but the constraint of U does not. Declare id as int there too',
+  );
+  expect(Number.isSafeInteger(run(wrong.replace(int, ''))({ id: 0.5 }))).toBe(false);
+});
+
+test.each([
+  [
+    'a string',
+    'f(s: string): number { return lengthOf(s); }',
+    'A call gives the type parameter of this value the type string, and the field length of such a value is unknown. Call the function with a value of a type parameter that declares the field',
+  ],
+])('rejects a call with %s for a type parameter whose field is read', async (_, code, message) => {
+  const { verified, messages } = await check(
+    `/** @ensures Object.is(result, x.length) */
+     export function lengthOf<T extends { readonly length: number }>(x: T): number { return x.length; }
+     /** @ensures result >= 0 */
+     export function ${code}`,
+  );
+  expect(verified).toEqual(['lengthOf']);
+  expect(messages).toBe(message);
+});
+
+test.each([
+  ['reads a field', ''],
+  [
+    'passes the value to a function that reads one',
+    '/** @ensures Number.isSafeInteger(result) */\nexport function g<U extends { readonly id: int }>(y: U): number { return f(y); }\n',
+  ],
+])('no guard is written for a function that %s of a type parameter', async (_, caller) => {
+  const path = join(dir, `guard${++index}.ts`);
+  writeFileSync(
+    path,
+    `${fn('Number.isSafeInteger(result)', 'f<T extends { readonly id: int }>(x: T): number { return x.id; }')}${caller}`,
+  );
+  const { diagnostics, outputs } = await compile([path], { checkedExports: true });
+  expect(outputs).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual(
+    Array(caller ? 2 : 1).fill(
+      'Checked exports cannot check the fields of a value of a type parameter. Declare the parameter with the object type itself',
+    ),
+  );
+});
+
+// The proof of the called function assumes an integer in a field of a type parameter that no argument has, so no call
+// checks the constraint of the caller for it.
+test.each([
+  [
+    'a second type parameter',
+    'f<V extends { readonly id: int }, T extends { readonly v: V }>(x: T): number { return x.v.id; }',
+    'g<W extends { readonly id: number }, U extends { readonly v: W }>(y: U): number { return f(y); }',
+    'Cannot read v of a value of the type parameter T, because its type V is another type parameter',
+    { v: { id: 0.5 } },
+  ],
+  [
+    'the type parameter that the constraint extends',
+    'f<T extends { readonly next: T; readonly id: int }, U extends T & { readonly id: number }>(x: U): number { return x.next.id; }',
+    'g<A extends { readonly next: A; readonly id: number }, B extends A & { readonly id: number }>(y: B): number { return f(y); }',
+    'Cannot read next of a value of the type parameter U, because its type T is another type parameter',
+    { id: 1, next: { id: 0.5 } },
+  ],
+])('rejects a field whose type is %s', async (_, callee, caller, message, input) => {
+  const wrong = `${int}/** @ensures Number.isSafeInteger(result) */\nexport function ${callee}\n/** @ensures Number.isSafeInteger(result) */\nexport function ${caller}\n`;
+  const { verified, messages } = await check(wrong);
+  expect(verified).toEqual([]);
+  expect(messages).toContain(message);
+  const g = evaluate(ts.transpileModule(wrong, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, 'g')
+    .g as (y: object) => number;
+  expect(Number.isSafeInteger(g(input))).toBe(false);
+});
+
+test('a field of the type of the parameter itself keeps the integer of the constraint over a call', async () => {
+  const code = (type: string) =>
+    `${int}/** @ensures Number.isSafeInteger(result) */
+     export function f<T extends { readonly next: T; readonly id: int }>(x: T): number { return x.next.id; }
+     /** @ensures Number.isSafeInteger(result) */
+     export function g<A extends { readonly next: A; readonly id: ${type} }>(y: A): number { return f(y); }`;
+  expect(await check(code('int'))).toMatchObject({ verified: ['f', 'g'], messages: '' });
+  const { verified, messages } = await check(code('number'));
+  expect(verified).toEqual(['f']);
+  expect(messages).toContain('declares the field id as an integer, but the constraint of A does not');
+});
+
+// A value of a type parameter can be the object that another parameter names, so a function that reads a field of
+// one cannot change an object, itself or through a function that it calls.
+test.each([
+  ['assigns to a field', '', 'a.id = before + 1;'],
+  [
+    'calls a function that assigns to a field',
+    '/** @ensures a.id === 7 */\nexport function set7(a: { id: number }): void { a.id = 7; }\n',
+    'set7(a);',
+  ],
+])('a function that reads a field of a type parameter is rejected if it %s of an object', async (_, writer, write) => {
+  const code = (statement: string, before = writer) =>
+    `${before}/** @ensures result */
+     export function f<T extends { id: number }>(x: T, a: { id: number }): boolean {
+       const before = x.id;
+       ${statement}
+       return Object.is(x.id, before);
+     }`;
+  expect((await check(code(write))).verified).not.toContain('f');
+  const same = { id: 1 };
+  expect(run(code(write))(same, same)).toBe(false);
+  expect(await check(code('const other = a.id;', ''))).toMatchObject({ verified: ['f'], messages: '' });
+});

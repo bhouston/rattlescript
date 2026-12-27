@@ -1,0 +1,225 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+// Programs that replace a method or a built-in, or that give the name of a built-in another meaning.
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-patched-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let index = 0;
+async function check(source: string) {
+  const folder = join(dir, String(++index));
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'a.js'), source);
+  const { verified, diagnostics } = await verify([join(folder, 'a.js')], { isolated: true });
+  return { verified, message: diagnostics[0]?.message };
+}
+
+const shadowed = expect.stringContaining('Shadowed intrinsics are unsupported');
+const method = `class Q {
+  /** @returns {number}
+   * @ensures result === 1 */
+  a() { return 1; }
+}
+`;
+
+/** Whether the program makes the method return something else, when it runs as a script. */
+const breaks = (source: string) => runInNewContext(`${source}\nnew Q().a() !== 1`, { require: () => ({}) }) as boolean;
+
+const write = (type: string) => `/** @param {${type}} m
+ * @param {string} k
+ * @param {any} f */
+function set(m, k, f) { m[k] = f; }
+`;
+
+test.each([
+  ['/** @typedef {Q} Array */\n' + write('Array'), shadowed],
+  [write('Array').replace('/**', '/** @template {Q} Array\n *'), shadowed],
+  ["/** @import { Q as Array } from './b.js' */\n" + write('Array'), shadowed],
+])('a comment cannot declare the type Array: %s', async (code, message) => {
+  const source = `${method + code}set(Q.prototype, 'a', () => 2);`;
+  expect(breaks(source)).toBe(true);
+  expect(await check(source)).toEqual({ verified: [], message });
+});
+
+test.each([
+  '/** @typedef {Q} Array */',
+  '/** @enum {Q} */ const Array = { one: Q.prototype };',
+  "const { Q: Array } = require('./b.js');",
+  'const Array = Q;',
+])('a local declaration may give the type of a parameter another meaning: %s', async (local) => {
+  const code = `${method}function other() {\n${local}\n${write('Array')}set(Q.prototype, 'a', () => 2);\n}\nother();`;
+  expect(breaks(code)).toBe(true);
+  expect(await check(code)).toEqual({ verified: [], message: shadowed });
+});
+
+test.each(['\\u004fbject.assign(Q.prototype, { a: () => 2 });', "\\u0052eflect.set(Q.prototype, 'a', () => 2);"])(
+  'sees the call behind another spelling: %s',
+  async (code) => {
+    expect(breaks(method + code)).toBe(true);
+    expect(await check(method + code)).toEqual({
+      verified: [],
+      message: 'Q.a may be replaced: a.js writes a property a',
+    });
+  },
+);
+
+test.each([
+  '/** @enum {Q} */\nexports.Array = { one: Q.prototype };',
+  '/** @enum {Q} */\nmodule.exports.Array = { one: Q.prototype };',
+  '/** @typedef {Q} */\nexports.Array;',
+])('a comment can take the name of a type from the code below it: %s', async (code) => {
+  const source = `const module = { exports: {} }, { exports } = module;\n${method + code}\n${write('Array')}`;
+  const patch = "set(Q.prototype, 'a', () => 2);";
+  expect(breaks(source + patch)).toBe(true);
+  expect(await check(`${method + code}\n${write('Array')}${patch}`)).toEqual({ verified: [], message: shadowed });
+  const kind = `${method + code.replace('.Array', '.Kind')}\n${write('Array')}`;
+  expect(await check(kind)).toEqual({ verified: ['Q.a'], message: undefined });
+});
+
+test.each(['/** @enum {string} */\nexports.int = { a: "a" };', '/** @typedef {string} */\nfunction int() {}'])(
+  'a comment can take the name of a numeric type from the code below it: %s',
+  async (code) => {
+    const m =
+      '\n/** @param {int} n\n * @returns {boolean}\n * @ensures result === true */\nfunction m(n) { return Number.isInteger(n); }';
+    expect(await check(code + m)).toEqual({
+      verified: [],
+      message: 'Shadowed numeric type int is unsupported in isolated mode',
+    });
+    expect(await check(code.replace('int', 'Kind') + m)).toEqual({ verified: ['m'], message: undefined });
+  },
+);
+
+test.each([
+  'function patch(q, f) { with (q) { a = f; } }\npatch(Q.prototype, () => 2);',
+  'function patch(q, a) { with (q) { var a = () => 2; } }\npatch(Q.prototype);',
+])('rejects a file with a with statement: %s', async (code) => {
+  expect(breaks(method + code)).toBe(true);
+  expect(await check(method + code)).toEqual({
+    verified: [],
+    message:
+      'with is unsupported, because any name in it may be a field of the object. Write the object before each field, as in p.x',
+  });
+  const variable = 'function patch(q, f) { { let a; a = f; } }\npatch(Q.prototype, () => 2);';
+  expect(await check(method + variable)).toEqual({ verified: ['Q.a'], message: undefined });
+});
+
+const list = (field: string, code: string) => `class L {
+  constructor() {
+    ${field}
+  }
+  /** @returns {number}
+   * @ensures Object.is(result, this.items.length) */
+  n() { return this.items.length; }
+}
+${code}`;
+const getter = '{ get length() { return Math.random(); } }';
+
+test.each([
+  ['this.items = [];', `const l = new L(); l.items = ${getter};`],
+  ['this.items = [];', `class Weird { get length() { return Math.random(); } }\nnew L().items = new Weird();`],
+  ['/** @type {Array<number>} */\nthis.items = [];', `new L().items = ${getter};`],
+  ['/** @type {Array<L>} */\nthis.items = [];', `Object.assign(new L(), { items: ${getter} });`],
+  ['this.items = [];', `Object . assign(new L(), { items: ${getter} });`],
+  ['this.items = [];', `Reflect.set(new L(), 'items', ${getter});`],
+  ['this.items = [];', `Reflect.set({}, 'items', ${getter}, new L());`],
+  ['/** @type {Array<number>} */\nthis.items = [];', `Reflect.set(new L(), 'items', ${getter});`],
+  ['this.items = [];', `new L().items = new (class { get length() { return Math.random(); } })();`],
+  ['this.items = [];', `const W = class { get length() { return 1; } }; new L().items = new W();`],
+  ['this.items = [];', `function make() { class W { get length() { return 1; } } new L().items = new W(); }`],
+])('rejects an object in place of an array (%s %s)', async (field, code) => {
+  const { verified, message } = await check(list(field, code));
+  expect(verified).toEqual([]);
+  expect(message).toMatch(/^Field items is (?:an array|declared as Array<\w+>) but holds /);
+});
+
+test('accepts an array that a call stores, and a built-in whose name another function uses', async () => {
+  const code = `function other(Array) {}
+const l = new L();
+l.items = new Array();
+Reflect.set(l, 'items', [1]);
+Object . assign(l, { items: [2] });
+l.other = new (class {})();
+const copy = [l.items];
+for (const x of l.items);`;
+  expect(await check(list('this.items = [];', code))).toEqual({ verified: ['L.n'], message: undefined });
+});
+
+test('accepts an array and a value of unknown type in an array field, and rejects null', async () => {
+  const code = 'function fill(data, value) { data.items = [1]; data.items = value; }';
+  expect(await check(list('this.items = [];', code))).toEqual({ verified: ['L.n'], message: undefined });
+  const { verified, message } = await check(list('this.items = [];', 'new L().items = null;'));
+  expect(verified).toEqual([]);
+  expect(message).toContain("Type 'null' is not assignable to type 'any[]'");
+});
+
+const text = `/** @param {int} n
+ * @returns {string}
+ * @requires n === 7
+ * @ensures result === "7" */
+function m(n) { return String(n); }
+`;
+/** The result of the function after the program has run as a script. */
+function run(source: string, call: string) {
+  const names = 'var window = this, self = this, global = this, frames = this;';
+  return runInNewContext(`${names}\n${source}\n${call}`) as unknown;
+}
+test.each([
+  'window.String = () => "x";',
+  'self["String"] = () => "x";',
+  'Object.assign(global, { String: () => "x" });',
+  'Object.defineProperties(self, { String: { value: () => "x" } });',
+  'Reflect.set(window, "String", () => "x");',
+  'window.__defineGetter__("String", () => () => "x");',
+  // A property, or a name in another scope, says nothing about the global object.
+  'const options = { window: {} };\nwindow.String = () => "x";',
+  'function other() { const window = {}; }\nwindow.String = () => "x";',
+  '\\u004fbject.assign(window, { String: () => "x" });',
+])('sees a built-in replaced through the global object: %s', async (code) => {
+  expect(run(text + code, 'm(7)')).toBe('x');
+  expect(await check(text + code)).toEqual({ verified: [], message: shadowed });
+});
+
+test.each([
+  'exports.Map = 1; module.exports.Set = 2;',
+  'class Types { constructor() { this.String = 1; } }',
+  'const names = {}; names.String = 1;',
+  'const w = window; w.title = "x";',
+  'function count(list, k) { list[k] = window.innerWidth; }',
+  'const kind = Token.Number; if (typeof window !== "undefined") start();',
+  'function Point(o) { for (const k in o) this[k] = o[k]; }',
+  'var parent = 1; function put(o, k) { o[k] = parent; }',
+  'const options = { window: {} }; options.window.String = 1;',
+  'function other(k) { const window = {}; window.String = 1; window[k] = 2; }',
+  'function other(node, cache, k) { const { parent: p, top: t } = node; cache[k] = p + t; }',
+  'class C { #m = {}; #list = []; #n = 0; set(k, v) { this.#m.String = v; this.#m[k] = v; this.#list[this.#n] = v; } }',
+  'const w = new Object(); w.String = 1;',
+  'let w = {}; (w) = {}; w.String = 1;',
+  '\\u004fbject.assign({}, { String: 1 });',
+  'function wrap(f, list, k) { list[k] = 1; return f.apply(this, list); }',
+])('accepts a file that does not replace a built-in: %s', async (code) => {
+  expect(await check(text + code)).toEqual({ verified: ['m'], message: undefined });
+});
+
+test.each([
+  'function other(context, f) { var Array = context.Array; String.prototype.at = f; }',
+  'function other(context, f) { var Array = context.Array; String = f; }',
+  'function other(f, Array = (String = f)) {}',
+  'function other(f) { var undefined = (window.String = f); }',
+])('a local name of one built-in does not hide a write to another: %s', async (code) => {
+  expect(await check(text + code)).toEqual({ verified: [], message: shadowed });
+});
+
+test.each(['Q.prototype.a as any', 'Q.prototype.a satisfies any', '<any>Q.prototype.a'])(
+  'sees a write to a method behind a type: %s',
+  async (target) => {
+    const file = join(dir, `${++index}.ts`);
+    const source = 'export class Q {\n  /** @ensures result === 1 */\n  a(): number { return 1; }\n}\n';
+    writeFileSync(file, `${source}(${target}) = () => 2;`);
+    expect((await verify([file])).verified).toEqual([]);
+    writeFileSync(file, source);
+    expect((await verify([file])).verified).toEqual(['Q.a']);
+  },
+);

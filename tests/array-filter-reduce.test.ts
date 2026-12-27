@@ -19,7 +19,8 @@ const messages = async (source: string, extension = 'rts') =>
   (await check(source, extension)).diagnostics.map((d) => d.message);
 const execute = (js: string) => import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(js));
 
-function random(seed: number) {
+function random(givenSeed: number) {
+  let seed = givenSeed;
   return () => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return seed / 2147483648;
@@ -72,13 +73,13 @@ export function count(xs: readonly number[]): number
 `;
 
 test('proves filter order, membership and completeness, and reduce invariants', async () => {
-  const report = await verify([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
+  const report = await verify([write(positive)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   expect(report.verified).toEqual(['positives', 'quadrupledEvens', 'sum', 'total', 'count']);
 }, 60_000);
 
 test('runs the emitted code on random inputs and agrees with each guarantee', async () => {
-  const report = await compile([write(positive)], { numericMode: 'safe-integer', queryTimeoutMs: 15000 });
+  const report = await compile([write(positive)], { numericMode: 'safe-integer' });
   expect(report.diagnostics).toEqual([]);
   const { javascript } = report.outputs[0];
   // Fold invariants are erased. The callback body ships unchanged.
@@ -140,8 +141,8 @@ test('rejects claims that would pass with a wrong filter encoding', async () => 
   expect(f([0]).length).not.toBe(1);
 }, 60_000);
 
-test('finds filter counterexamples at small lengths after the main query times out', async () => {
-  // A 1 ms budget makes the unrestricted search give up, so the verdict must
+test('finds filter counterexamples at small lengths after the main query gives up', async () => {
+  // A budget of one step makes the unrestricted search give up, so the verdict must
   // come from the retry that bounds every array parameter to three elements.
   const timings: string[] = [];
   for (const claim of ['result.every(x => x > 1)', 'result.length === 0']) {
@@ -151,7 +152,7 @@ test('finds filter counterexamples at small lengths after the main query times o
           ensures ${claim};
         { return xs.filter(x => x > 0); }`),
       ],
-      { queryTimeoutMs: 1, onQuery: (q) => timings.push(q.strategy + ' ' + q.outcome) },
+      { queryResourceLimit: 1, onQuery: (q) => timings.push(q.strategy + ' ' + q.outcome) },
     );
     expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
   }
@@ -162,14 +163,14 @@ test('checks reducer obligations in every state allowed by the invariant', async
   // A plain sum of safe integers can overflow without a bound.
   expect(
     await messages(`export function f(xs: readonly number[]): number { return xs.reduce((acc, x) => acc + x, 0); }`),
-  ).toEqual(['Unsafe integer arithmetic']);
+  ).toEqual(['Unsafe integer arithmetic. Nothing is known about acc until the reduce callback has an invariant']);
   // Preconditions on the elements alone do not bound the accumulator.
   expect(
     await messages(`export function f(xs: readonly number[]): number
       requires xs.length <= 1000;
       requires xs.every(x => 0 <= x && x <= 100);
     { return xs.reduce((acc, x) => acc + x, 0); }`),
-  ).toEqual(['Unsafe integer arithmetic']);
+  ).toEqual(['Unsafe integer arithmetic. Nothing is known about acc until the reduce callback has an invariant']);
   // An invariant that is not inductive.
   expect(
     await messages(`export function f(xs: readonly number[]): number
@@ -199,7 +200,7 @@ test('checks reducer obligations in every state allowed by the invariant', async
       requires xs.every(x => x >= 0n);
       ensures result >= 0n;
     { return xs.reduce((acc, x) => acc + x, 0n); }`),
-  ).toEqual(['Postcondition failed']);
+  ).toEqual(['Postcondition failed. Nothing is known about acc until the reduce callback has an invariant']);
   // The invariant holds at the end, but it does not imply the claim.
   expect(
     await messages(`export function f(xs: readonly number[]): number
@@ -232,29 +233,46 @@ test('rejects unsupported folds', async () => {
       'xs.reduce(add, 0n)',
       'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow',
     ],
-    [
-      'xs.reduce((a, x) => { const b = a; return b + x; }, 0n)',
-      'Expected invariant clauses followed by a single return',
-    ],
     ['xs.reduce((a, x) => add(a, x), 0n)', 'Array callbacks can only call specification functions in contracts'],
   ];
   for (const [body, message] of cases) {
     const source = `function add(a: bigint, b: bigint): bigint { return a + b; }
     export function f(xs: readonly bigint[]): bigint { return ${body}; }`;
-    expect(await messages(source), body).toEqual([message]);
+    expect(await messages(source, 'ts'), body).toEqual([message]);
   }
   expect(
-    await messages(`export function f(xs: readonly bigint[]): bigint {
+    await messages(
+      `import { invariant } from '@rattlescript/core';
+    export function f(xs: readonly bigint[]): bigint {
       return xs.reduce((a, x) => {
-        invariant x >= 0n;
+        invariant(x >= 0n);
         return a + x;
       }, 0n);
-    }`),
+    }`,
+      'ts',
+    ),
   ).toEqual(["Unknown or unsupported variable 'x'"]);
   expect(
-    await messages(`export function f(xs: readonly bigint[]): number { return xs.filter(x => x > 0n).length; }`),
-  ).toEqual(['Unsupported expression: PropertyAccessExpression']);
+    await messages(`export function f(xs: readonly bigint[]): number { return xs.map(x => x > 0n).length; }`, 'ts'),
+  ).toEqual(['Array elements must be bigint or numeric']);
 }, 60_000);
+
+test('reduce callbacks allow local constants while checking their initializers', async () => {
+  const source = `export function f(xs: readonly bigint[]): bigint {
+    return xs.reduce((a, x) => { const b = a; return b + x; }, 0n);
+  }`;
+  const report = await check(source, 'ts');
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toEqual(['f']);
+  expect(
+    await messages(
+      `export function f(xs: readonly bigint[]): bigint {
+      return xs.reduce((a, x) => { const b = 1n / x; return a; }, 0n);
+    }`,
+      'ts',
+    ),
+  ).toEqual(['Division by zero']);
+}, 30_000);
 
 test('supports invariant helpers in JavaScript and TypeScript', async () => {
   const js = await check(

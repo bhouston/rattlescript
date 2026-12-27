@@ -31,7 +31,7 @@ test('bounded integers prove minimal alignment and expand the real callee', asyn
   expect(await check(fixture)).toEqual({ verified: ['align', 'square'], diagnostics: [] });
   const bad = await check(fixture.replace('(4 - n % CHUNK) % CHUNK', '(4 - n % CHUNK)'));
   expect(bad.diagnostics[0]?.message).toBe('Postcondition failed');
-  expect((await check(fixture, false)).diagnostics[0]?.message).toContain('float64');
+  expect(await check(fixture, false)).toEqual({ verified: ['align', 'square'], diagnostics: [] });
 });
 test('negative dividend remainder truncates toward zero', async () => {
   const f = `/** @param {number} n
@@ -53,7 +53,7 @@ test.each([
   ['x*x', 'align(x);const align=4'],
   ['x*x', 'x; size=3'],
   ['n, 100', 'n, 9007199254740992'],
-  ['@ensures result >= n', '@requires n >= 0'],
+  ['@ensures result >= n', '@requires n > 0'],
   ['@ensures result >= n', '@ensures Object.is(result,0)'],
   ['x*x', 'square(x)'],
   ['n % CHUNK', 'n % MISSING'],
@@ -94,44 +94,138 @@ test('checks typed integer projections at every boundary, including helper calls
       */
       function id(x){ return x; }`;
     expect((await check(source)).verified).toEqual(['id']);
-    expect((await check(source.replace('return x;', 'return x+1;'))).diagnostics[0]?.message).toContain(
-      'interval exceeds',
+    expect((await check(source.replace('return x;', 'return x+1;'))).diagnostics[0]?.message).toMatch(
+      annotation === 'float32' ? 'Conversion to float32 loses precision' : 'Return type invariant failed',
     );
+    // The type of the parameter bounds it too.
+    const typed = source.replace('{int}', '{' + annotation + '}');
+    if (annotation === 'float32') continue;
+    expect((await check(typed.replace(max + ')', max + 1 + ')'))).verified).toEqual(['id']);
     expect(
-      (await check(source.replace('{int}', '{' + annotation + '}').replace(String(max) + ')', String(max + 1) + ')')))
-        .diagnostics[0]?.message,
-    ).toContain('interval exceeds');
+      (await check(typed.replace(max + ')', max + 1 + ')').replace('result >= x', 'result < ' + max))).verified,
+    ).toEqual([]);
   }
   const bad = typed.replace('uint32} n', 'uint8} n').replace('n, 100', 'n, 300').replace('x, 10', 'x, 17');
-  expect((await check(bad)).verified).toEqual([]);
-  expect(
-    (await check(typed.replace('const size=x*x;', '\n/** @type {uint8} */\nconst size=x*x;'))).diagnostics[0]?.message,
-  ).toContain('specialized projection');
+  expect((await check(bad)).verified).toEqual(['align']);
+  const local = typed.replace('const size=x*x;', '\n/** @type {uint8} */\nconst size=x*x;');
+  expect((await check(local)).verified).toEqual(['align', 'square']);
+  expect((await check(local.replace('size=x*x', 'size=x*x-1'))).diagnostics[0]?.message).toBe(
+    'Type invariant failed: uint8',
+  );
 });
 
 test.each([
-  ['@ensures result >= n', '@requires uintRange(n, 5)', 'Duplicate uintRange'],
-  ['n, 100', 'other, 100', 'Missing uintRange for n'],
-  ['align(n)', 'align(n, extra)', 'Missing integer bounds'],
-  ['align(n)', 'align(n=unknown)', 'Expected numeric parameters'],
-  ['return n +', 'const result=0; return n +', 'fresh integer variable'],
-  ['return n +', 'const n=0; return n +', 'fresh integer variable'],
-  ['return n + (4 - n % CHUNK) % CHUNK;', 'return;', 'final integer return'],
-  ['result >= n', 'result >= n; return true', 'single integer contract'],
-  ['result >= n', 'result >=', 'Invalid integer postcondition'],
-  ['result >= n', 'result + n', 'integer comparison'],
-])('diagnoses invalid integer projection %s → %s', async (from, to, message) => {
+  ['@ensures result >= n', '@requires uintRange(n, 5)', 'Precondition failed calling align'],
+  ['uintRange(n, 100)', 'uintRange(n)', 'Expected 2 arguments'],
+  ['uintRange(n, 100)', 'uintRange(n, n)', 'safe integer literal as the limit'],
+  ['uintRange(n, 100)', 'uintRange(n > 1, 100)', "not assignable to parameter of type 'number'"],
+  ['return n +', 'const n=0; return n +', 'Duplicate identifier'],
+  ['result >= n', 'result >= n; return true', 'one expression on one line'],
+  ['result >= n', 'result >=', 'one expression on one line'],
+  ['result >= n', 'result + n', "not assignable to type 'boolean'"],
+  ['n % CHUNK', 'n % 1.5', 'Unsupported float64 remainder'],
+  ['return n +', 'return 1 / 2 + n +', 'Conversion to int requires a safe integer'],
+  ['return n +', 'return uintRange(n, 100) ? 1 : n +', 'uintRange is proof-only'],
+])('diagnoses invalid integer code %s → %s', async (from, to, message) => {
   const report = await check(fixture.replace(from, to));
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
 
+const f = (tags: string, body: string, params = 'n') =>
+  `const K = 8;\n/** @param {number} n\n * ${tags.replaceAll('; ', '\n * ')} */\nfunction f(${params}){${body}}\n`;
+const pad = 'const r = n % K; if (r === 0) return n; return n + K - r;';
+const next = f('@requires uintRange(n, 5); @ensures true', 'return n + 1;');
+const caller = (post: string) =>
+  `/** @param {number} m\n * @requires uintRange(m, 5)\n * @ensures ${post} */\nfunction g(m){return f(m);}`;
+// Each true contract is followed by one that differs in a detail and is false.
 test.each([
-  ['function align', 'async function align', 'synchronous numeric function'],
-  ['n % CHUNK', 'n % 1.5', 'nonnegative integer literal'],
-  ['@ensures result >= n', '@returns {NonNegativeInteger}\n * @ensures result >= n', 'NonNegativeInteger domain'],
-  ['@param {number} n', '@param {string} n', 'numeric parameters and result'],
-])('rejects unsupported integer domain or modifier %s → %s', async (before, after, message) => {
-  let source = fixture.replace(before, after);
-  if (message === 'NonNegativeInteger domain') source = source.replace('return n +', 'return 0 - n +');
-  expect((await check(source)).diagnostics[0]?.message).toContain(message);
+  // Other preconditions, branches, locals and module constants.
+  [f('@requires uintRange(n, 9); @requires n > 2; @ensures result >= 3', 'return n;'), '>= 3', '>= 4'],
+  [f('@requires uintRange(n, 99); @ensures result % 8 === 0; @ensures result >= n', pad), 'K - r', 'K - 1'],
+  [f('@requires uintRange(n, 99); @ensures result === 9', 'const K = 9; return K;'), '=== 9', '=== 8'],
+  // Negative zero is in the range.
+  [f('@requires uintRange(n, 5); @ensures Object.is(result, n)', 'return n;'), 'return n', 'return n + 0'],
+  // The sum passes uint32, and the product passes the safe integers.
+  [f('@requires uintRange(n, Uint32.MAX_VALUE); @ensures result <= 4294967296', 'return n+1;'), '96', '95'],
+  [f('@requires uintRange(n, Uint32.MAX_VALUE); @ensures result === n', 'return n >>> 0;'), '>>>', '|'],
+  [f('@requires uintRange(n, 94906265); @ensures result >= 0', 'return n * n;'), '265', '266'],
+  // A fraction needs a floating result, and a parameter without a range stays any number.
+  [f('@requires uintRange(n, 5); @returns {float64}; @ensures result * 2 === n', 'return n / 2;'), 'float64', 'number'],
+  [
+    f(
+      '@param {number} y; @requires uintRange(n, 5); @returns {float64}; @ensures Object.is(result, y)',
+      'return y;',
+      'n, y',
+    ),
+    'Object.is(result, y)',
+    'result === y',
+  ],
+  // Within another condition and on a result it is an ordinary predicate.
+  [f('@requires n > 1 && uintRange(n, 5); @ensures result >= 2', 'return n;'), '>= 2', '> 2'],
+  [f('@requires uintRange(n, 5); @ensures uintRange(result, 6)', 'return n + 1;'), '6', '5'],
+  [
+    f('@requires uintRange(n, 1); @ensures result === 0 || result === 1', 'return n;').replace(
+      '{number}',
+      '{NormalizedFloat}',
+    ),
+    'result === 0 || ',
+    '',
+  ],
+  // A call uses the body of the function, whatever its contract says, and that contract must hold.
+  [next + caller('result === m + 1'), 'm + 1', 'm'],
+  [next.replace('true', 'result > n') + caller('result === m + 1'), '> n', '> n + 1'],
+])('combines a range with the rest of a program: %s', async (source, from, to) => {
+  expect((await check(source)).diagnostics).toEqual([]);
+  expect((await check(source.replace(from, to))).verified).not.toContain(source.includes('function g') ? 'g' : 'f');
+});
+
+test('a helper needs a contract of its own', async () => {
+  const report = await check('function f(n){return n;}\n' + caller('result === m'));
+  expect(report.diagnostics[0]?.message).toContain("Cannot find name 'f'");
+});
+
+test('a range is a condition on a field and in a class invariant', async () => {
+  const source = `/** @invariant uintRange(this.count, 9) */
+class A {
+  /** @type {number} */ count = 0;
+  /** @param {number} n
+   * @requires uintRange(n, 5)
+   * @returns {void}
+   * @ensures uintRange(this.count, 5) */
+  set(n){ this.count = n; }
+}`;
+  expect((await check(source)).verified).toEqual(['A.set']);
+  expect((await check(source.replace('count, 9', 'count, 4'))).diagnostics[0]?.message).toContain('A invariant');
+  expect((await check(source.replace('this.count, 5', 'this.count, 4'))).diagnostics[0]?.message).toBe(
+    'Postcondition failed',
+  );
+});
+
+test('agrees with execution on random integer functions', async () => {
+  let seed = 7;
+  const pick = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return Math.floor(seed / 65536) % n;
+  };
+  const term = (depth: number): string => {
+    if (!depth || !pick(4)) return ['n', 'm', String(pick(9))][pick(3)]!;
+    const a = term(depth - 1);
+    const op = pick(5);
+    if (op === 3) return `(${a} % ${1 + pick(8)})`;
+    const b = term(depth - 1);
+    return op === 4 ? `(${a} < ${b} ? ${b} : ${term(depth - 1)})` : `(${a} ${'+-*'[op]} ${b})`;
+  };
+  let source = '';
+  const expected: string[] = [];
+  for (let k = 0; k < 40; k++) {
+    const body = term(2);
+    const post = `result ${['<=', '>=', '!=='][pick(3)]} ${term(1)}`;
+    const [a, b] = [1 + pick(9), 1 + pick(9)];
+    source += `/** @param {number} n\n * @param {number} m\n * @requires uintRange(n, ${a})\n * @requires uintRange(m, ${b})\n * @ensures ${post} */\nfunction f${k}(n, m){return ${body};}\n`;
+    const holds = new Function('n', 'm', `const result = ${body}; return ${post};`);
+    const all = Array.from({ length: (a + 1) * (b + 1) }, (_, i) => holds(i % (a + 1), Math.floor(i / (a + 1))));
+    if (all.every(Boolean)) expected.push('f' + k);
+  }
+  expect(expected.length).toBeGreaterThan(5);
+  expect((await check(source)).verified).toEqual(expected);
 });

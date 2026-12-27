@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { expect, test } from 'vitest';
 import { emit } from '../packages/core/src/emit.js';
 import { lower } from '../packages/core/src/frontend.js';
-import { loadLibraries, contractPath } from '../packages/core/src/library.js';
+import { loadLibraries, contractFiles } from '../packages/core/src/library.js';
 import { parse } from '../packages/core/src/syntax.js';
 
 // Use a real checker but invoke each phase independently. TypeScript rejects
@@ -12,16 +12,36 @@ function checked(text: string, lib = false) {
   const source = ts.createSourceFile('input.ts', text, ts.ScriptTarget.ES2022, true);
   const options: ts.CompilerOptions = {
     types: [],
+    strict: false,
     lib: lib ? ['lib.es2015.d.ts'] : [],
     noResolve: !lib,
     target: ts.ScriptTarget.ES2022,
   };
   const host = ts.createCompilerHost(options);
-  const read = host.getSourceFile;
+  const read = host.getSourceFile.bind(host);
   host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
   const program = ts.createProgram([source.fileName], options, host);
   return [source, program.getTypeChecker()] as const;
 }
+
+test('rejects malformed reducer invariants even without TypeScript diagnostics', () => {
+  const text = `import { invariant } from '@rattlescript/core';
+    function f(xs: readonly bigint[]): bigint {
+      return xs.reduce((a, x) => { invariant(); return a + x; }, 0n);
+    }`;
+  expect(lower(...checked(text, true)).diagnostics).toEqual([
+    expect.objectContaining({ message: 'Expected invariant with one argument' }),
+  ]);
+});
+
+test('callback shadowing does not read the outer value in its own initializer', () => {
+  const text = `function f(xs: readonly bigint[], n: bigint): boolean {
+    return xs.every(x => { const n = n; return n === x; });
+  }`;
+  expect(lower(...checked(text, true)).diagnostics).toEqual([
+    expect.objectContaining({ message: 'Callback local used before its declaration' }),
+  ]);
+});
 
 test.each([
   ["import main from './m';", 'Only named contract imports can be erased'],
@@ -44,16 +64,16 @@ test('erasure respects shadowing of an imported alias', () => {
 });
 
 test.each([
-  ["import {x} from 'other';", 'Only @rattlescript/core and relative imports'],
+  ["import {x} from 'other';", 'Only @rattlescript/core, packages and relative imports'],
   ["import * as core from '@rattlescript/core';", 'Only named value imports'],
   ["import type {assert} from '@rattlescript/core';", 'Type imports are unsupported'],
   ['function f(a:number,a:number):void{}', 'Duplicate parameter'],
   ['function f():void{} function f():void{}', 'Duplicate function'],
-  ['function f(this:number):void{}', 'Only simple required parameters'],
+  ['function f(this:number):void{}', 'this is unsupported outside a class'],
   ['function f():number{return;}', 'Return value does not match'],
   ['function f():void{return 0;}', 'Return value does not match'],
-  ['function f():void{let x:number;}', 'Expected local with initializer'],
-  ['function f():void{var x=1;}', 'Only let and const'],
+  ['function f():void{let x:number[];}', 'Expected bigint, number, boolean or string'],
+  ['function f():void{var x=1;var x=2;}', 'The var x is declared again'],
   ['function f():void{const a=0;a=1;}', 'Assignment only supported'],
   ['function f(a:readonly number[]):void{a[0]=0;}', 'Index assignment is supported only on a local array'],
   ['function f(a:readonly number[]):void{a=a;}', 'Assignment only supported'],
@@ -61,16 +81,18 @@ test.each([
   ['function f(a:readonly number[]):number{return a;}', 'Arrays support only'],
   ['function f(a:number):number{return a.length;}', 'Expected a readonly array parameter'],
   ['function f():number{return missing;}', 'Unknown or unsupported variable'],
-  ['function f():void{let x=0;let y=0;y=x++;}', 'Unsupported expression: PostfixUnaryExpression'],
+  [
+    'function f():void{let x=0;let y=0;y=x++;}',
+    'Unsupported ++ as a value, except at the start of a while condition or in an index. Update x in its own statement',
+  ],
   ['function f():void{while(true) return;}', 'Unsupported loop'],
   ['function f():void{while(true){invariant();}}', 'Expected one loop annotation argument'],
   ['function f():void{while(true){decreases(1); invariant(true);}}', 'Put invariants before decreases'],
   ['function f():void{requires();}', 'Expected one contract argument'],
   ['function f():void{decreases(true);}', 'Expected numeric decreases measure'],
   ['function f():void{decreases(1); decreases(2);}', 'Only one decreases measure'],
-  ['function f():void{ensures((r:number)=>true);}', 'Void functions have no result'],
+  ['function f():void{ensures((r:number)=>r>0);}', 'Void functions have no result'],
   ['function f():number{ensures((r:boolean)=>r);return 0;}', 'Result type does not match'],
-  ['function f(x:number):number{ensures((x:number)=>true);return x;}', 'Result cannot shadow'],
   ['function g():void{} function f():number{return g();}', 'Void functions cannot be used'],
   ['function g(x:number):number{return x;} function f():number{return g();}', 'Wrong argument count'],
 ])('lowering rejects %s', (text, message) => {
@@ -136,7 +158,6 @@ test.each([
   ['function run():void{while(1<2){}}', 'Unsupported loop'],
   ['function run():void{requires(forall(0,1));}', 'Expected a bounded quantifier'],
   ['function run():void{requires(forall(0,1,(i:boolean)=>i));}', 'Expected a numeric quantifier index'],
-  ['function run(i:number):void{requires(forall(0,1,(i:number)=>i>0));}', 'Quantifier cannot shadow'],
   ['function run():boolean{return forall(0,1,(i:number)=>i>0);}', 'Quantifiers are proof-only'],
   ['function run():number{ensures(()=>true);return 0;}', 'Expected a synchronous one-parameter arrow'],
   ['function run(f:IncreasingBigInt,x:bigint):bigint{return f();}', 'Expected one bigint callback argument'],
@@ -146,11 +167,11 @@ test.each([
   ],
   [
     'function g(a:readonly number[]):number{return a.length;} function run():number{return g([]);}',
-    'Expected a readonly number[] parameter identifier',
+    'Expected the name of a number[] array',
   ],
   [
     'function g():{readonly x:number}{return {x:1};} function run():number{const p=g();return p.y;}',
-    'Unknown record field',
+    'Unknown record field. The function that returns the record does not declare it',
   ],
 ])('checks bounds and call shapes in %s', (text, message) => {
   const prelude = "import { requires, ensures, forall, type IncreasingBigInt } from '@rattlescript/core';";
@@ -173,8 +194,11 @@ test('permits parenthesized pure callback arithmetic including negation', () => 
 });
 
 test('ES contract dispatch checks external calls and intrinsic operand sorts', () => {
-  const path = contractPath('es');
-  const libs = loadLibraries([ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.ES2022, true)]);
+  const libs = loadLibraries(
+    contractFiles('es').map((path) =>
+      ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.ES2022, true),
+    ),
+  );
   const result = lower(
     ...checked(
       `
@@ -203,10 +227,6 @@ test('ES contract dispatch checks external calls and intrinsic operand sorts', (
 });
 
 test.each([
-  [
-    'spec function positive(x:number):boolean{return x>0;} type Sensor = number where positive;',
-    'Refinement conflicts with a library type',
-  ],
   ['spec function f():void {}', 'Specifications require a scalar result'],
   ['spec function f():{readonly x:number}{return {x:1};}', 'Record results require an executable function'],
   ['spec function f():number{const x=1;return x;}', 'A specification must contain one return expression'],
@@ -269,14 +289,17 @@ test.each([
     'Expected bigint, number, boolean or string, found Other',
   ],
   [
-    'function f<T extends bigint>(step:Step<T>, n:bigint, context:T):bigint{return n;}',
+    'function f<T extends bigint>(step:GrowingStep<T>, n:bigint, context:T):bigint{return n;}',
     'Expected a generic step with one opaque context',
   ],
   [
-    'function f<T>(step:Step<T>, n:bigint, context:bigint):bigint{return n;}',
+    'function f<T>(step:GrowingStep<T>, n:bigint, context:bigint):bigint{return n;}',
     'Expected a generic step with one opaque context',
   ],
-  ['function f<T>(x:T):T{return x;}', 'Expected a generic step with one opaque context'],
+  [
+    'function f<T>(x:T):boolean{return !x;}',
+    expect.stringContaining('A condition is unsupported on a value of the type parameter T'),
+  ],
   [
     'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,x);}',
     'Forward the unchanged callback context',
@@ -289,13 +312,9 @@ test.each([
     'function f<T>(step:GrowingStep<T>,x:bigint,c:T):bigint{return step(x,c);} function g(x:bigint,c:{readonly k:boolean}):bigint{return x+1n;} function h():bigint{return f(g,1n,{k:true});}',
     'Expected a bigint step with a bigint or readonly record context',
   ],
-  ["function f(x:bigint,c:{readonly d:bigint}):bigint{return x+c['d'];}", 'Read record fields by name, as in p.x'],
+  ["function f(x:bigint,c:{readonly d:bigint}):bigint{return x+c['d'+''];}", 'Read record fields by name, as in p.x'],
   ['function f():boolean{return withinUlps(1,1,1);}', 'Expected a binary64 proof context'],
   ['function f():number{return [1,2];}', 'Unsupported expression: ArrayLiteralExpression'],
-  [
-    'function f(xs:readonly number[]):number{const x=0;for(const x of xs){return x;}return x;}',
-    'Shadowing is unsupported',
-  ],
 ])('checks restricted expressions and generic context forwarding: %s', (text, message) => {
   const prelude = "import {type GrowingStep,withinUlps} from '@rattlescript/core';";
   expect(lower(...checked(prelude + text)).diagnostics).toEqual([expect.objectContaining({ message })]);
@@ -320,8 +339,11 @@ test('declines automatic integer loop inference for floating point counters', ()
 });
 
 test('does not trust functions omitted from the set being verified', () => {
-  const [source, checker] = checked("import { requires } from './packages/core/src/annotations.js';", true);
+  const [source, checker] = checked(
+    "import { requires } from './packages/core/src/annotations.js'; function f():void{ requires(true); }",
+    true,
+  );
   expect(lower(source, checker).diagnostics).toEqual([
-    expect.objectContaining({ message: 'Import must resolve to a supplied function declaration' }),
+    expect.objectContaining({ message: 'Import must resolve to a supplied function declaration or constant' }),
   ]);
 });

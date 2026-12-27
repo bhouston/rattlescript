@@ -8,9 +8,11 @@ function fail(node: ts.Node, reason: string): never {
 
 function fields(shape: string) {
   const file = ts.createSourceFile('shape.ts', 'type Shape = ' + shape, ts.ScriptTarget.Latest, true);
+  const host = ts.createCompilerHost({});
+  const program = ts.createProgram(['shape.ts'], { noLib: true, strict: true }, { ...host, getSourceFile: () => file });
   const alias = file.statements[0];
   if (!ts.isTypeAliasDeclaration(alias)) throw new Error('Expected a type alias');
-  return recordFields(alias.type, 'float64', fail);
+  return recordFields(alias.type, program.getTypeChecker(), 'float64', fail);
 }
 
 const success = '{ readonly ok: true; readonly count: bigint; readonly valid: boolean; readonly amount: number }';
@@ -24,7 +26,7 @@ test.each([
   [success + '|{readonly ok:true}', 'Invalid record result'],
   ['{readonly x:string}', 'scalar field type'],
   ['{readonly x:bigint;readonly x:bigint}', 'Duplicate record field'],
-  ['{readonly __proto__:number}', 'required readonly data field'],
+  ['{readonly __proto__:number}', 'readonly data field'],
   ['{}', 'Invalid record result'],
 ])('record projection diagnoses invalid shape %s', (shape, reason) => {
   expect(() => fields(shape)).toThrow(reason);

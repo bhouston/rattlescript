@@ -21,6 +21,7 @@ function midpoint(name, args, expected) {
   return {
     name,
     accepts: (x) => x > 0 && x / 2 > 0 && (x / 2) * 2 === x,
+    // oxlint-disable-next-line import/namespace -- functions are picked by name
     holds: (x) => math[name](...args(x)) === expected(x),
     symbolic: {
       parameter: params[name === 'inverseLerp' ? 1 : 2],

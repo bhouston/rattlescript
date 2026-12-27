@@ -161,7 +161,8 @@ function translate<T>(formulas: Bool[], finish: (branches: Cases, spend: () => v
       }
       return result;
     }
-    if (e.numArgs() !== 2) throw new Uncertified();
+    // Whether two references are equal adds no row. A formula that is false without this fact is false with it.
+    if (e.numArgs() !== 2 || !e.ctx.isInt(e.arg(0))) return [[]];
     return compare(linear(e.arg(0), 0), linear(e.arg(1), 0), op, neg);
   }
   try {

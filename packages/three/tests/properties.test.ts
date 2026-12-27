@@ -44,6 +44,30 @@ test('a preexisting failure is not evidence against a suggestion', async () => {
     'inconclusive',
   ]);
 });
+test.each([
+  // The solver found a problem outside the suggestion, whatever the function is called.
+  ['Precondition failed calling half', 'half', 'return half(a);', 'inconclusive'],
+  ['Precondition failed calling expectedHalf', 'expectedHalf', 'return expectedHalf(a);', 'inconclusive'],
+  // These never reach the solver.
+  ["TS2304 Cannot find name 'missing'.", 'half', 'return missing(a);', 'unsupported'],
+  [
+    'Expected bigint, number, boolean or string, found a function. A function can be a parameter that the contract names with @pure, but no result, local or field',
+    'half',
+    'let c; c = () => a; return a;',
+    'unsupported',
+  ],
+  ['Recursive call to lerp requires decreases', 'half', 'return lerp(a, b, t);', 'unsupported'],
+])('%s has a status that does not depend on its wording', async (reason, callee, body, status) => {
+  const input = `/** @param {number} x
+ * @return {number}
+ * @requires x > 0
+ * @ensures result > 0
+ */ function ${callee}(x){return x;}
+${params} */ function lerp(a,b,t){${body}}`;
+  const suggestions = await suggestProperties(fixture(input), options);
+  expect(suggestions).toHaveLength(2);
+  expect(suggestions).toMatchObject(suggestions.map(() => ({ name: 'lerp', status, reason })));
+});
 test('a successful probe cannot establish a general property', async () => {
   const inputs: string[] = [];
   const result = await inspectProperties(
@@ -54,7 +78,9 @@ test('a successful probe cannot establish a general property', async () => {
       return {
         verified: ['inverseLerp'],
         diagnostics:
-          inputs.length === 1 ? [] : [{ file: 'probe.js', line: 1, column: 1, message: 'Inconclusive solver result' }],
+          inputs.length === 1
+            ? []
+            : [{ file: 'probe.js', line: 1, column: 1, kind: 'other', message: 'Inconclusive solver result' }],
       };
     },
     threeSuggesters,
@@ -65,6 +91,7 @@ test('a successful probe cannot establish a general property', async () => {
 });
 test('suggestions use vector widths and actual buffer writes and identify relational checks', async () => {
   const file = fixture(`class Vector2{
+ x=0; y=0;
  /** @param {Vector2} v
   * @return {Vector2} */
  copy(v){this.x=v.x;this.y=v.y;return this;}
@@ -137,6 +164,7 @@ test('a labeled probe counterexample refutes its own proposal and avoids a full 
             file: 'probe.js',
             line: 5,
             column: 1,
+            kind: 'postcondition',
             message: 'Postcondition failed',
             clause: 'suggestedProperty_',
             counterexample,

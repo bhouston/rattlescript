@@ -26,28 +26,8 @@ export type MethodFields = Map<string, FieldAccess[]> & {
   dependencies?: Map<string, string[]>;
 };
 
-export function checkPermissions(usage: MethodFields, name: string, permissions: Permissions) {
-  const fields = usage.get(name);
-  if (!fields && (permissions.reads || permissions.writes || permissions.preserves))
-    throw new Error('Field permissions require a complete effect summary');
-  for (const { root, read, write } of fields ?? []) {
-    for (const [kind, keys, allowed] of [
-      ['read', read, permissions.reads],
-      ['write', write, permissions.writes],
-    ] as const) {
-      for (const key of keys) {
-        const path = root + '.' + key;
-        if (allowed && !allowed.includes(path)) throw new Error('Undeclared ' + kind + ' of ' + path);
-      }
-    }
-  }
-  (usage.permissions ??= new Map()).set(name, permissions);
-}
-
-// Collect body accesses while the inliner still knows each argument's
-// original path. Scalar lowering later introduces synthetic alias reads.
+/** The fields that a method body accesses, by the path of the object. */
 export class FieldUsage {
-  constructor(private observe?: (root: string, field: string, kind: 'read' | 'write') => void) {}
   private paths = new Map<string, { read: Set<string>; write: Set<string> }>();
   private supported = true;
 
@@ -60,7 +40,6 @@ export class FieldUsage {
   }
 
   add(root: string, field: string, kind: 'read' | 'write') {
-    this.observe?.(root, field, kind);
     const path = root.replaceAll('$', '.');
     const fields = this.paths.get(path) ?? { read: new Set<string>(), write: new Set<string>() };
     fields[kind].add(field);

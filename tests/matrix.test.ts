@@ -47,8 +47,62 @@ test('distinguishes owner and storage aliases for a destructive copy', async () 
   );
   expect(report.diagnostics[0]).toMatchObject({
     message: 'Postcondition failed',
-    counterexample: { 'alias.m.elements.this.elements': 'true' },
+    counterexample: { 'alias.this.elements.m.elements': 'true' },
   });
+});
+
+test('a write through a local reaches the array of another matrix', async () => {
+  const body = 'const b = m.elements; b[0] = 7;';
+  expect((await check(body, widths + '\n     * @ensures m.elements[0] === 7')).verified).toEqual(['Pair.change']);
+  // The two matrices can share an array.
+  const report = await check(body, widths + '\n     * @ensures Object.is(this.elements[0], old(this.elements[0]))');
+  expect(report.diagnostics[0]?.message).toBe('Postcondition failed');
+});
+
+// Each feature must work in a method that also uses matrix storage.
+test.each([
+  [
+    'a loop that calls a helper',
+    'for (let i = 0; i < 2; i++) { this.put(i, 5); } return this;',
+    'this.elements[1] === 5',
+  ],
+  [
+    'an array passed on by a call',
+    'const a = this.elements; this.put(0, a[1]); return this;',
+    'Object.is(this.elements[0], old(this.elements[1]))',
+  ],
+  ['a null field', 'this.put(1, 1); this.owner = null; return this;', 'this.owner === null'],
+  ['an implication', 'return this.put(1, 1);', 'implies(this.x > 0, this.elements[1] === 1)'],
+  ['infinity', 'return this.put(1, 1);', 'this.elements[1] < Infinity'],
+  [
+    'a local that changes',
+    'let t = 1; if (this.x > 0) { t = 2; } return this.put(1, t);',
+    'this.elements[1] === (this.x > 0 ? 2 : 1)',
+  ],
+])('combines matrix storage with %s', async (_, body, claim) => {
+  const program = (ensures: string) => {
+    const path = join(directory, `combined${++index}.js`);
+    writeFileSync(
+      path,
+      `class Pair {
+        constructor() {
+          this.elements = [0, 0];
+          this.x = 0;
+          /** @type {number|null} */
+          this.owner = null;
+        }
+        /** @param {number} i
+         * @param {number} v */
+        put(i, v) { this.elements[i] = v; return this; }
+        /** @requires this.elements.length === 2
+         * @ensures ${ensures} */
+        run() { ${body} }
+      }`,
+    );
+    return verify([path], { isolated: true, numericMode: 'float64' });
+  };
+  expect(await program(claim)).toEqual({ verified: ['Pair.run'], diagnostics: [] });
+  expect((await program(`!(${claim})`)).diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test('identical owners imply identical storage and writes are visible to aliases', async () => {
@@ -78,7 +132,6 @@ test.each([
   'this.elements[0.5] = 0;',
   'this.elements = m.elements;',
   'this.elements.length = 1;',
-  'const b = m.elements; b[0] = 0;',
   'let t; this.elements[1] = t;',
   'this.elements.push(2);',
   'this.elements[0] = m.elements?.[0];',
@@ -90,7 +143,9 @@ test.each([
 
 test('rejects a missing width instead of assuming a cell exists', async () => {
   const report = await check('this.elements[0] = 1;', '@ensures result === this');
-  expect(report.diagnostics[0]?.message).toContain('@requires this.elements.length');
+  expect(report.diagnostics[0]?.message).toContain(
+    'Expected a constant index below a length that a precondition states',
+  );
 });
 
 function search(body: string, bound = 'i < 2', increment = 'i++') {
@@ -129,7 +184,6 @@ test.each([
   [compare, 'i <= 1', 'i++'],
   [compare, 'i < 2', 'i--'],
   [compare, 'i < 2', 'i += 2'],
-  ['a[i] = 2; if (a[i] !== b[i]) return false;', 'i < 2', 'i++'],
   ['if (a[i] !== b[i]) { return false; } else return true;', 'i < 2', 'i++'],
   ['if (a[i] !== b[i]) return true;', 'i < 2', 'i++'],
 ])('rejects unsupported or out-of-bounds loops %s %s %s', async (body, bound, increment) => {
@@ -165,7 +219,7 @@ test('finds an aliased output that overwrites an input before its last read', as
      * @requires this.elements[1] === 1 && this.elements[2] === 2`);
   expect(report.diagnostics[0]).toMatchObject({
     message: 'Postcondition failed',
-    counterexample: { 'alias.this.elements.r': 'true', 'r.1': '1', 'r.2': '2' },
+    counterexample: { 'alias.r.this.elements': 'true', 'this.elements.1': '1', 'this.elements.2': '2' },
   });
 });
 
@@ -235,9 +289,9 @@ test.each([
 });
 
 test.each([
-  ['length === 0', 'positive JavaScript array length'],
-  ['length === 4294967296', 'positive JavaScript array length'],
-  ['length === 2\n * @requires this.elements.length === 3', 'Conflicting elements lengths'],
+  ['length === 0', 'Expected a constant index below a length that a precondition states'],
+  ['length === 4294967296', 'Unsatisfiable preconditions'],
+  ['length === 2\n * @requires this.elements.length === 3', 'Unsatisfiable preconditions'],
 ])('rejects impossible matrix widths: %s', async (condition, reason) => {
   const report = await check(
     'this.elements[0]=1;',
@@ -247,9 +301,8 @@ test.each([
 });
 
 test.each([
-  ['let i = 0', 'var i = 0', 'single loop counter'],
-  ['let i = 0', 'let i = 1', 'zero-based loop counter'],
-  ['i < 2', 'i < 65', 'loop bound from 1 to 64'],
+  ['let i = 0', 'let i = 1', 'Postcondition failed'],
+  ['i < 2', 'i < 65', 'Expected a constant index below a length that a precondition states'],
 ])('rejects invalid loop headers %s -> %s', async (before, after, reason) => {
   const report = await transfer(copyLoop.replace(before, after), '@requires offset === 1');
   expect(report.diagnostics[0]?.message).toContain(reason);
@@ -258,10 +311,12 @@ test.each([
 test('accepts a braced Boolean exit and rejects an arbitrary return expression', async () => {
   const body = compare.replace('return false;', '{ return false; }');
   expect((await search(body)).verified).toEqual(['Pair.equals']);
-  expect((await search(body.replace('false', 'current'))).diagnostics[0]?.message).toContain('Boolean literal');
+  expect((await search(body.replace('false', 'current'))).diagnostics[0]?.message).toContain(
+    'Expected float64, got boolean',
+  );
 });
 
 test('rejects an indexed write through a scalar receiver', async () => {
   const report = await check('i[0]=1;', widths + '\n * @ensures result === this');
-  expect(report.diagnostics[0]?.message).toContain('Expected a named object receiver');
+  expect(report.diagnostics[0]?.message).toContain('Index assignment is supported only on a local array');
 });

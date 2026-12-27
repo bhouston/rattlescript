@@ -1,3 +1,4 @@
+import { packErrors, platforms } from './platforms.js';
 import { getContext } from '../packages/core/src/engine.js';
 import { decode } from '../packages/core/src/bytes.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,10 +9,10 @@ import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-bytes-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-function check(code: string, pack: string) {
+function check(code: string, pack: keyof typeof platforms) {
   const path = join(dir, 'read.rts');
   writeFileSync(path, code);
-  return verify([path], { numericMode: 'safe-integer', contracts: [pack] });
+  return verify([path], { numericMode: 'safe-integer', compilerOptions: platforms[pack] });
 }
 
 test('reconstructs overlapping Buffer reads from stable indexed bytes', async () => {
@@ -106,7 +107,7 @@ test.each([
     read(offset: number): number;
   }`,
   );
-  await expect(check('export function f(x: number): number { return x; }', pack)).rejects.toThrow(/@encoding|@reads/);
+  expect(await packErrors(pack)).toMatch(/@encoding|@reads/);
 });
 
 test('byte reads need an explicit encoding before accessing any cells', async () => {

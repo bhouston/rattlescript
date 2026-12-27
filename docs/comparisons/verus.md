@@ -1,6 +1,6 @@
 # RattleScript and Verus
 
-Both projects teach induction by adding the integers from one to _n_. The most interesting difference appears when the programmer moves the addition from after the recursive call to before it. In [Verus for Rust](https://verus-lang.github.io/verus/guide/induction.html), a recursive argument about the sum can survive that rewrite as a separate proof. RattleScript now supports private recursive lemmas for implementations that share a mathematical property in one native module.
+Both projects teach induction by adding the integers from one to _n_. The most interesting difference appears when the programmer moves the addition from after the recursive call to before it. In [Verus for Rust](https://verus-lang.github.io/verus/guide/induction.html), a recursive argument about the sum can survive that rewrite as a separate proof. RattleScript supports private recursive lemmas for implementations that share a mathematical property in one native module.
 
 ## Why the position of the recursive call matters
 
@@ -22,7 +22,7 @@ Verus distinguishes [specifications, proofs and executable code](https://verus-l
 
 RattleScript at `4abf229` already [erases specifications and snapshots](../../tests/proof-only.test.ts). A `spec function` can name a predicate, and an assertion can ask the verifier to establish it locally. Neither packages a multi-step proof for reuse. For the original `bigint` example, the direct contract is simpler. A reusable bound becomes valuable when several callers have to show that intermediate values fit a storage format.
 
-RattleScript now supports [proof imports](../../tests/proof-imports.test.ts). A native library can export a lemma or pure specification for use by multiple callers. RattleScript checks the shared declaration once per verification run and erases the import from each emitted module. The [Three.js clamp test](../../tests/three-proof-imports.test.ts) also shows that a false imported bound prevents emission.
+RattleScript supports [proof imports](../../tests/proof-imports.test.ts). A native library can export a lemma or pure specification for use by multiple callers. RattleScript checks the shared declaration once per verification run and erases the import from each emitted module. The [Three.js clamp test](../../tests/three-proof-imports.test.ts) also shows that a false imported bound prevents emission.
 
 ## Action items for RattleScript
 
