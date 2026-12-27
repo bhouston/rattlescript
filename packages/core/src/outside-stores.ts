@@ -381,7 +381,7 @@ export function outsideStores(
     const [given] = ts.isCallExpression(node) ? node.arguments : [];
     if (!given || !ts.isFunctionLike(given)) return;
     const called = checker.getTypeAtLocation((node as ts.CallExpression).expression);
-    return declaredName(called, (owner) => /Array$/.test(owner)) === 'map' ? [given] : undefined;
+    return declaredName(called, (owner) => owner.endsWith('Array')) === 'map' ? [given] : undefined;
   }
 
   /** Whether an object of the type of a literal in an expression is always the one that the literal makes. */
