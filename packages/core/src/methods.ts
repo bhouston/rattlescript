@@ -1391,20 +1391,20 @@ export class Methods {
     }
   }
 
-  // Whether a class in the file of `cls` or of a base class, a checked file or a module between them derives from
-  // `cls` and declares `key`.
-  private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean) {
-    return this.derived(cls, ({ members }) =>
-      members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key)),
-    );
+  // Whether a class in the file of `below` or of a base class, a checked file or a module between them derives from
+  // `cls` and declares `key`. `below` is `cls` or a class that derives from it.
+  private override(cls: ts.ClassDeclaration, key: string, match: (m: ts.ClassElement) => boolean, below = cls) {
+    const matches = ({ members }: ts.ClassLikeDeclaration) =>
+      members.some((m) => !isStaticMember(m) && match(m) && m.name && couldBe(m.name, key));
+    return this.derived(cls, matches, below);
   }
 
-  private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
-    for (const other of this.subclasses(cls, match)) return other;
+  private derived(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean, below = cls) {
+    for (const other of this.subclasses(cls, match, below)) return other;
   }
 
-  private *subclasses(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean) {
-    for (const file of this.filesOf(cls))
+  private *subclasses(cls: ts.ClassDeclaration, match: (other: ts.ClassLikeDeclaration) => boolean, below = cls) {
+    for (const file of this.filesOf(below))
       for (const other of derivedClasses(file))
         if (
           other !== cls &&
@@ -1415,7 +1415,7 @@ export class Methods {
         )
           yield other;
     // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those.
-    const known = new Set([...this.filesOf(cls)].map((file) => resolve(file.fileName)));
+    const known = new Set([...this.filesOf(below)].map((file) => resolve(file.fileName)));
     for (const path of this.checked?.generated ? [] : (this.checked?.inputs ?? []))
       if (!known.has(resolve(path)) && ts.sys.fileExists(path))
         for (const other of derivedClasses(this.read(resolve(path))))
@@ -1423,23 +1423,24 @@ export class Methods {
   }
 
   /**
-   * The methods that a call of `member` on an object declared as `cls` can run instead, which subclasses declare. Each
-   * is checked against the contract of `member`. Throws if one cannot be.
+   * The methods that a call of `member` on an object declared as `receiver` can run instead, which subclasses declare.
+   * Each is checked against the contract of `member`. Throws if one cannot be. Those of the class that declares `member`
+   * count, also if `receiver` only inherits it: TypeScript accepts an object of another subclass there, because the shape
+   * is the same.
    */
-  overriding(cls: ts.ClassDeclaration, member: ts.MethodDeclaration): ts.MethodDeclaration[] {
+  overriding(receiver: ts.ClassDeclaration, member: ts.MethodDeclaration): ts.MethodDeclaration[] {
     if (ts.isPrivateIdentifier(member.name)) return [];
+    const cls = member.parent as ts.ClassDeclaration;
     const key = memberKey(member.name)!;
-    const label = `${(member.parent as ts.ClassDeclaration).name?.text ?? 'class'}.${key}`;
+    const label = `${cls.name?.text ?? 'class'}.${key}`;
     const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
-    const all = [...this.subclasses(cls, ({ members }) => members.some(declares))];
-    for (const { file, name } of this.checked?.overridden?.(member.parent as ts.ClassDeclaration, key) ?? []) {
+    const all = [...this.subclasses(cls, ({ members }) => members.some(declares), receiver)];
+    for (const { file, name } of this.checked?.overridden?.(cls, key) ?? []) {
       const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
       const other = name && this.read(form).statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === name);
-      if (!other || !includesClass(this.lineage(other as ts.ClassDeclaration), member.parent as ts.ClassDeclaration))
+      if (!other || !includesClass(this.lineage(other as ts.ClassDeclaration), cls))
         throw new Error(`${label} is overridden in ${name ?? 'a class expression'}`);
-      // It can derive from the class that has the method, but not from this one.
-      if (!includesClass(all, other as ts.ClassDeclaration) && this.mayDerive(other as ts.ClassDeclaration, cls))
-        all.push(other as ts.ClassDeclaration);
+      if (!includesClass(all, other as ts.ClassDeclaration)) all.push(other as ts.ClassDeclaration);
     }
     return all.map((other) => {
       const reject = (reason = ''): never => {
@@ -1505,7 +1506,7 @@ export class Methods {
     if (above) return;
     if (ts.isMethodDeclaration(member)) this.overriding(receiver, member);
     else {
-      const derived = this.override(receiver, key, () => true);
+      const derived = this.override(cls, key, () => true, receiver);
       if (derived)
         throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
     }
@@ -1558,7 +1559,10 @@ export class Methods {
         else throw new Error(label + ' may be a method or a computed member of ' + c.name?.text + ', not a data field');
       }
     }
-    const derived = this.override(cls, key, (m) => !ts.isPropertyDeclaration(m));
+    // An object of a class beside this one can stand here if both inherit the member, as in `overriding`.
+    const chain = [...this.chain(cls)];
+    const declaring = chain.find((c) => c.members.some((m) => m.name && !isStaticMember(m) && couldBe(m.name, key)));
+    const derived = this.override(declaring ?? chain.at(-1)!, key, (m) => !ts.isPropertyDeclaration(m), cls);
     if (derived)
       throw new Error(label + ' is overridden in ' + (derived.name?.text.replace(/\$$/, '') ?? 'a class expression'));
     if (!accessors.length) return;

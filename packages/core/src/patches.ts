@@ -1,6 +1,5 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
-import { replaced } from './class-fields.js';
 import { hasContractTag } from './contract-expression.js';
 import { foreignWrites, memberKey, wrapper } from './module-writes.js';
 import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
@@ -169,6 +168,26 @@ export function derivedClasses(file: ts.SourceFile) {
   return found;
 }
 
+export const nameOf = (cls: ts.ClassLikeDeclaration) => cls.name?.text ?? 'a class without a name';
+export const decorated = (node: ts.Node) => ts.canHaveDecorators(node) && !!ts.getDecorators(node)?.length;
+
+/** Whether a `return` can end the constructor in a statement. */
+export const returns = (node: ts.Node, value: boolean): boolean =>
+  !ts.isFunctionLike(node) &&
+  !ts.isClassLike(node) &&
+  ((ts.isReturnStatement(node) && (!value || !!node.expression)) ||
+    !!ts.forEachChild(node, (child) => returns(child, value) || undefined));
+
+export const constructorOf = (cls: ts.ClassLikeDeclaration) =>
+  cls.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body);
+
+/** Why the objects that `new` makes can be other ones than the class describes. */
+export function replaced(cls: ts.ClassLikeDeclaration): string | undefined {
+  if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
+  const body = constructorOf(cls)?.body;
+  if (body && returns(body, true)) return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
+}
+
 /** Whether code can assign another class to the name of a class. */
 function assignable({ name }: ts.ClassDeclaration) {
   try {
@@ -189,6 +208,16 @@ function makesPackageObjects(node: ts.Expression, checker: ts.TypeChecker) {
   return made.length > 0 && made.every((signature) => own(signature.getReturnType()));
 }
 
+/** Whether an expression names a module, or a namespace of a package. Another object with that type can have other values. */
+function namesModule(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (ts.isPropertyAccessExpression(node) && !namesModule(node.expression, checker)) return false;
+  const d = resolveSymbol(node, checker)?.declarations;
+  return (
+    !!d?.length &&
+    d.every((d) => ts.isSourceFile(d) || (ts.isModuleDeclaration(d) && d.getSourceFile().isDeclarationFile))
+  );
+}
+
 /**
  * The classes that an expression can give, or undefined if the code does not show them. Classes of the language and of
  * packages are left out, since they do not derive from those of the program. A type does not count, because it can be
@@ -207,7 +236,7 @@ function classesIn(
   if (wrapper(node)) return classesIn(node.expression, checker, seen);
   if (ts.isConditionalExpression(node)) return all([node.whenTrue, node.whenFalse]);
   if (node.kind === ts.SyntaxKind.NullKeyword) return [];
-  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return;
+  if (ts.isPropertyAccessExpression(node) ? !namesModule(node.expression, checker) : !ts.isIdentifier(node)) return;
   const symbol = resolveSymbol(node, checker);
   const d = symbol?.valueDeclaration ?? symbol?.declarations?.find(ts.isExportAssignment);
   if (!d || seen.includes(d)) return;

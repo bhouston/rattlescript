@@ -152,7 +152,7 @@ In a check of named files, a subclass needs a contract tag of its own, on the cl
 
 ### Override a method
 
-An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. Each override in the checked files then has to keep that contract:
+An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. If the declared class only inherits the method, the overrides in the other subclasses of its base class count too, because TypeScript accepts their objects there. Each override in the checked files then has to keep that contract:
 
 ```js
 export class Shape {
@@ -205,7 +205,7 @@ If no checked method calls `area` on a `Shape`, the two contracts can differ. Fo
 
 After a call, a field in `@writes` has an unknown value that fits the `@ensures`, where `old(this.x)` is the value before the call. The other fields keep theirs.
 
-A call that runs one body for certain does not need this. Examples are `super.area()` and a call on an object whose class has no subclass that overrides the method. It [runs the code of the method](#follow-calls-between-methods).
+A call that runs one body for certain does not need this. Examples are `super.area()` and a call of a method that no subclass overrides. It [runs the code of the method](#follow-calls-between-methods).
 
 RattleScript rejects the calls, and not the base method itself, in these cases:
 

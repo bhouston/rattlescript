@@ -484,6 +484,98 @@ describe('each class that uses a method sees the overrides in all files', () => 
   });
 });
 
+describe('an object of a subclass stands where the type names another subclass', () => {
+  const b = `export class B {
+  x: number = 0;
+  constructor() {}
+  /** @ensures result >= 0 */
+  v(): number { return 0; }
+}
+`;
+  const m = 'export class M extends B {\n  constructor() { super(); }\n}\n';
+  const d = `export class D extends B {
+  constructor() { super(); }
+  /** @ensures <<true|||result >= 0>> */
+  v(): number { return <<-5|||5>>; }
+}
+`;
+  const h = `export class H {
+  b: M;
+  constructor(b: M) { this.b = b; }
+  /** @ensures result >= 0 */
+  f(): number { return this.b.v(); }
+}
+`;
+  const store = 'export const h = new H(new D());\n';
+  test('in one file', async () => {
+    const [wrong, right] = twins(b + m + d + h + store);
+    expect(run(wrong, 'h')['h'].f()).toBe(-5);
+    expect((await check({ 'a.ts': wrong })).verified).not.toContain('H.f');
+    expect((await check({ 'a.ts': right })).verified).toContain('H.f');
+    const none = right.replace(
+      '/** @ensures result >= 0 */\n  v(): number { return 5; }',
+      'v(): number { return -5; }',
+    );
+    expect((await check({ 'a.ts': none })).verified).not.toContain('H.f');
+  });
+
+  test.each([
+    ['with both subclasses in files of their own', 'h.b = new D();\n'],
+    ['through a variable of the base class', 'const other: B = new D();\nh.b = other;\n'],
+  ])('%s', async (_, write) => {
+    const files = (source: string) => ({
+      'b.ts': b,
+      'm.ts': "import { B } from './b.js';\n" + m,
+      'd.ts': "import { B } from './b.js';\n" + source,
+      'h.ts': "import { M } from './m.js';\n" + h,
+      'k.ts': `import { B } from './b.js';\nimport { D } from './d.js';\nimport { H } from './h.js';\nexport const h = new H(new D());\n${write}`,
+    });
+    const [wrong, right] = twins(d);
+    expect((await check(files(wrong))).verified).not.toContain('H.f');
+    expect((await check(files(right))).verified).toContain('H.f');
+  });
+
+  test('with a getter, and with isolated', async () => {
+    const js = (kind: string, ensures: string, value: string, use: string) => `export class B {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+  /**
+   * @ensures Object.is(result, this.x)
+   * @returns {number} */
+  ${kind}v() { return this.x; }
+}
+export class M extends B {}
+export class D extends B {
+  /**
+   * @ensures ${ensures}
+   * @returns {number} */
+  ${kind}v() { return ${value}; }
+}
+export class H {
+  /** @param {M} b */
+  constructor(b) {
+    /** @type {M} */
+    this.b = b;
+  }
+  /**
+   * @requires this.b.x >= 0
+   * @ensures result >= 0
+   * @returns {number} */
+  f() { return this.b.v${use}; }
+}
+`;
+    for (const isolated of [false, true]) {
+      expect((await check({ 'a.js': js('', 'true', '-5', '()') }, isolated)).verified).not.toContain('H.f');
+      expect(
+        (await check({ 'a.js': js('', 'Object.is(result, this.x)', 'this.x', '()') }, isolated)).verified,
+      ).toContain('H.f');
+      expect((await check({ 'a.js': js('get ', 'true', '-5', '') }, isolated)).verified).not.toContain('H.f');
+    }
+  });
+});
+
 test('a private method does not override another one', async () => {
   const source = classes(
     '/** @ensures result === 1 */\n  #m(): number { return 1; }\n  /** @ensures result === 1 */\n  t(): number { return this.#m(); }',
