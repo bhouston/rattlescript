@@ -95,7 +95,7 @@ import { canBe, elementsShape, taggedShape } from './tagged-unions.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './zod-parses.js';
-import { isParse, schemaElement } from './zod-schemas.js';
+import { isParse, schemaElement, unnamedParse } from './zod-schemas.js';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
 
@@ -611,7 +611,8 @@ function created(
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
   const records = source?.path ?? (isPlainName(lowering, object) && recordPath(lowering, object, scope, executable));
-  if (!records || !records.array) return;
+  // `chained` gives a name to an array of scalars that a parse gives.
+  if (!records || !records.array || typeof records.sort === 'string') return;
   if (lowering.chains(call)) fail(call, 'Optional chaining is unsupported');
   const own = records.sort as Shape;
   const sort = (method.text === 'filter' && dropsMissing(lowering, call) && maybeOf(own)?.sort) || own;
@@ -725,8 +726,12 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
     const name = hidden(lowering, 'part');
     const records = created(lowering, node, name, scope);
     if (records?.path.array) {
+      const { path } = records;
+      // An array that a parse gives can be missing.
+      if (lowering.optionalArrays.has(path.name)) fail(node, unnamedParse);
       before.push(...records.made);
-      return { name: firstField(records.path).name, records: records.path };
+      // A parse can give an array of scalars.
+      return { name: firstField(path).name, ...(typeof path.sort !== 'string' && { records: path }) };
     }
     const value = strip(node);
     if (isChoice(lowering, value)) {
@@ -796,7 +801,8 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     if (isParse(node, lowering.checker)) {
       const name = hidden(lowering, 'parsed');
       const { path, made } = parsed(lowering, node, name, scope)!;
-      const array = path.array && (typeof path.sort === 'string' ? path : firstField(path));
+      if (lowering.optionalArrays.has(name)) fail(node, unnamedParse);
+      const array = path.array && firstField(path);
       before.push(...made);
       lowering.parts.set(node as ts.Expression, { name: array ? array.name : name, records: path });
       early.push({ node: node as ts.Expression, name, values: [...statements(made)].flatMap(expressions) });

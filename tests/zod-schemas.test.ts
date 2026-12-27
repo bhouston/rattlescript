@@ -1512,3 +1512,33 @@ export function f(o: z.infer<typeof S>): number { return o.at.getTime(); }`);
   for (const at of [new Date(NaN), 5, '2020-01-01', null, undefined, {}]) expect(() => f({ at, end: null })).toThrow();
   expect(() => f({ at: new Date(5), end: new Date(NaN) })).toThrow();
 });
+
+test('an array of scalars from a parse can be one of two values', async () => {
+  const text = (value: string, least: number, result = 'l.length < 1 || l[0]! >= ' + least) => `import { z } from 'zod';
+const L = z.array(z.number().min(1));
+const M = z.array(z.number().min(2));
+const N = z.array(z.number().min(1)).nullable();
+/** @ensures result */
+export function f(c: boolean, x: unknown, y: unknown): boolean { const l = ${value}; return ${result}; }`;
+  for (const [value, least] of [
+    ['c ? L.parse(x) : L.parse(y)', 1],
+    ['c ? M.parse(x) : L.parse(y)', 1],
+    ['c ? L.parse(x) : [1]', 1],
+    ['L.parse(x).slice(1)', 1],
+    ['L.parse(x).filter((v) => v >= 3)', 3],
+  ] as const) {
+    expect(await check(text(value, least)), value).toMatchObject({ verified: ['f'], messages: [] });
+    const wrong = await check(text(value, least + 1));
+    expect(wrong.verified, value).toEqual([]);
+    expect(wrong.messages, value).toContainEqual(expect.stringContaining('Postcondition failed'));
+  }
+  // An array that can be null needs a name first.
+  for (const value of ['N.parse(x) ?? [1]', 'N.parse(x)!.slice(1)']) {
+    const { verified, messages } = await check(text(value, 1));
+    expect(verified, value).toEqual([]);
+    expect(messages, value).toContainEqual(expect.stringContaining('Store the result of a parse in a const'));
+  }
+  const { verified, messages } = await check(text('1', 1, 'N.parse(x)!.length >= 0'));
+  expect(verified).toEqual([]);
+  expect(messages).toContainEqual(expect.stringContaining('Store the result of a parse in a const'));
+});
