@@ -326,6 +326,63 @@ describe('the wrong twin is rejected', () => {
   ])('%s', differs);
 });
 
+// The proof of an override knows nothing about a private object of the module, so it takes its parameters for other objects.
+describe('a private object of the module as an argument', () => {
+  const doc = '/** @ensures result === 1\n   * @param {P} p\n   * @returns {number} */';
+  const source = (body: string, more = '') => `class P {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+}
+/** @scratch */
+const s = new P();
+class B {
+  ${doc}
+  m(p) { return 1; }
+}
+class D extends B {
+  ${doc}
+  m(p) { return p === s ? 2 : 1; }
+}
+/** @ensures result === 1
+ * @param {B} b
+ * @param {P} p
+ * @returns {number} */
+function through(b, p) { return b.m(p); }
+class H {
+  constructor() {
+    /** @type {B} */
+    this.b = new B();
+  }
+  ${more}
+  /** @ensures result === 1
+   * @returns {number} */
+  f() { const p = new P(); ${body} }
+}
+`;
+  const go = `${doc}\n  go(p) { return this.b.m(p); }`;
+  test.each<[string, string]>([
+    ['in the call itself', source('return this.b.m(<<s|||p>>);')],
+    ['under another name', source('const q = <<s|||p>>; return this.b.m(q);')],
+    ['through a method', source('return this.go(<<s|||p>>);', go)],
+    ['through a function', source('return through(this.b, <<s|||p>>);')],
+  ])('%s', async (_, code) => {
+    const [wrong, right] = twins(code);
+    const result = (text: string) => {
+      const { H, D } = run(text, 'H', 'D');
+      return Object.assign(new H(), { b: new D() }).f();
+    };
+    expect([result(wrong), result(right)]).toEqual([2, 1]);
+    const bad = await check({ 'a.js': wrong });
+    expect(bad.verified).not.toContain('H.f');
+    expect(bad.messages.join('\n')).toMatch(
+      /Cannot pass a @scratch or @fixed object to B\.m, which a subclass overrides/,
+    );
+    expect((await check({ 'a.js': right })).verified).toContain('H.f');
+  });
+});
+
 describe('a call that cannot rely on the contract is rejected', () => {
   test.each([
     [
@@ -882,12 +939,12 @@ export class H {
     ],
     [
       'a mixin with a type for this',
-      'function mix(this: void, X: typeof B, Y: typeof B) { return class extends X {}; }\nclass E extends mix(<<Other|||B>>, B) {}',
-      '. The code does not show which class mix(Other, B) is, the base of E',
+      'function mix(this: void, X: typeof B, Y: typeof B) { return class extends X {}; }\nclass E extends mix(<<Other|||B>> as typeof B, B) {}',
+      '. The code does not show which class mix(Other as typeof B, B) is, the base of E',
     ],
     [
       'a mixin of an object with the type of another one',
-      'const all = { mix: (X: typeof B) => class extends X {} };\nconst o: typeof all = { mix: () => class extends <<Other|||B>> {} };\nclass E extends o.mix(B) {}',
+      'const all = { mix: (X: typeof B) => class extends X {} };\nconst o: typeof all = { mix: (() => class extends <<Other|||B>> {}) as any };\nclass E extends o.mix(B) {}',
       '. The code does not show which class o.mix(B) is, the base of E',
     ],
     [
@@ -901,12 +958,12 @@ export class H {
     ],
     [
       'a result',
-      'const id = (X: typeof B) => X;\nclass E extends id(<<Other|||B>>) {}',
+      'const id = (X: any): typeof B => X;\nclass E extends id(<<Other|||B>>) {}',
       '. The code does not show which class id(Other) is, the base of E',
     ],
     [
       'a property',
-      'const o: { X: typeof B } = { X: <<Other|||B>> };\nclass E extends o.X {}',
+      'const o: { X: typeof B } = { X: <<Other|||B>> as any };\nclass E extends o.X {}',
       '. The code does not show which class o.X is, the base of E',
     ],
   ])('%s', async (_, code, unseen = '') => {
@@ -916,7 +973,7 @@ export class H {
     const uses = (verified: string[]) => verified.filter((name) => name.startsWith('H.'));
     const { verified, messages } = await check({ 'a.ts': wrong });
     expect(uses(verified)).toEqual([]);
-    expect(messages.join('\n')).toContain('must be an object made with new, not a value of type E');
+    expect(messages.join('\n')).toMatch(/must be (an object made with new, not a value of type E|.* not Other)/);
     expect(messages.join('\n')).toContain(unseen);
     if (!unseen.startsWith('. The') && unseen !== ' ')
       expect(uses((await check({ 'a.ts': right })).verified)).toEqual(['H.f', 'H.g']);
@@ -926,6 +983,154 @@ export class H {
       { ...apart, 'a.ts': shape },
     ])
       expect(uses((await check(files)).verified)).toEqual([]);
+  });
+});
+
+// The same for the class after `new`.
+describe('a new object of a class that the type names wrongly', () => {
+  const classes = `/** @invariant this.x >= 0 */
+export class B {
+  x: number = 0;
+  constructor() {}
+  /** @ensures result === 1 */
+  v(): number { return 1; }
+}
+export class H {
+  /** @ensures result === 1 */
+  f(b: B): number { return b.v(); }
+  /** @ensures result >= 0 */
+  g(b: B): number { return b.x; }
+}
+`;
+  const other = 'class Other { x: number = -1; constructor() {} v(): number { return -7; } }\n';
+  test.each([
+    ['a constant', 'const E: typeof B = <<Other|||B>>;', 'new E()'],
+    ['a constant with the type of a constructor', 'const E: new () => B = <<Other|||B>>;', 'new E()'],
+    ['a constant of a subclass', 'class D extends B {}\nconst E: typeof D = <<Other|||D>>;', 'new E()'],
+    ['a constant of a namespace', 'namespace S { export const E: typeof B = <<Other|||B>>; }', 'new S.E()'],
+    ['a cast', 'const E = <<Other|||B>> as unknown as typeof B;', 'new E()'],
+    ['a conditional', '', 'new (Date.now() > 0 ? <<Other|||B>> : B)()'],
+    ['a variable', 'let E: typeof B = B;\nE = <<Other|||B>>;', 'new E()'],
+    ['a parameter', 'const make = (E: typeof B): B => new E();', 'make(<<Other|||B>>)'],
+    ['a property', 'const o: { E: typeof B } = { E: <<Other|||B>> };', 'new o.E()'],
+    ['a result', 'const e = (): typeof B => <<Other|||B>>;', 'new (e())()'],
+    ['a Map', "const m = new Map<string, typeof B>([['e', <<Other|||B>>]]);", "new (m.get('e')!)()"],
+  ])('%s', async (_, code, made) => {
+    const use = `\nexport const f = () => new H().f(${made});\nexport const g = () => new H().g(${made});\n`;
+    const [wrong, right] = twins(other + code + use);
+    const node = run(classes + wrong, 'f', 'g');
+    expect([node['f'](), node['g']()]).toEqual([-7, -1]);
+    const load = "import { B, H } from './a.js';\n";
+    const uses = async (files: Record<string, string>) => {
+      const { verified, messages } = await check(files);
+      return { verified: verified.filter((name) => name.startsWith('H.')), messages: messages.join('\n') };
+    };
+    const refused: Record<string, string>[] = [
+      { 'a.ts': classes + wrong },
+      { 'a.ts': classes, 'b.ts': load + wrong },
+      { 'b.ts': load + wrong, 'a.ts': classes },
+    ];
+    for (const files of refused)
+      expect(await uses(files)).toEqual({
+        verified: [],
+        messages: expect.stringMatching(
+          /must be (an object made with new|that class or one that extends it), not .*Other/,
+        ),
+      });
+    expect((await uses({ 'a.ts': classes, 'b.ts': load + right })).verified).toEqual(['H.f', 'H.g']);
+  });
+
+  test.each([
+    ['a constant', '/** @type {typeof B} */\nconst E = <<Other|||B>>;'],
+    ['a constant without a type', 'const E = <<Other|||B>>;'],
+    ['a mixin', 'const mix = (X) => class extends X {};\nclass E extends mix(<<Other|||B>>) {}'],
+    [
+      'a mixin with a type parameter',
+      `/** @type {typeof B} */
+const X = <<Other|||B>>;
+/** @template {new (...rest: any[]) => B} T
+ * @param {T} Base */
+const mix = (Base) => class extends Base {};
+class E extends mix(X) {}`,
+    ],
+  ])('%s in JavaScript', async (_, code) => {
+    const source = `export class B {
+  /** @returns {number}
+   * @ensures result === 1 */
+  v() { return 1; }
+}
+export class H {
+  /** @param {B} b
+   * @returns {number}
+   * @ensures result === 1 */
+  f(b) { return b.v(); }
+}
+class Other { v() { return -7; } }
+${code}
+export const f = () => new H().f(new E());
+`;
+    const [wrong, right] = twins(source);
+    expect(run(wrong, 'f')['f']()).toBe(-7);
+    for (const isolated of [false, true]) {
+      expect((await check({ 'a.js': wrong }, isolated)).verified).not.toContain('H.f');
+      expect((await check({ 'a.js': right }, isolated)).verified).toContain('H.f');
+    }
+  });
+
+  test('a cast is trusted, also around a part', async () => {
+    const files = {
+      'a.ts': classes,
+      'b.ts': `import { B, H } from './a.js';
+class A { x: number = 0; }
+export const f = (a: A, test: boolean) => new H().f((test ? a : new B()) as B);
+export const g = (a: A) => new H().f(([a] as B[])[0]!);
+`,
+    };
+    expect((await check(files)).verified).toContain('H.f');
+  });
+
+  test.each([
+    ['a constant', 'const E: typeof Z = <<K|||Z>>;\nconst z = new E();'],
+    ['a parameter', 'const make = (E: typeof Z): Z => new E();\nconst z = make(<<K|||Z>>);'],
+    ['a conditional', 'const z = new (Date.now() > 0 ? <<K|||Z>> : Z)();'],
+  ])('a store against an invariant through %s', async (_, code) => {
+    const counter = `/** @invariant this.n >= 0 */
+export class K {
+  n = 0;
+  m = 0;
+  /** @ensures result >= 0 */
+  get(): number { return this.n; }
+}
+`;
+    const [wrong, right] = twins(
+      `class Z { n = 1; m = 2; get() { return 0; } }\nexport function f() { ${code} z.n = -9; return z.get(); }\n`,
+    );
+    expect(run(counter + wrong, 'f')['f']()).toBe(-9);
+    const load = "import { K } from './a.js';\n";
+    expect((await check({ 'a.ts': counter, 'b.ts': load + wrong })).verified).not.toContain('K.get');
+    expect((await check({ 'a.ts': counter, 'b.ts': load + right })).verified).toContain('K.get');
+  });
+
+  test('a store through a value of one of two classes', async () => {
+    const counter = (name: string) => `/** @invariant this.n >= 0 */
+export class ${name} {
+  n = 0;
+  m = 0;
+  /** @ensures result >= 0 */
+  get(): number { return this.n; }
+}
+`;
+    const code = `class Z { n = 0; m = 0; get(): number { return 1; } }
+const put = (z: Z) => { z.n = -9; };
+const both = (u: K | Q) => { put(u); return u.get(); };
+export const f = () => both(new K());
+export const g = () => both(new Q());
+`;
+    const classes = counter('K') + counter('Q');
+    const node = run(classes + code, 'f', 'g');
+    expect([node['f'](), node['g']()]).toEqual([-9, -9]);
+    const { verified } = await check({ 'a.ts': classes, 'b.ts': "import { K, Q } from './a.js';\n" + code });
+    expect(verified).toEqual(['K.constructor', 'Q.constructor']);
   });
 });
 
