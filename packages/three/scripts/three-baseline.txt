@@ -1,11 +1,12 @@
-1628de2d524fa3cded843fdf83514ee8d80f58d0
-013b1b12d07a1c742ce0591a8b9cadd27a931ac15a8f54f4976fa5f475ba5a01
+b17c9990551e132d17ff0a7039971d5fd3751a72
+8e2f1055f2d95d60d189e8e95ec07ac9805dd6096be8f1dbf63cfe55172221a3
 animation/AnimationAction.js#AnimationAction.getClip
 animation/AnimationAction.js#AnimationAction.getEffectiveTimeScale
 animation/AnimationAction.js#AnimationAction.getEffectiveWeight
 animation/AnimationAction.js#AnimationAction.getMixer
 animation/AnimationAction.js#AnimationAction.setDuration
 animation/AnimationAction.js#AnimationAction.setLoop
+animation/AnimationAction.js#AnimationAction.startAt
 animation/AnimationAction.js#AnimationAction.stopWarping
 animation/AnimationAction.js#AnimationAction.syncWith
 animation/AnimationMixer.js#AnimationMixer.getRoot
@@ -47,6 +48,7 @@ core/BufferAttribute.js#BufferAttribute.setXYZ
 core/BufferAttribute.js#BufferAttribute.setXYZW
 core/BufferAttribute.js#BufferAttribute.setY
 core/BufferAttribute.js#BufferAttribute.setZ
+core/BufferGeometry.js#BufferGeometry.getIndirect
 core/BufferGeometry.js#BufferGeometry.setDrawRange
 core/GLBufferAttribute.js#GLBufferAttribute.set.needsUpdate
 core/GLBufferAttribute.js#GLBufferAttribute.setCount
@@ -84,12 +86,14 @@ core/Object3D.js#Object3D.translateX
 core/Object3D.js#Object3D.translateY
 core/Object3D.js#Object3D.translateZ
 core/Raycaster.js#Raycaster.set
+core/Raycaster.js#ascSort
 core/Timer.js#Timer.getDelta
 core/Timer.js#Timer.getElapsed
 core/Timer.js#Timer.getTimescale
 core/Timer.js#Timer.setTimescale
 core/UniformsGroup.js#UniformsGroup.setName
 core/UniformsGroup.js#UniformsGroup.setUsage
+extras/BackgroundBlurGenerator.js#BackgroundBlurGenerator.release
 extras/core/Curve.js#Curve.clone
 extras/core/Curve.js#Curve.copy
 extras/core/Interpolations.js#CatmullRom
@@ -132,6 +136,7 @@ lights/SpotLight.js#SpotLight.set.power
 loaders/FileLoader.js#FileLoader.setMimeType
 loaders/FileLoader.js#FileLoader.setResponseType
 loaders/ImageBitmapLoader.js#ImageBitmapLoader.setOptions
+loaders/Loader.js#Loader.abort
 loaders/Loader.js#Loader.setCache
 loaders/Loader.js#Loader.setCrossOrigin
 loaders/Loader.js#Loader.setPath
@@ -582,6 +587,7 @@ nodes/accessors/ClippingNode.js#ClippingNode.isCacheable
 nodes/accessors/CubeTextureNode.js#CubeTextureNode.get.updateMatrix
 nodes/accessors/MaterialNode.js#MaterialNode.isCacheable
 nodes/accessors/Object3DNode.js#Object3DNode.isCacheable
+nodes/accessors/PointUVNode.js#PointUVNode.generate
 nodes/accessors/PointUVNode.js#PointUVNode.isCacheable
 nodes/accessors/ReferenceAttributeNode.js#ReferenceBufferAttributeNode.getHash
 nodes/accessors/ReferenceBaseNode.js#ReferenceBaseNode.isCacheable
@@ -623,13 +629,17 @@ nodes/core/ContextNode.js#ContextNode.isCacheable
 nodes/core/DeferredNode.js#DeferredNode.isCacheable
 nodes/core/IndexNode.js#IndexNode.isCacheable
 nodes/core/InputNode.js#InputNode.isCacheable
+nodes/core/InspectorNode.js#InspectorNode.getName
 nodes/core/IsolateNode.js#IsolateNode.getParent
 nodes/core/IsolateNode.js#IsolateNode.isCacheable
+nodes/core/IsolateNode.js#IsolateNode.setParent
 nodes/core/LightingModel.js#LightingModel.isRequired
 nodes/core/Node.js#Node._declaresAssignable
 nodes/core/Node.js#Node._isFunctionScope
 nodes/core/Node.js#Node.customCacheKey
 nodes/core/Node.js#Node.getMemberType
+nodes/core/Node.js#Node.getUpdateAfterType
+nodes/core/Node.js#Node.getUpdateType
 nodes/core/Node.js#Node.isCacheable
 nodes/core/Node.js#Node.isDeadCode
 nodes/core/Node.js#Node.isGlobal
@@ -672,6 +682,8 @@ nodes/core/VarNode.js#VarNode.isCacheable
 nodes/core/VarNode.js#VarNode.setAssignable
 nodes/core/VaryingNode.js#VaryingNode.isCacheable
 nodes/display/FrontFacingNode.js#FrontFacingNode.isCacheable
+nodes/display/PassNode.js#PassNode.getLayers
+nodes/display/PassNode.js#PassNode.getMRT
 nodes/display/PassNode.js#PassNode.getResolutionScale
 nodes/display/PassNode.js#PassNode.isCacheable
 nodes/display/PassNode.js#PassNode.setLayers
@@ -702,12 +714,16 @@ nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.setScope
 nodes/gpgpu/WorkgroupInfoNode.js#WorkgroupInfoNode.toAtomic
 nodes/lighting/LightingNode.js#LightingNode.isCacheable
 nodes/lighting/LightsNode.js#LightsNode.get.hasLights
+nodes/lighting/LightsNode.js#LightsNode.getBuiltinLights
+nodes/lighting/LightsNode.js#LightsNode.getLights
 nodes/lighting/LightsNode.js#LightsNode.isCacheable
 nodes/lighting/ShadowBaseNode.js#ShadowBaseNode.isCacheable
 nodes/math/ConditionalNode.js#ConditionalNode.isCacheable
 nodes/math/PackFloatNode.js#PackFloatNode.generateNodeType
 nodes/pmrem/PMREMNode.js#PMREMNode.get.value
+nodes/pmrem/PMREMNode.js#PMREMNode.set.value
 nodes/utils/ArrayElementNode.js#ArrayElementNode.isCacheable
+nodes/utils/CubeMapNode.js#isEquirectangularMapReady
 nodes/utils/EventNode.js#EventNode.isCacheable
 nodes/utils/FunctionOverloadingNode.js#FunctionOverloadingNode.isCacheable
 nodes/utils/LoopNode.js#LoopNode.isCacheable
@@ -728,8 +744,12 @@ objects/BatchedMesh.js#BatchedMesh.get.unusedIndexCount
 objects/BatchedMesh.js#BatchedMesh.get.unusedVertexCount
 objects/BatchedMesh.js#BatchedMesh.setCustomSort
 objects/BatchedMesh.js#ascIdSort
+objects/BatchedMesh.js#sortOpaque
+objects/BatchedMesh.js#sortTransparent
 objects/LOD.js#LOD.getCurrentLevel
 objects/LOD.js#LOD.getTransitionProgress
+renderers/WebGLRenderer.js#WebGLRenderer.get.outputColorSpace
+renderers/common/Animation.js#Animation.getAnimationLoop
 renderers/common/Backend.js#Backend.get.hasTimestamp
 renderers/common/Backend.js#Backend.hasCompatibility
 renderers/common/Binding.js#Binding.setVisibility
@@ -746,6 +766,7 @@ renderers/common/CanvasTarget.js#CanvasTarget.getSize
 renderers/common/CanvasTarget.js#CanvasTarget.getViewport
 renderers/common/CanvasTarget.js#CanvasTarget.setScissorTest
 renderers/common/ClippingContext.js#ClippingContext.get.unionClippingCount
+renderers/common/Geometries.js#Geometries.getIndirect
 renderers/common/Info.js#Info.reset
 renderers/common/InspectorBase.js#InspectorBase.begin
 renderers/common/InspectorBase.js#InspectorBase.finish
@@ -753,7 +774,10 @@ renderers/common/InspectorBase.js#InspectorBase.getRenderer
 renderers/common/InspectorBase.js#InspectorBase.setRenderer
 renderers/common/Pipelines.js#Pipelines._getComputeCacheKey
 renderers/common/RenderList.js#RenderList.begin
+renderers/common/RenderList.js#painterSortStable
+renderers/common/RenderList.js#reversePainterSortStable
 renderers/common/RenderObject.js#RenderObject.get.clippingNeedsUpdate
+renderers/common/RenderObject.js#RenderObject.getIndirect
 renderers/common/RenderObject.js#RenderObject.updateClipping
 renderers/common/Renderer.js#Renderer.get.currentDithering
 renderers/common/Renderer.js#Renderer.get.currentToneMapping
@@ -767,8 +791,12 @@ renderers/common/Renderer.js#Renderer.getCanvasTarget
 renderers/common/Renderer.js#Renderer.getClearAlpha
 renderers/common/Renderer.js#Renderer.getClearDepth
 renderers/common/Renderer.js#Renderer.getClearStencil
+renderers/common/Renderer.js#Renderer.getMRT
 renderers/common/Renderer.js#Renderer.getOutputBufferType
+renderers/common/Renderer.js#Renderer.getOutputRenderTarget
 renderers/common/Renderer.js#Renderer.getPixelRatio
+renderers/common/Renderer.js#Renderer.getRenderObjectFunction
+renderers/common/Renderer.js#Renderer.getRenderTarget
 renderers/common/Renderer.js#Renderer.getScissorTest
 renderers/common/Renderer.js#Renderer.getSize
 renderers/common/Renderer.js#Renderer.getViewport
@@ -779,6 +807,7 @@ renderers/common/Renderer.js#Renderer.setClearStencil
 renderers/common/Renderer.js#Renderer.setMRT
 renderers/common/Renderer.js#Renderer.setOpaqueSort
 renderers/common/Renderer.js#Renderer.setTransparentSort
+renderers/common/Sampler.js#Sampler.get.texture
 renderers/common/Sampler.js#Sampler.release
 renderers/common/Sampler.js#Sampler.reset
 renderers/common/Sampler.js#Sampler.set.texture
@@ -787,6 +816,8 @@ renderers/common/StorageBuffer.js#StorageBuffer.get.attribute
 renderers/common/XRManager.js#XRManager.getCamera
 renderers/common/XRManager.js#XRManager.getFramebufferScaleFactor
 renderers/common/XRManager.js#XRManager.useMultiview
+renderers/common/extras/BackgroundBlurGenerator.js#BackgroundBlurGenerator.release
+renderers/common/nodes/NodeManager.js#NodeManager.get.isToneMappingState
 renderers/common/nodes/NodeUniform.js#ColorNodeUniform.getType
 renderers/common/nodes/NodeUniform.js#Matrix2NodeUniform.getType
 renderers/common/nodes/NodeUniform.js#Matrix3NodeUniform.getType
@@ -812,7 +843,10 @@ renderers/webgl-fallback/nodes/GLSLNodeBuilder.js#GLSLNodeBuilder.getTernary
 renderers/webgl-fallback/nodes/GLSLNodeBuilder.js#GLSLNodeBuilder.getVertexIndex
 renderers/webgl-fallback/nodes/GLSLNodeBuilder.js#GLSLNodeBuilder.isFlipY
 renderers/webgl-fallback/utils/WebGLAttributeUtils.js#DualAttributeData.switchBuffers
+renderers/webgl-fallback/utils/WebGLAttributeUtils.js#ascStartSort
 renderers/webgl/WebGLProgram.js#filterEmptyLine
+renderers/webgl/WebGLRenderLists.js#painterSortStable
+renderers/webgl/WebGLRenderLists.js#reversePainterSortStable
 renderers/webgpu/WebGPUBackend.js#WebGPUBackend.get.coordinateSystem
 renderers/webgpu/descriptors/GPUBindGroupDescriptor.js#GPUBindGroupDescriptor.reset
 renderers/webgpu/descriptors/GPUBufferDescriptor.js#GPUBufferDescriptor.reset
@@ -836,8 +870,10 @@ renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.getClipDistance
 renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.getOutputStructName
 renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.getTernary
 renderers/webgpu/nodes/WGSLNodeBuilder.js#WGSLNodeBuilder.isFlipY
+renderers/webgpu/utils/WebGPUAttributeUtils.js#ascStartSort
 renderers/webgpu/utils/WebGPUCapabilities.js#WebGPUCapabilities.getMaxAnisotropy
 renderers/webgpu/utils/WebGPUUtils.js#WebGPUUtils.getSampleCount
+renderers/webxr/WebXRDepthSensing.js#WebXRDepthSensing.getDepthTexture
 renderers/webxr/WebXRDepthSensing.js#WebXRDepthSensing.reset
 textures/Texture.js#Texture.addUpdateRange
 textures/Texture.js#Texture.clearUpdateRanges
@@ -846,7 +882,6 @@ textures/TextureSource.js#TextureSource.set.needsUpdate
 utils.js#arrayMax
 utils.js#arrayMin
 utils.js#arrayNeedsUint32
-rejected: animation/AnimationAction.js#AnimationAction.startAt
 rejected: core/Timer.js#Timer.update
 rejected: nodes/core/Node.js#Node.getHash
 rejected: nodes/tsl/TSLCore.js#FnNode.isCacheable
