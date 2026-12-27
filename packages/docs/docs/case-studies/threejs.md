@@ -4,15 +4,19 @@ title: 'Three.js: when the output is also an input'
 
 # Three.js: when the output is also an input
 
-Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. We wrote contracts for part of the library and asked RattleScript what happens when that vector is one the method is still reading.
+**The midpoint of 1 and 5 came out as 4.** The call is `line.at( 0.5, line.start )` on a line from 1 to 5: it asks Three.js to store the midpoint in the line's own start point. With a new vector as the destination, the same call gives 3.
 
-The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72). We proposed [one correction upstream](https://github.com/mrdoob/three.js/pull/36146), described [below](#parameters-that-only-look-optional). No fix has been accepted there, and we do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target.
+Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Reusing an input as that destination is what triggers the result: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
-The solver results and counts on this page are from RattleScript 0.0.15.
+The solver did not find this one. We saw it at runtime or in review first. We then wrote a contract for the method, and the solver checked the contract and confirmed the result. [Who found what](#who-found-what) has the split for the other findings.
+
+We call 3 the expected result. That is our reading, not a guarantee that Three.js gives. We do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target. The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72), and no fix has been accepted upstream.
+
+The runtime results are from unmodified Three.js at [a691def](https://github.com/mrdoob/three.js/tree/a691def3a43c3a367765b47fba569a3f0a1097bb), from 21 December 2026, on Node 26.3. The solver results and counts on this page are from RattleScript 0.0.15. [Run it yourself](#run-it-yourself) has the commands, and the [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every finding.
 
 ## Two results you can reproduce
 
-Run this in an unmodified Three.js checkout. We used [a691def](https://github.com/mrdoob/three.js/tree/a691def3a43c3a367765b47fba569a3f0a1097bb), from 21 December 2026, on Node 26.3. Save it as `replay.mjs` in the root of the checkout and run `node replay.mjs`.
+Save this as `replay.mjs` in the root of an unmodified Three.js checkout and run `node replay.mjs`. The script also tries a ray.
 
 ```js
 import { Line3, Ray, Vector3 } from './src/Three.Core.js';
@@ -40,7 +44,7 @@ console.log(d.at(3, d.direction).x);
 8
 ```
 
-The first and third calls use a new vector and are right. The second moves the start of a line to its midpoint and gets 4 instead of 3. The fourth reuses the ray's direction for the result and gets 8 instead of 5. Nothing throws and no value is unusual.
+The first and third calls use a new vector and are right. The second moves the start of a line to its midpoint and gets 4 instead of 3. The fourth reuses the ray's direction for the result and gets 8 instead of 5.
 
 Moving an endpoint is a natural way to shorten a line. Reusing a ray's direction is less common.
 
@@ -57,6 +61,34 @@ at( t, target ) {
 ```
 
 `delta( target )` writes `end - start` into `target`. When `target` is `this.start`, the start is gone before `add( this.start )` reads it. `Ray.at` has the same problem: it copies the origin into the target, then reads the direction.
+
+## How the fork avoids it
+
+On the fork, `Line3.at` calls a method that reads each component before overwriting it:
+
+```js
+return target.lerpVectors(this.start, this.end, t);
+```
+
+`Ray.at` works out all three components before writing any:
+
+```js
+return target.set(
+  this.origin.x + this.direction.x * t,
+  this.origin.y + this.direction.y * t,
+  this.origin.z + this.direction.z * t,
+);
+```
+
+Neither allocates. Both verify against [the contract below](#the-contract), for separate and shared targets alike:
+
+```console
+$ pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
+✓ Line3.at
+  0 preconditions, 4 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
+```
+
+That output is trimmed to one of the twelve methods the command verifies.
 
 ## The contract
 
@@ -88,34 +120,6 @@ The useful part is `alias.target.this.start = true`: the target is the start. Th
 With the coordinates fixed to the first example by extra `@requires` lines, the solver makes the same choice: `t = 0.5`, start 1, end 5, `alias.target.this.start = true`.
 
 `Ray.at` is harder. With no restriction on the inputs, the check ends as `Inconclusive solver result`, which is neither a proof nor a bug. With the origin, direction and distance fixed to the example above, the solver found the sharing: `alias.target.this.direction = true`.
-
-## The fix
-
-On the fork, `Line3.at` calls a method that reads each component before overwriting it:
-
-```js
-return target.lerpVectors(this.start, this.end, t);
-```
-
-`Ray.at` works out all three components before writing any:
-
-```js
-return target.set(
-  this.origin.x + this.direction.x * t,
-  this.origin.y + this.direction.y * t,
-  this.origin.z + this.direction.z * t,
-);
-```
-
-Neither allocates. Both verify, for separate and shared targets alike:
-
-```console
-$ pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
-✓ Line3.at
-  0 preconditions, 4 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
-```
-
-That output is trimmed to one of the twelve methods the command verifies.
 
 ## Parameters that only look optional
 
@@ -152,7 +156,7 @@ Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null
 
 Seven other methods of `Matrix3` that call `set`, such as `invert` and `identity`, are then rejected too, because their proofs depend on it.
 
-Without the brackets, the contract verifies, and so do the seven methods. The code stays as it is. We proposed it in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors keep their optional arguments, because they test whether the first one is there.
+Without the brackets, the contract verifies, and so do the seven methods. The code stays as it is. We proposed it in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. It is the one correction we proposed upstream, and it has not been accepted there. The matrix constructors keep their optional arguments, because they test whether the first one is there.
 
 ## Who found what
 
@@ -162,6 +166,8 @@ A checker that confirms a known problem is less impressive than one that finds i
 - **Found by the solver first.** The setters and copies on lines, rays, triangles and boxes, and several box operations.
 - **Found by writing a contract.** The parameters of `Matrix3.set` and `Matrix4.set` that are wrongly marked as optional. Their contracts verify only with the corrected JSDoc. The type rules report this, not the solver: a value that may be missing does not fit an array of numbers.
 - **Not recorded.** For some findings, such as `Ray.closestPointToPoint`, our notes do not establish which came first.
+
+To try shared objects at runtime on your own code, `rts explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
 
 Here is one the solver found first. Reversing a segment looks harmless:
 

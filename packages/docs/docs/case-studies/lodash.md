@@ -4,26 +4,7 @@ title: 'lodash: 104 of 478 functions'
 
 # lodash: 104 of 478 functions
 
-[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. We added contracts, as JSDoc comments, to a [fork of its ES module build](https://github.com/bhouston/lodash/pull/1) to see how much of it can be checked.
-
-**104 of the 478 functions verify (22%).** Each of these proofs covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
-
-**Writing the contracts showed one bug in lodash:** `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array. The right result is -1. [More about it below](#a-bug-in-lastindexof).
-
-The numbers are for lodash-es 4.18.1 and RattleScript 0.0.15.
-
-## Results
-
-| Group                                                               | Functions | Of them resting on a trusted helper |
-| ------------------------------------------------------------------- | --------: | ----------------------------------: |
-| Verified with the original code                                     |        47 |                                   4 |
-| Verified after a rewrite of the function itself                     |        14 |                                   9 |
-| Verified with original code that imports one of the rewritten files |        43 |                                  40 |
-| Total                                                               |       104 |                                  53 |
-
-A trusted helper is a function whose contract is assumed and not proved, because RattleScript cannot check its code. There are 11, such as `_baseGetTag`, which reads the type tag of a value, and `toNumber`. We ran them on edge values and found no violation, but a mistake in one could make a proof that uses it wrong.
-
-To run the check, clone the branch and use its project file:
+**104 of the 478 functions of lodash verify (22%), 53 of them resting on 11 trusted helpers.** The numbers are for lodash-es 4.18.1 and RattleScript 0.0.15. To reproduce them, clone the branch and use its project file:
 
 ```sh
 git clone --branch rattlescript-contracts https://github.com/bhouston/lodash
@@ -32,6 +13,19 @@ npx -p @rattlescript/cli@0.0.15 rts check -p rattlescript.tsconfig.json
 ```
 
 It takes about a minute and ends with `104 verified, 11 trusted, 0 diagnostics`.
+
+[lodash](https://lodash.com) is a library of small functions in plain JavaScript, written long before RattleScript. We added contracts, as JSDoc comments, to a [fork of its ES module build](https://github.com/bhouston/lodash/pull/1) to see how much of it can be checked. Each proof covers every input of the types in the contract, not a sample. Many contracts say less than the lodash documentation, and most cover fewer types than lodash accepts.
+
+**Writing the contracts showed one bug in lodash:** `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array. The right result is -1. [More about it below](#a-bug-in-lastindexof).
+
+## One function, its guarantee and what stays open
+
+`compact` removes the falsy values of an array, which makes it a good example of a contract that says less than the function does.
+
+- **Guaranteed:** the result is an array without `0` and `NaN` that is no longer than the input.
+- **Left open:** that it keeps the other elements is not proved.
+
+So "verified" means that `compact` keeps this contract for every array of the types in it. It does not mean that `compact` is right in every respect. The next section says how much each contract states.
 
 ## What the contracts say
 
@@ -54,7 +48,7 @@ Functions with such a contract include `eq`, `isArray`, `isInteger`, `inRange`, 
 Other contracts are partial:
 
 - `sortedIndex` returns an index from 0 to the length. That it is the right index is not proved.
-- `compact` returns an array without `0` and `NaN` that is no longer than the input. That it keeps the other elements is not proved.
+- `compact`, as shown above.
 - `isEqual` is exact if one of the values is `null` or `undefined`, or if neither has the `typeof` `'object'`. If one of them is an object and the other is neither `null` nor `undefined`, it says nothing, except that a value equals itself.
 - `clone` and `cloneDeep` return a value that is no object unchanged. Nothing is said about objects, which is what these functions are for.
 - `isFunction` is false for a value that is neither an object nor a function. Nothing is said about functions.
@@ -72,6 +66,17 @@ _.lastIndexOf([1, 2], undefined, 1); // -1, which is right
 ```
 
 This is the original code of lodash-es 4.18.1, and the fork does not correct it. The contract in the fork requires a start position.
+
+## Results
+
+| Group                                                               | Functions | Of them resting on a trusted helper |
+| ------------------------------------------------------------------- | --------: | ----------------------------------: |
+| Verified with the original code                                     |        47 |                                   4 |
+| Verified after a rewrite of the function itself                     |        14 |                                   9 |
+| Verified with original code that imports one of the rewritten files |        43 |                                  40 |
+| Total                                                               |       104 |                                  53 |
+
+A trusted helper is a function whose contract is assumed and not proved, because RattleScript cannot check its code. There are 11, such as `_baseGetTag`, which reads the type tag of a value, and `toNumber`. We ran them on edge values and found no violation, but a mistake in one could make a proof that uses it wrong.
 
 ## Changes to the code
 
