@@ -54,6 +54,9 @@ const account = (text: string) =>
     .Account as new () => Account)();
 const failed = 'Postcondition failed';
 
+const rejected = Promise.reject(new Error('no'));
+rejected.catch(() => {});
+
 // Node runs each wrong method, and what other code does while it waits breaks the claim. Its twin is verified.
 test.each<[string, wrong: string, right: string, change: (a: Account) => void, ...args: unknown[]]>([
   [
@@ -70,9 +73,9 @@ test.each<[string, wrong: string, right: string, change: (a: Account) => void, .
   ],
   [
     'another field than the one that gets the value',
-    method('this.high = 20; this.n = await this.load(5n); return this.high === 20;'),
-    method('this.high = 20; this.n = await this.load(5n); return this.n === 5n;'),
-    (a) => (a.high = 30),
+    method('this.child.v = 2n; this.n = await this.load(5n); return this.child.v === 2n;'),
+    method('this.child.v = 2n; this.n = await this.load(5n); return this.n === 5n;'),
+    (a) => a.child.v++,
   ],
   [
     'an object in a field',
@@ -129,7 +132,7 @@ test.each<[string, wrong: string, right: string, change: (a: Account) => void, .
     method('this.n = 1n; try { await p; } catch { return this.n === 1n; } return true;', 'p: Promise<bigint>'),
     method('const n = 1n; this.n = n; try { await p; } catch { return n === 1n; } return true;', 'p: Promise<bigint>'),
     (a) => a.n++,
-    Promise.reject(new Error('no')),
+    rejected,
   ],
   [
     'a field, before a finally',
@@ -181,12 +184,12 @@ test.each<[string, wrong: string, right: string, ...args: unknown[]]>([
   [
     'at a returned promise',
     `/** @ensures true */ async f(): Promise<void> { this.low = 20; return this.clear(); }`,
-    `/** @ensures true */ async f(): Promise<void> { this.low = 5; return this.clear(); }`,
+    `/** @ensures true */ async f(): Promise<void> { this.low = this.high; return this.clear(); }`,
   ],
   [
     'in a loop',
-    method('for (let i = 0; i < 2; i++) { this.low = 20; await null; this.low = 0; } return true;'),
-    method('for (let i = 0; i < 2; i++) { this.low = 20; this.low = 0; await null; } return true;'),
+    method('for (let i = 0; i < 2; i++) { this.low = 20; await null; this.high = 30; } return true;'),
+    method('for (let i = 0; i < 2; i++) { this.low = 20; this.high = 30; await null; } return true;'),
   ],
 ])('a class invariant has to hold %s', async (_, wrong, right, ...args) => {
   const { verified, messages } = await check(source(wrong));
@@ -264,8 +267,8 @@ export class Box {
    * @ensures result === ${value}n */
   async f(p) { this.value = await p; this.value = await next(1n); return this.value; }
 }`;
-  expect(await check(text(2), 'js')).toMatchObject({ verified: ['Box.f'], messages: [] });
-  expect(await check(text(3), 'js')).toMatchObject({ verified: [], messages: [failed] });
+  expect(await check(text(2), 'js')).toMatchObject({ verified: ['next', 'Box.f'], messages: [] });
+  expect(await check(text(3), 'js')).toMatchObject({ verified: ['next'], messages: [failed] });
 });
 
 const name = 'Give the value a name first';
@@ -307,13 +310,13 @@ test.each([
   ],
   [
     'a promise that a method passes on',
-    '/** @ensures true */ async g(p: Promise<bigint>): Promise<void> { await p; } /** @ensures true */ async f(p: Promise<bigint>): Promise<void> { await this.g(p); }',
+    '/** @ensures true */ async g(p: Promise<bigint>): Promise<void> { await p; }\n/** @ensures true */\nasync f(p: Promise<bigint>): Promise<void> { await this.g(p); }',
     'A method cannot pass a promise',
   ],
   [
     'Promise.all',
     '/** @ensures true */ async f(): Promise<void> { const [a, b] = await Promise.all([this.load(1n), this.load(2n)]); }',
-    'Unsupported value of Promise.all',
+    'Promise.all is unsupported in a method of a class',
   ],
   ['a call of itself', '/** @ensures true */ async f(): Promise<void> { await this.f(); }', 'Recursive method call'],
   [
@@ -335,7 +338,8 @@ test.each([
 test.each([
   [
     'an array in a field',
-    `export class A { xs: number[] = []; /** @ensures result >= 0 */
+    `export class A { xs: number[] = []; 
+/** @ensures result >= 0 */
 async f(): Promise<number> { await null; return this.xs.length; } }`,
     'An array, a Map or a Set in a field',
   ],
@@ -343,23 +347,128 @@ async f(): Promise<number> { await null; return this.xs.length; } }`,
     'a write that can break the invariant of another object',
     `/** @invariant this.w >= 0 */
 export class B { w: number = 0; }
-export class A { b: B = new B(); /** @ensures true */
+export class A { b: B = new B(); 
+/** @ensures true */
 async f(): Promise<void> { await null; this.b.w = 1; } }`,
     'unsupported in a method with a loop or an await',
-  ],
-  [
-    'a method that an async one overrides',
-    `export class A { n: number = 0; constructor() { this.n = 0; } /** @ensures true */
-save(): void { this.n = 1; } }
-export class B extends A { async save(): Promise<void> { await null; } /** @ensures true */
-f(): void { this.save(); } }`,
-    'async',
   ],
 ])('%s is rejected with an async method', async (_, text, message) => {
   const { verified, messages } = await check(text);
   expect(verified).not.toContain('A.f');
-  expect(verified).not.toContain('B.f');
   expect(messages.join('\n')).toContain(message);
+});
+
+test('private fields and objects of the same class can change during an await', async () => {
+  const text = `/** @invariant this.#low <= this.#high */
+export class Node {
+  #low: number;
+  #high: number;
+  private n: number;
+  me: Node;
+  constructor() { this.#low = 0; this.#high = 1; this.n = 0; this.me = this; }
+  async touch(): Promise<void> { this.n = 0; }
+  /** @ensures result */
+  async kept(): Promise<boolean> { await null; return this.#low <= this.#high; }
+  /** @ensures result */
+  async again(): Promise<boolean> { const m = this.me; await m.touch(); this.n = 7; return this.n === 7; }
+  /** @ensures result */
+  async lost(): Promise<boolean> { this.n = 7; const m = this.me; await m.touch(); return this.n === 7; }
+  async broken(): Promise<void> { this.#low = 5; await null; this.#high = 6; this.#low = 5; }
+}`;
+  expect(await check(text)).toMatchObject({
+    verified: ['Node.constructor', 'Node.touch', 'Node.kept', 'Node.again'],
+    messages: [failed, 'The class invariant of Node can be broken at this await, where other code can use the object'],
+  });
+  const { Node } = evaluate(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'Node');
+  expect(await new Node().lost()).toBe(false);
+});
+
+// The method does not know the object that it reaches after the loop or the wait.
+test.each([
+  ['a loop', 'spoil(n: bigint): void', 'for (let i = 0n; i < n; i++) { this.next = this.next.next; }'],
+  ['an await', 'async spoil(n: bigint): Promise<void>', 'await null;'],
+])('a write after %s cannot break a private field in the invariant of another object', async (_, head, step) => {
+  const text = `/** @invariant this.#low <= this.#high */
+export class Node {
+  #low: number;
+  #high: number;
+  next: Node;
+  constructor() { this.#low = 0; this.#high = 1; this.next = this; }
+  /** @ensures true */
+  ${head} {
+    const first = this.next;
+    ${step}
+    const c = this.next;
+    if (c !== this && c !== first) c.#low = 100;
+  }
+  /** @ensures result */
+  get(): boolean { return this.#low <= this.#high; }
+  link(next: Node): void { this.next = next; }
+}`;
+  expect(await check(text)).toMatchObject({
+    verified: ['Node.constructor', 'Node.get', 'Node.link'],
+    messages: [
+      'A write that can break the invariant of another object is unsupported in a method with a loop or an await',
+    ],
+  });
+  const { Node } = evaluate(ts.transpile(text, { target: ts.ScriptTarget.ES2022 }), 'Node');
+  const [a, b, c] = [new Node(), new Node(), new Node()];
+  a.link(b);
+  b.link(c);
+  const done = a.spoil(1n);
+  a.link(c);
+  await done;
+  expect(c.get()).toBe(false);
+});
+
+test('a constructor cannot call an async method, and an async method overrides none', async () => {
+  const text = `export class Base {
+  n: number;
+  constructor() { this.n = 0; }
+  /** @ensures true */
+  async save(): Promise<void> { this.n = 1; }
+  /** @ensures this.n === 2 */
+  reset(): void { this.n = 2; }
+  /** @ensures true */
+  async saves(): Promise<void> { await this.save(); }
+  /** @ensures this.n === 2 */
+  resets(): void { this.reset(); }
+}
+export class Derived extends Base {
+  constructor() { super(); }
+  /** @ensures true */
+  async save(): Promise<void> { this.n = 3; }
+  /** @ensures true */
+  async reset(): Promise<void> { await null; this.n = 2; }
+  /** @ensures true */
+  async above(): Promise<void> { await super.save(); }
+}
+/** @invariant this.low <= this.high */
+export class Early {
+  low: number;
+  high: number;
+  constructor() { this.low = 5; this.high = 0; this.load(); this.high = 9; }
+  async load(): Promise<void> { await null; this.high = this.low; }
+}`;
+  const { verified, messages } = await check(text);
+  for (const name of ['Base.saves', 'Base.resets', 'Early.constructor']) expect(verified).not.toContain(name);
+  expect(verified).toContain('Derived.above');
+  expect(messages.join('\n')).toContain('this.load gives a promise');
+  expect(messages.join('\n')).toContain('Derived.reset overrides Base.reset, but is async');
+  expect(messages.join('\n')).toContain('An async method that a subclass overrides');
+});
+
+test('the range of a field holds after an await only if no other code breaks it', async () => {
+  const text = `import type { uint8 } from '@rattlescript/core';
+export class Pixel {
+  red: uint8 = 0;
+  /** @ensures result <= 255 */
+  async get(): Promise<number> { await null; return this.red; }
+}`;
+  expect(await check(text)).toMatchObject({ verified: ['Pixel.get'], messages: [] });
+  const { verified, messages } = await check(`${text}\nexport function spoil(p: Pixel): void { p.red = 300; }`);
+  expect(verified).toEqual([]);
+  expect(messages.join('\n')).toContain('which can break the range of its type');
 });
 
 test('no test is generated for an async method', async () => {
@@ -371,7 +480,7 @@ test('no test is generated for an async method', async () => {
   ${word} f() { return this.n; }
 }`;
   const { tests } = await verifyWithTests([fixture(text(''), 'js')], join(dir, 'sync.test.js'));
-  expect(tests).toContain('prototype.f');
+  expect(tests).toContain('prototype["f"]');
   const { diagnostics, tests: none } = await verifyWithTests(
     [fixture(text('async'), 'js')],
     join(dir, 'async.test.js'),

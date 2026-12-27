@@ -4110,6 +4110,7 @@ test.each([
   ['a method', '/** @param {number} n */\nset(n) { this.a = n; }'],
   ['a getter', 'get b() { this.a = 0; return 1; }'],
   ['a setter', 'set b(/** @type {number} */ v) { this.a = v; }'],
+  ['an async method', 'async s() { this.a = 0; }'],
 ])('%s without a contract cannot break the class invariant', async (_, member) => {
   const { verified, diagnostics } = await check({ name: 'kept', source: kept(member) });
   expect(verified).toEqual(['A.constructor', 'A.get']);
@@ -4119,7 +4120,6 @@ test.each([
 });
 
 test.each([
-  ['async s() { this.a = 0; }', 4],
   ['*s() { this.a = 0; yield 1; }', 4],
   ["'s'() { this.a = 0; }", 4],
   ['/** @param {() => void} f */\ns(f) { f(); }', 5],

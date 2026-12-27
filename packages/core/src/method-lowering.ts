@@ -2573,7 +2573,11 @@ function lowerWith(
     checked.unlisted = `${labelOf(root)} changes ${change.root ?? 'an object'}.${change.key}, and a subclass overrides it. ${getter ? 'A getter that a subclass overrides cannot change a field' : 'List what it changes in @writes'}`;
   if (base) checked.overrides = proofKey(member);
   if (waiting) {
-    if (absent.size || heap.some(({ name: key, keys }) => keys || /^(?:#.*|\d+|length)$/.test(key)))
+    if (
+      absent.size ||
+      lowered.some(({ views }) => views.views.size) ||
+      heap.some((f) => f.keys || /^(?:\d+|length|#cells|#contents|#.* .*)$/.test(f.name))
+    )
       fail(
         waiting,
         'An async method can use fields with numbers, bigints, booleans, strings or objects of classes. An array, a Map or a Set in a field, and a field without a type that a precondition says is null, are unsupported there',
@@ -2581,11 +2585,13 @@ function lowerWith(
   }
   if (found.loop || waiting) {
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
-    // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those.
+    // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those. During an
+    // `await`, any field with an object can get another one.
     const stored = new Set(used.flatMap(({ key, kind }) => (kind === 'write' ? key : [])));
-    // A hidden field of an array changes only together with its length, and `n.kind` says whether `n` is null.
-    const visible = (key: string) => (key.startsWith('#') ? 'length' : key.replace('.kind', ''));
-    const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).map(visible)));
+    // A hidden field of an array has a `#` too, and changes only together with its length. `n.kind` says whether `n` is
+    // null.
+    const visible = (key: string) => [key.replace('.kind', ''), ...(key.startsWith('#') ? ['length'] : [])];
+    const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).flatMap(visible)));
     if (waiting) for (const key of replaced) stored.add(key);
     const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))

@@ -532,6 +532,8 @@ export function promiseAll(lowering: Lowering, node: ts.Expression): ts.Expressi
       call,
       `Promise.${name.text} is unsupported, because its result depends on which promise settles first or on a rejection. Await each value, or use Promise.all`,
     );
+  if (lowering.methods)
+    fail(call, 'Promise.all is unsupported in a method of a class. Await each call in a statement of its own');
   if (name.text !== 'all' || call.arguments.length !== 1 || ts.isOptionalChain(call) || call.typeArguments) return;
   if (outer === call && !returnsPromise(lowering.declaration, node))
     fail(
