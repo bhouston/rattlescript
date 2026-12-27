@@ -129,14 +129,30 @@ test('a resource limit stops the same query at the same step whatever ran before
   expect(second.main.resources).toBe(200000);
 });
 
-test('the wall-clock backstop is reported separately from the resource limit', async () => {
+test('the time limit is reported separately from the resource limit', async () => {
   const { report, main } = await trace({ queryResourceLimit: 2147483647, queryTimeoutMs: 50 });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Inconclusive solver result for Postcondition failed. The solver ran out of time before its resource limit. A rerun on a less busy machine may help',
+    'Inconclusive solver result for Postcondition failed. The solver used its processor time before its resource limit. Tighter bounds may help',
   ]);
   expect(main.outcome).toBe('unknown');
   expect(main.resources).toBeLessThan(main.resourceLimit);
+});
+
+test('a check that is interrupted does not cancel the ones after it', async () => {
+  const later = join(directory, 'later.ts');
+  writeFileSync(
+    later,
+    Array.from(
+      { length: 5 },
+      (_, i) => `/** @ensures result === x + ${i}n */\nexport function f${i}(x: bigint): bigint { return x; }`,
+    ).join('\n'),
+  );
+  for (const queryTimeoutMs of [20, 50, 100]) {
+    const { diagnostics } = await verify([hard, later], { queryResourceLimit: 2147483647, queryTimeoutMs });
+    expect(diagnostics).toHaveLength(5);
+    expect(diagnostics[0]!.message).toContain('used its processor time');
+  }
 });
 
 // The boolean, sample and retry attempts have limits of their own. Exhaust
@@ -190,4 +206,64 @@ test('Z3 applies the resource limit to each check, not to the shared context', a
   } finally {
     solver.release();
   }
+});
+
+// These checks only find mistakes in contracts, and used most of the time of such functions.
+test('simple inputs show in few steps that a contract is possible', async () => {
+  const file = join(directory, 'possible.ts');
+  writeFileSync(
+    file,
+    `type DateArg<D extends Date> = D | number | string;
+/** @trusted
+ * @fresh
+ * @ensures date: implies(argument instanceof Date, Object.is(+result, +argument))
+ * @ensures number: implies(typeof argument === 'number', Object.is(+result, +new Date(argument))) */
+export function toDate<T extends Date>(argument: DateArg<T>): T { return Reflect.construct(Date, [argument]) as T; }
+/** @fresh
+ * @ensures implies(date instanceof Date && Number.isNaN(+date), Number.isNaN(+result)) */
+export function startOfHour<T extends Date>(date: DateArg<T>): T { const d = toDate(date); d.setMinutes(0, 0, 0); return d; }
+/** @ensures Number.isInteger(precision) */
+export function round(value: number, precision: number): number {
+  if (!Number.isInteger(precision)) throw new Error();
+  const multiplier = Math.pow(10, precision);
+  const scaled = value * multiplier;
+  if (Math.abs(scaled) >= 2 ** 52) return value;
+  const rounded = Math.round(scaled);
+  return ((rounded + 0.5) / multiplier <= value ? rounded + 1 : rounded) / multiplier;
+}`,
+  );
+  const events: QueryTiming[] = [];
+  const { verified } = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(verified).toEqual(['startOfHour', 'round']);
+  const checks = events.filter(({ message }) => /^(?:No result can|Every permitted input)/.test(message));
+  expect(checks.map(({ strategy, outcome }) => [strategy, outcome])).toEqual(
+    Array.from({ length: 3 }, () => ['sample', 'sat']),
+  );
+  for (const { resources } of checks) expect(resources).toBeLessThan(100_000);
+});
+
+test('an impossible contract is found if that takes millions of steps', async () => {
+  const file = join(directory, 'impossible.ts');
+  writeFileSync(
+    file,
+    `/** @trusted
+ * @ensures result === x / 3
+ * @ensures result > x
+ * @ensures x > 1 */
+function third(x: number): number { return x / 3; }
+/** @ensures false */
+export function caller(x: number): number { return third(x); }
+/** @requires x >= 1
+ * @ensures false */
+export function thrower(x: number): number { if (Math.floor(x) >= 1) throw new Error(); return 1; }`,
+  );
+  const events: QueryTiming[] = [];
+  const { verified, diagnostics } = await verify([file], { onQuery: (event) => events.push(event) });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message)).toEqual([
+    'No result can satisfy the contract of third for this call',
+    'Every permitted input throws, so the postconditions say nothing',
+  ]);
+  const steps = events.filter((event) => event.strategy === 'solver' && event.outcome === 'unsat');
+  expect(Math.max(...steps.map((event) => event.resources))).toBeGreaterThan(1_000_000);
 });

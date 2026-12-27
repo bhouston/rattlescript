@@ -453,8 +453,12 @@ export class A {
     else for (const code of [files(point), point + method]) expect(await check(code)).toEqual(verified);
     const derived = 'class Base {}\n' + point.replace('P', 'P extends Base');
     const report = await check(files(derived));
-    expect(report.verified).toEqual([]);
-    expect(report.messages).toContainEqual(expect.stringContaining('can only use a class without extends'));
+    // A base class changes nothing: the elements are still objects of P.
+    if (type === 'P[]') expect(report.verified).toEqual([]);
+    else expect(report).toEqual(verified);
+    const wrong = files(derived);
+    wrong['a.ts'] = wrong['a.ts'].replace('ps[0].x)', 'ps[0].x + 1)');
+    expect((await check(wrong)).verified).toEqual([]);
   });
 
   const linked = `class Q { z: number = 0; }

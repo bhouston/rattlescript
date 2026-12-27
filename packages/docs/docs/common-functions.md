@@ -29,8 +29,6 @@ Writing `sum = c` instead of `sum += c` breaks `coversEach`. The contract does n
 The checker needs to be told what stays true of the accumulator. That is an invariant.
 
 ```js
-import { invariant } from '@rattlescript/core';
-
 /**
  * @param {bigint[]} cents
  * @returns {bigint}
@@ -39,14 +37,15 @@ import { invariant } from '@rattlescript/core';
  * @ensures empty: implies(cents.length === 0, result === 0n)
  */
 export function total(cents) {
-  return cents.reduce((sum, c) => {
-    invariant(sum >= 0n);
-    return sum + c;
-  }, 0n);
+  return cents.reduce(
+    /** @invariant sum >= 0n */
+    (sum, c) => sum + c,
+    0n,
+  );
 }
 ```
 
-Without the invariant, `notNegative` cannot be proved. `invariant` is a real import that your program loads, and [it is not free](supported.md#what-invariant-costs). The loop above needs no import.
+Without the invariant, `notNegative` cannot be proved. The comment goes directly before the callback and runs nothing.
 
 ## Add up fractions
 

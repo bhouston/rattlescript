@@ -65,12 +65,13 @@ describe('a class with implements', () => {
     expect(hidden.verified).toEqual([]);
   });
 
-  test('is still unsupported if it extends a class too', async () => {
+  test('is checked if it extends a class too', async () => {
     const source = cls('extends Q implements HasX', '', `${hasX}class Q {}\n`).replace(
       'this.x = 0',
       'super(); this.x = 0',
     );
-    expect((await check(source)).verified).toEqual([]);
+    expect((await check(source)).verified).toEqual(['P.get1']);
+    expect((await check(source.replace('this.x) */', 'this.x + 1) */'))).messages).toContain('Postcondition failed');
   });
 });
 
