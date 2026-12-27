@@ -59,6 +59,7 @@ import ts from 'typescript';
 // `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
 // where the type was declared, if that is a field of a class. `hidden` is the
 // name of a type parameter or of a type in an inner scope, which is no class of the file.
+// `made` says that no type names the class, only the objects that the code at hand stores.
 export type ClassRef = {
   file: ts.SourceFile;
   name: string;
@@ -67,7 +68,11 @@ export type ClassRef = {
   record?: ReadonlySet<string>;
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
+  made?: boolean;
 };
+
+/** Whether an object is found through a field without a declared type. */
+const isMade = (type: ClassRef): boolean => !!type.made || (!!type.field && isMade(type.field.owner));
 
 /** Whether a name in a type is that of a type parameter, or of a type in an inner scope, instead of one of the file. */
 function hides(type: ts.Node, name: string): boolean {
@@ -1437,9 +1442,11 @@ export class Methods {
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
         throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
+      const wrong = type && this.checked?.wrongStore?.(type, key);
+      if (wrong) throw new Error(wrong);
       return;
     }
-    if (ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
+    if (isMade(type) || ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
     const label = type.name + '.' + key;
     let field = false;
     const accessors: ts.AccessorDeclaration[] = [];
@@ -1479,6 +1486,7 @@ export class Methods {
           : namedType(declared);
       const problem = type && this.unset(type, key);
       if (problem) throw new Error(problem);
+      if (type) this.checkStores(type, key);
       const plain = ts.isObjectLiteralExpression(node)
         ? // A spread copies values. A computed key or a prototype may add an accessor.
           node.properties.every(
@@ -1500,7 +1508,7 @@ export class Methods {
   // as data. A field that the module never stores is an input that the caller
   // supplies, as is an object whose class cannot be found.
   through(type: ClassRef | undefined, field: string, key: string) {
-    if (type && (type.record || type.element || this.field(type, field))) return;
+    if (type && (type.record || type.element || typeof this.field(type, field) === 'object')) return;
     const declared = type && this.fieldTypeNode(type, field);
     if (declared) {
       if (key === 'length' && containerType(declared)) return;
@@ -1632,6 +1640,23 @@ export class Methods {
   field(type: ClassRef, key: string) {
     const declared = fieldType(this.fieldTypeNode(type, key));
     return typeof declared === 'object' ? { ...declared, field: { owner: type, key } } : declared;
+  }
+
+  /** The class of the objects in a field without a declared type, if the code makes all of them with `new`. */
+  made(type: ClassRef, key: string): ClassRef | undefined {
+    if (this.fieldTypeNode(type, key)) return;
+    const classes = this.stored(type, key)
+      .flatMap((value) => (value === 'unseen' ? [undefined] : results(value).filter((node) => !isAbsent(node))))
+      .map((node) => (node && ts.isNewExpression(node) ? this.newClass(node) : undefined));
+    const [first] = classes;
+    return first && classes.every((other) => other && this.sameType(first, other))
+      ? { ...first, made: true, field: { owner: type, key } }
+      : undefined;
+  }
+
+  private newClass({ expression }: ts.NewExpression) {
+    const type = ts.isIdentifier(expression) && { file: expression.getSourceFile(), name: expression.text };
+    return type && this.classDeclaration(type) ? type : undefined;
   }
 
   /** Refuse a field of a generic class if some code gives it a value of another type. */

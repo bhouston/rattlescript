@@ -338,6 +338,8 @@ function lowerWith(
   const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.refinement;
   const accessed = new Map<Fn, Access[]>();
   const heap: HeapField[] = [];
+  /** A read of the size of an object without a known class, which can be a map. */
+  let sized: ts.Node | undefined;
   interface Body {
     method: Callable;
     /** What the caller knows of array lengths and arguments, if the body depends on it. */
@@ -643,9 +645,9 @@ function lowerWith(
     if (problem) fail(node, problem);
   }
 
-  /** The type of an object with type arguments, of which only the size or the class is known. */
+  /** The type of an object with type arguments or without a declared type, of which only the size or the class is known. */
   function container({ owner, key }: { owner?: ClassRef; key: string }) {
-    const type = owner && methods.field(owner, key);
+    const type = owner && (methods.field(owner, key) ?? methods.made(owner, key));
     return typeof type === 'object' ? type : undefined;
   }
 
@@ -666,6 +668,8 @@ function lowerWith(
       const all = union.map((type) => data({ ...object, object: { type } }, key, node));
       return all.every(isPlain) ? number : fail(node, 'Expected a number in each class of a union');
     }
+    const holder = cls ?? (from && container(from));
+    if (key === 'size' && !(holder && !holder.record && methods.classDeclaration(holder))) sized ??= node;
     const layouts: Partial<Record<Stated, Declared>> = {
       view: { sort: 'object', view: true },
       flag: { sort: 'boolean' },
@@ -679,9 +683,12 @@ function lowerWith(
         fail(node, `Accessor ${known!.name}.${key} cannot be read from the field ${from.key}`);
       if (known) methods.checkStores(known, key);
       if (key === 'length' && from.owner && methods.arrayField(from.owner, from.key)) return lengthField;
-      const inner = stated === 'owner' && known && methods.field(known, key);
-      if (typeof inner === 'object' && methods.classDeclaration(inner))
-        return { sort: 'object', field: { owner: known, key } };
+      if (stated === 'owner')
+        return {
+          sort: 'object',
+          field: { owner: known, key },
+          ...(known && methods.nullable(known, key) && { nullable: true }),
+        };
       return (stated && layouts[stated]) ?? number;
     }
     if (!cls) return fail(node, 'Expected an object');
@@ -744,6 +751,8 @@ function lowerWith(
             : ''),
       );
     if (declared === number || capacity) methods.checkNumber(cls, key);
+    // The class of the object is that of the stores at hand. Code in any other file can store something else.
+    if (declared === layouts.owner) methods.checkStores(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
     if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
     if (declared.map) methods.checkMap(cls, key, declared.map.name);
@@ -2243,6 +2252,11 @@ function lowerWith(
   } else if ((storesCell || resizes) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
     // A readonly array can be the array of a field.
     fail((storesCell ?? resizes)!, 'A write to an array is unsupported in a method with a readonly array');
+  if (sized && heap.some(({ keys }) => keys))
+    fail(
+      sized,
+      `${sized.getText()} can be the size of a map in a field. Declare the type of the object as a class or a map`,
+    );
   // The parameter is a value here, and it can be the map of a field.
   if (heap.some(({ keys }) => keys) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isCollection(sort))))
     fail(

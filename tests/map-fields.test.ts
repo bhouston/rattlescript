@@ -680,6 +680,44 @@ ${code
     }
   });
 
+  test.each<[string, string, string, string]>([
+    ['a field without a type', 'Cache', 'this.raw.size', 'this.raw.size can be the size of a map in a field'],
+    ['a record', 'Sized', 'o.size', 'o.size can be the size of a map in a field'],
+    ['a class', 'Page', 'o.size', 'this must be an object made with new, not a value of type Set<number>'],
+  ])('refuses the size of %s that can be the map of a field', async (_, type, size, message) => {
+    const path = join(directory, `f${++count}.js`);
+    const code = (use: string) => `
+/** @typedef {{ size: number }} Sized */
+export class Page { constructor() { this.size = 1; } }
+export class Cache {
+  constructor() {
+    /** @type {Set<number>} */
+    this.items = new Set();
+    this.raw = new Set();
+  }
+  /**
+   * @param {${type}} o
+   * @returns {number}
+   * @requires ${size} > 0
+   * @ensures result > 0
+   */
+  add(o) { ${use} return ${size}; }
+}
+/** @param {Cache} c @returns {number} */
+export function run(c) { return c.add(${type === 'Cache' ? 'c' : 'c.items'}); }
+`;
+    for (const options of modes) {
+      writeFileSync(path, code('this.items.clear();'));
+      const { verified, diagnostics } = await verify([path], options);
+      expect(verified).not.toContain('Cache.add');
+      expect(diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining(message));
+      if (type === 'Page') continue;
+      // Without a map in the method, nothing can change the size.
+      writeFileSync(path, code(''));
+      expect((await verify([path], options)).verified).toContain('Cache.add');
+    }
+  });
+
   test('refuses a field of an object as a Set argument', async () => {
     const path = join(directory, `f${++count}.ts`);
     writeFileSync(
