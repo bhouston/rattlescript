@@ -484,7 +484,7 @@ export function functionCall(
   } else if (started && !mode.inContract) {
     // The statement of the `await` checks what the call needs, for each element of an array.
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
-  else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
+  else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
   const functionTypes = target.fn.functions ?? {};
@@ -612,7 +612,7 @@ export function functionCall(
     if (at < 0 || unreadInputs[at] || node.arguments.some(ts.isSpreadElement))
       return fail(node, `Cannot tell which function this call passes for ${name}`);
     const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
-    return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
+    return [name, functionArgument(lowering, node.arguments[offset + at], given, parameters[at]!, scope)] as const;
   });
   /** The result can be an array of objects that the call passes, itself or in an object, so it must not change later. */
   const refuseShared = (arg: ts.Expression, values: Expr[]) => {

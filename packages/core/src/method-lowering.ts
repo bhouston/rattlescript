@@ -2155,6 +2155,11 @@ function lowerWith(
         node.typeArguments
       )
         fail(node, 'Unsupported call of ' + name);
+      if (mode.loopTest && !mode.quantified)
+        fail(
+          node,
+          `The condition of a loop in a method cannot call ${name}. Store the result in a const at the start of the body, and leave the loop there with if (...) break`,
+        );
       if (mode.inContract || mode.inAssertion || mode.quantified || mode.inCallback)
         fail(node, 'Unsupported call of ' + name + ' outside executable code');
       // The engine evaluates the fallback of a Map read in the state of the read.

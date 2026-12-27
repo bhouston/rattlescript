@@ -136,7 +136,7 @@ test.each([
   [
     'a function with a rest parameter that is passed on',
     `${count}/** @pure g */\nfunction apply(g: (x: int) => int): int { return g(1); }\nexport function probe(): int { return apply(count); }`,
-    'Only simple required parameters are supported',
+    'needs simple required parameters, and xs is optional, a rest parameter',
   ],
   [
     'a rest parameter in the type of a function parameter',
