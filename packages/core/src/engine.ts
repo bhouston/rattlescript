@@ -1483,7 +1483,7 @@ class Execution {
 
   /**
    * The integer that a guarantee such as `implies(Number.isInteger(x), result === x)` gives as the result of a call with
-   * an integer. With only the equality, the solver has to go through the bits of the result to get that integer back.
+   * an integer, or that `result === xs.length` gives. With only the equality, the solver has to go through the bits of the result to get that integer back.
    */
   private sameInteger(e: Expr, name: string, result: fp.FloatTerm, env: Env, symbol: string): fp.FloatTerm | undefined {
     if (e.kind !== 'binary') return;
@@ -1496,7 +1496,9 @@ class Execution {
         ? within(right)
         : undefined;
     if ((op !== '===' && op !== 'is') || left.kind !== 'var' || left.name !== name) return;
-    if ((right.kind === 'convert' ? right.operand : right).kind !== 'var') return;
+    const whole = right.kind === 'convert' ? right.operand : right;
+    const read = whole.kind === 'string' && whole.method === 'length' ? whole.args[0]! : whole;
+    if (!['var', 'length', 'size'].includes(read.kind)) return;
     const same = value(right);
     if (same.sort !== 'float64' || !same.integer) return;
     if (op === 'is') return same;
