@@ -326,7 +326,7 @@ function insertClauses(file: string, input: string, functions: readonly Contract
           : 'ReturnType<typeof ' + name + '>';
         // The contract of an async function describes the value that its promise is fulfilled with. Only a function that
         // no check reads, with `@trusted` or in a package, can give one without `async`.
-        if (!method && fn && (isAsync(fn) || (written && promised(written))))
+        if (method ? isAsync(node) : fn && (isAsync(fn) || (written && promised(written))))
           resultType = 'Awaited<' + resultType + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '

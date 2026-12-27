@@ -380,7 +380,7 @@ const notSingle = /^Getter Buffer\.count is not a single return of an expression
 const notData = /^Buffer\.count may be a method or a computed member of Buffer/;
 const index = /^Expected a constant index below a length/;
 test.each([
-  ['return this.data.count', 'return this.data.getCount()', /^Expected a unique synchronous instance method Buffer/],
+  ['return this.data.count', 'return this.data.getCount()', /^Expected a unique instance method Buffer/],
   ['return this.data.count', 'return this.data?.count', /^Optional access/],
   ['return this.data.count', 'return this.data["count"]', index],
   ['return this._instanceInfo.length -', 'return this._instanceInfo?.length -', /^Optional access/],
