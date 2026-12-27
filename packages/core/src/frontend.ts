@@ -163,7 +163,6 @@ import {
   claimsNever,
   elementsShape,
   wherePresent,
-  present,
   onlyBranch,
   recordDeclaration,
   taggedShape,

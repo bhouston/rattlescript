@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { arrayOf, collectionParts, isNullable, nullable, sortParts } from './ir.js';
+import { arrayOf, isNullable, nullable, sortParts } from './ir.js';
 import type { ArraySort, CollectionSort, Kind, Nullable, Param, Scalar, Shape, Sort } from './ir.js';
 import { generatedType, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { resolveSymbol, type CheckedFunction } from './module-scope.js';
