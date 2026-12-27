@@ -239,7 +239,11 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   }
   const read = captures(lowering, fn);
   const outer = (id: ts.Node): boolean => {
-    const symbol = ts.isIdentifier(id) && checker.getSymbolAtLocation(id);
+    if (!ts.isIdentifier(id)) return false;
+    // In `({ x } = o)` the name is that of a field, and the variable that it assigns is its value.
+    const symbol = ts.isShorthandPropertyAssignment(id.parent)
+      ? checker.getShorthandAssignmentValueSymbol(id.parent)
+      : checker.getSymbolAtLocation(id);
     return !!symbol && read.has(symbol);
   };
   // What is written through a field or an index is the object at the start of the path.

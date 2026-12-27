@@ -959,6 +959,16 @@ test.each([
     `${inside} cannot assign`,
   ],
   [
+    'a pattern with a field that has the name of a variable around the function',
+    'let c = 0n; const g = (): bigint => { ({ c } = { c: 1n }); return 1n; }; return g() + c;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'a pattern with such a field in a loop',
+    'let c = 0n; const g = (): bigint => { for ({ c } of [{ c: 1n }]) {} return 1n; }; return g() + c;',
+    `${inside} cannot assign`,
+  ],
+  [
     'a write in a function inside a function with statements',
     'let c = 0n; const g = (): bigint => { const h = (): bigint => { c = 1n; return c; }; return h(); }; return g() + c;',
     `${inside} cannot assign`,
