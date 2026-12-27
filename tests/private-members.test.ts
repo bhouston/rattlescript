@@ -112,6 +112,68 @@ export class Level {
     expect(level.get()).toBe(0);
   });
 
+  test('of another object keeps the invariant of that object in a method with a loop', async () => {
+    const spoiled = (invariant: string, first: string, type: string, stored: string) => `/** @invariant ${invariant} */
+export class P {
+  #x: ${type};
+  next: P;
+  constructor() { this.#x = ${first}; this.next = this; }
+  /** @ensures true */
+  spoil(n: bigint): void {
+    const old = this.next;
+    for (let i = 0n; i < n; i++) { this.next = this.next.next; }
+    const p = this.next;
+    if (p !== this && p !== old) p.#x = ${stored};
+  }
+  /** @ensures true */
+  own(n: bigint): void {
+    for (let i = 0n; i < n; i++) { this.next = this.next.next; }
+  }
+  /** @ensures result */
+  holds(): boolean { return ${invariant}; }
+  link(p: P): void { this.next = p; }
+}
+`;
+    for (const source of [
+      spoiled('this.#x <= 1', '0', 'number', '100'),
+      spoiled('this.#x !== null', '0', 'number | null', 'null'),
+    ])
+      for (const text of [source, source.replaceAll('#x', 'x')]) {
+        expect(await check(text)).toMatchObject({
+          verified: ['P.constructor', 'P.holds', 'P.link', 'P.own'],
+          messages: ['A write that can break the invariant of another object is unsupported in a method with a loop'],
+        });
+        const { P } = run(text, 'P');
+        const [a, b, c] = [new P(), new P(), new P()];
+        a.link(b);
+        b.link(c);
+        a.spoil(1n);
+        expect(c.holds()).toBe(false);
+      }
+  });
+
+  test('of the object itself can change in a method with a loop', async () => {
+    const source = `/** @invariant this.#low <= this.#high */
+export class Range {
+  #low: number;
+  #high: number;
+  constructor() { this.#low = 0; this.#high = 1; }
+  /** @requires x <= 1
+   * @ensures this.#low === x */
+  lower(x: number, n: bigint): void {
+    let count = 0n;
+    for (let i = 0n; i < n; i++) { count += 1n; }
+    this.#high = 1;
+    this.#low = x;
+  }
+}
+`;
+    expect(await check(source)).toMatchObject({ verified: ['Range.constructor', 'Range.lower'], messages: [] });
+    expect((await check(source.replace('this.#high = 1;\n', 'this.#high = x - 1;\n'))).verified).not.toContain(
+      'Range.lower',
+    );
+  });
+
   test('gets its first value before a constructor that is checked', async () => {
     const source = (limit: string) => `/** @invariant this.#low <= this.#high */
 export class Range {
