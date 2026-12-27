@@ -263,7 +263,7 @@ function namesModule(node: ts.Expression, checker: ts.TypeChecker): boolean {
  * package is `other`, since it does not derive from those of the program. A type does not count, because it can be
  * wider than the value, as in `const X: typeof A = B`.
  */
-function classesIn(
+export function classesIn(
   node: ts.Expression,
   checker: ts.TypeChecker,
   seen: readonly ts.Node[] = [],

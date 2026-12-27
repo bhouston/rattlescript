@@ -303,8 +303,8 @@ export function outsideStores(
           }
     };
     for (const file of files) {
-      for (const { node, classes } of classStandIns(file, checker))
-        for (const cls of classes) add(node, checker.getTypeAtLocation(cls));
+      for (const { own, classes } of classStandIns(file, checker))
+        for (const cls of classes) convert(constraint(own), checker.getTypeAtLocation(cls), named);
       const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
       const visit = (node: ts.Node): void => {
         if (wrapper(node) && !wrapper(node.parent)) {
