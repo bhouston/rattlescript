@@ -541,6 +541,38 @@ test.each<Case>([
     () => [[1n]],
     (xs: bigint[]) => void (xs[0] = 2n),
   ],
+  [
+    'an object that can be null during Promise.all',
+    '(r: { p: P | null }): Promise<boolean> { if (r.p === null) return true; await Promise.all([load(r.p.x)]); return r.p !== null; }',
+    '(r: { p: P | null }): Promise<boolean> { if (r.p === null) return true; const v = r.p.x; const [a] = await Promise.all([load(r.p.x)]); return a === v && (r.p === null || r.p.x === r.p.x); }',
+    failed,
+    () => [{ p: { x: 1n } }],
+    (r: { p: unknown }) => void (r.p = null),
+  ],
+  [
+    'an optional read that Promise.all gets',
+    '(r: { p: P | null }): Promise<boolean> { const [a, b] = await Promise.all([load(r.p?.x ?? 0n), r.p?.x]); return a === (r.p?.x ?? 0n) && b === b; }',
+    '(r: { p: P | null }): Promise<boolean> { const v = r.p?.x; const [a, b] = await Promise.all([load(r.p?.x ?? 0n), r.p?.x]); return a === (v ?? 0n) && b === v; }',
+    failed,
+    () => [{ p: { x: 1n } }],
+    (r: { p: unknown }) => void (r.p = null),
+  ],
+  [
+    'an optional read of each object that Promise.all maps',
+    '(rs: readonly { p: P | null }[]): Promise<boolean> { const ys = await Promise.all(rs.map((r) => load(r.p?.x ?? 0n))); return ys.length === 0 || rs.length === 0 || ys[0] === (rs[0]!.p?.x ?? 0n); }',
+    '(rs: readonly { p: P | null }[]): Promise<boolean> { const v = rs.length > 0 ? rs[0]!.p?.x ?? 0n : 0n; const ys = await Promise.all(rs.map((r) => load(r.p?.x ?? 0n))); return ys.length === 0 || ys[0] === v; }',
+    failed,
+    () => [[{ p: { x: 1n } }]],
+    (rs: { p: unknown }[]) => void (rs[0]!.p = null),
+  ],
+  [
+    'what an inner function reads during Promise.all',
+    '(o: P): Promise<boolean> { function twice(k: bigint): bigint { return o.x * k; } const [a] = await Promise.all([load(twice(2n))]); return a === twice(2n); }',
+    '(o: P): Promise<boolean> { function twice(k: bigint): bigint { return o.x * k; } const v = o.x; const [a] = await Promise.all([load(twice(2n))]); return a === v * 2n; }',
+    failed,
+    () => [{ x: 1n }],
+    next,
+  ],
 ])('%s can change during an await', async (_, wrong, right, message, args, change, result = false) => {
   const report = await check(source(wrong));
   expect(report.verified).not.toContain('f');
@@ -941,6 +973,11 @@ test.each([
     'const ys = await Promise.all(xs.slice(0, 0).map((v) => load(v))); return ys.length > 0;',
     failed,
   ],
+  [
+    'what a call guarantees where an inner function computes an argument',
+    'function same(v: bigint): bigint { const w = v; return w; } await Promise.all([gives(x), needs(same(x))]); return true;',
+    'Precondition failed calling needs',
+  ],
   ['that a map has a value', 'const ys = await Promise.all(ss.map((s) => text(s))); return ys.length > 0;', failed],
 ])('Promise.all does not give %s', async (_, body, message) => {
   const { verified, messages } = await check(inGroup(body));
@@ -1039,6 +1076,12 @@ test.each([
         'Write an array literal of calls of checked async functions, promise parameters and values that are not objects, or xs.map((x) => f(x))',
       ] as const,
   ),
+  [
+    'an inner function as the callback in Promise.all',
+    'async function id(x: bigint): Promise<bigint> { return x; }' +
+      wrap('function g(x: bigint) { return id(x); } await Promise.all(xs.map(g)); return 1;', 'xs: readonly bigint[]'),
+    'or xs.map((x) => f(x)) with a checked async function',
+  ],
   [
     'a map of an async arrow function in Promise.all',
     wrap('await Promise.all(xs.map(async (x) => { await null; return x; })); return 1;', 'xs: readonly bigint[]'),
