@@ -57,7 +57,7 @@ test.each([
   ['set(x){this.x=x;return this;}', 'this.set(n);', 'Expected a parameter with a supported JSDoc type'],
   ['x=0;\n/** @param {Point} x */ set(x){this.x=x.x;return this;}', 'this.set(n);', 'Expected the declared class'],
   ['/** @param {uint8} x */ set(x){this.x=x;return this;}', 'this.set(this);', 'Expected number, got object'],
-  ['constructor(){this.init();}', 'const p=new Point();', 'Expected a unique synchronous instance method Point.init'],
+  ['constructor(){this.init();}', 'const p=new Point();', 'Expected a unique instance method Point.init'],
   ['constructor(){}', 'const p=new Point(); this.x=p.x;', expect.stringContaining('x can be undefined in a new Point')],
 ])('validates the inlined declaration %s', async (members, body, message) => {
   expect(await project(body, undefined, members)).toMatchObject({ message });

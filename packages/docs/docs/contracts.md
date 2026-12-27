@@ -201,6 +201,7 @@ A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where the
 | `z.string()` with `.max(n)`                                                              | `x.length <= 2 * n`. Zod 4 counts code points, and `'😀😀'.length` is 4.                                                                                                                                             |
 | `z.string()` with `.length(n)`                                                           | `n <= x.length && x.length <= 2 * n`, for the same reason.                                                                                                                                                           |
 | `z.boolean()`                                                                            | None beyond the type.                                                                                                                                                                                                |
+| `z.date()`                                                                               | `x instanceof Date`, and its time is not `NaN`. `.min(d)` and `.max(d)` are accepted and give no fact.                                                                                                               |
 | `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                                                                                                                           |
 | `z.enum(['a', 'b'])`, also with the name of a `const` list `as const`                    | `x === 'a' \|\| x === 'b'`.                                                                                                                                                                                          |
 | `.optional()`, `.nullable()`, `.nullish()` on a scalar, or on an object in a field       | `x` is `undefined`, `null` or either, or it meets the rules before.                                                                                                                                                  |
@@ -230,10 +231,11 @@ Everything else in a schema is an error where a function uses that field, and th
 The schema method .transform() is unsupported. It can change the value or its type after the rules before it were checked
 ```
 
-This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.record`, `z.tuple` and `z.lazy`, and the methods that make a schema from another, such as `.extend()`, `.partial()`, `.pick()` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
+This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.record`, `z.tuple` and `z.lazy`, and the methods that make a schema from another, such as `.extend()`, `.partial()`, `.pick()` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
 
-- `.refine(...)` on an object or an array is rejected, because its function gets the object and can change a field after the rules were checked.
+- `.refine(...)` on an object, an array or a `Date` is rejected, because its function gets the object and can change it after the rules were checked.
 - `.superRefine(...)` is rejected. In Zod 4 its function can assign to `ctx.value`, so `z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; })` accepts 3 and returns -5.
+- A `Date` in an array is rejected, and so is `parseAsync` of a schema with `z.date`. Zod 4 gives the `Date` of the input, not a copy, so other code can change it during an `await`. After `parse` in an async function, read the time into a constant before the next `await`, as in `const time = Order.parse(input).at.getTime();`.
 - `z.literal(0)` is rejected, because Zod accepts `-0` for it.
 - An array inside a schema cannot be optional or nullable, and neither can an object in an array. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
 - `.default(...)` with another value than a literal, `null` or `[]` is rejected, because Zod 4 does not check it. `.default([])` is rejected for Zod 4 before 4.1.7, which gives the same array at each parse, so code that changes one result changes the next.
@@ -246,7 +248,7 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.re
 
 ### What is trusted
 
-For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
+For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. It also trusts that no getter of the input and no function in a schema, such as one of `.refine` or `.transform`, changes a `Date` that Zod has already checked. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
 
 ```json
 {

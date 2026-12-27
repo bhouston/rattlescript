@@ -352,7 +352,7 @@ class Reader extends Samples {
  read(){return this.copy(1);}
 }`;
 test.each([
-  ['extends Samples', '', 'Expected a unique synchronous instance method'],
+  ['extends Samples', '', 'Expected a unique instance method'],
   ['this.copy(1)', 'this.read()', 'Recursive method call'],
   ['this.copy(1)', 'this.copy(1,2)', 'Unexpected argument'],
   [
