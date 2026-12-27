@@ -1057,3 +1057,36 @@ export function f(input: unknown): number { const v = S.parse(input); return v.t
     'zod@4.6.99 (untested, newer than 4.6.7)',
   ]);
 });
+
+test('the result of a parse is a new object, which stays as it is after an await', async () => {
+  const text = (body: string) => `import { z } from 'zod';
+const S = z.object({ q: z.number().min(0), i: z.object({ v: z.number().min(1) }), a: z.array(z.number()) });
+/** @ensures result */
+export async function f(x: unknown, o: { q: number }): Promise<boolean> { ${body} }`;
+  for (const body of [
+    'return S.parse(x).q >= 0;',
+    'const p = S.parse(x); const n = p.a.length; await null; return p.q >= 0 && p.i.v >= 1 && p.a.length === n;',
+    'const p = S.safeParse(x); if (!p.success) return true; const d = p.data; await null; return d.q >= 0;',
+    'const p = S.parse(x); const c = p.i; await null; return c.v >= 1;',
+  ])
+    expect(await check(text(body)), body).toMatchObject({ verified: ['f'], messages: [] });
+  for (const [body, message] of [
+    ['const p = S.parse(x); await null; return p.i.v > 1;', 'Postcondition failed'],
+    // The caller can change x between the two.
+    ['const q = S.parse(x).q; await null; const r = S.parse(x).q; return q === r;', 'Postcondition failed'],
+    ['const p = S.parse(x); { const p = o; await null; return p.q >= 0; }', 'so p is unsupported here'],
+  ] as const) {
+    const { verified, messages } = await check(text(body));
+    expect(verified, body).toEqual([]);
+    expect(messages, body).toContainEqual(expect.stringContaining(message));
+  }
+});
+
+test('an async arrow function can parse what it gets', async () => {
+  const text = (least: number) => `import { z } from 'zod';
+const S = z.object({ q: z.number().min(1) });
+/** @ensures result >= ${least} */
+export const f = async (x: unknown): Promise<number> => S.parse(x).q;`;
+  expect(await check(text(1))).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(text(2))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});

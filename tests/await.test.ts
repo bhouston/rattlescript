@@ -1258,7 +1258,8 @@ test.each([
     wrap('await { then(r: (v: number) => void) { r(1); } }; return 1;', 'x: number'),
     'Unsupported await of { then(r: (v: number) => void) { r(1); } }',
   ],
-  ['a value of any type', wrap('await p; return 1;', 'p: unknown'), 'so p is unsupported here'],
+  ['a value of the type any', wrap('await 1; return 1;', 'p: any'), 'so p is unsupported here'],
+  ['a value of any type', wrap('await p; return 1;', 'p: unknown'), 'Unsupported await of p'],
   [
     'a type parameter',
     wrap('await p; return 1;', 'p: number').replace('f(', 'f<T>('),
@@ -1636,4 +1637,43 @@ export async function f(xs: readonly bigint[]): Promise<number> {
   expect(await check(source('result <= 1'))).toMatchObject({ verified: ['sign', 'f'], messages: [] });
   expect(await check(source('result <= 0'))).toMatchObject({ verified: ['sign'], messages: ['Postcondition failed'] });
   expect(await run(source('true'), 'f').f([2n])).toBe(1);
+});
+
+const unknown = (body: string) =>
+  `/** @ensures result */\nexport async function f(x: unknown): Promise<boolean> { ${body} }`;
+
+test.each([
+  ['typeof', "if (typeof x !== 'string') return true; await null; return typeof x === 'string';"],
+  [
+    'a number',
+    "if (typeof x !== 'number' || !(x > 3)) return true; await null; return typeof x === 'number' && x > 3;",
+  ],
+  ['a loop', 'if (x !== null) return true; for (let i = 0; i < 2; i++) { await null; } return x === null;'],
+])('an unknown value keeps what no other code can change after an await: %s', async (_, body) => {
+  expect(await check(unknown(body))).toMatchObject({ verified: ['f'], messages: [] });
+});
+
+test.each([
+  [
+    'the length of an array',
+    'if (!Array.isArray(x)) return true; const n = x.length; WAIT return Array.isArray(x) && x.length === n;',
+    () => [1],
+    (x: number[]) => void x.push(2),
+  ],
+  [
+    'the time of a Date',
+    'if (!(x instanceof Date)) return true; const t = x.getTime(); WAIT return x instanceof Date && Object.is(x.getTime(), t);',
+    () => new Date(0),
+    (x: Date) => void x.setTime(1),
+  ],
+] as const)('an await forgets %s in an unknown value', async (_, body, make, change) => {
+  expect(await check(unknown(body.replace('WAIT', '')))).toMatchObject({ verified: ['f'], messages: [] });
+  const source = unknown(body.replace('WAIT', 'await null;'));
+  const { verified, messages } = await check(source);
+  expect(verified).toEqual([]);
+  expect(messages).toContain('Postcondition failed');
+  const x = make();
+  const result = run(source, 'f').f(x);
+  (change as (x: unknown) => void)(x);
+  expect(await result).toBe(false);
 });

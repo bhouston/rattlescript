@@ -3753,6 +3753,11 @@ class Execution {
         continue;
       }
       const symbol = 'loop' + this.fresh++;
+      // Other code can change an object, but not which value the name has. Only a value that is an object has an identity.
+      if (old.sort === 'unknown' && [...statements(body)].every((s) => s.kind !== 'assign' || s.name !== name)) {
+        env.set(name, { ...old, ...(old.identity && { identity: this.ctx.Int.const(symbol + 'identity') }) });
+        continue;
+      }
       if (old.sort === 'nullable' || old.sort === 'generic' || old.sort === 'unknown') {
         const { term, domain } = this.arbitrary(old.sort === 'unknown' ? old.sort : (old.type as Mixed), symbol);
         path = path.and(domain);
