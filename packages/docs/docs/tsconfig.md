@@ -1,6 +1,6 @@
 # TypeScript projects
 
-`rts` finds and reads `tsconfig.json` the way `tsc` does.
+Run `rts check` without files in a project. It checks the functions that have a contract and everything their proofs use, and counts the rest. `rts` finds and reads `tsconfig.json` the way `tsc` does.
 
 ```sh
 rts check                      # check the project of the nearest tsconfig.json
@@ -14,6 +14,21 @@ Comments, `extends` and error messages work as in TypeScript.
 
 ## Which files are checked
 
+| To check                                                   | Do this                                                           |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| The functions with a contract, and what their proofs use   | `rts check`                                                       |
+| One more function                                          | Give it a contract, or a parameter or result type such as `uint8` |
+| A file that only calls functions with contracts            | Name it: `rts check src/cart.ts`                                  |
+| Every function of the project files                        | `rts check --all`                                                 |
+| Every function of one file                                 | Name it: `rts check src/price.ts`                                 |
+| Another project, or one that a `references` list names     | `rts check --project packages/a`                                  |
+| Only the functions with a contract in the JavaScript files | `rts check --isolated`                                            |
+| `.js` files in a project                                   | Turn on `allowJs` or `checkJs`, as for `tsc`                      |
+
+The rest of this section gives the exact rules.
+
+### What a project check covers
+
 **Without files,** `rts check` looks for `tsconfig.json` in the working directory and then in each parent folder. `files`, `include` and `exclude` choose the source files. Patterns such as `src` and `src/*` also match `.rts` files. As in `tsc`, they match `.js`, `.mjs`, `.cjs` and `.jsx` files only if `allowJs` or `checkJs` is on.
 
 In these files, RattleScript checks the functions, methods, lemmas and specifications with a contract, and everything that their proofs use: the functions that they call, directly or through others, and constants, classes and getters. A function that a proof uses is checked even if it has no contract. The report counts the rest:
@@ -26,10 +41,12 @@ Not checked: 14 other project files, of which 4 test files assumed not to run wi
 
 Only files with contracts of their own are checked. A file that only calls functions with contracts is left out too, unless you name it. If no file in the project has a contract, the command fails with exit code 2. With `--json`, `withoutContract` is the number of functions and `skippedFiles` lists the files, with the tests among them in `testFiles`. What is not checked is never reported as verified.
 
+### Code that is not checked can still stop a proof
+
 The other project files still count where their code can make a proof wrong, also if no import connects them with a checked file. A proof is an error if one of them:
 
 - changes a built-in, or replaces a method or getter that the proof uses,
-- has a subclass that overrides a member that the proof uses, unless both are methods or both are getters with a contract, which are [compared](classes.md#override-a-method),
+- has a subclass that overrides a member that the proof uses, unless both are methods or both are getters with a contract, which are [compared](classes/inheritance.md#override-a-method),
 - writes a field that an `@invariant` reads or that has a type such as `uint8`, or gives a field a value of another type. In a file that no import connects, an object counts by its type at that place, and one of type `any` or `object` only if the file names the class. An object that [has another type there](verification.md#hidden-writes-to-a-field) is not found,
 - has a syntax error, because the file could then hold any such code.
 
@@ -43,13 +60,15 @@ A parameter or result with a [numeric type](numbers.md) of `@rattlescript/core`,
 
 An unsupported form or a type error in a function that no proof uses does not fail the command. The code of such a function still counts where it can make a proof wrong:
 
-- If it [changes a built-in, a method or another function](supported.md#code-that-is-not-checked), the functions that rely on it are errors.
+- If it [changes a built-in, a method or another function](supported/files.md#code-that-is-not-checked), the functions that rely on it are errors.
 - If it contains a type error, that error counts like [one that a comment hides](#suppressed-type-errors): functions and classes that depend on it are errors. The report lists the errors that contracts depend on, with the number of these contracts and the most important one first, as in `src/pool.ts:120 stops 3 contracts`. With `--json` they are in `typeErrors`. RattleScript checks with `strictNullChecks`, so `tsc` does not report all of them in a project without it.
 - If it can break an `@invariant`, the methods that use that invariant are errors. This is code that writes a field that the invariant reads, such as `k`, `n` or `max` in `this.k.n <= this.max`, on an object that can have this place by its type. A method without a contract counts too, unless its own class has an invariant. An object of type `any` or of an interface with these members can be any object, and one of a class type is an object of that class or a subclass. A calculated key of type `string` can be any name, and `Object.assign` can copy any field from an `object` or a `Record`.
-- If it can give a field with a type such as `uint8` a [value outside the range](classes.md#when-a-method-is-rejected), the methods that read the field are errors.
+- If it can give a field with a type such as `uint8` a [value outside the range](classes/rejected.md#when-a-method-is-rejected), the methods that read the field are errors.
 - If it uses a function with a `@requires`, nothing checks that the condition holds there. The report counts these places and names the first, and `uncheckedCalls` lists them with `--json`. Use `--all` to check them.
 
 RattleScript does not find every such change, and can then report a contract as verified although it is false. It assumes that code that is not checked has no [change of a built-in or a method that does not name its target](verification.md#changes-to-built-ins-prototypes-and-methods), such as `Math` under another name or a calculated key on a prototype or on `globalThis`, and no [hidden write to a field](verification.md#hidden-writes-to-a-field), such as a calculated key on a value of type `any`.
+
+### Check more, or less
 
 `--all` checks every function of these files, as when you name them. `--require-postconditions` implies `--all`.
 
@@ -57,11 +76,32 @@ Files that import each other are checked together. Names follow the scoping rule
 
 `--isolated` takes only the `.js`, `.mjs`, `.cjs` and `.jsx` files of the project. `rts build` takes only the `.rts` files.
 
+### Name files, or work without a tsconfig.json
+
 **With files,** `rts` looks for `tsconfig.json` from the folder of each file upwards, as editors do. The project supplies its options and its declaration files (`.d.ts`, `.d.mts`, `.d.cts` and names such as `.d.css.ts`), even if its `include` leaves out the named file. Files from different projects need separate commands. As in `tsc`, `--project` cannot be combined with files.
 
 **Without a `tsconfig.json`,** name the files. The options are then `target` and `lib` ES2022, `module` ESNext, `moduleResolution` Bundler, `jsx` `react-jsx` and no `types`.
 
 `--watch` also checks again when `tsconfig.json` or a declaration file of an imported package changes, or a file is added to the project.
+
+## Look up an error message
+
+Messages about the project have no counterexample. Find the start of yours here.
+
+| Message                                                                                        | Cause                                                                   | See                                                               |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `… only references other projects. Check each one with --project: …`                           | The `tsconfig.json` lists `references` and no files                     | [Project references](#project-references)                         |
+| `These files belong to different projects. Check each project separately:`                     | The named files have different `tsconfig.json` files                    | [Name files](#name-files-or-work-without-a-tsconfigjson)          |
+| `Name the files to check, or add a tsconfig.json to check a project`                           | No files were named and no `tsconfig.json` was found                    | [Name files](#name-files-or-work-without-a-tsconfigjson)          |
+| `Ambiguous relative import. … Use the exact implementation path`                               | Two files could be meant by `./math` or `./math.js`                     | [Relative imports](#relative-imports)                             |
+| `Ambiguous import. Without paths and baseUrl, '…' is …`                                        | An alias has the name of a package or a Node.js module                  | [Path aliases](#path-aliases)                                     |
+| `Ambiguous import. '…' can mean … or …`                                                        | Another implementation is next to the target of an alias                | [Path aliases](#path-aliases)                                     |
+| `Ambiguous import. '…' means … only through package.json or moduleSuffixes. …`                 | Only `moduleSuffixes` or a `package.json` leads to the target           | [Path aliases](#path-aliases)                                     |
+| `paths and baseUrl cannot name a declaration file. Describe a library with declare module '…'` | An alias leads to a declaration file                                    | [Path aliases](#path-aliases)                                     |
+| `Declarations cannot replace a member of the standard library or @rattlescript/core`           | A declaration file changes a built-in or the package                    | [Declarations that are rejected](#declarations-that-are-rejected) |
+| `TypeScript diagnostic suppressions are unsupported …`                                         | A `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` comment             | [Suppressed type errors](#suppressed-type-errors)                 |
+| `The types that … uses are not known: …`                                                       | A declaration file has an error, such as a module that is not installed | [Types that are not found](#types-that-are-not-found)             |
+| `Warning: strictNullChecks is off in this project, …`                                          | The project sets `strictNullChecks` or `strict` to `false`              | [Options](#options)                                               |
 
 ## Project references
 
