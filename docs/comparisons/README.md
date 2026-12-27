@@ -8,14 +8,24 @@ The [home page](https://bhouston.github.io/rattlescript/#comparison) has a table
 
 RattleScript is the version in this repository. The other revisions are [LemmaScript](https://github.com/midspiral/LemmaScript/tree/75f305e) `75f305e`, [Theorem](https://github.com/theoremts/theorem/tree/0551ca3) `0551ca3`, [formver-ts](https://github.com/n3m6/formver-ts/tree/a76c4eb) `a76c4eb`, [esverify](https://github.com/levjj/esverify/tree/183b077) `183b077` and [RefScript](https://github.com/UCSD-PL/refscript/tree/884306f) `884306f`. We ran small examples through RattleScript and Theorem 0.11.0, and generated Dafny with LemmaScript 0.6.24 without running Dafny. The formver-ts, esverify and RefScript columns come from their documentation, source and tests.
 
+### Source files and contracts
+
+The JavaScript and TypeScript rows refer to source files the verifier reads directly. Each tool supports a subset of its input language. The JSDoc rows distinguish where you write a contract from how you give a JavaScript parameter a type.
+
+- [RattleScript](../../packages/docs/docs/jsdoc.md) reads `@requires` and `@ensures` in both languages. In JavaScript it also reads types such as `@param {number} x` and `@returns {number}`.
+- [formver-ts](https://github.com/n3m6/formver-ts/blob/a76c4eb/README.md) reads `@pre` and `@post` in JSDoc on TypeScript functions. The types come from TypeScript.
+- [LemmaScript](https://github.com/midspiral/LemmaScript/blob/75f305e/SPEC.md) uses `//@ requires` comments in TypeScript. [RefScript](https://github.com/UCSD-PL/refscript/blob/884306f/tests/pos/loops/for-03.ts) uses `/*@ ... */` refinement annotations in TypeScript. Both allow comment-only specifications.
+- [Theorem](https://github.com/theoremts/theorem/blob/0551ca3/README.md) uses calls such as `requires()` in TypeScript. [esverify](https://github.com/levjj/esverify/blob/183b077/README.md) uses similar pseudo-calls in JavaScript.
+
 ### Where RattleScript does more
 
-- **Numbers.** RattleScript refutes `0.1 + 0.2 === 0.3`, and refutes `x + 1 > x` for a large integer `x`. Theorem proves both, because it models `number` as a real number. LemmaScript [documents](https://github.com/midspiral/LemmaScript/blob/75f305e/MODEL.md) unbounded integers and exact reals. esverify also uses integers and reals. formver-ts accepts only safe integers and checks their range.
-- **String methods.** RattleScript proves facts about the contents of the parts of `s.split(',')`, `replaceAll`, `repeat`, `padStart` and `padEnd`. LemmaScript [knows](https://github.com/midspiral/LemmaScript/blob/75f305e/SPEC.md) only how many parts `split` can have and how long they can be. Both support `trim`, and both know the exact case only of ASCII strings.
+- **Numbers.** RattleScript models [binary64 rounding, NaN and infinities](../../packages/docs/docs/numbers.md) for plain `number`. For example, `x === x` fails for NaN and `x < Infinity` fails for positive infinity. RattleScript refutes `0.1 + 0.2 === 0.3`, and refutes `x + 1 > x` for a large integer `x`. Theorem proves both, because it models `number` as a real number. LemmaScript [documents](https://github.com/midspiral/LemmaScript/blob/75f305e/MODEL.md) unbounded integers and exact reals. esverify also uses integers and reals. formver-ts accepts only safe integers and checks their range.
+- **String methods.** RattleScript can prove that [the last part of `path.split('/')`](../../packages/docs/docs/strings.md#parts-of-a-split) contains no slash and is a suffix of `path`. RattleScript also reasons about the contents of strings returned by `replaceAll`, `repeat`, `padStart` and `padEnd`. LemmaScript’s default Dafny model [knows](https://github.com/midspiral/LemmaScript/blob/75f305e/tools/src/dafny-preambles.ts#L410-L414) only how many parts `split` can have and how long they can be. Both support `trim`, and both know the exact case only of ASCII strings.
 - **Loops that never end.** Theorem accepts a `while (true)` loop with no `decreases` clause and then proves any postcondition. RattleScript requires a measure, or infers one.
 - **Errors.** RattleScript runs a `catch` or `finally` block with the state that the code has where it throws, and checks class invariants there. Theorem accepts `try`, but [starts the `catch`](https://github.com/theoremts/theorem/blob/0551ca3/packages/core/src/parser/expr.ts#L758) without the assignments of the block. LemmaScript treats a `throw` as unreachable. RefScript accepts `throw` and rejects `try`.
-- **Weak contracts.** `rts check --review` tries simpler implementations against a verified contract. LemmaScript’s `claimcheck` compares a contract with a description in prose.
-- **One tool for JavaScript and TypeScript.** The other tools read one or the other. LemmaScript needs Dafny or Lean, and formver-ts, esverify and RefScript need a separate Z3.
+- **Weak contracts.** [`rts check --review`](../../packages/docs/docs/diagnostics.md) checks whether a verified contract still holds when the function returns a constant or one of its arguments. For example, a search contract that checks only the range of the result may allow `return -1` for every input. LemmaScript’s `claimcheck` compares a contract with a description in prose.
+- **Trusted contracts.** [`--approved-contracts`](../../packages/docs/docs/contracts.md#limit-what-is-trusted) lets a project name the packages or files whose contracts it trusts. Verification fails if a proof uses an unapproved external contract.
+- **Installation.** LemmaScript needs Dafny or Lean, and formver-ts, esverify and RefScript need a separate Z3.
 
 ### Where another tool does more
 
