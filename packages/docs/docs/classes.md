@@ -148,7 +148,7 @@ In a check of named files, a subclass needs a contract tag of its own, on the cl
 
 ### Override a method
 
-An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has, and each override is checked against that contract:
+An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. Each override in the checked files then has to keep that contract:
 
 ```js
 export class Shape {
@@ -191,17 +191,19 @@ export class Holder {
 
 `Holder.shapeArea` knows only `@ensures result >= 0`, and not that `Shape.area` returns `0`. With `@requires this.size >= 0` and `return this.size` in `Square.area`, the check fails with `Square.area overrides Shape.area, but needs more: the contract of Shape.area does not imply @requires this.size >= 0`. `Math.max(0, this.size)` fails too, because it is `NaN` if `size` is.
 
-An override has to keep the contract of every method that it overrides:
+The rules for an override:
 
 - **`@requires`.** It must hold wherever that of the base method does. The parameters must accept every value that those of the base method accept.
 - **`@ensures`.** Each clause of the base method must hold for the code of the override. The contract of the override can say more or less.
 - **`@writes` and `@reads`.** The override may change only the fields in the `@writes` of the base method, and without that tag none. It may read only the fields in the `@reads` of the base method, if there is one. List every field that an override changes, by its path, as in `@writes this.x, this.min.x`. If the base method itself changes a field that it does not list, the calls are rejected.
 
+If no checked method calls `area` on a `Shape`, the two contracts can differ. For example, one can state `@ensures result === 1` and the other `@ensures result === 2`. `Shape.area` alone is verified for the objects that run it, and that says nothing about a `Square`.
+
 After a call, a field in `@writes` has an unknown value that fits the `@ensures`, where `old(this.x)` is the value before the call. The other fields keep theirs.
 
 A call that runs one body for certain does not need this. Examples are `super.area()` and a call on an object whose class has no subclass that overrides the method. It [runs the code of the method](#follow-calls-between-methods).
 
-RattleScript rejects the calls of a base method, and not the method itself, in these cases:
+RattleScript rejects the calls, and not the base method itself, in these cases:
 
 - An override, or the base method, has no contract, as in `Shape.area is overridden in Square, where it has no contract. Give it one to check it against Shape.area`.
 - An override is in a class expression, in a class inside a function, in a class with an unknown base class or in a file that is not checked, or is a field or an accessor.

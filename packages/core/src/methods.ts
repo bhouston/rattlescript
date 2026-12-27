@@ -985,7 +985,7 @@ export class Methods {
       throw new Error('Expected a unique synchronous instance method ' + (above?.name?.text ?? type.name) + '.' + name);
     if (reserved(m))
       throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
-    this.checkMember(cls, m, above ?? own, !!above);
+    this.checkMember(cls, m, above ?? own, !!above || !inherited);
     return m;
   }
 
@@ -1426,9 +1426,9 @@ export class Methods {
 
   // A method or accessor runs as declared only if nothing in the file, the
   // class or its base classes can replace it.
-  // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if it runs through
-  // `super`, which looks in `receiver` first. Then no derived class can override it. Without it, the method can be one
-  // that `overriding` lists.
+  // `receiver` is the class whose instance runs it, if that is a derived class. Set `above` if no derived class matters:
+  // it runs through `super`, which looks in `receiver` first, or it is the method that is checked. Without it, a method
+  // can be one that `overriding` lists.
   checkMember(
     cls: ts.ClassDeclaration,
     member: ts.MethodDeclaration | ts.AccessorDeclaration,

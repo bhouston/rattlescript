@@ -624,6 +624,8 @@ export interface Fn {
   unlisted?: string;
   /** The messages for `requires`, if the calls of an override are checked. */
   asks?: string[];
+  /** Why this proof cannot be made. It matters only if a call relies on it. */
+  refused?: string;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */

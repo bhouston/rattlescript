@@ -2029,12 +2029,16 @@ export const D = class extends A {
   /** @ensures result === 1 */ f() {
     return 1;
   }
+  /** @ensures result === 1 */ g() {
+    return this.f();
+  }
 }
 export class D extends A {
   f() {
     return 2;
   }
 }`,
+    verified: ['A.f'],
     message: 'A.f is overridden in D, where it has no contract. Give it one to check it against A.f',
   },
   {
@@ -2183,12 +2187,16 @@ export function mk() {
   /** @ensures result === 1 */ f(): number {
     return this.h();
   }
+  /** @ensures result === 1 */ g(): number {
+    return this.f();
+  }
 }
 export class D extends A {
   f() {
     return 2;
   }
 }`,
+    verified: ['A.f'],
     message: 'A.f is overridden in D, where it has no contract. Give it one to check it against A.f',
   },
   {
@@ -2284,7 +2292,7 @@ export class D extends A {
     return 2;
   }
 }`,
-    message: 'A.f is overridden in D',
+    message: 'A.h is overridden in D',
   },
   {
     name: 'ts eval',

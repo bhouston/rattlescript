@@ -22,7 +22,7 @@ import { unionMembers } from './field-types.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { lowerOnce, noNumbers, sameBodies, withoutIntegers } from './frontend.js';
 import { declaredName, fieldsRead, isArray, isCollection, isNullable } from './ir.js';
-import type { Expr, Fn, HeapField, Param, Sort, Stmt } from './ir.js';
+import type { Expr, Fn, HeapField, Location, Param, Sort, Stmt } from './ir.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { standardCalls } from './isolated.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -138,6 +138,31 @@ const labelOf = (method: ts.Node) =>
 function proofKey(method: ts.Node, base?: ts.Node) {
   const place = (node: ts.Node) => resolve(node.getSourceFile().fileName) + ':' + node.pos;
   return `${labelOf(method)} (${place(method)}${base ? ' as ' + place(base) : ''})`;
+}
+
+/** Stands for the proof that `method` keeps the contract of `base`, if it cannot be lowered. */
+export function refusedOverride(
+  method: ts.MethodDeclaration,
+  base: ts.MethodDeclaration,
+  loc: Location,
+  reason: string,
+): LoweredMethod {
+  const refused = reason.startsWith(labelOf(method) + ' overrides')
+    ? reason
+    : `Cannot check ${labelOf(method)} against ${labelOf(base)}. ${reason}`;
+  const key = proofKey(method, base);
+  const none = { params: [], requires: [], ensures: [], body: [] };
+  return {
+    declaration: method,
+    key,
+    proofs: [],
+    texts: [],
+    functions: [{ name: key, loc, sort: 'number', ...none, overrides: proofKey(method), refused }],
+    callees: [],
+    returnsVoid: true,
+    policy: { mixed: false, floating: true, defaultSort: 'float64' },
+    wider: () => undefined,
+  };
 }
 
 /** Lower `Class.method` or `Class.constructor`. Throws if anything in the method or its callees is unsupported. */
@@ -2263,7 +2288,7 @@ function lowerWith(
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
     ({ fn, copy, part }) =>
-      part ||
+      !!part ||
       globals.length ||
       fn.sort === 'object' ||
       fn.params.some(({ name, sort }) => sort === 'object' && name !== 'this') ||

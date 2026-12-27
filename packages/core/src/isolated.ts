@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { lowerMethod, permittedPaths, type LoweredMethod } from './method-lowering.js';
+import { lowerMethod, permittedPaths, refusedOverride, type LoweredMethod } from './method-lowering.js';
 import type { MethodSources } from './method-source.js';
 import {
   bindingName,
@@ -545,7 +545,7 @@ function project(
       const tags = contracts(method, kept);
       if (!tags.length && !kept) continue;
       try {
-        methods.checkMember(statement, method);
+        methods.checkMember(statement, method, statement, true);
         const permissions: Permissions = {};
         const clauses = tags.filter((tag) => {
           const kind = tag.tagName.text;
@@ -574,7 +574,16 @@ function project(
         if (usage && Object.keys(permissions).length)
           (usage.permissions ??= new Map()).set(functions[0]!.name, permissions);
         // A call that knows only the base class can run this method.
-        for (const base of tags.length ? direct.overridden(statement, method) : []) lower(statement.name, method, base);
+        for (const base of tags.length ? direct.overridden(statement, method) : [])
+          try {
+            lower(statement.name, method, base);
+          } catch (e) {
+            const { message: _, ...at } = inSource({
+              ...location(e instanceof Unsupported ? e.node : method),
+              message: '',
+            });
+            lowered.push(refusedOverride(method, base, at, (e as Error).message));
+          }
       } catch (e) {
         leaveOut(method, e, tags.length ? '' : unkept);
       }

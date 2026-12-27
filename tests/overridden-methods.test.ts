@@ -115,7 +115,7 @@ const user = '/** @ensures result >= 0 */\n  f(): number { return this.b.m(); }'
 const writes = (ensures: string, code: string, tag = '@writes this.x') =>
   `/** ${tag}\n   * @ensures ${ensures} */\n  m(): void { ${code} }`;
 const positive = 'this.x >= 0';
-type Objects = { h: any; D: any };
+type Objects = ReturnType<typeof run>;
 /** Whether the contract of `H.f` holds for a run of it. */
 type Holds = (objects: Objects) => boolean;
 const keeps: Holds = ({ h }) => h.f() >= 0;
@@ -214,7 +214,7 @@ describe('the wrong twin is rejected', () => {
       classes(area, '/** @ensures result >= 0 */\n  m(): number { return 1; }', user) +
         'export class E extends D {\n  constructor() { super(); }\n  /** @ensures result >= <<-1|||0>> */\n  m(): number { return <<-1|||1>>; }\n}\n',
       ({ h }) => h.f() >= 0,
-      /E\.m overrides D\.m, but does not keep its @ensures result >= 0/,
+      /E\.m overrides B\.m, but does not keep its @ensures result >= 0/,
     ],
     [
       'a call on this in the base class',
@@ -377,6 +377,31 @@ test('a call of a class without overriding subclasses, and one through super, st
     'd: D = new D();\n  /** @ensures result === 2 */\n  f(): number { return this.d.m(); }',
   );
   expect(await check({ 'main.ts': source })).toEqual({ verified: ['B.m', 'D.m', 'D.up', 'H.f'], messages: [] });
+});
+
+test('an override can differ if no checked method calls the base method through its class', async () => {
+  const source = (ensures: string, more = '') =>
+    classes(area, `/** @ensures ${ensures} */\n  m(): number { return -1; }`, more);
+  expect(await check({ 'main.ts': source('result === -1') })).toEqual({ verified: ['B.m', 'D.m'], messages: [] });
+  const { verified, messages } = await check({ 'main.ts': source('result === -1', user) });
+  expect(verified).toEqual(['B.m']);
+  expect(messages).toEqual([
+    'D.m overrides B.m, but does not keep its @ensures result >= 0',
+    'Unverified callee B.m, because its override D.m is not verified',
+  ]);
+});
+
+test('an override that cannot be compared stays verified by itself', async () => {
+  const source = (more = '') =>
+    classes(
+      area,
+      '/** @requires Object.is(b.x, 1)\n   * @ensures result === 1 */\n  m(b: B): number { return b.x; }',
+      more,
+    );
+  expect((await check({ 'main.ts': source() })).verified).toEqual(['B.m', 'D.m']);
+  const { verified, messages } = await check({ 'main.ts': source(user) });
+  expect(verified).toEqual(['B.m']);
+  expect(messages).toContain('D.m overrides B.m, but b is no parameter of B.m');
 });
 
 test('an assumption of a base method counts for its callers', async () => {

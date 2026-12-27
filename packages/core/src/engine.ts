@@ -4498,7 +4498,7 @@ async function solveAlone(
     const inputs: Proof[] = [];
     try {
       for (const fn of members) {
-        const issue = !fn.trusted && !fn.expanded && !fn.overrides && policy?.(fn);
+        const issue = fn.refused ?? (!fn.trusted && !fn.expanded && !fn.overrides && policy?.(fn));
         if (issue) throw new Unsupported(fn.loc, issue);
         if (members.length > 1) {
           if (fn.spec || fn.callback)

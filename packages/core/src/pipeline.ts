@@ -504,7 +504,18 @@ async function checkGroup(
   ({ patchedClasses, replacedMembers, overriders } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
-  const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
+  const lowerings = files.flatMap((file) => parsedSource(file)?.methods ?? []);
+  // An override can differ from the base method as long as no call relies on the contract of the base method.
+  const relied = new Set<string>();
+  const rely = ({ functions: own }: (typeof lowerings)[number]) => {
+    for (const key of own.flatMap(({ relies }) => relies ?? [])) {
+      if (relied.has(key)) continue;
+      relied.add(key);
+      lowerings.filter((other) => other.key === key && other.functions[0]!.overrides).forEach(rely);
+    }
+  };
+  lowerings.filter((method) => !method.functions[0]!.overrides).forEach(rely);
+  const methods = lowerings.filter(({ key, functions: [method] }) => !method!.overrides || relied.has(key));
   if (methods.length && !lowered.fatal) {
     const expanded: Fn[] = [];
     const named = new Map(
