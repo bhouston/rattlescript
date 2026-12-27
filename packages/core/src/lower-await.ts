@@ -159,7 +159,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
       if (!immutable(type) && !(id === param.name && (fulfilled(type, checker) || isPlain(type))))
         fail(
           param,
-          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string, an object with fields, an array, a Map or a Set, which can be null or undefined, or a promise of one of the first four`,
+          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string or an object with fields, which can be null or undefined, an array, a Map, a Set, or a promise of a number, a bigint, a boolean or a string`,
         );
     }
   const held = shared(node, checker).map((p) => p.name.getText());

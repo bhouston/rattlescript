@@ -867,10 +867,10 @@ export async function before(o: { balance: bigint }): Promise<bigint> {
 }
 ```
 
-- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map` or a `Set`. All but a promise can be `null` or `undefined`. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `unknown` are rejected.
+- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map` or a `Set`. A scalar or an object with fields can be `null` or `undefined`. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `unknown` are rejected.
 - **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/rattlescript/issues/1017)).
 - **Read what you need into constants.** A check such as `if (o.x === null) return 0n;` or `if (s.kind === 'circle')` says nothing about `o.x` or `s.kind` after an `await`. Read the field into a `const` first, or repeat the check.
-- **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`.
+- **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`. A `@trusted` function or a function of a package that gets such an array is trusted not to keep it and change it later. The check relies on that in `const ys = [1n]; keep(ys); await null; return ys.length;`.
 - **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` follows in its scope. Write `const x = items[i].x`.
 - **`await` is a statement of its own.** In a function that gets an object, write `await f(x);`, `const v = await f(x);`, `v = await f(x);` or `return await f(x);`. In another place of an expression, it is rejected.
 - **Numeric types.** After an `await`, a field or element of a type such as `int` or `uint8` cannot be read, because TypeScript lets other code store any number there. Read it into a `const` before the first `await`.
