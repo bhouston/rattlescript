@@ -37,13 +37,68 @@ function written(node: ts.Node): ts.Expression | undefined {
   return;
 }
 
+/** Whether only this file can hold the value of a module variable: each use reads or writes a member of it. */
+// ponytail: `return list.sort()` gives the array itself. List the methods that do if that is used.
+function isPrivate(variable: ts.Symbol, checker: ts.TypeChecker) {
+  const at = variable.valueDeclaration;
+  if (!at || !ts.isVariableDeclaration(at) || !at.initializer) return false;
+  const made = unwrap(at.initializer);
+  if (!ts.isObjectLiteralExpression(made) && !ts.isArrayLiteralExpression(made) && !ts.isNewExpression(made))
+    return false;
+  const alone = (node: ts.Node): boolean =>
+    ts.isIdentifier(node) &&
+    node !== at.name &&
+    node.text === variable.name &&
+    checker.getSymbolAtLocation(node) === variable
+      ? (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) &&
+        node.parent.expression === node
+      : !ts.forEachChild(node, (child) => !alone(child));
+  // `export { stash }` has a symbol of its own.
+  return (
+    !(ts.getCombinedModifierFlags(at) & ts.ModifierFlags.Export) &&
+    !exportsName(at, variable.name) &&
+    alone(at.getSourceFile())
+  );
+}
+
+const exportsName = (at: ts.Node, name: string) =>
+  at
+    .getSourceFile()
+    .statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        !!statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some((e) => (e.propertyName ?? e.name).text === name),
+    );
+
 /** What a function writes to in the argument for a parameter, unless the parameter itself gets another value. */
 export function changedArgument(
   body: ts.Node,
   param: ts.ParameterDeclaration,
   checker: ts.TypeChecker,
 ): ts.Expression | undefined {
-  const found: [ts.Symbol | undefined, ts.Expression][] = [];
+  const { found, replaced, inParameter } = memberWrites(body, param, checker);
+  return found.find(([of]) => inParameter(of) && !replaced.has(of))?.[1];
+}
+
+/** What a function writes to through a variable outside of it, if checked code can hold the same object or array. */
+export function changedOutside(fn: ts.Node, body: ts.Node, checker: ts.TypeChecker): ts.Expression | undefined {
+  return memberWrites(body, undefined, checker).found.find(([given, , object]) => {
+    const of = given && given.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(given) : given;
+    const at = of?.valueDeclaration;
+    if (!of || !at || at.getSourceFile().isDeclarationFile || ts.findAncestor(at, (node) => node === fn)) return false;
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(object));
+    const platform = type.getSymbol()?.valueDeclaration?.getSourceFile().isDeclarationFile;
+    // Checked code cannot read an object such as `document`.
+    if (platform && !checker.isArrayType(type) && !checker.isTupleType(type)) return false;
+    return !(ts.isIdentifier(unwrap(object)) && isPrivate(of, checker));
+  })?.[1];
+}
+
+/** The writes to members in a body: the variable where each starts, what it writes to, and the object that has it. */
+function memberWrites(body: ts.Node, param: ts.ParameterDeclaration | undefined, checker: ts.TypeChecker) {
+  const found: [ts.Symbol | undefined, ts.Expression, ts.Expression][] = [];
   const replaced = new Set<ts.Symbol | undefined>();
   const symbol = (node: ts.Node) =>
     ts.isShorthandPropertyAssignment(node.parent)
@@ -91,7 +146,9 @@ export function changedArgument(
     }
     const target = written(node);
     for (const to of target ? targets(target) : []) {
-      if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to]);
+      if (ts.isPropertyAccessExpression(to) || ts.isElementAccessExpression(to))
+        found.push([symbol(root(to)), to, to.expression]);
+      else if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to, to]);
       // `m ??= {}` and `m = m ?? {}` keep an object that is there.
       else if (!ts.isBinaryExpression(node) || !(keeps.has(node.operatorToken.kind) || orParameter(node.right)))
         replaced.add(symbol(to));
@@ -100,12 +157,12 @@ export function changedArgument(
     if (called && ts.isPropertyAccessExpression(called) && arrayWrites.has(called.name.text)) {
       const { expression: array } = called;
       const type = checker.getNonNullableType(checker.getTypeAtLocation(array));
-      if (checker.isArrayType(type) || checker.isTupleType(type)) found.push([symbol(root(array)), array]);
+      if (checker.isArrayType(type) || checker.isTupleType(type)) found.push([symbol(root(array)), array, array]);
     }
     ts.forEachChild(node, visit);
   };
   visit(body);
-  return found.find(([of]) => inParameter(of) && !replaced.has(of))?.[1];
+  return { found, replaced, inParameter };
 }
 
 const keeps = new Set([ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken]);

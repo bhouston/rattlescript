@@ -1053,3 +1053,39 @@ export function use(${param}): number { return bump(${param.startsWith('{') ? '{
       expect(problems.join(), write + claim).toContain('Cannot trust bump: it changes');
     }
 });
+
+test('a trusted function cannot write to an object that the module shares', async () => {
+  const cases: [string, string, string?][] = [
+    ['const stash: Item[] = [];', 'stash[0]!.id = 7;', 'stash[0]!.id'],
+    ['const stash: Item[] = [];', 'stash[0]!.id++;', 'stash[0]!.id'],
+    ['const stash: Item[] = [];', '[stash[0]!.id] = [7];', 'stash[0]!.id'],
+    ['export const stash: Item[] = [];', 'stash.push({ id: 1 });', 'stash'],
+    ['const stash: Item[] = []; export { stash as items };', 'stash.sort();', 'stash'],
+    ['const stash: Item[] = []; export const all = (): readonly Item[] => stash;', 'stash.pop();', 'stash'],
+    ['const one = { id: 1 }; const other: Item = one;', 'other.id = 7;', 'other.id'],
+    ["import { shared } from './b.js';", 'shared.id = 7;', 'shared.id'],
+    // Only this file can hold these.
+    ['const calls: number[] = [];', 'calls.push(n);'],
+    ['const cache: Record<string, number> = {};', "cache['a'] = n;"],
+    ['const memo = new Map<string, number>();', "memo.set('a', n);"],
+    ['', 'const own: Item = { id: 1 }; own.id = n; const xs = [own]; xs.push(own);'],
+  ];
+  for (const [module, code, target] of cases) {
+    const { trusted, problems } = await check({
+      'a.ts': `${module}
+interface Item { id: number }
+/** @trusted
+ * @ensures result === n */
+export function bump(n: number): number { ${code} return n; }
+/** @requires items.length > 0
+ * @ensures result */
+export function same(items: readonly Item[]): boolean { const id = items[0]!.id; const n = bump(1); return n === 1 && Object.is(items[0]!.id, id); }
+`,
+      'b.ts': 'export const shared = { id: 1 };',
+    });
+    expect(trusted ?? [], module + code).toHaveLength(target ? 0 : 1);
+    if (target)
+      expect(problems.join(), module + code).toContain(`Cannot trust bump: it changes ${target}, and checked code`);
+    else expect(problems, module + code).toEqual([]);
+  }
+});
