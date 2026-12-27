@@ -234,3 +234,123 @@ export function user(x: number): number { return apply(identity, x); }
     expect(messages).toContain(problem);
   }
 });
+
+const takers = `import type { float32, int, uint8 } from '@rattlescript/core';
+interface Methods { any(k: number): number }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function ap(f: (k: number) => number, x: number): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function on(f: (k: number) => number, x: number): number { return ap(f, x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function whole(f: (k: int) => number, x: int): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function loose(f: Methods['any'], x: number): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function gen<T>(f: (k: T) => number, x: T): number { return f(x); }
+/** @ensures result <= 255 */
+export function low(k: uint8): number { return k; }
+export function bare(k: uint8): number { return k; }
+export function lowInt(k: int): number { return k; }
+export function single(k: float32): number { return k; }
+export function bit(k: 0 | 1): number { return k; }
+/** @numeric int
+ * @ensures Number.isInteger(result) */
+export function integers(k: number): number { return k; }
+export function num(k: number): number { return k; }
+export function maybe(k: number | null): number { return k ?? 1; }
+export function other(k: number = 3): number { return k; }
+export function poly<T>(k: T): T { return k; }
+`;
+
+test('a passed function takes every argument that the function type allows', async () => {
+  const narrow = (type: string, all: string) => `k has the type ${type} here, and the type of f allows every ${all}`;
+  const calls: [string, string, string?][] = [
+    ['ap(low, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['ap(bare, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['on(low, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['whole(low, 300)', 'result === 300', narrow('uint8', 'int')],
+    ['gen(low, 300)', 'result === 300', narrow('uint8', 'int')],
+    ['ap(lowInt, 0.5)', 'result === 0.5', narrow('int', 'number')],
+    ['ap(integers, 0.5)', 'result === 0.5', narrow('int', 'number')],
+    ['ap(single, 0.1)', 'result === 0.1', narrow('float32', 'number')],
+    // TypeScript compares the parameters of a method in both directions.
+    ['loose(bit, 300)', 'result === 300', narrow('0 | 1', 'number')],
+    ['ap((k: uint8) => k, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['ap((k: uint8 | null) => k ?? 1, 300)', 'result === 300', narrow('uint8', 'number')],
+    ['ap((k: number): uint8 => k, 300)', 'result === 300', 'Conversion to int requires a safe integer'],
+    ['ap(other, 300)', 'result === 300', 'needs simple required parameters, and k is optional'],
+    ['ap(poly, 300)', 'result === 300', 'passed to a checked function cannot have type parameters'],
+    ['ap(num, 300)', 'result === 300'],
+    ['ap(maybe, 300)', 'result === 300'],
+    ['whole(num, 300)', 'result === 300'],
+    ['whole(lowInt, 300)', 'result === 300'],
+    ['ap((k: number) => k, 300)', 'result === 300'],
+  ];
+  // One file for each call, because equal messages on one line of the callee would hide each other.
+  for (const [call, claim, problem] of calls) {
+    const { verified, messages } = await check(
+      `${takers}/** @ensures ${claim} */\nexport function use(): number { return ${call}; }\n`,
+    );
+    expect(verified.includes('use'), call).toBe(!problem);
+    if (problem) expect(messages).toContain(problem);
+  }
+});
+
+test('a function type gives its callers the range that it names', async () => {
+  const { verified, messages } = await check(`${int}
+/** @pure f */
+export function byte(f: (k: uint8) => number, x: number): number { return f(x); }
+/** @pure f */
+export function whole(f: (k: int) => number, x: number): number { return f(x); }
+/** @pure f */
+export function bytes(f: (k: number) => uint8, x: number): number { return f(x); }
+/** @pure f
+ * @ensures Number.isInteger(result) */
+export function ints(f: (k: number) => int, x: number): number { return f(x); }
+/** @ensures result === 0.5 */
+export function use(): number { return ints((k) => k, 0.5); }
+`);
+  expect(verified).toEqual(['ints']);
+  expect(messages.split('The type uint8 is unsupported in the type of a function parameter')).toHaveLength(3);
+  expect(messages.split('Conversion to int requires a safe integer')).toHaveLength(3);
+});
+
+test('narrower parameters are refused in JavaScript and in safe-integer mode', async () => {
+  const js = `/** @pure f
+ * @param {(k: number) => number} f
+ * @param {number} x
+ * @returns {number}
+ * @ensures result === f(x) */
+export function ap(f, x) { return f(x); }
+/** @param {import('@rattlescript/core').uint8} k
+ * @returns {number}
+ * @ensures result <= 255 */
+export function low(k) { return k; }
+/** @returns {number}
+ * @ensures result === 300 */
+export function use() { return ap(low, 300); }
+`;
+  const path = join(dir, 'narrow.js');
+  writeFileSync(path, js);
+  const { verified, diagnostics } = await verify([path], { numericMode: 'safe-integer' });
+  expect(verified.toSorted()).toEqual(['ap', 'low']);
+  expect(diagnostics.map((d) => d.message).join()).toContain('the type of f allows every int');
+  const mixed = await check(js.replace('result === f(x)', 'Object.is(result, f(x))'), 'js');
+  expect(mixed.verified.toSorted()).toEqual(['ap', 'low']);
+  expect(mixed.messages).toContain('the type of f allows every number');
+  // The type of k stands in a comment on the whole function, where the parameter does not show it.
+  const cast = await check(
+    js
+      .replace('result === f(x)', 'Object.is(result, f(x))')
+      .replace('ap(low, 300)', 'ap(/** @type {Low} */ ((k) => k), 300)')
+      .concat("/** @callback Low\n * @param {import('@rattlescript/core').uint8} k\n * @returns {number} */\n"),
+    'js',
+  );
+  expect(cast.verified.toSorted()).toEqual(['ap', 'low']);
+  expect(cast.messages).toContain('Write the type of k on the parameter itself');
+});

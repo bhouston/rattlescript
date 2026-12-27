@@ -189,8 +189,10 @@ export function forward(x: bigint, step: bigint): bigint {
 The argument can be:
 
 - **An arrow function** whose body is one expression. It computes with its parameters, literals, and the numbers, bigints, booleans and strings of the function around it, with arithmetic, comparisons, `&&`, `||`, `??` and `? :`. It reads a variable such as `step` as it is at the call. It can also read `xs.length` and an element `xs[i]` of an array of the function around it that the function does not change.
-- **The name of a function** with such a body: a [function inside the function](#functions-inside-functions), or a checked function of the module that reads only its parameters. The check uses its body and not its contract. A function with `@requires` is an error, because nothing proves it for the calls that the callee makes.
+- **The name of a function** with such a body: a [function inside the function](#functions-inside-functions), or a checked function of the module that reads only its parameters. The check uses its body and not its contract. A function with `@requires` is an error, because nothing proves it for the calls that the callee makes. So is one with a narrower parameter, as described below.
 - **A function parameter of the caller** that its own contract names with `@pure`, of the same type.
+
+The function must take every argument that the function type allows. One with `k: uint8` or `k: int` cannot be passed for `(k: number) => number`, because the callee can call it with 300 or 0.5. The same holds for `k: uint8` where the type has `int`, and for a function with `@numeric int` where it has `number`. Declare the parameter with the type that the callee uses. A wider one, such as `k: number` for `int`, is fine. In JavaScript, write the type on the parameter, not on the whole function.
 
 The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, also if the caller requires that `x` is not zero, and a result that has to be an `int` must be a safe integer for every argument. In the same way `(n) => n + xs[0]` is rejected with `Array index out of bounds` unless the caller knows that `xs` has an element.
 

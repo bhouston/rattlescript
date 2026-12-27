@@ -1,8 +1,10 @@
 import ts from 'typescript';
 import { arrayWrites } from './array-reads.js';
-import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
+import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
+import { numericAnnotationName } from './jsdoc-numeric.js';
+import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
 import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
@@ -679,6 +681,60 @@ function passed(lowering: Lowering, arg: ts.Expression, scope: Scope): { fn: Inn
   return { fn, scope: new Map() };
 }
 
+const typeTag = (node: ts.Node) => ts.getJSDocTypeTag(node) ?? ts.getJSDocSatisfiesTag(node);
+
+/**
+ * Reject a function that takes less than the type of the parameter that gets it allows. Its body has a value for more
+ * arguments than its own types do, so nothing else would show that the callee can break them. TypeScript takes every
+ * numeric type for a number, and it compares the parameters of a method in both directions.
+ */
+function takesAll(lowering: Lowering, arg: ts.Expression, fn: Inner, type: FunctionType, parameter: string) {
+  const { checker } = lowering;
+  const own = lowering.signatureOf(strip(arg) as ts.Identifier);
+  const policy = own?.declaration === fn ? own.policy : undefined;
+  const expected = checker.getContextualType(arg)?.getCallSignatures()[0]?.parameters ?? [];
+  if (fn.typeParameters)
+    fail(arg, 'A function that is passed to a checked function cannot have type parameters. Pass an arrow function');
+  // A comment can give the function, the parentheses around it or its constant a type.
+  let at: ts.Node = fn;
+  while (ts.isParenthesizedExpression(at.parent) && !typeTag(at)) at = at.parent;
+  const whole = typeTag(at) ?? typeTag(at.parent);
+  for (const [i, p] of fn.parameters.entries()) {
+    if (p.questionToken || p.initializer || p.dotDotDotToken)
+      fail(
+        arg,
+        `A function that is passed to a checked function needs simple required parameters, and ${p.name.getText()} is optional, a rest parameter or has a default. Pass an arrow function`,
+      );
+    const written = parameterType(p, checker);
+    if (!written && whole)
+      fail(
+        arg,
+        `Nothing compares a type on a whole function with the type of ${parameter}. Write the type of ${p.name.getText()} on the parameter itself`,
+      );
+    const annotation = scalarAnnotation(written);
+    const name = numericAnnotationName(annotation, checker);
+    if (!name) refuseRestricted(annotation, checker, lowering.policy);
+    const sort = type.params[i];
+    if (!sort) continue;
+    const { base } = sortParts(sort as Sort);
+    const wide = name === 'float64' || (name === 'int' && base === 'number');
+    // The word number means a safe integer in a function with @numeric int.
+    const integers = !name && base === 'float64' && policy?.defaultSort === 'number';
+    let narrow = wide ? undefined : integers ? 'int' : name;
+    const from = expected[i] && checker.getTypeOfSymbol(expected[i]);
+    const declaredType = checker.getTypeAtLocation(p);
+    const to = declaredType.isTypeParameter() ? checker.getBaseConstraintOfType(declaredType) : declaredType;
+    if (!narrow && from && to && !checker.isTypeAssignableTo(from, to) && checker.isTypeAssignableTo(to, from))
+      narrow = checker.typeToString(to);
+    if (!narrow) continue;
+    const all = base === 'float64' ? 'number' : base === 'number' ? 'int' : base;
+    fail(
+      arg,
+      `${p.name.getText()} has the type ${narrow} here, and the type of ${parameter} allows every ${all}, so ${parameter} can get an argument that this function does not take. Pass a function whose ${p.name.getText()} has the type ${integers ? 'float64' : all}`,
+    );
+  }
+}
+
 /** What a call passes to a parameter that is a function, whose type has these sorts in this call. */
 export function functionArgument(
   lowering: Lowering,
@@ -708,6 +764,7 @@ export function functionArgument(
   }
   if (lowering.projected) fail(arg, 'A function is passed only by a function at the top level of a module');
   const { fn, scope: outer } = passed(lowering, arg, scope);
+  takesAll(lowering, arg, fn, type, parameter);
   const body = bodyOf(fn, outer === scope ? undefined : checker);
   if (fn.parameters.length > type.params.length)
     fail(arg, `The type of ${parameter} gives a function ${type.params.length} arguments, and this one takes more`);
@@ -726,7 +783,10 @@ export function functionArgument(
   const running = active(lowering);
   running.add(fn);
   try {
-    const result = lowering.expected(body, inner, { quantified: true, inCallback: true }, type.sort);
+    let value = lowering.expression(body, inner, { quantified: true, inCallback: true });
+    // The check of a function of the module proves the type of its result.
+    if (outer === scope) value = typedResult(lowering, fn, value);
+    const result = convert(value, type.sort, body);
     return { params, body: moved(result, location(arg), arg) };
   } finally {
     running.delete(fn);
