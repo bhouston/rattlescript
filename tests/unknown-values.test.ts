@@ -802,3 +802,24 @@ export function f(x: unknown): number {
   expect(await asked(text(''))).toBe(true);
   expect(await asked(text(`if (typeof x === 'boolean') throw new Error('a');`))).toBe(true);
 }, 120_000);
+
+test('tries NaN for a value of several types when the solver finds no violation', async () => {
+  const { diagnostics } = await check(
+    `/** @trusted
+ * @fresh
+ * @ensures implies(x instanceof Date, Object.is(+result, +x))
+ * @ensures implies(typeof x === 'number', Object.is(+result, +new Date(x))) */
+export function toDate(x: Date | number | string): Date { return new Date(x); }
+/** @fresh
+ * @ensures Number.isNaN(+result) === (x instanceof Date && Number.isNaN(+x)) */
+export function startOfYear(x: Date | number | string): Date {
+  const date = toDate(x);
+  date.setFullYear(date.getFullYear(), 0, 1);
+  date.setHours(0, 0, 0, 0);
+  return date;
+}`,
+    undefined,
+    { queryResourceLimit: 300_000 },
+  );
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: { x: 'NaN' } }]);
+});

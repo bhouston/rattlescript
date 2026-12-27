@@ -179,6 +179,7 @@ import {
   namedConstant,
   resolveSymbol,
   typeImport,
+  valueSymbol,
   type CheckedFunction,
   type Constants,
   moduleSpecifier,
@@ -942,7 +943,7 @@ function mention(
   checker: ts.TypeChecker,
   test: (id: ts.Identifier) => boolean = () => true,
 ): ts.Identifier | undefined {
-  if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === checker.getSymbolAtLocation(name) && test(node))
+  if (ts.isIdentifier(node) && valueSymbol(node, checker) === checker.getSymbolAtLocation(name) && test(node))
     return node;
   return ts.forEachChild(node, (child) => mention(child, name, checker, test));
 }
@@ -1350,6 +1351,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     fn.body.push(...lowering.statement(body[0], params));
     return;
   }
+  const defaults: [number, Stmt[]][] = [];
   // A default runs only when the argument is omitted. Evaluate it once at
   // entry so its checks hold even when no verified caller omits it.
   // In a method, it can name the parameters before it.
@@ -1393,20 +1395,20 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       !(methods && (ts.isArrayLiteralExpression(parameter.initializer) || ts.isNewExpression(parameter.initializer)))
     ) {
       const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
-      fn.body.push(
-        ...lowering.write(
-          {
-            loc: location(parameter.initializer),
-            kind: 'const',
-            name: '#default:' + i,
-            expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
-          },
-          parameterType(parameter, checker),
-          '#default:' + i,
-          parameter.initializer,
-          sort,
-        ),
+      const checks = lowering.write(
+        {
+          loc: location(parameter.initializer),
+          kind: 'const',
+          name: '#default:' + i,
+          expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
+        },
+        parameterType(parameter, checker),
+        '#default:' + i,
+        parameter.initializer,
+        sort,
       );
+      defaults.push([i, checks]);
+      fn.body.push(...checks);
     }
   if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
   const locals = new Map(params);
@@ -1420,6 +1422,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     return;
   }
   let inPrologue = true;
+  // Each @requires with the number of requirements before it.
+  const clauses: [number, ts.Expression][] = [];
   for (const node of implementation.statements) {
     if (inPrologue && methods && ts.isVariableStatement(node)) {
       const { initializer } = node.declarationList.declarations[0]!;
@@ -1445,6 +1449,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         // A call of the method runs its body, so nothing relies on its guarantees.
         if (fn.expanded && !fn.relies && kind !== 'requires') continue;
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
+        if (kind === 'requires') clauses.push([fn.requires.length, call.arguments[0]!]);
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
           signature.preconditions++;
@@ -1529,6 +1534,21 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     // The rest of the body is trusted, or only checks the types in the tags of a package.
     if (fn.trusted || methods?.instead) break;
     fn.body.push(...lowering.statement(node, locals));
+  }
+  // A caller that leaves an argument out gives no value that a requirement could restrict. So the checks of a default
+  // assume only the requirements before the first one that names its parameter or a later one.
+  // ponytail: a name counts wherever it is written, also as a key or a local of the clause. Resolve symbols if a
+  // correct clause is refused for that.
+  const names = declaration.parameters.map((p) => p.name.getText());
+  const latest = (node: ts.Node): number => {
+    const member = ts.isIdentifier(node) && ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
+    let last = ts.isIdentifier(node) && !member ? names.lastIndexOf(node.text) : -1;
+    ts.forEachChild(node, (child) => void (last = Math.max(last, latest(child))));
+    return last;
+  };
+  for (const [i, checks] of defaults) {
+    const [first = fn.requires.length] = clauses.find(([, clause]) => latest(clause) >= i) ?? [];
+    for (const check of checks) check.early = { after: fn.requires[first - 1] };
   }
   checkNarrow(lowering);
   if (methods?.instead) fn.body.push(...methods.instead(lowering));
@@ -1635,8 +1655,8 @@ export function lower(
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
-  /** The classes in other files that override a method, by its `memberPlace`. Their check compares the contracts. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
+  /** The classes in other files that override a method, by its `memberPlace`. One in a statement has no name here. */
+  overriders: ReadonlyMap<string, readonly { file: string; name: string | undefined }[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
@@ -2528,7 +2548,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
-  const overriders = new Map<string, { file: string; name: string }[]>();
+  const overriders = new Map<string, { file: string; name: string | undefined }[]>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
   // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
@@ -2589,21 +2609,25 @@ export function lower(
         fail(at ?? node, message);
       };
       for (const member of members) {
-        const others = subclasses.filter(
+        const overriding = subclasses.filter(
           (c) =>
-            ![own, member.cls.getSourceFile()].includes(c.getSourceFile()) &&
+            c.getSourceFile() !== member.cls.getSourceFile() &&
             overrides(c, member) &&
             mayDerive(c, member.cls, checker),
         );
+        // Every class that uses the member reads this list, so it cannot leave out the classes in the file of `user`.
+        if (overriding.length)
+          overriders.set(
+            memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
+            overriding.map((c) => ({
+              file: resolve(c.getSourceFile().fileName),
+              name: ts.isSourceFile(c.parent) ? c.name?.text : undefined,
+            })),
+          );
         // The check of the classes compares the two contracts.
         const compared = (c: ts.ClassLikeDeclaration) =>
           !member.data && sources.includes(c.getSourceFile()) && comparable(c, member);
-        const other = others.find((c) => !compared(c));
-        if (!other && others.length)
-          overriders.set(
-            memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
-            others.map((c) => ({ file: resolve(c.getSourceFile().fileName), name: c.name!.text })),
-          );
+        const other = overriding.find((c) => c.getSourceFile() !== own && !compared(c));
         if (other)
           reject(
             cls,

@@ -16,7 +16,7 @@ import {
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
-import { valueSymbol } from './read-keys.js';
+import { valueSymbol } from './module-scope.js';
 import { parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 

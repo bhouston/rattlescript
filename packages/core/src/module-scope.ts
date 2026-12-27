@@ -36,10 +36,7 @@ export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants:
     const owner = node.questionDotToken ? undefined : resolveSymbol(node.expression, checker);
     if (!owner || !(owner.flags & ts.SymbolFlags.Module)) return;
   } else if (!ts.isIdentifier(node)) return;
-  const symbol = ts.isShorthandPropertyAssignment(node.parent)
-    ? unalias(checker.getShorthandAssignmentValueSymbol(node.parent), checker, node)
-    : resolveSymbol(node, checker);
-  const declaration = symbol?.valueDeclaration;
+  const declaration = resolveSymbol(node, checker)?.valueDeclaration;
   return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
 }
 
@@ -488,8 +485,14 @@ const unalias = (symbol: ts.Symbol | undefined, checker: ts.TypeChecker, name: t
     ? checker.getAliasedSymbol(symbol)
     : symbol;
 
+/** The binding that a name reads, also in the shorthand `{ name }`, where TypeScript gives the property. */
+export const valueSymbol = (name: ts.Node, checker: ts.TypeChecker) =>
+  ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
+    ? checker.getShorthandAssignmentValueSymbol(name.parent)
+    : checker.getSymbolAtLocation(name);
+
 export function resolveSymbol(name: ts.Node, checker: ts.TypeChecker) {
-  return unalias(checker.getSymbolAtLocation(name), checker, name);
+  return unalias(valueSymbol(name, checker), checker, name);
 }
 
 /** The module that a statement imports or re-exports from, or that a JSDoc `@import` tag or a type names. */

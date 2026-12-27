@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { ambient, arms, canBeUnset, hidesNil, isClassField, nameOf } from './class-fields.js';
+import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
+import { nameOf } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -491,10 +492,7 @@ function walk(
     return type.isStringLiteral() ? type.value : undefined;
   };
   /** The variable that a name reads, also in `{ x }`. */
-  const symbolOf = (node: ts.Identifier) =>
-    wide && ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : resolveSymbol(node, checker);
+  const symbolOf = (node: ts.Identifier) => resolveSymbol(node, checker);
   /** Read a property of a value that can be the new object. */
   function readNear(node: ts.Node, given: ts.Type, key: string | undefined) {
     const type = checker.getNonNullableType(given);
