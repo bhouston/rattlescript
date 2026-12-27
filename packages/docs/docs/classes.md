@@ -211,6 +211,7 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 
 - An override, or the base method, has no contract, as in `Shape.area is overridden in Square, where it has no contract. Give it one to check it against Shape.area`.
 - An override is in a class expression, in a class inside a function, in a class with an unknown base class or in a file that is not checked, or is a field or an accessor.
+- One method calls the same inherited method on objects of two classes, as in `Calls of this.square.area on objects of two classes are unsupported`.
 - The subclass, or a class between it and the declared class, has an `@invariant` of its own. The caller does not know it.
 - The base method or an override can throw.
 - The call leaves out an argument, because the default of an override can differ.

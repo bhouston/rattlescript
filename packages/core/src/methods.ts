@@ -1428,6 +1428,7 @@ export class Methods {
    * is checked against the contract of `member`. Throws if one cannot be.
    */
   overriding(cls: ts.ClassDeclaration, member: ts.MethodDeclaration): ts.MethodDeclaration[] {
+    if (ts.isPrivateIdentifier(member.name)) return [];
     const key = memberKey(member.name)!;
     const label = `${(member.parent as ts.ClassDeclaration).name?.text ?? 'class'}.${key}`;
     const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
@@ -1435,7 +1436,8 @@ export class Methods {
     for (const { file, name } of this.checked?.overridden?.(member.parent as ts.ClassDeclaration, key) ?? []) {
       const form = this.checked!.generated!.has(file + '.js') ? file + '.js' : file;
       const other = this.read(form).statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === name);
-      if (!other) throw new Error(`${label} is overridden in ${name}`);
+      if (!other || !includesClass(this.lineage(other as ts.ClassDeclaration), member.parent as ts.ClassDeclaration))
+        throw new Error(`${label} is overridden in ${name}`);
       // It can derive from the class that has the method, but not from this one.
       if (!includesClass(all, other as ts.ClassDeclaration) && this.mayDerive(other as ts.ClassDeclaration, cls))
         all.push(other as ts.ClassDeclaration);
@@ -1462,6 +1464,7 @@ export class Methods {
 
   /** The methods with a contract in the base classes that a method overrides, nearest first. */
   overridden(cls: ts.ClassDeclaration, { name }: ts.MethodDeclaration) {
+    if (ts.isPrivateIdentifier(name)) return [];
     const key = memberKey(name);
     return [...this.chain(cls)]
       .slice(1)
@@ -2489,7 +2492,9 @@ export class Methods {
     // A parameter or a local alias may denote this class. A global or a class of a package does not.
     let root = base;
     while (root && ts.isPropertyAccessExpression(root)) root = root.expression;
-    return !!root && !(ts.isIdentifier(root) && foreignName(last.getSourceFile(), root.text));
+    // The generated form of a TypeScript file does not say what the names of the omitted code mean.
+    const file = this.checked?.generated?.get(resolve(last.getSourceFile().fileName))?.source ?? last.getSourceFile();
+    return !!root && !(ts.isIdentifier(root) && foreignName(file, root.text));
   }
 
   // A class and those of its base classes that can be found, most derived first.

@@ -404,6 +404,52 @@ test('an override that cannot be compared stays verified by itself', async () =>
   expect(messages).toContain('D.m overrides B.m, but b is no parameter of B.m');
 });
 
+describe('an override in another file whose base class cannot be followed', () => {
+  const base = classes(area, '', user).split('export class D')[0]!;
+  const caller = `import { B } from './b.js';\n${classes('', '', user).slice(classes('', '', user).indexOf('export class H'))}`;
+  const derived = (name: string) =>
+    `export class D extends ${name} {\n  constructor() { super(); }\n  /** @ensures result >= -1 */\n  m(): number { return -1; }\n}\n`;
+  const all = "import * as ns from './b.js';\n";
+  test.each<[string, Record<string, string>]>([
+    ['a member of a module', { 'd.ts': all + derived('ns.B') }],
+    ['a constant', { 'd.ts': "import { B } from './b.js';\nconst X = B;\n" + derived('X') }],
+    [
+      'a constant in a third file',
+      { 'c.ts': all + 'export const X = ns.B;\n', 'd.ts': "import { X } from './c.js';\n" + derived('X') },
+    ],
+    [
+      'a class between them in a third file',
+      {
+        'c.ts': all + 'export class M extends ns.B { constructor() { super(); } }\n',
+        'd.ts': "import { M } from './c.js';\n" + derived('M'),
+      },
+    ],
+  ])('%s', async (_, files) => {
+    const { verified, messages } = await check({ 'b.ts': base, ...files, 'h.ts': caller });
+    expect(verified).not.toContain('H.f');
+    expect(messages).toContain('B.m is overridden in D');
+  });
+
+  test('a path of the same package, with isolated', async () => {
+    const js = shapes.split('export class Square');
+    const square = `import { Shape } from '#shape';\nexport class Square${twins(js[1]!)[0]}`;
+    const { verified, messages } = await check({ 'shape.js': js[0]! + holder, 'square.js': square }, true);
+    expect(verified).not.toContain('Holder.shapeArea');
+    expect(messages.join()).toContain('Cannot resolve Shape, the base class of Square');
+  });
+});
+
+test('a private method does not override another one', async () => {
+  const source = classes(
+    '/** @ensures result === 1 */\n  #m(): number { return 1; }\n  /** @ensures result === 1 */\n  t(): number { return this.#m(); }',
+    '/** @ensures result === 2 */\n  #m(): number { return 2; }\n  /** @ensures result === 2 */\n  u(): number { return this.#m(); }',
+    '/** @ensures result === 1 */\n  f(): number { return this.b.t(); }',
+  );
+  const { verified, messages } = await check({ 'main.ts': source });
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(expect.arrayContaining(['B.#m', 'B.t', 'D.#m', 'D.u', 'H.f']));
+});
+
 test('an assumption of a base method counts for its callers', async () => {
   const [, right] = twins(shapes + holder);
   const { verified, assumptions } = await verifyWithAssumptions(write({ 'shape.js': right }));
