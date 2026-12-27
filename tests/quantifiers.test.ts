@@ -189,3 +189,28 @@ test('reports the signed-zero assertion that throws at runtime', async () => {
     }`);
   expect(report.diagnostics).toMatchObject([{ message: 'Assertion failed', counterexample: { start: '-0' } }]);
 });
+
+test('a rule of all elements about floats has an example, in which the elements are one value', async () => {
+  const file = join(dir, 'alike.ts');
+  writeFileSync(
+    file,
+    `/** @requires items.length > 0 && items.every((i) => Number.isInteger(i.count) && i.count >= 1)
+ * @ensures result >= 1 */
+export function first(items: readonly { count: number }[]): number { return items[0]!.count; }
+/** @requires xs.length >= 2 && xs.every((v) => Number.isInteger(v) && v >= 1)
+ * @ensures result */
+export function differ(xs: readonly number[]): boolean { return xs[0]! !== xs[1]!; }
+/** @requires xs.length >= 2 && xs.every((v, i) => v === i)
+ * @ensures xs[0] === xs[1] */
+export function byIndex(xs: readonly number[]): number { return 1; }`,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).toEqual(['first']);
+  // A rule that reads the index is not one rule for all elements, so this search does not use it.
+  const found = diagnostics.map((d) => [d.line, d.message.startsWith('Postcondition failed')]);
+  expect(found).toContainEqual([5, true]);
+  const { xs } = diagnostics.find((d) => d.line === 5)!.counterexample!;
+  const [a, b] = JSON.parse(xs!) as number[];
+  expect(a).toBe(b);
+  expect(Number.isInteger(a) && a! >= 1).toBe(true);
+}, 120_000);

@@ -48,7 +48,15 @@ import {
 } from './field-types.js';
 import { contains } from './var-scope.js';
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
-import { extensionOf, importedScript, javascriptFile, relativePath, sourceCandidates } from './extensions.js';
+import {
+  extensionOf,
+  importedScript,
+  javascriptFile,
+  ownModule,
+  relativePath,
+  sourceCandidates,
+  urlPaths,
+} from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { visitAll } from './untrusted.js';
 import { integerDomain } from './numeric-refinement.js';
@@ -333,28 +341,21 @@ function relativeNames(file: ts.SourceFile, options?: ts.CompilerOptions) {
     const [given, base] = ts.isNewExpression(node) && node.expression.getText() === 'URL' ? (node.arguments ?? []) : [];
     // `new URL('c.js', import.meta.url)` is a path from this file, also without `./`.
     if (given && base && ts.isStringLiteralLike(given)) add('./' + given.text);
-    const own = ownModule(node, options);
+    const imported = moduleName(node);
+    const own = imported && ownModule(imported, node.getSourceFile().fileName, options);
     if (own) names.add(own);
     // In `./c.js?v=${v}`, the path is complete before the first value.
     const complete = ts.isStringLiteralLike(node) || (ts.isTemplateHead(node) && /[?#]/.test(node.text));
     if (complete && relativePath(node.text)) add(node.text);
   });
   function add(name: string) {
-    names.add(name);
-    // Node and bundlers read a URL here, so `./c.js?x`, `./c.js#x` and `./c%2Ejs` load `./c.js`.
-    const path = name.replace(/[?#].*$/s, '');
-    names.add(path);
-    try {
-      names.add(decodeURIComponent(path));
-    } catch {
-      // This is no URL, so only a tool that reads the text as it is can load it.
-    }
+    for (const path of urlPaths(name)) names.add(path);
   }
   return names;
 }
 
-/** The path of the file that an import such as `#c`, an alias or the name of the own package loads. Libraries are left out. */
-function ownModule(node: ts.Node, given?: ts.CompilerOptions) {
+/** The name of the module that an import loads, if this node is that name. */
+function moduleName(node: ts.Node) {
   const { parent } = node;
   const names =
     ts.isStringLiteralLike(node) &&
@@ -362,13 +363,7 @@ function ownModule(node: ts.Node, given?: ts.CompilerOptions) {
       (ts.isCallExpression(parent) &&
         parent.arguments[0] === node &&
         /^(import|require)$|\.resolve$/.test(parent.expression.getText())));
-  if (!names || relativePath(node.text) || !/^[\w@#]/.test(node.text)) return;
-  for (const moduleResolution of [ts.ModuleResolutionKind.NodeNext, ts.ModuleResolutionKind.Bundler]) {
-    const options = { ...given, moduleResolution, allowJs: true };
-    const { resolvedModule } = ts.resolveModuleName(node.text, resolve(node.getSourceFile().fileName), options, ts.sys);
-    if (resolvedModule && !resolvedModule.isExternalLibraryImport)
-      return resolvedModule.resolvedFileName.replace(/\.d\.([mc]?)ts$/, '.$1js');
-  }
+  return names ? node.text : undefined;
 }
 
 function assigns(node: ts.Node): node is ts.BinaryExpression {

@@ -1,176 +1,251 @@
 ---
-title: 'Five open-source projects, one function at a time'
+title: 'Five open-source projects: 506 of 5,500 functions'
 ---
 
-# Five open-source projects, one function at a time
+# Five open-source projects: 506 of 5,500 functions
 
-RattleScript is meant to be added to an existing TypeScript project one function at a time. To see how well that works, we added contracts to 50 small functions in five projects that were not written for a verifier.
+We added contracts to forks of five TypeScript projects that were not written for a verifier, and checked each project as a whole. The projects were chosen by kind before we tried any of them: dates, utilities, graphics, a server and React components.
 
-**None of the 50 contracts verified in its original file.** For 43 functions, something in the function or in a helper that it calls cannot be checked. One is inconclusive. In the other 6, only errors elsewhere in the file or its imports stop the check, and 4 of these verify when they are copied to a file of their own.
+**506 of the 5,500 functions and methods verify with a contract (9%), 396 of them with the original code.** These numbers describe these projects. They do not predict how much of your code will work. [Will it work on my code?](../supported.md) helps with that. Three.js is not one of the five projects. Its results are on [a page of their own](threejs.md), and not in these numbers.
 
-The numbers are from RattleScript at commit [322ed74](https://github.com/bhouston/rattlescript/tree/322ed74). They describe these projects and these functions. They do not predict how much of your code will work, and we have no reason to think that all existing code can be checked.
+| Project                           | Functions | Verified, original code | Verified after a change | Time of the check |
+| --------------------------------- | --------: | ----------------------: | ----------------------: | ----------------: |
+| [date-fns](#date-fns) v4.4.0      |       360 |                     120 |                       0 |             444 s |
+| [es-toolkit](#es-toolkit) v1.54.0 |       643 |                     138 |                      16 |              93 s |
+| [PixiJS](#pixijs) v8.24.0         |     2,763 |                       0 |                      94 |             100 s |
+| [Hono](#hono) v5.0.5              |       567 |                      28 |                       0 |              15 s |
+| [Recharts](#recharts) v3.11.3     |     1,167 |                     110 |                       0 |              98 s |
+| Total                             |     5,500 |                     396 |                     110 |                   |
 
-If you want to try RattleScript today, write the calculation in a small file with no other code and few imports. [Will it work on my code?](../supported.md) explains how.
+- **Original code** means that only contracts and types of numbers were added, such as `float64` for `number`. The code that runs is the same.
+- **After a change** means that the function was rewritten to code that RattleScript reads, or that other code of the project had to be corrected first. In PixiJS, no function with a contract was changed.
+- **Time** is processor time for one check of the whole project, on a computer that was busy with other work.
 
-## Method
+The numbers are from RattleScript [0.0.14](https://github.com/bhouston/rattlescript/tree/v0.0.14).
 
-The projects were chosen by kind before trying any of them, and none was replaced.
+## What the numbers mean
 
-| Project                                                       | Kind             | Release | Candidate functions |
-| ------------------------------------------------------------- | ---------------- | ------- | ------------------: |
-| [date-fns](https://github.com/date-fns/date-fns/tree/v4.4.0)  | Dates            | v4.4.0  |                 103 |
-| [PixiJS](https://github.com/pixijs/pixijs/tree/v8.24.0)       | Graphics         | v8.24.0 |                  44 |
-| [Hono](https://github.com/honojs/hono/tree/v5.0.5)            | Server           | v5.0.5  |                  51 |
-| [es-toolkit](https://github.com/toss/es-toolkit/tree/v1.54.0) | Utilities        | v1.54.0 |                 233 |
-| [Recharts](https://github.com/recharts/recharts/tree/v3.11.3) | React components | v3.11.3 |                 141 |
+**A verified function keeps its contract for every input that the contract allows.** It does not mean that the function is right in every respect, because many contracts state only a part of the result. Each section says which ones.
 
-A candidate is an exported top-level function of at most 15 lines that returns a number, boolean, string or bigint. From each project we took ten candidates at even intervals in path order. If no true and useful contract could be written for one, we took the next. Whether RattleScript supports the function played no part.
+We also replaced each of the 506 contracts with a wrong one. RattleScript rejected 473 of them with a counterexample. It did not decide the other 33, and verified none. In the tables below, "not decided" means that the solver reached a limit. This also fails the check, but it does not show that the contract is wrong.
 
-We wrote each contract once, before the first check, and changed only comments. For example, this is the contract for `getQuarter` in date-fns:
+**The same kinds of code stop functions in several projects:** arrays of objects, objects that can be missing, `unknown` and `any`, functions that are used as values, and rest parameters. Often one place stops many functions. In date-fns this is a helper that prepares the dates, and in PixiJS a few methods that subclasses override. The tables count each function under the first cause only. Most functions have more than one, so removing a cause does not make all its functions verify.
 
-```ts
-/** @ensures Number.isNaN(result) || (1 <= result && result <= 4) */
+## date-fns
+
+[date-fns](https://github.com/date-fns/date-fns/tree/v4.4.0) v4.4.0 has 360 functions and parser methods without the locales and the `fp` folder. **120 of them verify with a contract**, in one check of the whole project with its own `pkgs/core/tsconfig.json`. [The fork](https://github.com/bhouston/date-fns/tree/bda1da52bdcd23aa36d8020660d1cf196dd60464) adds only contracts and number types. The tests of date-fns give the same result with it. The contracts do not all say the same amount:
+
+- **52 describe the result.** `isBefore` compares the two times exactly, `addHours` gives the date that is `amount * 3600000` milliseconds later, `getQuarter` is a whole number from 1 to 4, and `startOfDay` is at most 76 hours before and 52 hours after the date. The bounds in hours are wide because they hold for every time zone.
+- **16 cover only whole numbers**, although date-fns also accepts fractions and `NaN`: 10 unit conversions that divide, such as `daysToWeeks`, and the setters `setDate`, `setDayOfYear`, `setHours`, `setMinutes`, `setSeconds` and `setMilliseconds`. date-fns has tests with such values, and the contracts say nothing about them.
+- **52 say only what happens in special cases**: an invalid date, an amount that is `NaN`, or for some also an amount of 0. They do not say which date the function returns for other values. These are `addMinutes`, `subMinutes`, the functions that add or subtract days, weeks, months, quarters or years, the 16 functions such as `nextDay` and `previousMonday`, `setISODay`, `setYear`, `startOfDecade`, `endOfDecade`, `endOfMonth`, `startOfYear`, `endOfYear`, `lastDayOfYear`, `isMonday` to `isSunday`, `isWeekend`, `isFirstDayOfMonth`, `isLastDayOfMonth`, `isFuture`, `isPast`, `isSameMinute`, `isSameSecond`, `isThisMinute` and `isThisSecond`.
+
+**Two functions are trusted, and nothing checks them.** `toDate` and `constructFrom` can call a function of the user, `options.in`, or the constructor of a subclass of `Date`, to make the date. Their contracts say that the new date has the time of the argument. So the proofs hold if each such function and each subclass keeps that time, as `UTCDate` and `TZDate` of date-fns do.
+
+**A proof that did not succeed pointed at a real case.** We expected `getDaysInMonth` to return 28 to 31, but that does not verify. In the time zone Asia/Manila, `getDaysInMonth(new Date(1844, 11, 10))` returns 1. Manila skipped 31 December 1844, so that month had 30 days there, and 30 would be right. A date in 1844 is rare. The contract in the fork says 1 to 31, or `NaN` for an invalid date, and it verifies.
+
+We tested each contract in two ways, and nothing wrong was verified. Before the check, we tried each change to the code in Node.js, and kept it only if some call breaks the contract:
+
+| Result                                                                | Wrong contract | Changed code |
+| --------------------------------------------------------------------- | -------------: | -----------: |
+| Rejected with a counterexample to the contract                        |            100 |           78 |
+| Rejected by a built-in check, for arithmetic beyond the safe integers |              0 |            9 |
+| Not decided, because the solver reached its limit                     |             20 |           33 |
+
+For 14 functions, neither the wrong contract nor the changed code was decided: `addDays`, `addMinutes`, `addMonths`, `compareAsc`, `differenceInMilliseconds`, `endOfDecade`, `endOfYear`, `getDaysInMonth`, `getUnixTime`, `isSameMinute`, `isSameSecond`, `lastDayOfYear`, `setYear` and `startOfDecade`.
+
+This is what stops the other 238 functions first:
+
+| Cause                                                                                                                                                                        | Functions |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------: |
+| Methods of the parser classes, nearly all of which extend the generic class `Parser<Value>`                                                                                  |        88 |
+| `normalizeDates`, which has a rest parameter and returns a tuple, or a function that calls it                                                                                |        61 |
+| A `Date` that the function makes or changes, passed to another function                                                                                                      |        14 |
+| The record of default options, such as the first day of the week                                                                                                             |        10 |
+| `%` with a year or a month, which is a floating-point number                                                                                                                 |         8 |
+| No cause in the code, but no useful contract verifies: `getDecade`, `milliseconds`, `startOfToday`, `endOfToday`, `startOfYesterday`, `endOfYesterday` and `startOfTomorrow` |         7 |
+| Other causes, each with at most 4 functions                                                                                                                                  |        50 |
+
+[date-fns.json](https://github.com/bhouston/rattlescript/blob/main/studies/projects/date-fns.json) lists every function with its wrong contract and its change to the code, or with the first message.
+
+## es-toolkit
+
+[es-toolkit](https://github.com/toss/es-toolkit/tree/v1.54.0) v1.54.0 has 643 functions. **154 of them verify with a contract**, 138 with their original code and 16 after a rewrite, in one check of the whole project with its own `tsconfig.json`. The contracts and the rewrites are in [a fork](https://github.com/bhouston/es-toolkit/tree/661aa61b0cd548f8aad1f3715142a7359ad3cc61). es-toolkit's own tests give the same result with it. Two more functions, `noop` and `asyncNoop`, are empty. They pass the built-in checks and have nothing to state.
+
+We wrote a wrong contract for each function. We also changed the code of each function so that it does something else. If RattleScript still verified it, we tried another change, so these tables count functions and not changes:
+
+| Original code, 138 functions                               | Wrong contract | Changed code |
+| ---------------------------------------------------------- | -------------: | -----------: |
+| Rejected with a counterexample                             |            135 |          134 |
+| Not decided                                                |              3 |            2 |
+| Rejected only for its type, so the contract was not tested |              0 |            2 |
+
+| After a rewrite, 16 functions  | Wrong contract | Changed code |
+| ------------------------------ | -------------: | -----------: |
+| Rejected with a counterexample |             14 |           14 |
+| Not decided                    |              2 |            2 |
+
+Many contracts state only part of the result. In 10 functions, such as `escapeRegExp` and `random`, a first change still verified. The contracts of `range` and `rangeRight` for numbers say only that `step` is a whole number other than 0.
+
+This is the first cause for each of the other 487 functions. Most have more than one, so removing a cause does not always make its functions verify. If a function stops at a helper, it is counted under the cause of the helper.
+
+| What stops the function first                                                         | Functions |
+| ------------------------------------------------------------------------------------- | --------: |
+| `unknown`, `any`, a union, or a type parameter next to another type                   |       112 |
+| Arrays: nested ones, elements of an unknown type, `sort`, writes to a copy and others |        61 |
+| `ArrayLike`                                                                           |        50 |
+| Rest parameters                                                                       |        49 |
+| Objects: keys that are not known, unions of objects, prototypes                       |        49 |
+| Async code with type parameters, iterators and objects of the platform                |        38 |
+| Functions as values                                                                   |        34 |
+| `Map` and `Set`, most with keys or values that are objects                            |        28 |
+| Texts and regular expressions in constants                                            |        26 |
+| Default values of parameters that are not constant                                    |        18 |
+| Hidden type errors (`@ts-ignore`, `@ts-expect-error`)                                 |         9 |
+| Other                                                                                 |        13 |
+
+As published, about 114 functions stop at a hidden type error, most of them at one line in `isBuffer`. For this table we replaced the comments in `isBuffer`, `isPlainObject` and `cloneDeepWith` with casts, so that the next cause shows. None of the functions verifies through that change alone.
+
+[es-toolkit.json](https://github.com/bhouston/rattlescript/blob/main/studies/projects/es-toolkit.json) lists every function with its wrong contract or its first message.
+
+## PixiJS
+
+[PixiJS](https://github.com/pixijs/pixijs/tree/v8.24.0) v8.24.0 has 2,763 functions and methods in 544 files. **94 of them verify with a contract**, in one check of the whole project with its own `.configs/tsconfig.build.json`. [The fork](https://github.com/bhouston/pixijs/tree/acc8a084a122a866e7587d2238c2a27b624e4542) adds contracts and number types. No function with a contract was changed, but all 94 need corrections in other code: without them, type errors there stop the whole check.
+
+One more function has a contract and is refused: `Rectangle.containsRect`. The optional `math-extras` module replaces that method when it is loaded, so its contract would say nothing about the code that runs.
+
+PixiJS compiles without `strictNullChecks`. With it, four places in other code are type errors that stop these contracts, so the fork corrects them:
+
+- `Bounds._rectangle`, `Transform.observer` and `UboBatch.data` can be empty, but their types did not say so. `UboBatch` also got two guards, which throw where the code throws today.
+- `Pool.clear` looks only whether the first object has a `destroy` method and then calls it on every object. If a class gives `destroy` only to some of its objects, this throws and the pool is not cleared. The fork calls `destroy?.()`.
+
+We tested each contract in two ways, and nothing wrong was verified:
+
+| Test                                          | Rejected | Not decided | Rejected only for its type |
+| --------------------------------------------- | -------: | ----------: | -------------------------: |
+| A wrong contract for each function            |       89 |           5 |                          0 |
+| 173 changes to the code that break a contract |      154 |          13 |                          6 |
+
+The 6 are changes to `copyFrom` that TypeScript already refuses, so they do not test the contract.
+
+80 of the contracts state the whole result and every field that the function changes. The other 14 state only a part:
+
+- `glFormatToGPUFormat`, `vkFormatToGPUFormat` and `getTextureFormatFromKTXTexture`: two entries of a table.
+- `copySearchParams`, `addProgramDefines`, `migrateFragmentFromV7toV8` and `stripVersion`: a part of the text or its length.
+- `Circle.strokeContains`, `Rectangle.isEmpty`, `RoundedRectangle.contains` and `Bounds.isValid`: some of the cases. For example, nothing about the round corners of `RoundedRectangle`.
+- `Matrix.prepend`: the offset and one of the other four numbers.
+- `Rectangle.ceil`: only that it returns the same object.
+- `squaredDistanceToLineSegment`: that the result is never negative and is `NaN` for a `NaN` point, but not the distance itself.
+
+To find what stops the other functions, we checked all of them. For this run we left out the type errors that the `declare global` blocks of PixiJS reach, because each of them would stop the check of the whole project. 27 more functions pass the built-in checks without a contract of their own. The other 2,642 are in the table.
+
+| What stops the function first                                         | Functions |
+| --------------------------------------------------------------------- | --------: |
+| Method that is overridden or may be replaced                          |     1,487 |
+| Type error in the code, with the strict types that RattleScript needs |       608 |
+| Import of a file that is not code, such as `./alpha.frag`             |       138 |
+| Class that cannot be read                                             |        83 |
+| Type of a parameter, field or result                                  |        69 |
+| `new Function`, which may replace built-ins                           |        57 |
+| Module constant or variable whose value is unknown                    |        38 |
+| Operator, statement or method                                         |        36 |
+| Platform object, such as `Request` or a DOM element                   |        26 |
+| Parameter or object that the function changes                         |        19 |
+| `async` function                                                      |        16 |
+| Function used as a value, or call of a function parameter             |        12 |
+| Default, rest or destructured parameter                               |        10 |
+| Call of a function that is not verified                               |         8 |
+| Enum                                                                  |         7 |
+| Regular expression                                                    |         6 |
+| Loop without an invariant                                             |         4 |
+| Other                                                                 |        18 |
+
+The first row is large because PixiJS builds on a few classes with many subclasses. If a subclass overrides one method, each method that uses it stops too.
+
+## Hono
+
+[Hono](https://github.com/honojs/hono/tree/v5.0.5) v5.0.5 has 567 functions and methods in 117 files. **28 of them verify with a contract**, in one check of the whole project with its own `tsconfig.build.json`. [The fork](https://github.com/bhouston/hono/tree/19841abf21abec173c6eb0bbfccc675586bec1f7) adds only contracts and number types.
+
+The check still ends with one error, which is not about a contract: `timing.ts` has an import without a name, `import '../../context'`, and RattleScript does not support that.
+
+We tested each contract in two ways, and nothing wrong was verified:
+
+| Test                                         | Rejected | Not decided |
+| -------------------------------------------- | -------: | ----------: |
+| A wrong contract for each function           |       27 |           1 |
+| 62 changes to the code that break a contract |       52 |          10 |
+
+Two more functions pass the built-in checks without a contract of their own. The other 537 are in the table.
+
+| What stops the function first                             | Functions |
+| --------------------------------------------------------- | --------: |
+| Type of a parameter, field or result                      |       153 |
+| Function used as a value, or call of a function parameter |        78 |
+| Class that cannot be read                                 |        52 |
+| Function in a `const` in a form that is not supported     |        40 |
+| Operator, statement or method                             |        34 |
+| Platform object, such as `Request` or a DOM element       |        32 |
+| `async` function                                          |        29 |
+| Module constant or variable whose value is unknown        |        29 |
+| Type or variable with the name of a built-in              |        29 |
+| Hidden type error (`@ts-ignore`, `@ts-expect-error`)      |        22 |
+| Default, rest or destructured parameter                   |        16 |
+| Regular expression                                        |         6 |
+| Call of a function that is not verified                   |         5 |
+| Method that is overridden or may be replaced              |         3 |
+| Parameter or object that the function changes             |         2 |
+| Loop without an invariant                                 |         1 |
+| New object without an inline readonly result type         |         1 |
+| Other                                                     |         5 |
+
+Each function is counted once, under the first message that really stops it; messages inside the function come before those in its helpers. A function can have more than one cause, so removing a cause does not always make its functions pass.
+
+## Recharts
+
+[Recharts](https://github.com/recharts/recharts/tree/v3.11.3) v3.11.3 has 1,167 functions and methods in 241 files. **110 of them verify with a contract**, in one check of the whole project with its own `tsconfig.json`. [The fork](https://github.com/bhouston/recharts/tree/2f675b6e8511d159ec738c91ccc9171d75c1d8e9) adds only contracts and number types.
+
+We tested each contract in two ways, and nothing wrong was verified:
+
+| Test                                          | Rejected | Not decided |
+| --------------------------------------------- | -------: | ----------: |
+| A wrong contract for each function            |      108 |           2 |
+| 170 changes to the code that break a contract |      168 |           2 |
+
+The checker also found two contracts that looked right but were too strong: one missed that an index can be `undefined`, the other that an angle can be `NaN`.
+
+Some contracts say less than one would like. `convertToPx` proves only that the result is `NaN` exactly when the input is, so a wrong conversion factor would not be found. `parseDeltaAngle` and the two `getDeltaAngle` functions prove the limit and the sign of the difference, but not its size. `getAnimationStartedTime` and `getBeginStartedTime` prove only when the result is `undefined`.
+
+Five more functions pass the built-in checks without a contract of their own. The other 1,052 are in the table.
+
+| What stops the function first                             | Functions |
+| --------------------------------------------------------- | --------: |
+| Type of a parameter, field or result                      |       356 |
+| JSX or a React hook                                       |       241 |
+| Hidden type error (`@ts-ignore`, `@ts-expect-error`)      |        80 |
+| Overload added to a built-in                              |        80 |
+| Operator, statement or method                             |        45 |
+| Function used as a value, or call of a function parameter |        40 |
+| New object without an inline readonly result type         |        36 |
+| Module constant or variable whose value is unknown        |        35 |
+| Call of a function that is not verified                   |        26 |
+| Function in a `const` in a form that is not supported     |        24 |
+| Class that cannot be read                                 |        24 |
+| Default, rest or destructured parameter                   |        20 |
+| Platform object                                           |        17 |
+| Type from an index read that leaves out `undefined`       |        11 |
+| Regular expression                                        |         3 |
+| Loop without an invariant                                 |         2 |
+| Other                                                     |        12 |
+
+## Run it yourself
+
+This checks date-fns with all 120 contracts:
+
+```sh
+git clone --branch rattlescript-contracts https://github.com/bhouston/date-fns
+cd date-fns
+git checkout bda1da52bdcd23aa36d8020660d1cf196dd60464
+pnpm install --frozen-lockfile --ignore-scripts
+npx -p @rattlescript/cli@0.0.14 rts check -p pkgs/core/tsconfig.json
 ```
 
-Each check ran `rts check --all`, which checks every function of the file, with the project's own `tsconfig.json` and one contract in the project. The [study folder](https://github.com/bhouston/rattlescript/tree/main/studies/projects) has the exact selection rule, the commits, all contracts and the scripts.
-
-## Before adding contracts
-
-`rts check` found and read every `tsconfig.json`, and nothing crashed. Without contracts there is nothing to check, so it reports that and exits with code 2 in less than a second. In date-fns and Hono, the root `tsconfig.json` only lists other projects. `rts` names them, and `--project` selects one.
-
-With one contract, a check took between 1 and 19 seconds, and half of them took about 2 seconds or less. Recharts was the slowest, with at least 11 seconds. The machine was busy with other work, so expect shorter times.
-
-## Results
-
-| Project    | Contracts | Verified in place | Verified in a file of its own | Files where even a simple function is stopped |
-| ---------- | --------: | ----------------: | ----------------------------: | --------------------------------------------: |
-| date-fns   |        10 |                 0 |                             0 |                                       9 of 10 |
-| PixiJS     |        10 |                 0 |                             3 |                                        6 of 9 |
-| Hono       |        10 |                 0 |                             0 |                                       9 of 10 |
-| es-toolkit |        10 |                 0 |                             0 |                                       3 of 10 |
-| Recharts   |        10 |                 0 |                             1 |                                      10 of 10 |
-| Total      |        50 |                 0 |                             4 |                                      37 of 49 |
-
-In place, 49 checks ended with an error for unsupported code, and 1 was inconclusive. No contract was refuted, and the study found no bugs in the projects.
-
-For the last column, we added a function to each file that always verifies on its own. In 37 of 49 files it did not, so no function in those files can be checked, whatever its code.
-
-We also replaced each contract with a wrong one. No wrong contract verified. This is weak evidence, because only 5 functions reached the solver. It refuted 4, and Node.js gave the same result for each counterexample. The fifth was inconclusive.
-
-### All candidates
-
-To see how much code the checker can read, we also ran all 572 candidates with `@ensures true`. This asks only for the [built-in checks](../verification.md). **19 of 572 passed in place** (3.3%), and 37 passed in a file of their own (6.5%). A simple function is stopped in 261 of the 471 files. Without es-toolkit, which has one function in most files, it is 213 of 239.
-
-## What stops a file
-
-These errors are outside the function with the contract. One of them is enough to stop every function in the file. A file often has several, so the counts overlap. They cover the 261 files in which a simple function is stopped, and the 37 in the sample. When there are TypeScript errors, RattleScript reports only those, so the other counts are lower than they would be.
-
-| Cause                                                                                                                     | Sample | All files | Projects | Issue                                                       |
-| ------------------------------------------------------------------------------------------------------------------------- | -----: | --------: | -------: | ----------------------------------------------------------- |
-| A module constant or variable that is an object, a regular expression or a call                                           |     23 |       186 |        5 | [#381](https://github.com/bhouston/rattlescript/issues/381) |
-| TypeScript errors that RattleScript causes for a `{@link Type.member}` in a comment                                       |     10 |        57 |        1 |                                                             |
-| Errors in files that are reached only through `import type`                                                               |     13 |        39 |        4 | [#383](https://github.com/bhouston/rattlescript/issues/383) |
-| TypeScript errors because the project does not use `strict`, which RattleScript [always turns on](../tsconfig.md#options) |      4 |        14 |        1 | By design                                                   |
-| Types that need a newer TypeScript than the one in RattleScript, such as WebGPU and `Temporal`                            |      3 |        14 |        2 |                                                             |
-| An enum                                                                                                                   |      2 |         6 |        2 | [#382](https://github.com/bhouston/rattlescript/issues/382) |
-
-One more file is stopped by a class that implements an interface of a library. [#281](https://github.com/bhouston/rattlescript/issues/281) covers the general problem.
-
-A type alias, an interface, a class or an unsupported function does not stop the other functions, but it can make the command fail.
-
-Imports make this worse, because every file that a checked file reaches is checked too. In PixiJS, a function that compares a string with two literals imports one type. It gets 1,306 errors from 193 files.
-
-## What stops a function
-
-This is the main cause in each of the 50 functions, leaving the rest of the file aside.
-
-| Cause                                                                                                                                    | Functions | Projects | Issue                                                                                                                    |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | --------: | -------: | ------------------------------------------------------------------------------------------------------------------------ |
-| `unknown` or `any` parameter, also in a helper                                                                                           |        10 |        3 | [#390](https://github.com/bhouston/rattlescript/issues/390)                                                              |
-| Class instance, DOM object, or an object or array with unsupported fields as a parameter                                                 |         9 |        3 | [#270](https://github.com/bhouston/rattlescript/issues/270) for arrays of objects                                        |
-| `Date \| number \| string` parameter                                                                                                     |         7 |        1 | [#393](https://github.com/bhouston/rattlescript/issues/393)                                                              |
-| String methods: `split` with `pop` or a regular expression, `replaceAll` with arguments that are not literals                            |         4 |        3 | [#391](https://github.com/bhouston/rattlescript/issues/391), [#530](https://github.com/bhouston/rattlescript/issues/530) |
-| Function used as a value                                                                                                                 |         3 |        2 | [#491](https://github.com/bhouston/rattlescript/issues/491)                                                              |
-| Lookup object or `Set` in a module constant                                                                                              |         2 |        1 | [#544](https://github.com/bhouston/rattlescript/issues/544)                                                              |
-| `bigint` shift, `Number(bigint)`                                                                                                         |         2 |        2 | [#543](https://github.com/bhouston/rattlescript/issues/543)                                                              |
-| Generic function with a type predicate or an array that may be `null`                                                                    |         2 |        1 | [#392](https://github.com/bhouston/rattlescript/issues/392), [#525](https://github.com/bhouston/rattlescript/issues/525) |
-| One function each: `toString` on a number, string used as a condition, loop without an invariant, `navigator`, inconclusive `replaceAll` |         5 |        3 |                                                                                                                          |
-| Nothing                                                                                                                                  |         6 |        3 |                                                                                                                          |
-
-Two of the 6 functions without a cause are unit conversions in date-fns. They import a number from a file with many constants, and three other constants in that file stop them. This is why they do not verify in a file of their own either.
-
-Over all 572 candidates, the most frequent causes are `unknown` and `any` parameters (111 functions in all five projects), dates (68, all in date-fns) and helpers with unsupported code (43, nearly all in es-toolkit).
-
-## Every function
-
-The third column is what stops the function itself. The last says whether the rest of the file or its imports would stop any function.
-
-| Project    | Function                         | Unsupported in the function          | File stopped |
-| ---------- | -------------------------------- | ------------------------------------ | ------------ |
-| date-fns   | `addLeadingZeros`                | `toString` on a number               | no           |
-| date-fns   | `differenceInMinutes`            | `Date \| number \| string` parameter | yes          |
-| date-fns   | `getDaysInMonth`                 | `Date \| number \| string` parameter | yes          |
-| date-fns   | `getQuarter`                     | `Date \| number \| string` parameter | yes          |
-| date-fns   | `isBefore`                       | `Date \| number \| string` parameter | yes          |
-| date-fns   | `isSameDay`                      | `Date \| number \| string` parameter | yes          |
-| date-fns   | `isSameWeek`                     | `Date \| number \| string` parameter | yes          |
-| date-fns   | `isWithinInterval`               | `Date \| number \| string` parameter | yes          |
-| date-fns   | `millisecondsToHours`            | none                                 | yes          |
-| date-fns   | `quartersToYears`                | none                                 | yes          |
-| PixiJS     | `getUrlExtension`                | `split` with `pop`                   | yes          |
-| PixiJS     | `copySearchParams`               | string used as a condition           | no           |
-| PixiJS     | `glFormatToGPUFormat`            | lookup in an object                  | yes          |
-| PixiJS     | `floatEqual`                     | none                                 | yes          |
-| PixiJS     | `migrateFragmentFromV7toV8`      | none, inconclusive                   | no           |
-| PixiJS     | `isRenderingToScreen`            | class instance                       | yes          |
-| PixiJS     | `isIntegerFormat`                | none                                 | yes          |
-| PixiJS     | `parseSVGFloatAttribute`         | DOM element                          | no           |
-| PixiJS     | `isNewline`                      | `typeof`, module-level `Set`         | yes          |
-| PixiJS     | `collapseSpaces`                 | none                                 | yes          |
-| Hono       | `mergePath`                      | loop without an invariant            | yes          |
-| Hono       | `checkUserAgentEquals`           | global `navigator`                   | yes          |
-| Hono       | `dirname`                        | `split` with a regular expression    | yes          |
-| Hono       | `isUntrustedObject`              | `unknown` parameter                  | yes          |
-| Hono       | `isStylesheetLinkWithPrecedence` | `Record<string, any>` parameter      | yes          |
-| Hono       | `detectFromCookie`               | class instance                       | yes          |
-| Hono       | `bufferToString`                 | `ArrayBuffer`, `instanceof`          | no           |
-| Hono       | `isMiddleware`                   | `Function` parameter                 | yes          |
-| Hono       | `isIPv4MappedIPv6`               | `bigint` shift                       | yes          |
-| Hono       | `tryDecodeURI`                   | function passed as a value           | yes          |
-| es-toolkit | `bigIntRangeLength`              | `Number(bigint)`                     | no           |
-| es-toolkit | `isIterateeCall`                 | `unknown` parameter                  | yes          |
-| es-toolkit | `mean`                           | `any` elements                       | yes          |
-| es-toolkit | `isNaN`                          | `any` parameter                      | no           |
-| es-toolkit | `padEnd`                         | helper has an `any` parameter        | yes          |
-| es-toolkit | `toInteger`                      | `any` parameter                      | no           |
-| es-toolkit | `isBlob`                         | `unknown` parameter                  | no           |
-| es-toolkit | `isSet`                          | `unknown` parameter                  | no           |
-| es-toolkit | `bgYellowBright`                 | helper uses `replaceAll`             | no           |
-| es-toolkit | `yellow`                         | helper uses `replaceAll`             | no           |
-| Recharts   | `extractCssEasing`               | function in a union                  | yes          |
-| Recharts   | `selectChartLayout`              | object with a `ReturnType` field     | yes          |
-| Recharts   | `hasEntryFillObjects`            | `unknown` elements                   | yes          |
-| Recharts   | `combineMaxStrokeWidthOfStack`   | array of objects                     | yes          |
-| Recharts   | `selectBarGap`                   | object with a `ReturnType` field     | yes          |
-| Recharts   | `selectDefaultTooltipEventType`  | object with a `ReturnType` field     | yes          |
-| Recharts   | `isCategoricalAxis`              | none                                 | yes          |
-| Recharts   | `isNotNil`                       | generic type predicate               | yes          |
-| Recharts   | `isWellFormedNumberDomain`       | `unknown` parameter                  | yes          |
-| Recharts   | `isNonEmptyArray`                | generic array that may be `null`     | yes          |
-
-## Messages that did not help
-
-Some messages did not say what was wrong:
-
-- `Unsupported top-level statement. Expected a named synchronous function, named import or const` is the message for an enum, an overload signature and an alias of a function type.
-- `Date is unsupported` appears for `Date | number`, but a `Date` parameter alone is supported.
-- `Expected bigint, number, boolean or string` does not name the type it found when that is `unknown` or `any`.
-- `Expected a readonly array parameter` appears for a lookup in an object, such as `table[key]`, and for `navigator`.
-- `Only direct calls to verified functions are supported` appears for `Number(value)` with a `bigint`, and when a built-in function is passed as a value.
-- `only refers to a type, but is being used as a value here` can be about a `{@link Type.member}` in a comment.
-
-## Limits of this study
-
-- The sample is small, and it depends on a judgement about which contracts are useful.
-- Contracts were not improved after the first check. With other contracts, more effort or small code changes, some functions would verify.
-- The causes in each function were found by checking it alone and reading it. A function can have more than one.
+The forks of the other projects work in the same way, with their own package manager and the `tsconfig.json` that is named in the section.

@@ -231,10 +231,37 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
-/** `imports` admits imported constants. A module can run before one that it imports, if they import each other. */
-export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: Constants, imports = false): boolean {
+/**
+ * `imports` admits imported constants. A module can run before one that it imports, if they import each other.
+ * `earlier` admits a read of these parameters, and the length of one that is an array, for the default of a later one.
+ */
+export function closed(
+  node: ts.Expression,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  imports = false,
+  earlier: readonly ts.Declaration[] = [],
+): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
-  const recurse = (child: ts.Expression) => closed(child, checker, constants, imports);
+  const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
+  const read = ts.isPropertyAccessExpression(node) && node.name.text === 'length' ? node.expression : node;
+  const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
+  if (declared && earlier.includes(declared)) {
+    const scalar = (type: ts.Type): boolean =>
+      type.isUnion()
+        ? type.types.every(scalar)
+        : !!(
+            type.flags &
+            (ts.TypeFlags.NumberLike |
+              ts.TypeFlags.BigIntLike |
+              ts.TypeFlags.StringLike |
+              ts.TypeFlags.BooleanLike |
+              ts.TypeFlags.Null |
+              ts.TypeFlags.Undefined)
+          );
+    const type = checker.getTypeAtLocation(read);
+    return read === node ? scalar(type) : checker.isArrayType(type);
+  }
   if (constantTable(node, checker, constants)) return false;
   if (
     ts.isNumericLiteral(node) ||
@@ -265,6 +292,13 @@ export function closed(node: ts.Expression, checker: ts.TypeChecker, constants: 
       return false;
     if (op === ts.SyntaxKind.AsteriskAsteriskToken && constantPower(node, checker, constants) === undefined)
       return false;
+    // A string that gets too long throws, and nothing says that a default runs.
+    if (
+      op === ts.SyntaxKind.PlusToken &&
+      earlier.length &&
+      !(checker.getTypeAtLocation(node).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike))
+    )
+      return closed(node, checker, constants, imports);
     return (
       op !== ts.SyntaxKind.CommaToken &&
       (op < ts.SyntaxKind.FirstAssignment || op > ts.SyntaxKind.LastAssignment) &&
@@ -318,11 +352,8 @@ export function inertArrowBinding(
   );
 }
 
-// The arrow itself must supply the signature. A type on the binding could hide
-// numeric names such as int, and with them an obligation.
-export function arrowBinding(
-  d: ts.Node,
-): d is ts.VariableDeclaration & { name: ts.Identifier; initializer: ts.ArrowFunction } {
+/** Whether the arrow itself supplies the signature. Otherwise signature-types.ts reads the type of the constant. */
+export function arrowBinding(d: ts.Node): boolean {
   return (
     inertArrowBinding(d) &&
     !d.type &&
@@ -348,7 +379,10 @@ export function implementation(node: ts.Node) {
 /** Whether the implementation has overload signatures, which TypeScript also reads from `@overload` tags. */
 export const overloaded = (node: ts.Node) =>
   (ts.isSourceFile(node.parent) && node.parent.statements.some((s) => implementation(s) === node)) ||
-  node.getChildren().some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload'));
+  // The comment of an arrow function is on the statement of its constant.
+  (ts.isArrowFunction(node) ? (ts.findAncestor(node, ts.isVariableStatement) ?? node) : node)
+    .getChildren()
+    .some((c) => ts.isJSDoc(c) && c.tags?.some(({ tagName }) => tagName.text === 'overload'));
 
 export function functionBinding(fn: CheckedFunction) {
   return ts.isArrowFunction(fn) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn;
