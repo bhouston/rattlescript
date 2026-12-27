@@ -157,7 +157,16 @@ import {
 import { Heap, type FieldMap } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { watch } from './solver-limits.js';
-import { admitted, instantiate, isValue, NullableElements, parameterOf, special, strictlyEqual } from './generics.js';
+import {
+  admitted,
+  instantiate,
+  isValue,
+  NullableElements,
+  parameterOf,
+  recordFields,
+  special,
+  strictlyEqual,
+} from './generics.js';
 import type { GenericTerm } from './generics.js';
 
 let context: Promise<Context> | undefined;
@@ -1804,8 +1813,34 @@ class Execution {
     return at(count.z);
   }
 
+  /** What is known of an object as a value of a type parameter: what its sort says, and each of its fields. */
+  private recordFacts(
+    e: Extract<Expr, { kind: 'record' }>,
+    term: GenericTerm,
+    fields: AnyTerm[],
+    env: Env,
+    path: Bool,
+  ) {
+    const { loc } = e;
+    const first = this.queries.length;
+    const scope = new Map(env).set('#record', term);
+    const [object, value]: Expr[] = [
+      { kind: 'var', name: '#record', loc },
+      { kind: 'var', name: '#field', loc },
+    ];
+    const facts = recordFields(e.sort)!.map(({ name, sort }, i) => {
+      scope.set('#field', fields[i]!);
+      const own: Expr = { kind: 'apply', name: '.' + name, sort, args: [object!], loc };
+      return predicate(this.expr({ kind: 'binary', op: 'is', left: own, right: value!, loc }, scope, path), loc);
+    });
+    // The facts hold on every path, so nothing may depend on this one.
+    if (this.queries.length > first) throw new Unsupported(loc, 'Unsupported field of an object for a type parameter');
+    return this.ctx.And(admitted(e.sort, term.z), ...facts);
+  }
+
   private isArrayExpr(e: Expr): boolean {
     return (
+      (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
       e.kind === 'elements' ||
@@ -1838,6 +1873,28 @@ class Execution {
         // JavaScript throws a RangeError for more parts than an array can hold.
         if (!this.inClause && !this.imagined) this.queries.push({ assume: path.implies(array.length.le(maxLength)) });
         return array;
+      }
+      case 'record': {
+        const ids = this.array(e.elements!, env);
+        if (!ids) throw new Unsupported(e.loc, 'Expected an array of objects');
+        const fields = e.values.map((x) => this.arrayValue(x, env, path));
+        const read = (index: Arith): GenericTerm => ({
+          sort: 'generic',
+          type: e.sort,
+          z: (ids.read(index) as Term).z as Arith,
+        });
+        // The array is a parameter, so each object in it has its fields on every path.
+        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const facts = this.recordFacts(
+          e,
+          read(index),
+          fields.map((field) => field.read(index)),
+          env,
+          path,
+        );
+        const inside = index.ge(0).and(index.lt(ids.length));
+        this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
+        return { length: ids.length, sort: e.sort, read };
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -3142,6 +3199,13 @@ class Execution {
         const given = this.passed(e);
         if (!given) return this.apply(e, args);
         return 'name' in given ? this.apply({ ...e, name: given.name }, args) : this.computed(given, args, path, e.loc);
+      }
+      case 'record': {
+        const term: GenericTerm = { sort: 'generic', type: e.sort, z: this.ctx.Int.const('#record' + this.fresh++) };
+        const fields = e.values.map((x) => evaluate(x));
+        // The values are those of the fields of one object, so some value has them, whatever the path is.
+        this.queries.push({ assume: this.recordFacts(e, term, fields, env, path) });
+        return term;
       }
       case 'external': {
         const result = this.external(e, env, path);

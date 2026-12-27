@@ -5,7 +5,7 @@ import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { functionArgument } from './local-functions.js';
-import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
+import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
   byPlace,
@@ -21,7 +21,7 @@ import {
   nullable,
   sortParts,
 } from './ir.js';
-import type { Expr, Fn, Param, Scalar, Shape, Sort } from './ir.js';
+import type { ArraySort, Expr, Fn, Param, Scalar, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -54,7 +54,7 @@ import {
   type Signature,
   type Use,
 } from './lowering.js';
-import { checkFieldConstraints } from './generic-fields.js';
+import { checkFieldConstraints, givenRecord, givenRecords } from './generic-fields.js';
 import { common, numeric, parameterName as typeParameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { isAsync, refuseUnawaited } from './lower-await.js';
@@ -325,6 +325,12 @@ function instantiation(
       null: parts.null && !nil.null,
       undefined: parts.undefined && !nil.undefined,
     });
+    const before = types[base] && sortParts(types[base]).base;
+    if (before && parts.base && before !== parts.base && (recordFields(before) || recordFields(parts.base)))
+      fail(
+        arg,
+        `The arguments give the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} objects of different types. Declare them with one type, or with the same fields of the same types`,
+      );
     if (value) types[base] = types[base] ? common(types[base], value, arg, fail) : value;
   };
   for (const [i, input] of inputs.entries()) {
@@ -338,13 +344,18 @@ function instantiation(
     }
     const sort = fn.params.find((p) => p.name === input)?.sort;
     const own = sort && parameter(sort);
-    if (!own || !isGeneric(sortParts(own).base)) continue;
+    const base = own && sortParts(own).base;
+    if (!own || !isGeneric(base)) continue;
     if (isArray(sort)) {
-      const array = arrayArgument(lowering, arg, scope);
-      if (!isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
-      learn(own, arg, elementSort(array));
+      const records = givenRecords(lowering, arg, typeParameterName(base), declaredName(fn.name));
+      if (records) lowered.set(arg, records);
+      const array = records ? undefined : arrayArgument(lowering, arg, scope);
+      if (!records && !isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
+      learn(own, arg, records?.sort ?? elementSort(array as ArraySort));
     } else {
-      const value = lowering.expression(arg, scope, mode);
+      const value =
+        givenRecord(lowering, arg, typeParameterName(base), declaredName(fn.name)) ??
+        lowering.expression(arg, scope, mode);
       lowered.set(arg, value);
       learn(own, arg, value.sort);
     }
@@ -565,6 +576,12 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     lowering.expected(value, scope, mode, 'bigint');
   }
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
+  const elements = target.fn.arrayResult && sortParts(elementSort(sortOf(target.fn.arrayResult))).base;
+  if (recordFields(elements))
+    fail(
+      node,
+      `${declaredName(target.fn.name)} returns an array of a type parameter that this call gives an object. Only a result that is one object, or no object, is supported there`,
+    );
   if (types) checkFieldConstraints(node, types, { ...target, name: declaredName(target.fn.name) }, lowering, checker);
   const unread: Expr[] = [];
   const functions = Object.entries(functionTypes).map(([name, type]) => {
@@ -627,6 +644,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
     if (isArray(sort)) {
+      // An array of records for a type parameter. See `givenRecords`.
+      const records = lowered.get(arg);
+      if (records && `${records.sort}[]` === sort) return [records.expr];
       if (!ts.isIdentifier(arg) || arrayArgument(lowering, arg, scope) !== sort)
         fail(arg, `Expected the name of a ${sort} array`);
       // The callee reads the current state. Only an array result could keep a reference to it.
