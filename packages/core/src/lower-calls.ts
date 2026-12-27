@@ -496,7 +496,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       target.trusted?.package
         ? `The declaration of ${target.fn.name} does not show the defaults of its parameters. Pass every argument`
         : given > inputs.length
-          ? `The implementation of ${target.fn.name} takes fewer arguments, although an overload takes more`
+          ? `The implementation of ${target.fn.name} takes fewer arguments, although ${ts.isArrowFunction(target.declaration) ? 'its type' : 'an overload'} takes more`
           : 'Wrong argument count',
     );
   const passedTo = (i: number) => {

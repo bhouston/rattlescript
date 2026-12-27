@@ -1,0 +1,228 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-typed-constants-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+async function check(text: string, ext = 'ts', library?: string) {
+  const id = count++;
+  const files = [join(dir, `case${id}.${ext}`)];
+  writeFileSync(files[0]!, text.replaceAll('LIB', `./library${id}.js`));
+  if (library) {
+    files.push(join(dir, `library${id}.ts`));
+    writeFileSync(files[1]!, library);
+  }
+  const { verified, diagnostics } = await verify(files);
+  return { verified, messages: diagnostics.map((d) => d.message) };
+}
+const ok = (...verified: string[]) => ({ verified, messages: [] });
+const cannotRead = (reason: string) => ({
+  verified: [],
+  messages: [expect.stringContaining(`because ${reason}. Write`)],
+});
+
+// Each function has a contract that holds and one that does not.
+test.each([
+  ['a function type', '', '(x: bigint) => bigint', '(x) => x', 'result === x', 'result > x'],
+  ['an alias', 'type F = (x: bigint) => bigint;', 'F', '(y) => y', 'result === y', 'result > y'],
+  ['an interface', 'interface F { (x: bigint): bigint }', 'F', '(x) => x', 'result === x', 'result > x'],
+  ['an imported type', "import type { F } from 'LIB';", 'F', '(x) => x', 'result === x', 'result > x'],
+  [
+    'a generic alias',
+    'type G<T, U> = (x: T, y: U) => U;',
+    'G<string, bigint>',
+    '(x, y) => y',
+    'result === y',
+    'result > y',
+  ],
+  [
+    'another function',
+    'function g(x: bigint): bigint { return x; }',
+    'typeof g',
+    '(x) => x',
+    'result === x',
+    'result > x',
+  ],
+  ['a method of the library', '', "Math['abs']", '(x) => (x > 0 ? x : 1)', 'result > 0', 'result > 1'],
+  ['a parameter for this', '', '(this: Date, x: bigint) => bigint', '(x) => x', 'result === x', 'result > x'],
+  ['fewer parameters', '', '(x: bigint, y: string) => bigint', '(x) => x', 'result === x', 'result > x'],
+  ['a block', '', '(x: bigint) => bigint', '(x) => { return x; }', 'result === x', 'result > x'],
+  [
+    'an array',
+    '',
+    '(xs: readonly bigint[]) => number',
+    '(xs) => xs.length',
+    'result === xs.length',
+    'result > xs.length',
+  ],
+  ['a pattern', 'interface P { readonly x: bigint }', '(p: P) => bigint', '({ x }) => x', 'result === x', 'result > x'],
+  [
+    'an optional parameter',
+    '',
+    '(x?: bigint) => bigint',
+    '(x) => x ?? 0n',
+    'x !== undefined || result === 0n',
+    'x !== undefined',
+  ],
+  [
+    'literals',
+    '',
+    '(x?: 0 | 1) => boolean',
+    '(x) => x === 1',
+    'x === 0 || x === 1 || x === undefined',
+    'x === 0 || x === 1',
+  ],
+  ['a default', '', '(x?: bigint) => bigint', '(x = 5n) => x', 'result === x', 'result === 5n'],
+  [
+    'a parameter with a default',
+    '',
+    '(x: bigint) => bigint',
+    '(x, y = 0n) => x + y',
+    'result === x + y',
+    'result === x',
+  ],
+  [
+    'a result that is wider than the body',
+    '',
+    '() => bigint | undefined',
+    '() => 1n',
+    'result === 1n',
+    'result === undefined',
+  ],
+  [
+    'a result that is wider than the function says',
+    '',
+    '() => bigint | undefined',
+    '(): bigint => 1n',
+    'result === 1n',
+    'result === 2n',
+  ],
+])('the type of a constant can be %s', async (_, before, type, arrow, right, wrong) => {
+  const code = (clause: string) => `${before}\n/** @ensures ${clause} */\nexport const f: ${type} = ${arrow};`;
+  const library = before.includes('LIB') ? 'export type F = (x: bigint) => bigint;' : undefined;
+  expect(await check(code(right), 'ts', library)).toEqual(ok(...(type === 'typeof g' ? ['g', 'f'] : ['f'])));
+  expect((await check(code(wrong), 'ts', library)).messages).toEqual(['Postcondition failed']);
+});
+
+test('calls use the contract', async () => {
+  const code = (post: string, call: string) => `/**
+ * @requires x > 0n
+ * @ensures result > x
+ */
+const next: (x: bigint, y: bigint) => bigint = (x) => x + 1n;
+/** @ensures ${post} */
+export function f(): bigint { return ${call}; }`;
+  const fewer = code('true', 'next(1n, 2n)');
+  expect((await check(fewer)).messages).toEqual([
+    'The implementation of next takes fewer arguments, although its type takes more',
+  ]);
+  const one = (post: string, call: string) => code(post, call).replace(', y: bigint', '');
+  expect(await check(one('result > 1n', 'next(1n)'))).toEqual(ok('next', 'f'));
+  expect((await check(one('result > 2n', 'next(1n)'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(one('true', 'next(0n)'))).messages).toEqual(['Precondition failed calling next']);
+});
+
+test('a caller sees the wider result', async () => {
+  const code = (post: string, own: string) => `/** @ensures result !== undefined */
+const one: () => bigint | undefined = ()${own} => 1n;
+/** @ensures ${post} */
+export function f(): bigint { return one() ?? 0n; }
+export function g(): bigint { return one(); }`;
+  for (const own of ['', ': bigint'])
+    expect((await check(code('true', own))).messages).toEqual([expect.stringContaining('TS2322')]);
+  const correct = (post: string, own: string) => code(post, own).split('\n').slice(0, -1).join('\n');
+  for (const own of ['', ': bigint']) {
+    expect(await check(correct('true', own))).toEqual(ok('one', 'f'));
+    expect((await check(correct('result === 0n', own))).messages).toEqual(['Postcondition failed']);
+  }
+});
+
+const names = "import type { int, uint8 } from '@rattlescript/core';\n";
+test('numeric types keep their meaning', async () => {
+  const code = (type: string, arrow: string) => `${names}type T<A> = (x: A) => A;\nexport const f: ${type} = ${arrow};`;
+  for (const type of ['(x: uint8) => uint8', 'T<uint8>']) {
+    expect(await check(code(type, '(x) => x'))).toEqual(ok('f'));
+    expect((await check(code(type, '(x) => x + 1'))).messages).toEqual(['Return type invariant failed: uint8']);
+    const caller = '\nexport function g(y: number): number { return f(y); }';
+    expect((await check(code(type, '(x) => x') + caller)).verified).toEqual(['f']);
+    // The function takes and returns any number, so nothing would check the type.
+    for (const own of ['(x: number): uint8 => 1', '(x: uint8): number => x'])
+      expect((await check(code(type, own))).messages).toEqual([
+        'The function does not state this type, so uint8 has no effect here. Write it on the function',
+      ]);
+  }
+  expect((await check(code('(x: number, y: int) => number', '(x) => x'))).messages).toEqual([
+    'The function does not state this type, so int has no effect here. Write it on the function',
+  ]);
+});
+
+const oneSignature = 'it does not have exactly one call signature';
+test.each([
+  ['overloads', '{ (x: string): string; (x: number): number }', '(x: any): any => x', oneSignature],
+  ['a union', '((x: bigint) => bigint) | undefined', '(x) => x', oneSignature],
+  ['any', 'any', '(x: bigint): bigint => x', oneSignature],
+  ['type parameters', '<T>(x: T) => T', '(x) => x', 'its signature has type parameters'],
+  [
+    'a predicate',
+    '(x: unknown) => x is string',
+    "(x): x is string => typeof x === 'string'",
+    'its result is a type predicate',
+  ],
+  // TypeScript accepts any function here.
+  ['an assertion', '(x: unknown) => asserts x is string', '(x) => {}', 'its result is a type predicate'],
+  ['a rest parameter', '(...xs: bigint[]) => bigint', '(x, y) => y', 'its rest parameter covers x'],
+  ['a type in a generic type', 'List<bigint>', '(xs) => xs.length', 'it does not write the type of xs out'],
+  ['a void result', '(x: bigint) => void', '(x) => x', 'its result is void, but the function returns a value'],
+  // The parameter of a method can take less than the type says.
+  [
+    'a narrower parameter',
+    "{ m(x: string | bigint): boolean }['m']",
+    "(x: string) => x === 'a'",
+    'it lets callers pass a value to x that the function does not take',
+  ],
+])('%s', async (_, type, arrow, reason) => {
+  const before = 'type List<T> = (xs: readonly T[]) => number;\n';
+  expect(await check(`${before}export const f: ${type} = ${arrow};`)).toEqual(cannotRead(reason));
+});
+
+test('types on the function make up for a type that is not written out', async () => {
+  const code = (post: string) =>
+    `type List<T> = (xs: readonly T[]) => number;\n/** @ensures ${post} */\nexport const f: List<bigint> = (xs: readonly bigint[]) => xs.length;`;
+  expect(await check(code('result === xs.length'))).toEqual(ok('f'));
+  expect((await check(code('result > xs.length'))).messages).toEqual(['Postcondition failed']);
+});
+
+test('a type in a comment of a JavaScript file', async () => {
+  const code = (arrow: string) =>
+    `/** @typedef {(x: bigint) => bigint} F */\n/**\n * @type {F}\n * @ensures result === x\n */\nexport const f = ${arrow};`;
+  expect(await check(code('(x) => x'), 'js')).toEqual(ok('f'));
+  expect((await check(code('(x) => x + 1n'), 'js')).messages).toEqual(['Postcondition failed']);
+});
+
+test.each([
+  ['function(...bigint): bigint', 'its rest parameter covers x'],
+  ['Several', 'it does not write its parameters out'],
+])('a comment cannot give a value of a rest parameter with %s', async (type, reason) => {
+  const callback = '/** @callback Several\n * @param {...bigint} x\n * @returns {bigint} */\n';
+  for (const own of ['', ' * @param {bigint} x\n']) {
+    const code = `${callback}/**\n * @type {${type}}\n${own} */\nexport const f = (x) => 1n;`;
+    expect(await check(code, 'js')).toEqual(cannotRead(reason));
+  }
+});
+
+test('contracts on the type, let and satisfies', async () => {
+  const beside = '\nexport function g(): bigint { return 1n; }';
+  const alias = '/** @ensures result > x */\ntype F = (x: bigint) => bigint;\nexport const f: F = (x) => x;';
+  expect((await check(alias)).messages).toEqual([
+    'Expected a contract tag on a top-level function or const arrow function',
+  ]);
+  expect((await check(`export let f: (x: bigint) => bigint = (x) => x;${beside}`)).verified).toEqual(['g']);
+  const satisfies = `/** @satisfies {(x: bigint) => bigint} */\nexport const f = (x) => x;${beside}`;
+  expect(await check(satisfies.replace('g(): bigint', 'g()'), 'js')).toEqual({
+    verified: ['g'],
+    messages: ['Unsupported top-level arrow declaration'],
+  });
+});

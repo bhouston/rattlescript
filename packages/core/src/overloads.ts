@@ -15,6 +15,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import { narrowTo, type Lowering, type Signature, type Use } from './lowering.js';
 import { functionBinding, type CheckedFunction } from './module-scope.js';
 import { numeric, type Typed } from './scalar.js';
+import { constantType, parameterType, resultType, returnType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
 /** The overload signatures of a function, also those of `@overload` tags. */
@@ -38,22 +39,26 @@ function numericNames(node: ts.Node | undefined, checker: ts.TypeChecker) {
 
 /** Reject what an overload says beyond the types of TypeScript, because only the implementation is checked. */
 export function checkOverloads(node: CheckedFunction, checker: ts.TypeChecker) {
+  const given = constantType(node, checker);
   for (const overload of overloads(node, checker)) {
     checkClaims(overload as ts.FunctionLikeDeclaration, checker);
-    const parts = [
-      ...overload.parameters.map((p, i) => {
-        const own = node.parameters[i];
-        return [p, own && (own.type ?? ts.getJSDocType(own))];
-      }),
-      [overload.type, node.type ?? ts.getJSDocReturnType(node)],
-    ] as [ts.Node | undefined, ts.Node | undefined][];
+    // A type that the code does not write out can come from any part of the type of the constant.
+    const wanted = given
+      ? [...given.params, given.result].map((type) => type ?? given.type)
+      : [...overload.parameters, overload.type];
+    const parts = wanted.map((part, i) => {
+      const own = node.parameters[i];
+      return [part, i < wanted.length - 1 ? own && parameterType(own, checker) : resultType(node, checker)] as const;
+    });
     for (const [part, own] of parts) {
       const checked = numericNames(own, checker);
       for (const [name, at] of numericNames(part, checker))
         if (!checked.has(name))
           fail(
             at,
-            `An overload signature is not checked, so ${name} has no effect here. Write it on the implementation`,
+            given
+              ? `The function does not state this type, so ${name} has no effect here. Write it on the function`
+              : `An overload signature is not checked, so ${name} has no effect here. Write it on the implementation`,
           );
     }
   }
@@ -85,16 +90,17 @@ export function overloadResult(
   const resolved = checker.getResolvedSignature(node)?.declaration;
   if (target.trusted?.package || !resolved || resolved === target.declaration) return value;
   const { name } = target.fn;
+  const other = ts.isArrowFunction(target.declaration) ? 'its type' : 'an overload';
   for (const [i, arg] of node.arguments.entries()) {
     const parameter = target.declaration.parameters[i]!;
     if (!accepts(checker.getTypeAtLocation(parameter), checker.getTypeAtLocation(arg), checker))
-      fail(arg, `The implementation of ${name} does not take a value of this type, although an overload does`);
+      fail(arg, `The implementation of ${name} does not take a value of this type, although ${other} does`);
   }
   const type = checker.getTypeAtLocation(node);
   if (type.flags & ts.TypeFlags.Never)
     fail(node, `The overload says that ${name} never returns, which the checker does not prove. Throw an error here`);
   if (use.statement) return value;
-  const own = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(target.declaration)!);
+  const own = returnType(target.declaration, checker);
   if (type === own) return value;
   const known = knownSort(type);
   const { base } = sortParts(value.sort);
