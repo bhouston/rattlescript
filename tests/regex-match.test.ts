@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
 import { firstMatch, lastPart } from '../packages/core/src/string-functions.js';
-import { coversSet, parseMatch } from '../packages/core/src/regex.js';
+import { coversSet, exactMatch, parseMatch } from '../packages/core/src/regex.js';
 
 // The facts about the first match are about functions that Z3 knows nothing else about. So they must hold for what
 // Node.js finds, and for no other text. Here each term is a function of the string and of the parts it is cut into.
@@ -243,6 +243,81 @@ test.each([
   expect(report.messages.join('\n')).toContain(message);
 });
 
+const n = (body: string) => `const i = ${body}; return i;`;
+test('proves facts about search and match', async () => {
+  const claims: [ensures: string, body: string, result: string][] = [
+    ['result === -1 || /[ab]/.test(s[result])', n('s.search(/[ab]/)'), 'number'],
+    ["result === s.indexOf('ab')", n('s.search(/ab/)'), 'number'],
+    ["result === (s === 'a' ? 0 : -1)", n('s.search(/^a$/)'), 'number'],
+    ['result === s.length', n('s.search(/$/)'), 'number'],
+    ['!/[ab]/.test(result)', 'const i = s.search(/[ab]/); return i < 0 ? s : s.slice(0, i);', 'string'],
+    // Of these patterns only the strings with a match are known.
+    ['result >= -1 && result <= s.length', n('s.search(/a|b/)'), 'number'],
+    ['result === /(ab|c)d/.test(s)', 'return s.search(/(ab|c)d/) >= 0;', 'boolean'],
+    ["result === !s.includes('a')", 'return s.match(/a/) == null;', 'boolean'],
+    ["result === s.includes('a')", 'return null !== s.match(/a/g);', 'boolean'],
+    ["result === s.includes('a')", 'if (s && s.match(/a/)) return true; return false;', 'boolean'],
+    ['result === (s.match(/a/) !== null)', "return s.includes('a');", 'boolean'],
+  ];
+  const report = await check(claims.map((claim, k) => f(...claim, k)).join(''));
+  expect(report).toEqual({ verified: claims.map((_, k) => `f${k}`), messages: [] });
+}, 60_000);
+
+test.each([
+  ['result <= 0', 's.search(/[ab]/)', 'number', 'Postcondition failed'],
+  ['result <= 0', 's.search(/a|b/)', 'number', 'Postcondition failed'],
+  ['result === s.length', 's.search(/$/m)', 'number', 'Postcondition failed'],
+  ['result === s.length - 1', 's.search(/a$/)', 'number', 'Postcondition failed'],
+  ['result === (s.length > 0)', 's.match(/^./) !== null', 'boolean', 'Postcondition failed'],
+  // The result of a comparison is never null.
+  ["result === s.includes('a')", '(s.match(/a/) !== null) !== null', 'boolean', 'Postcondition failed'],
+  [
+    'forall(0, 1, (i) => s.search(/[ab]/) <= i)',
+    '0',
+    'number',
+    'String method search is unsupported in a quantifier or an array callback',
+  ],
+])('rejects %s for %s of a search or match', async (ensures, body, result, message) => {
+  const report = await check(f(ensures, `return ${body};`, result));
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join('\n')).toContain(message);
+});
+
+test('search and match agree with Node.js on random inputs', async () => {
+  let state = 920;
+  const next = (max: number) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * max);
+  };
+  const known = ['a|b', '(ab|c)a', '(?:ab)+', 'a*', 'a+?b', '^a|c$', 'a*b*c', '\\ude00|\\n', '[]', '(?:)'];
+  const all = [...patterns, ...known, '\\ud83d', '\\ude00', '[^\\w]a?', '\\s'];
+  const lines: string[] = [];
+  const exact: string[] = [];
+  for (let k = 0; k < 60; k++) {
+    const pattern = all[next(all.length)]!;
+    // The i flag takes only ASCII characters.
+    const flags = pattern.includes('\\\\ud') ? '' : ['', '', 'g', 'i', 's', 'm', 'gim'][next(7)]!;
+    const s = Array.from({ length: next(7) }, () => ['a', 'b', 'c', 'A', '\n', '\u{1f600}'][next(6)]).join('');
+    const regex = `/${pattern}/${flags}`;
+    const search = next(3) > 0;
+    const call = search ? `s.search(${regex})` : `s.match(${regex}) ${['===', '!==', '==', '!='][next(4)]} null`;
+    // oxlint-disable-next-line no-new-func
+    const value: unknown = new Function('s', `return ${call};`)(s);
+    const result = search ? 'number' : 'boolean';
+    for (const [name, sign] of [
+      ['right', '==='],
+      ['wrong', '!=='],
+    ])
+      lines.push(
+        `export function ${name}${k}(s: string): ${result} { requires(s === ${JSON.stringify(s)}); ensures((r: ${result}) => r ${sign} ${String(value)}); return ${call}; }`,
+      );
+    // Without the exact match, only its absence is known, and an index in the empty string.
+    if (value === -1 || !search || !s || exactMatch(regex.replace(/g(?=\w*$)/, ''))) exact.push(`right${k}`);
+  }
+  const report = await check(`import { ensures, requires } from '@rattlescript/core';\n${lines.join('\n')}`);
+  expect(report.verified).toEqual(exact);
+}, 120_000);
+
 test('rejects a file that replaces exec, and prints the pattern in a runtime check', async () => {
   const code = `/** @param {string} s
  * @returns {string}
@@ -255,6 +330,7 @@ export function f(s) { return s.replace(/[ab]/, ''); }\n`;
   writeFileSync(
     path,
     `/** @requires s.replace(/[ab]+/, '') === 'c' && s.split(/[ab]/)[0] === 'c'
+ * @requires s.search(/[ab]/) === 1 && s.match(/a/g) !== null
  * @ensures true */
 export function g(s: string): string { return s; }\n`,
   );
