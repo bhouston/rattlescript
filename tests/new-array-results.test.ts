@@ -73,8 +73,8 @@ export function named(xs: readonly bigint[]): Array<bigint> { return xs.slice(1)
     ['(xs: readonly number[]): number[] { return same(xs); }', 'TS4104'],
     ['(xs: readonly number[]): number[] { return xs as number[]; }', 'Expected an array binding'],
     ['(xs: number[]): number[] { const a = xs; return a; }', 'Array parameter xs can only be read here'],
-    ['(p: { readonly a: number[] }): number[] { return p.a; }', 'Expected an array binding'],
-    ['({ a }: { a: number[] }): number[] { return a; }', 'Expected an array binding'],
+    ['(p: { readonly a: number[] }): number[] { return p.a; }', 'f may not have made this array. Return a copy'],
+    ['({ a }: { a: number[] }): number[] { return a; }', 'f may not have made this array. Return a copy'],
     ['(): number[] { return cache; }', 'cache is a module constant whose contents are unknown here'],
   ])('that something else can hold: %s', async (rest, message) => {
     const { verified, messages } = await check(`${same}const cache = [1];\nexport function f${rest}`);

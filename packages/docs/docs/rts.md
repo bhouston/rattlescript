@@ -155,7 +155,7 @@ export function level(state: { root: ReturnType<typeof reducer> }): int {
 
 It is rejected if the result can be `null` or `undefined`, is a utility type or has type arguments, and if its type comes from an object literal. If the result is a numeric type such as `int`, write that type directly.
 
-The type can have other fields too, such as methods and arrays. Reading one of them is an error where the function does it. A parameter without any field that can be read is accepted if the function only passes it on or does not use it. Built-in objects are rejected, such as `Date`, whose properties can be getters, except those that a [contract pack](contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
+A field can also hold [an array](#read-an-array-in-a-field). The type can have other fields too, such as methods. Reading one of them is an error where the function does it. A parameter without any field that can be read is accepted if the function only passes it on or does not use it. Built-in objects are rejected, such as `Date`, whose properties can be getters, except those that a [contract pack](contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](classes.md#read-an-instance-in-a-function).
 
 An interface can extend others and have several declarations, and the type can have type arguments:
 
@@ -188,6 +188,43 @@ Read fields by name, as in `box.min.x`, in code and contracts. Pass a record par
 The fields do not have to be `readonly`. A top-level function can [assign to the fields of a parameter](#change-a-record). `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
 
 The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`. A function that only reads its records gets the same answer either way. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Read an array in a field
+
+A field of a record parameter, or of a record inside it, can hold an array of scalars or of records:
+
+```ts
+interface Item {
+  price: number;
+}
+interface Order {
+  id: number;
+  items: Item[];
+  tags: readonly string[];
+}
+
+/**
+ * @requires order.items.length > 0
+ * @ensures Object.is(result, order.items[0].price)
+ */
+export function first(order: Order): number {
+  return order.items[0].price;
+}
+
+/** @ensures result === order.items.some((item) => item.price > limit) */
+export function above(order: Order, limit: number): boolean {
+  const { items } = order;
+  for (const item of items) if (item.price > limit) return true;
+  return false;
+}
+```
+
+- `order.items` works like an array parameter, with the same rules for [scalars](#check-array-callbacks) and for [records](#read-an-array-of-records). `const items = order.items`, a local pattern and a pattern in the parameter give it a name.
+- Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array. If the function reads the field, `items: []` and other array literals are rejected there. Give the array a name first.
+- Two fields can hold the same array, and an object can be in several arrays, as for [elements of arrays](#read-an-array-of-records). Two arrays cannot be compared with `===`.
+- The function cannot change the array or its elements, and a function that [changes a record](#change-a-record) cannot read an array in a field.
+- A local array that `push` can still change cannot be passed in a literal to a function that returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
+- These are rejected: an array field that can be `null` or `undefined`, one in a record that can be missing, in an element of an array or in a tagged union, one whose type is a type argument, a tuple, an array of arrays, and a result with an array in a field. A [class method](classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
 ### Change a record
 
@@ -408,7 +445,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 
 - Read a field with `items[i].price` or `items[i].min.x`. The index must be valid, as for every array.
 - An element can have a name in `const item = items[i]`, in `for (const item of items)`, in `for (const [i, item] of items.entries())` and as the parameter of a callback. A pattern works in the same places, as in `for (const { price, tag: name } of items)`, without defaults and rest elements.
-- `let best = items[0]` keeps an element that an assignment can replace, as in `if (item.price < best.price) best = item`. The new value is another element, also of another array, a new object, `null` or `undefined`, and `let best: Item | null = null` starts without one. A name such as `const first = best` keeps the object that `best` had there. In a loop, an invariant can say that there is an element with `best !== undefined`. A loop needs none if all elements are from one array, each assignment gives `best` the element at its counter, or the one of `for...of`, and it started as `items[0]`.
+- `let best = items[0]` keeps an element that an assignment can replace, as in `if (item.price < best.price) best = item`. The new value is another element, also of another array, a new object, `null` or `undefined`, and `let best: Item | null = null` starts without one. A name such as `const first = best` keeps the object that `best` had there. In a loop, an invariant can say that there is an element with `best !== undefined`. A loop needs none if all elements are from one array, each assignment gives `best` the element at its counter, or the one of `for...of`, and it started as `items[0]`. For an array in a field, give the array a name first, as in `const items = order.items`.
 - `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map` and `reduce` take callbacks over records. `items.at(i)` counts a negative `i` from the end and gives `undefined` outside the array.
 - `const next = [...items, { price: 1, tag: '' }, other[0]]` makes a new array of new objects, elements and [record parameters](#pass-a-record). `const kept: Item[] = []` starts an array that [`push`](#build-an-array-with-push) can add them to. An object literal can hold an element too, as in `{ item: items[0], count: 2 }`, and so can a new array of such literals. A literal lists its fields by name, without spread, getters and methods.
 - `items.map((item) => ({ tag: item.tag, price: 0 }))` makes an array of new objects. The callback can also return an element, as in `item.price > 9 ? { tag: item.tag, price: 9 } : item`. A type for the result goes on the `const` or the function, not on the callback.
@@ -425,7 +462,7 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 - The elements can have a [tagged union](#pass-a-tagged-union) as their type, as in `readonly Shape[]`. A field that only some members have is read where the tag of that element is known, as in `shapes.filter((s) => s.kind === 'square' && s.side > 3)`, and its range holds for the elements with that tag. A function can return such an element or an array of them. A field with different types in the members cannot be read.
 - A [function of a package](contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`. A call proves the range of every field of every element.
 - A function that [changes a record](#change-a-record), or calls one that does, cannot take an array of records, because an element could be the object that changes.
-- An element can have a field with an array, but no function can read that field. Give the function the array as a parameter of its own.
+- An element can have a field with an array, but no function can read that field, as in `orders[i].items`. Give the function the array as a parameter of its own.
 - Elements can be [`null` or `undefined`](supported.md#arrays-and-objects-that-can-be-missing), as in `readonly (Item | null)[]`. Class methods with an array of records are rejected.
 
 ## Check array callbacks

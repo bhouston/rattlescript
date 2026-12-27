@@ -161,7 +161,7 @@ const plainFields =
 
 /** The sort of a record as a value of a type parameter, if every field is a required scalar that is all its type says. */
 const shapeSort = (shape: Shape) =>
-  shape.every((f) => !f.refinement && !f.optional && !f.indexed && !f.tag && !f.when && !f.cases)
+  shape.every((f) => !f.array && !f.refinement && !f.optional && !f.indexed && !f.tag && !f.when && !f.cases)
     ? recordSort(shape)
     : undefined;
 

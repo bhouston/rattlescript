@@ -40,7 +40,6 @@ import {
   mapSorts,
   nullableArgument,
   recordArgument,
-  recordPath,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
@@ -617,13 +616,19 @@ export function functionCall(
     const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
     return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
   });
-  const records = (arg: ts.Expression, shape: Shape, i: number) => {
-    const values = elementsArgument(lowering, arg, shape, scope, mode);
-    if (mutable.has(recordPath(lowering, arg, scope, mode)!.name) && target.fn.recordResult?.array)
+  /** The result can be an array of objects that the call passes, itself or in an object, so it must not change later. */
+  const refuseShared = (arg: ts.Expression, values: Expr[]) => {
+    const changes = (e: Expr): boolean =>
+      e.kind === 'var' ? e.name.includes('[]') && mutable.has(arrayName(e.name)) : children(e).some(changes);
+    if (target.fn.recordResult?.array && values.some(changes))
       fail(
         arg,
         'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
       );
+  };
+  const records = (arg: ts.Expression, shape: Shape, i: number) => {
+    const values = elementsArgument(lowering, arg, shape, scope, mode);
+    refuseShared(arg, values);
     checkFields(checker, arg, checker.getTypeAtLocation(parameters[i]!), true);
     return values;
   };
@@ -763,6 +768,7 @@ export function functionCall(
       const { name } = parameters[i]!;
       const given = arg ?? defaults[i]!;
       const values = recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
+      refuseShared(given, values);
       checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
       return values;
     }

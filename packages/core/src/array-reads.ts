@@ -33,7 +33,8 @@ const reads = new Set([
   'entries',
   'reduceRight',
 ]);
-const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
+/** The methods that change their array. */
+export const writes = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
 
 // Whether an assignment, ++, -- or delete changes this expression.
 export function written(node: ts.Expression): boolean {

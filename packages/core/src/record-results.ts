@@ -582,7 +582,7 @@ function created(
   const object = strip(expression);
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
-  const records = source?.path ?? (ts.isIdentifier(object) && recordPath(lowering, object, scope, executable));
+  const records = source?.path ?? (isPlainName(lowering, object) && recordPath(lowering, object, scope, executable));
   if (!records || !records.array) return;
   if (ts.isOptionalChain(call)) fail(call, 'Optional chaining is unsupported');
   const own = records.sort as Shape;
@@ -596,6 +596,9 @@ function created(
   const chosenOnes = picked(records, name, call, scope, lowering, choose, sort);
   return { path: { name, sort, array: true }, made: [...(source?.made ?? []), ...chosenOnes] };
 }
+
+/** Whether an expression is a variable or an array in a field, as in `order.items`. */
+const isPlainName = (lowering: Lowering, node: ts.Expression) => ts.isIdentifier(node) || !!lowering.fieldArray(node);
 
 /**
  * A name of its own for a value without a name. A place in the source is not enough: a conditional and its last arm end
@@ -637,7 +640,7 @@ function chosen(
       }
       return { name: firstField(path).name, records: path };
     }
-    const records = ts.isIdentifier(value) ? recordPath(lowering, value, scope, executable) : undefined;
+    const records = isPlainName(lowering, value) ? recordPath(lowering, value, scope, executable) : undefined;
     if (records?.array) {
       if (lowering.mutable.has(records.name)) fail(value, 'A mutable local array cannot get another name');
       return { name: firstField(records).name, records };

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { writes } from './array-reads.js';
 import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
@@ -89,6 +90,12 @@ export function changedArgument(
       if (given && ts.isIdentifier(node.name) && !orParameter(node.initializer)) replaced.add(symbol(node.name));
     }
     const target = written(node);
+    // `m.items.push(x)` changes an array in a field.
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const { expression: array, name } = node.expression;
+      if (writes.has(name.text) && checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(array))))
+        found.push([symbol(root(array)), array]);
+    }
     for (const to of target ? targets(target) : []) {
       if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to]);
       // `m ??= {}` and `m = m ?? {}` keep an object that is there.

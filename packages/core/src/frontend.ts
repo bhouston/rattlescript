@@ -6,8 +6,8 @@ import { suggestIntegers } from './number-types.js';
 import { boundNames, knownNumericType, lostSignature, lostType, numericAnnotationName } from './jsdoc-numeric.js';
 import {
   packageElements,
+  arrayInputs,
   arraysOf,
-  fieldArrays,
   inputsOf,
   objectLeaves,
   whenThere,
@@ -17,6 +17,7 @@ import {
   patternShape,
   reading,
   readableField,
+  readsFieldArray,
   recordFields,
   presentType,
   recordShape,
@@ -2154,7 +2155,10 @@ export function lower(
             ? true
             : forceMixed === 'arrays'
               ? !declaredName(name).includes('$') &&
-                (node.parameters.some((p) => array(parameterType(p, checker), 'parameter')) ||
+                (node.parameters.some((p) => {
+                  const type = parameterType(p, checker);
+                  return array(type, 'parameter') || readsFieldArray(p, type, checker);
+                }) ||
                   array(resultType(node, checker)))
               : forceMixed,
         );
@@ -2278,7 +2282,7 @@ export function lower(
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
                   taggedShape(type, checker, numericPolicy) ??
-                  recordShape(type, checker, numericPolicy, reading(keys)));
+                  recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
           // The checker does not know the type of a library object.
           const omitted =
             !param.initializer &&
@@ -2330,8 +2334,7 @@ export function lower(
               ...(map && { map: true as const }),
               ...(missing && { nil: sort }),
             });
-            for (const { refinement: numericType, ...field } of fieldArrays(id, elements))
-              params.push({ ...behind, ...field, ...(numericType && { refinement: numericType + '[]' }) });
+            for (const field of arrayInputs(id, { sort: elements })) params.push({ ...behind, ...field });
           } else if (part?.array) {
             if (omitted) fail(param, onlyScalars);
             params.push(...arraysOf(id, part.sort));
