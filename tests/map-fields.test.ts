@@ -390,6 +390,113 @@ export class Cache {
     expect(messages).toContainEqual(expect.stringContaining(message));
   });
 
+  test('reads the size of a map with values that are unsupported', async () => {
+    const path = join(directory, `f${++count}.ts`);
+    const text = (claim: string) => `
+export class Registry {
+  private readonly _sizes: Map<number, { width: number }> = new Map();
+  /** @ensures ${claim} */
+  public get size(): number { return this._sizes.size; }
+  public add(id: number, width: number): void { this._sizes.set(id, { width }); }
+}
+`;
+    for (const [claim, names] of [
+      ['Object.is(result, this._sizes.size)', ['Registry.get.size']],
+      ['result === this._sizes.size + 1', []],
+    ] as const) {
+      writeFileSync(path, text(claim));
+      expect((await verify([path], { contractsOnly: true })).verified).toEqual(names);
+    }
+  });
+
+  const same = '@ensures this.m.size === old(this.m.size)';
+  test.each<[string, string, string, string, string?]>([
+    ['clear', 'Map<string, boolean>', '@ensures this.m.size === 0', 'this.m.clear();'],
+    ['a new map', 'Map<boolean, number>', '@ensures this.m.size === 0', 'this.m = new Map();'],
+    ['has', 'Map<string, boolean>', '@requires this.m.has(k)\n@ensures this.m.size > 0', ''],
+    [
+      'delete',
+      'Map<string, boolean>',
+      '@requires this.m.has(k)\n@ensures !this.m.has(k) && this.m.size === old(this.m.size) - 1',
+      'this.m.delete(k);',
+    ],
+    [
+      'clear of another map',
+      'Set<boolean>',
+      '@requires this.m !== this.other\n@ensures this.other.size === old(this.other.size)',
+      'this.m.clear();',
+    ],
+    [
+      'the size of a field without a type',
+      'Set<boolean>',
+      '@returns {number}\n@ensures Object.is(result, this.m.size + this.raw.size)',
+      'return this.m.size + this.raw.size;',
+    ],
+    ['clear and the old size', 'Set<boolean>', same, 'this.m.clear();', 'Postcondition failed'],
+    ['set of a value', 'Map<string, boolean>', same, 'this.m.set(k, true);', 'The values of this Map have the type'],
+    ['add of a key', 'Set<boolean>', same, 'this.m.add(true);', 'The keys of this Set have the type boolean'],
+    ['has of a key', 'Set<boolean>', '@ensures this.m.has(true)', '', 'The keys of this Set have the type boolean'],
+    ['get', 'Map<string, boolean>', '@ensures this.m.get(k) === true', '', 'The values of this Map have the type'],
+    [
+      'a method that stores a value',
+      'Map<string, boolean>',
+      same,
+      'this.put(k);',
+      'The values of this Map have the type',
+    ],
+    [
+      'two fields with one map',
+      'Set<boolean>',
+      '@ensures this.other.size === old(this.other.size)',
+      'this.m.clear();',
+      'Postcondition failed',
+    ],
+    [
+      'a field without a type that can hold the same map',
+      'Set<boolean>',
+      '@ensures this.raw.size === old(this.raw.size)',
+      'this.m.clear();',
+      'this.raw.size can be the size of a map in a field',
+    ],
+  ])('with unsupported keys or values, checks %s', async (_, type, contract, body, message) => {
+    const { verified, messages } = await check(`
+export class Cache {
+  constructor() {
+    /** @type {${type}} */
+    this.m = new ${type.slice(0, 3)}();
+    /** @type {${type}} */
+    this.other = this.m;
+    this.raw = new Set();
+  }
+  /** @param {string} k */
+  put(k) { this.m.set(k, true); }
+  /**
+   * @param {string} k
+   * ${contract.replace('\n', '\n   * ')}
+   */
+  f(k) { ${body} }
+}
+`);
+    expect(verified).toEqual(message ? [] : ['Cache.f']);
+    expect(messages).toEqual(message ? [expect.stringContaining(message)] : []);
+  });
+
+  test.each([map, 'Map<string, boolean>'])('compares a field for a %s in an invariant', async (type) => {
+    const text = (body: string) => `
+/** @invariant this.m === null */
+export class Cache {
+  constructor() {
+    /** @type {?${type}} */
+    this.m = null;
+  }
+  /** @ensures this.m === null */
+  f() { ${body} }
+}
+`;
+    expect((await check(text(''))).verified).toContain('Cache.f');
+    expect((await check(text('this.m = new Map();'))).verified).not.toContain('Cache.f');
+  });
+
   test('verifies a class with an invariant that does not use the map', async () => {
     const add = 'this.count = 1; this.m.set(k, 1);';
     const text = one(map, { invariant: '/** @invariant this.count >= 0 */', add });
