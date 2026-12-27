@@ -1501,11 +1501,12 @@ class Execution {
   private proved(fn: Fn, args: (AnyTerm | Coll)[], path: Bool): Bool {
     if (this.usesLimit) return path;
     const texts = args.flatMap((arg) => stringIn(arg)?.z ?? []);
-    for (const z of texts) for (const assume of this.limits(z, path)) this.queries.push({ assume });
+    for (const z of fn.lemma ? [] : texts) for (const assume of this.limits(z, path)) this.queries.push({ assume });
     const open = fn.trusted ? texts : texts.filter((z) => !this.short(z));
     if (open.length) this.readsLength = true;
     // Nobody proved the contract of a library for strings that no engine can make.
-    return this.ctx.And(path, ...open.map((z) => (fn.trusted ? engineBound(z) : lengthBound({ sort: 'string', z }))));
+    const engine = fn.trusted || (this.limited && !fn.lemma);
+    return this.ctx.And(path, ...open.map((z) => (engine ? engineBound(z) : lengthBound({ sort: 'string', z }))));
   }
 
   /** Evaluate a part of a contract, an invariant, a measure, an assertion or a ghost. */
