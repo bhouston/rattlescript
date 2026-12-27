@@ -1,4 +1,14 @@
-import type { Arith, Bool, Context, FP, IntNum, Model, Solver } from 'z3-solver';
+import {
+  Z3_decl_kind as Op,
+  type Arith,
+  type Bool,
+  type Context,
+  type Expr as Z3Expr,
+  type FP,
+  type IntNum,
+  type Model,
+  type Solver,
+} from 'z3-solver';
 import type { ArrayValue } from './arrays.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import type { Coll } from './collections.js';
@@ -95,6 +105,27 @@ function modelOf(solver: Solver): Model | undefined {
   }
 }
 
+/** The float64 constants of a formula that no term defines. */
+function unknownFloats(formula: Z3Expr): FP[] {
+  const { ctx } = formula;
+  const found = new Map<number, FP>();
+  const seen = new Set<number>();
+  const rest = [formula];
+  for (let term = rest.pop(); term; term = rest.pop()) {
+    if (seen.has(term.id()) || !ctx.isApp(term)) continue;
+    seen.add(term.id());
+    if (
+      ctx.isFP(term) &&
+      term.sort.ebits() === 11 &&
+      ctx.isConst(term) &&
+      term.decl().kind() === Op.Z3_OP_UNINTERPRETED
+    )
+      found.set(term.id(), term);
+    rest.push(...term.children());
+  }
+  return [...found.values()];
+}
+
 function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
   if (term.sort === 'unknown') {
     const evaluated = (z: Arith) => (model.eval(z, true) as IntNum).value();
@@ -161,8 +192,8 @@ export interface Problem {
   reads: { array: ArrayValue; index: Arith; path: Bool }[];
   /** Accumulator symbols of reduce calls without an invariant. */
   folds: Map<string, { name: string; known?: Bool }>;
-  /** Rounded comparisons that a unit bound can decide, each with a free Boolean to replace it. */
-  unitTests: [Bool, Bool][];
+  /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
+  relaxed: [Bool | FP, Bool | FP][];
   /** Some query uses a square root or a trigonometric function. */
   hasExpensiveMath: boolean;
   /** The array parameters that something reads. */
@@ -214,11 +245,7 @@ export class Answering {
       formula?.sexpr().match(new RegExp('\\b' + symbol + '\\b', 'g'))?.length ?? 0;
     const name = [...folds].find(([symbol, { known }]) => uses(q.formula, symbol) > uses(known, symbol))?.[1].name;
     if (!name) return '';
-    // A projected function cannot import invariant.
-    const until = this.options.projected
-      ? 'between reduce steps'
-      : 'until the reduce callback starts with invariant(...)';
-    return `. Nothing is known about ${sourceNames(name)} ${until}`;
+    return `. Nothing is known about ${sourceNames(name)} until the reduce callback has an invariant`;
   }
 
   // The parameters whose value cannot matter to this violation. Every value
@@ -322,7 +349,7 @@ export class Answering {
           if (outcome === 'unknown') {
             // Z3 gives the same reason for both limits.
             if (resources >= resourceLimit) limit ??= 'resources';
-            else if (/^(?:timeout|canceled)$/.test(active.reasonUnknown())) limit = 'time';
+            else if (/^(?:interrupted|canceled)$/.test(active.reasonUnknown())) limit = 'time';
           }
           this.options.onQuery?.({
             ...q.loc,
@@ -352,9 +379,9 @@ export class Answering {
         }
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
-        // proves the goal and any other answer proves nothing.
-        if (problem.unitTests.length && !requireCertificates && !q.expectSat) {
-          const relaxed = this.ctx.substitute(this.ctx.And(...solver.assertions(), q.formula), ...problem.unitTests);
+        // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
+        if (problem.relaxed.length && !requireCertificates && !q.expectSat) {
+          const relaxed = this.ctx.substitute(this.ctx.And(...solver.assertions(), q.formula), ...problem.relaxed);
           const unit = new this.ctx.Solver();
           try {
             limitSolver(unit, resourceLimits.unit, timeoutMs);
@@ -380,43 +407,85 @@ export class Answering {
         // A float32 parameter also introduces a binary32 round-trip
         // constraint. Guarded float indices can also make finding a single
         // feasible value expensive because of the integer projection.
+        // The same goes for a check that only finds a mistake in a contract.
         // Never carry the extra constraints into the guarantee checks.
+        const mistake = q.library ?? q.optional;
         if (
           !tape &&
           q.expectSat &&
           (q.short ||
+            mistake ||
             problem.hasGuardedIntegers ||
             fn.params.some((p) => p.sort === 'float32') ||
             args.filter((a) => a.sort === 'float64').length >= 4)
         ) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
-          const sample = new this.ctx.Solver();
-          try {
-            limitSolver(sample, resourceLimits.sample, timeoutMs);
-            sample.add(solver.assertions());
-            for (const arg of args) {
-              if (arg.sort === 'float64') sample.add(arg.z.eq(one));
-              const text = q.short && stringIn(arg);
-              if (text) sample.add(text.z.length().le(1));
+          const premises = this.ctx.And(...solver.assertions());
+          const values: [Z3Expr, Z3Expr][] = [];
+          const extra: Bool[] = [];
+          for (const arg of args) {
+            if (arg.sort === 'float64') values.push([arg.z, one]);
+            if (mistake && arg.sort === 'unknown') {
+              const { z, whole } = timeOf(arg);
+              const { number } = arg.views;
+              if (whole) values.push([whole.valid, this.ctx.Bool.val(true)], [whole.z, this.ctx.Int.val(0)]);
+              else values.push([z, one]);
+              // It is slow to find the whole number of a float64, and the argument can still be the Date.
+              if (number?.sort === 'float64')
+                values.push([number.z, whole ? this.ctx.Float.NaN(this.ctx.Float.sort64()) : one]);
             }
-            if ((await attempt('sample', resourceLimits.sample, () => sample.check(), sample)) === 'sat') {
+            const text = q.short && stringIn(arg);
+            if (text) extra.push(text.z.length().le(1));
+          }
+          // First with 1 for every float64 that the solver can choose, such as a result of Math.pow.
+          const steps = mistake ? resourceLimits.mistake : resourceLimits.sample;
+          const others = mistake ? unknownFloats(premises).filter((z) => !values.some(([x]) => x.eqIdentity(z))) : [];
+          let found = false;
+          for (const all of others.length ? [true, false] : [false]) {
+            const chosen = all ? [...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])] : values;
+            const sample = new this.ctx.Solver();
+            try {
+              limitSolver(sample, steps, timeoutMs);
+              sample.add(this.ctx.substitute(premises, ...chosen) as Bool, ...extra);
+              for (const [term, value] of chosen) sample.add(term.eq(value));
+              if ((await attempt('sample', steps, () => sample.check(), sample)) !== 'sat') continue;
+              // As below, the answer alone is enough where only a mistake counts.
+              const model = modelOf(sample);
+              if (!model && !mistake) continue;
               witness?.release();
-              witness = modelOf(sample);
-              if (witness) {
-                if (goals) await record(q);
-                solver.pop();
-                continue;
-              }
+              witness = model;
+              found = true;
+              break;
+            } finally {
+              sample.release();
             }
-          } finally {
-            sample.release();
+          }
+          if (found) {
+            if (goals) await record(q);
+            solver.pop();
+            continue;
           }
         }
         const guessed = this.houdini && !!q.candidate;
         const filled = guessed && q.candidate![1].filled?.has(q.candidate![0]);
         const allowed = filled ? Math.min(budget, resourceLimits.filled) : budget;
         if (filled) limitSolver(solver, allowed, timeoutMs);
-        let status = await attempt('solver', allowed, () => solver.check());
+        const search = async (facts: Bool[], resources: number) => {
+          const other = new this.ctx.Solver();
+          limitSolver(other, resources, timeoutMs);
+          other.add(solver.assertions(), ...facts);
+          const outcome = await attempt('retry', resources, () => other.check(), other);
+          if (outcome === 'sat') retry = other;
+          else other.release();
+          return outcome;
+        };
+        const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
+        // The length of such a string is a constant, so nothing is hard about it.
+        const short =
+          problem.relaxed.length && texts.length && !tape && !q.expectSat
+            ? await search(texts, resourceLimits.restricted)
+            : 'unknown';
+        let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
         if (filled) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
@@ -464,17 +533,13 @@ export class Answering {
             problem.arrays.has(name) ? [(args[i] as IntegerTerm).z] : [],
           );
           if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
-          const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
           if (texts.length) restrictions.push(texts);
           if (floating) restrictions.push([]);
           for (const facts of restrictions) {
-            retry?.release();
-            retry = new this.ctx.Solver();
-            const resources = facts.length ? resourceLimits.restricted : Math.min(budget, resourceLimits.retry);
-            limitSolver(retry, resources, timeoutMs);
-            retry.add(solver.assertions());
-            for (const fact of facts) retry.add(fact);
-            const outcome = await attempt('retry', resources, () => retry!.check(), retry);
+            const outcome = await search(
+              facts,
+              facts.length ? resourceLimits.restricted : Math.min(budget, resourceLimits.retry),
+            );
             if (outcome === 'sat' || (outcome === 'unsat' && !facts.length)) {
               status = outcome;
               break;
@@ -490,7 +555,7 @@ export class Answering {
               : limit === 'resources'
                 ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
                 : limit === 'time'
-                  ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
+                  ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
                   : '. The solver gave up. Tighter bounds may help';
           const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
@@ -561,7 +626,13 @@ export class Answering {
                     root,
                     values.map((): Fields => new Map()),
                   );
-                if (path) records.get(root)!.forEach((fields, k) => setField(fields, path.split('.'), values[k]!));
+                // An element has no value for a field that its tag excludes.
+                const when = path ? fn.params.find((p) => p.name === name)?.when : undefined;
+                const tagged = when && [...problem.inputs].find(([, other]) => other === when.tag)?.[0];
+                const has = (k: number) =>
+                  !tagged || shows(when!, display(this.ctx, model, tagged.read(this.ctx.Int.val(k))));
+                if (path)
+                  records.get(root)!.forEach((fields, k) => has(k) && setField(fields, path.split('.'), values[k]!));
                 counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : values).join(', ') + ']';
                 continue;
               }

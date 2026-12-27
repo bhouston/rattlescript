@@ -460,7 +460,10 @@ export class Lowering {
         const requirement = isArray(sort)
           ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
-        if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+        // In an array of records, each element has its own tag.
+        if (requirement && when && requirement.kind === 'quantifier' && isArray(sort))
+          this.fn.requires.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
+        else if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
       }
     }
   }
@@ -555,6 +558,8 @@ export class Lowering {
     at: ts.Node,
     sort: Param['sort'] | undefined,
   ): { expr: Expr; refinement: string } | undefined {
+    // The heap has the types of the elements of an array that the program can change.
+    if (sort === 'object') return;
     if (isNullable(sort)) {
       const inner = this.freshCallbackBinding();
       const { base } = sortParts(sort);

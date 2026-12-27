@@ -160,11 +160,20 @@ test('checks class methods and rejects JSX in them', async () => {
   });
   const inside = await check({ 'a.tsx': counter('const x = <p />; return this.count + 1;', '') });
   expect(inside).toMatchObject({ verified: [], problems: ['a.tsx:9:27 ' + jsxError] });
-  // A derived class cannot have contracts, so it is not a component to skip.
+  // A class with a base class that is not in the checked files is rejected whole.
   const derived = counter('return this.count + 1;', render).replace('Counter', 'Counter extends Array');
   const report = await check({ 'a.tsx': derived });
   expect(report.verified).toEqual([]);
-  expect(report.problems.join('\n')).toContain(jsxError);
+  expect(report.problems.join('\n')).toContain('Cannot resolve Array, the base class of Counter');
+  // A base class of the same file is checked like any other class.
+  const local =
+    'class Base {}\n' + counter('return this.count + 1;', render).replace('Counter', 'Counter extends Base');
+  expect(await check({ 'a.tsx': local })).toMatchObject({ verified: ['Counter.next'], problems: [] });
+  const broken = local.replace('this.count + 1', 'this.count');
+  expect(await check({ 'a.tsx': broken })).toMatchObject({
+    verified: [],
+    problems: [expect.stringMatching(/Postcondition failed/)],
+  });
 });
 
 test('module code is still checked beside a component', async () => {
