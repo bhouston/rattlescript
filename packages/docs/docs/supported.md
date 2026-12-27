@@ -95,6 +95,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](rts/collections.md#build-an-array-with-push)                            |
 | Arrays of objects                                                                  | Partial     | [Reads, searches, `filter`, `slice`, `map` and `toSorted`](rts/collections.md#read-an-array-of-records) |
 | Arrays of `unknown` or `any`                                                       | Partial     | [Arrays of any values](supported/values.md#arrays-of-any-values)                                        |
+| Arrays with a fixed length                                                         | Partial     | [Parameters and results](supported/arrays.md#arrays-with-a-fixed-length) of functions                   |
 | Changing an array parameter                                                        | Unsupported | Read it, and [build a new array](supported/arrays.md) to return.                                        |
 | `sort`, `concat` and others                                                        | Unsupported | Use [spread](supported/arrays.md) instead of `concat`.                                                  |
 | Arrays with holes                                                                  | Unsupported | [On purpose](supported/older-javascript.md#arrays-with-holes). Write a value for every element.         |

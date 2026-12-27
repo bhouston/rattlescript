@@ -13,6 +13,7 @@ import {
   whenThere,
   classFieldTypes,
   packageRecord,
+  pairShape,
   patternInputs,
   patternShape,
   reading,
@@ -100,7 +101,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
-import { readKeys, unreadParameter } from './read-keys.js';
+import { lengthsRead, readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate, mapEntry, mapRead } from './lower-collections.js';
 import {
@@ -130,7 +131,14 @@ import {
   withoutName,
 } from './lower-arrays.js';
 import { strip } from './inner-functions.js';
-import { changedArgument, callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
+import {
+  changedArgument,
+  changedOutside,
+  callsInner,
+  innerDeclaration,
+  localFunction,
+  unreadComments,
+} from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
@@ -279,10 +287,12 @@ import ts from 'typescript';
 import {
   hasContractTag,
   invariantFirst,
+  nothingGetsTo,
   readParts,
   trustedBodies,
   trustedBody,
   unreadCode,
+  unreached,
 } from './contract-expression.js';
 import type { TrustedDeclaration } from './assumptions.js';
 
@@ -542,7 +552,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
-    methods?.expression(lowering, node, scope, mode, use.condition) ??
+    methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
@@ -1354,12 +1364,27 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   return true;
 }
 
+/** Refuses the call of `assert`, of `invariant` or of a lemma that nothing gets to. It would read as a proved fact. */
+function refuseUnreached(lowering: Lowering, root: ts.Node) {
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && unreached(node)) {
+      const name = marker(lowering.checker, node);
+      const states = name === 'assert' || name === 'invariant' || name === 'lemma';
+      if (states || lowering.signatureOf(node.expression)?.fn.lemma)
+        fail(node, nothingGetsTo(states ? (generated(node) ? '@' : '') + name : 'lemma'));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+}
+
 function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement, lowerBody);
+  if (!signature.fn.trusted) refuseUnreached(lowering, signature.declaration);
   lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
@@ -1698,6 +1723,12 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
         `it changes ${change.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change an argument`,
       );
   }
+  const outside = changedOutside(node, node.body!, checker);
+  if (outside)
+    fail(
+      outside,
+      `it changes ${outside.getText().replace(/\s+/g, ' ')}, and checked code can hold the same object. A trusted function can change only what it makes itself, or a variable of the module that nothing else uses as a value`,
+    );
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
   const [clause] = unreadCode(node).flatMap((code) => written(code) ?? []);
@@ -2300,6 +2331,7 @@ export function lower(
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
+                  pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
           // The checker does not know the type of a library object.
@@ -2322,9 +2354,10 @@ export function lower(
                     ? typeof list.sort === 'string'
                       ? undefined
                       : list.sort
-                    : elementsShape(array, checker, numericPolicy)));
+                    : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
+              pairShape(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, reading(keys)) ??
               taggedShape(type, checker, numericPolicy, true))
             : undefined;

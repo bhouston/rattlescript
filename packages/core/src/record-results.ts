@@ -72,6 +72,7 @@ import {
   maybeOf,
   objectLeaves,
   padding,
+  pairShape,
   presentType,
   recordShape,
 } from './records.js';
@@ -128,8 +129,8 @@ export function recordResult(
 type ObjectResult = NonNullable<Fn['object']>;
 
 /**
- * The type of a result that is one object, for a type that admits null. Other results are elements of an array, which
- * keep their identity. See `recordResult`.
+ * The type of a result that is one object, for a type that admits null or is an array with a fixed length. Other results
+ * are elements of an array, which keep their identity. See `recordResult`.
  */
 export function objectResult(
   node: ts.SignatureDeclaration,
@@ -141,8 +142,7 @@ export function objectResult(
   const nil = nilOf(checker.getTypeFromTypeNode(type));
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
-  if (!own || !nil.null) return;
-  const sort = recordShape(own, checker, policy);
+  const sort = pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy) : undefined);
   return sort && { sort, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
 }
 
@@ -281,11 +281,10 @@ function elementsOf(lowering: Lowering, given: ts.Expression, scope: Scope): Ele
   if (made?.recordResult?.array) return { shape: made.recordResult.sort };
   if (made?.arrayResult && !isGeneric(sortParts(elementSort(made.arrayResult)).base))
     return { scalar: made.arrayResult };
-  const field = lowering.fieldArray(node);
-  if (!field && !ts.isIdentifier(node)) return;
-  const symbol = lowering.checker.getSymbolAtLocation(node);
-  const path = field ?? (symbol && lowering.recordParams.get(symbol));
+  const symbol = ts.isIdentifier(node) && lowering.checker.getSymbolAtLocation(node);
+  const path = symbol ? lowering.recordParams.get(symbol) : lowering.fieldArray(node);
   if (path?.array && typeof path.sort !== 'string') return { shape: path.sort };
+  if (!symbol && !path) return;
   const sort = scope.get(lowering.nameOf(node));
   return isArray(sort) ? { scalar: sort } : undefined;
 }
@@ -469,9 +468,9 @@ function scalarElements({ checker, policy }: Lowering, d: ts.Node, type: ts.Type
 export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const { checker, policy } = lowering;
   if (!lowering.nullable || !ts.isIdentifier(d.name)) return;
-  const note = d.type ?? ts.getJSDocType(d);
   // `recordLocal` proves that a parse result has data.
   if (lowering.fieldPath(d.initializer!)?.when) return;
+  const note = d.type ?? ts.getJSDocType(d);
   const type = note ? checker.getTypeFromTypeNode(note) : checker.getTypeAtLocation(d.initializer!);
   const nil = nilOf(type);
   if (!(nil.null || nil.undefined) || !checker.isArrayType(checker.getNonNullableType(type))) return;

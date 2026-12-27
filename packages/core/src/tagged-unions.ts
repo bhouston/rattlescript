@@ -6,6 +6,7 @@ import {
   nullable,
   sortParts,
   sourceNames,
+  withIndexes,
   type Expr,
   type Location,
   type Nullable,
@@ -118,11 +119,12 @@ export function elementsShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
+  lengths?: () => Set<string>,
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
   const union = element && taggedShape(element, checker, policy, true);
-  if (!union) return elementShape(type, checker, policy);
+  if (!union) return elementShape(type, checker, policy, lengths);
   const fields = elementFields(union, element!);
   const nil = nilOf(checker.getTypeFromTypeNode(element!));
   return nil.null || nil.undefined ? maybeElement(fields, nullable('boolean', nil) as Nullable) : fields;
@@ -255,7 +257,7 @@ export const shows = ({ sort, values }: When, tag: string) =>
       (tag === '-0' && listed(values)!.includes(0));
 
 /** The text for the name of a field, without that of an array which has none in the source. */
-export const shown = (name: string) => sourceNames(name).replace(/^#[^.]*\./, '');
+export const shown = (name: string) => withIndexes(sourceNames(name).replace(/^#[^.]*\./, ''));
 
 /** The message for a read of a value that can be missing. */
 export const canBe = (name: string, sort: Sort) => {

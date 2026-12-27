@@ -52,7 +52,7 @@ function getLengthFromType( type ) {
 );
 
 test.each([
-  ['static get(){return 0}', 'Expected a unique synchronous instance method A.get'],
+  ['static get(){return 0}', 'Expected a unique instance method A.get'],
   ['get(x){return 0}', 'Expected a parameter with a supported JSDoc type'],
   ['get(){return 0} get(){return 1}', 'Duplicate or potentially shadowed method in isolated class'],
 ])('rejects ambiguous or unsupported isolated method %s', async (method, message) => {
@@ -63,7 +63,7 @@ test.each([
 });
 
 test.each([
-  ['@numeric float64', 'get(){return 0}', 'Expected a unique synchronous instance method A.get'],
+  ['@numeric float64', 'get(){return 0}', 'Expected a unique instance method A.get'],
   ['@numeric float64', 'get x(){return 0}', 'Expected a plain accessor without a numeric mode override'],
   ['@returns {string}', 'get(){return 0}', 'Expected string, got number'],
   ['@param {number} x', 'get(x=Math.random()){return x}', 'Unsupported parameter default'],

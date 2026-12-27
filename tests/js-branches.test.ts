@@ -111,7 +111,7 @@ test('rejects unsupported defaults, missing required arguments and unresolved di
     /Expected every argument of out\.set/,
   );
   expect((await check(example.replace('out.set', 'out.unknown'))).diagnostics[0]?.message).toMatch(
-    /unique synchronous instance method/,
+    /unique instance method/,
   );
 });
 
