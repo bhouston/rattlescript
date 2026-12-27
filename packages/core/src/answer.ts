@@ -479,7 +479,13 @@ export class Answering {
           problem.hasGuardedIntegers ||
           fn.params.some((p) => p.sort === 'float32') ||
           args.filter((a) => a.sort === 'float64').length >= 4;
-        if (!tape && q.expectSat && (units || alike)) {
+        // Without a value, no rule for it is left, such as one for the length of a string.
+        const absent = [...args, ...problem.parsed].flatMap((term): [Z3Expr, Z3Expr][] =>
+          term.sort === 'nullable'
+            ? [[this.ctx.isFalse(term.null) ? term.undefined : term.null, this.ctx.Bool.val(true)]]
+            : [],
+        );
+        if (!tape && q.expectSat && (units || alike || absent.length)) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const premises = this.ctx.And(...solver.assertions());
           const values: [Z3Expr, Z3Expr][] = [];
@@ -515,6 +521,7 @@ export class Answering {
             if (mixed.length) attempts.unshift([[...values, ...ones], empty]);
           }
           if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
+          if (absent.length) attempts.push([absent, []]);
           if (alike) attempts.push([[], []]);
           for (const [given, extra] of attempts) {
             const chosen = [...given, ...(alike?.elements ?? [])];
@@ -628,17 +635,26 @@ export class Answering {
             const same = alike.elements.map(([cells, value]) => cells.eq(value) as Bool);
             if ((await search([...facts, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
           }
-          // Without a value, no rule for it is left, such as one for the length of a string.
-          const absent = [...args, ...problem.parsed].flatMap((term): [Bool, Bool][] =>
-            term.sort === 'nullable'
-              ? [[this.ctx.isFalse(term.null) ? term.undefined : term.null, this.ctx.Bool.val(true)]]
+          const fresh = Math.min(budget, resourceLimits.fresh);
+          const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
+          const withValues = (chosen: [Z3Expr, Z3Expr][]) => [
+            ...all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool),
+            ...chosen.map(([term, value]) => term.eq(value) as Bool),
+          ];
+          // For an argument of several types, NaN is the simplest number.
+          const mixed = args.flatMap((arg): [Z3Expr, Z3Expr][] =>
+            arg.sort === 'unknown' && arg.views.number?.sort === 'float64'
+              ? [
+                  [arg.tag, this.ctx.Int.val(tags.indexOf('number'))],
+                  [arg.views.number.z, nan],
+                ]
               : [],
           );
-          if (status === 'unknown' && absent.length) {
-            const facts = all.map((fact) => this.ctx.substitute(fact, ...absent) as Bool);
-            const fresh = Math.min(budget, resourceLimits.fresh);
-            if ((await search([...facts, ...absent.map(([flag]) => flag)], fresh)) === 'sat') status = 'sat';
-          }
+          // A violation can need one of the values.
+          const allButOne = absent.length > 1 && absent.length < 5 ? absent.map((_, i) => absent.toSpliced(i, 1)) : [];
+          for (const chosen of [absent, ...allButOne, mixed])
+            if (status === 'unknown' && chosen.length && (await search(withValues(chosen), fresh)) === 'sat')
+              status = 'sat';
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
@@ -659,7 +675,6 @@ export class Answering {
           // Z3 turns a fact about a float64 into bits, which can take all the steps even if the goal does not depend on
           // it. So try without the facts about those that the goal does not name. Only unsat proves something there. For
           // a violation, all facts have to hold, and NaN is the simplest value for a fact about a cut to a whole number.
-          const fresh = Math.min(budget, resourceLimits.fresh);
           // A new term here, such as a conjunction, can change which way Z3 goes in the last retry.
           const named = unknownFloats(q.formula);
           const others = unknownFloats(...all).filter((z) => !named.some((x) => x.eqIdentity(z)));
@@ -671,10 +686,7 @@ export class Answering {
             if (status === 'sat') {
               retry!.release();
               retry = undefined;
-              const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
-              const chosen = others.map((z): [Z3Expr, Z3Expr] => [z, nan]);
-              const facts = all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
-              status = await search([...facts, ...others.map((z) => z.eq(nan))], fresh);
+              status = await search(withValues(others.map((z): [Z3Expr, Z3Expr] => [z, nan])), fresh);
               if (status === 'unsat') status = 'unknown';
             }
           }

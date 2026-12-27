@@ -558,11 +558,13 @@ export function count(x: unknown): number { return Order.parse(x).n; }
 /** @ensures result <= 6 */
 export function id(x: unknown): number { const o = Order.parse(x); return o.id === undefined ? 0 : o.id.length; }
 /** @ensures result <= 6 */
-export function zip(x: unknown): number { const { at } = Order.parse(x); return at.zip === null ? 0 : at.zip.length; }`;
+export function zip(x: unknown): number { const { at } = Order.parse(x); return at.zip === null ? 0 : at.zip.length; }
+/** @ensures result <= 6 */
+export function given(o: Order): number { return o.id === undefined ? 0 : o.id.length; }`;
   let steps = 0;
   const { verified, messages } = await check(text, { onQuery: ({ resources }) => (steps += resources) });
   expect(messages).toEqual([]);
-  expect(verified).toEqual(['count', 'id', 'zip']);
+  expect(verified).toEqual(['count', 'id', 'zip', 'given']);
   expect(steps).toBeLessThan(1_000_000);
   const wrong = await check(
     `${text.replace('>= 1', '>= 2').replaceAll('<= 6', '<= 5')}
@@ -576,7 +578,7 @@ export function refused(o: Order): number { return o.n; }`,
   );
   expect(wrong.verified).toEqual([]);
   expect(wrong.messages).toEqual([
-    ...Array(3).fill('Postcondition failed'),
+    ...Array(4).fill('Postcondition failed'),
     expect.stringContaining('Every permitted input throws, so the postconditions say nothing'),
     'Unsatisfiable preconditions',
   ]);

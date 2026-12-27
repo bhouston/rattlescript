@@ -4,7 +4,7 @@ import { nilOf } from './declared-sorts.js';
 import { platformFile } from './library.js';
 import { memberKey } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { derivedClasses, mayDerive } from './patches.js';
+import { derivedClasses, mayDerive, constructorOf, decorated, nameOf, replaced, returns } from './patches.js';
 import { baseClasses } from './untrusted.js';
 
 // A function that takes an instance of a class reads its fields, like those of an object of an interface. A field has
@@ -84,10 +84,8 @@ function subclasses(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
     .filter((other) => other !== cls && (mayDerive(other, cls, checker) || baseClasses(other, checker).has(cls)));
 }
 
-export const nameOf = (cls: ts.ClassLikeDeclaration) => cls.name?.text ?? 'a class without a name';
 const has = (node: ts.Node, kind: ts.SyntaxKind) =>
   ts.canHaveModifiers(node) && !!node.modifiers?.some((m) => m.kind === kind);
-const decorated = (node: ts.Node) => ts.canHaveDecorators(node) && !!ts.getDecorators(node)?.length;
 /** Whether a declaration has no source here, as in a `.d.ts` file. */
 export const ambient = (node: ts.Node) =>
   node.getSourceFile().isDeclarationFile ||
@@ -100,23 +98,6 @@ function named(member: ts.ClassElement, key: string, checker: ts.TypeChecker) {
   if (ts.isComputedPropertyName(name))
     if (checker.getTypeAtLocation(name.expression).flags & ts.TypeFlags.ESSymbolLike) return false;
   return (memberKey(name) ?? key) === key;
-}
-
-/** Whether a `return` can end the constructor in a statement. */
-const returns = (node: ts.Node, value: boolean): boolean =>
-  !ts.isFunctionLike(node) &&
-  !ts.isClassLike(node) &&
-  ((ts.isReturnStatement(node) && (!value || !!node.expression)) ||
-    !!ts.forEachChild(node, (child) => returns(child, value) || undefined));
-
-const constructorOf = (cls: ts.ClassLikeDeclaration) =>
-  cls.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body);
-
-/** Why the objects that `new` makes can be other ones than the class describes. */
-function replaced(cls: ts.ClassLikeDeclaration): string | undefined {
-  if (decorated(cls)) return `${nameOf(cls)} has a decorator, which can replace the class`;
-  const body = constructorOf(cls)?.body;
-  if (body && returns(body, true)) return `The constructor of ${nameOf(cls)} returns a value, which can be any object`;
 }
 
 /** Whether a constructor or method always assigns `this.key`, in a statement of its own, or does so before `read`. */
