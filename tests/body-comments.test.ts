@@ -37,6 +37,7 @@ test.each([
       '/**\n * Notes.\n * @invariant 0n <= i\n *   && i <= n\n * @invariant k\n *   === i;\n * @decreases\n *   n - i\n */',
     ),
   ],
+  ['no annotation, with the inferred relation between the counters', count('')],
   ['a body without braces', count(proof.replace('k === i', 'k === 0n'), 'while (i !== n) i++;\n  k = i;')],
   [
     'a body with a local that has a name of the clause',
@@ -113,7 +114,11 @@ test.each([
     helpers + count(proof, 'while (i !== n) { invariant(k === 7n); const n = 1n; i += n; k += n; }'),
     'Unsupported statement',
   ],
-  ['no annotation', count(''), '7:3 Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it'],
+  [
+    'no annotation and a step that changes',
+    count('', 'while (i !== n) { i += 1n; k += i; }'),
+    '2:13 Postcondition failed. No inferred invariant proves it. Write an invariant for the loop at line 7',
+  ],
   ['a precondition', count('/** @requires n > 0n */'), '6:7 @requires belongs to a function. Use @invariant'],
   ['prose', count('/** @invariant i is small */'), '6:7 Expected one expression after @invariant'],
   [

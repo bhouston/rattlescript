@@ -49,7 +49,6 @@ import {
 import {
   either,
   opaque,
-  textOnly,
   parameterName as typeParameterName,
   scalar,
   numeric,
@@ -844,10 +843,9 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
       return [...parts(part.left), ...parts(part.right)];
     // A message can name a value that TypeScript has ruled out, as in the last branch over a union.
     const { sort, expr } = expression(lowering, part, scope, executable, {});
-    // Its toString method can throw or do anything else.
     if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
     if (sort !== 'unknown') return [expr];
-    return [oneOf(lowering, expr, 'string|number|bigint|boolean|null|undefined', textOnly).expr];
+    return [{ kind: 'coerce', to: 'string', operand: expr, loc: expr.loc }];
   };
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }
