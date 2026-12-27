@@ -429,9 +429,17 @@ const givenFunction = (input: string, name: string) =>
   `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
 
 // A call by name: a proof operation, the callback parameter or a verified function.
-export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
+export function functionCall(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+  around: Use,
+): Typed {
   const { checker, declaration, fn, mutable } = lowering;
   const loc = location(node);
+  const started = lowering.started.get(node);
+  const use = { ...around, ...started };
   const op = marker(checker, node);
   if (op && errorChecks.includes(op)) return errorBudget(lowering, node, op, scope, mode);
   if (op === 'forall' || op === 'exists') return quantifier(lowering, node, op, scope, mode);
@@ -469,6 +477,8 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       target.declaration.getStart() >= declaration.getStart()
     )
       fail(node, 'Specifications can only reference earlier specifications');
+  } else if (started && !mode.inContract) {
+    // The statement of the `await` checks what the call needs, for each element of an array.
   } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
   else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');

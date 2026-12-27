@@ -33,8 +33,7 @@ import {
 } from './lowering.js';
 import { fieldArrays, leaves, missingField, mixedElement, padding, propertyKey, refuseKey } from './records.js';
 import { checked, present, tagValues } from './tagged-unions.js';
-import { platformFile } from './library.js';
-import { platformGlobal } from './lower-unknown.js';
+import { platformFile, platformGlobal } from './library.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
 import { literalKey, valueSymbol } from './read-keys.js';

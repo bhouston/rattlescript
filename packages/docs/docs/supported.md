@@ -814,12 +814,44 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 - **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise. In a `try` statement they are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - **`await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.**
 - **A new array can be the result.** `Promise<bigint[]>` is a result type if the function makes the array itself, and `const ys = await f(n)` gives the caller an array that nothing else can change. An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
-- **A promise is a parameter, and a call is awaited where it is written.** `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.all`, `Promise.race`, `new Promise`, thenables, a promise that can be `null`, and a call of a function that takes a promise are rejected. So is `await` in a loop condition.
+- **A promise is a parameter, and a call is awaited where it is written.** `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise`, thenables, a promise that can be `null`, and a call of a function that takes a promise are rejected. So is `await` in a loop condition.
+- **[`Promise.all`](#promiseall) waits for several calls.**
 - **Loops need a measure as in any function.** RattleScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
+
+#### Promise.all
+
+`await Promise.all([...])` waits for calls of checked async functions, promise parameters and values that are not objects. Name each value, or write the `await` as a statement. `await Promise.all(xs.map((x) => f(x)))` calls `f` for each element and gives a new array.
+
+```ts
+/** @requires cents >= 0n
+ * @ensures result >= cents */
+async function withFee(cents: bigint): Promise<bigint> {
+  return cents + 5n;
+}
+
+/** @requires a >= 0n && b >= 0n
+ * @ensures result >= a + b */
+export async function total(a: bigint, b: bigint): Promise<bigint> {
+  const [x, y] = await Promise.all([withFee(a), withFee(b)]);
+  return x + y;
+}
+
+/** @requires prices.every((p) => p >= 0n)
+ * @ensures result.length === old(prices.length) */
+export async function all(prices: readonly bigint[]): Promise<bigint[]> {
+  return Promise.all(prices.map((p) => withFee(p)));
+}
+```
+
+- **Every call starts before one is done.** So the `@requires` of each call has to hold without the `@ensures` of the others. `Promise.all([positive(x), needsPositive(x)])` is rejected if only the first call shows that `x` is positive.
+- **The values keep the order of the calls,** whichever is done first. The array of a `map` has the length that `xs` had at the call.
+- **If one call is rejected, the others go on.** A `catch` learns neither which one it was nor that the others are done.
+- **For a `map`, only the `@ensures` of `f` is known about each value.** `f` cannot return an array here.
+- **Rejected forms:** the result of an array literal as one array, `let`, a rest or a default in the pattern, a spread, `xs.map(f)`, an `async` arrow function, and an array of promises with a name.
 
 #### What other code can change
 
-Other code runs while a function waits, and it can have the same objects. So after each `await`, also `await 1`, the check knows nothing about the fields and elements of the objects that the function got from its caller. This holds for a branch, a loop, a `catch` and a `finally` too.
+Other code runs while a function waits, and it can have the same objects. So after each `await`, also `await 1` or `await Promise.all([])`, the check knows nothing about the fields and elements of the objects that the function got from its caller. This holds for a branch, a loop, a `catch` and a `finally` too.
 
 ```ts
 /** @ensures result >= 0n */
