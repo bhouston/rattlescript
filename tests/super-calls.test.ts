@@ -129,9 +129,9 @@ describe('a call through super', () => {
   });
 
   test.each([
-    ['a method that no base class has', 'return super.other();', 'Expected a unique synchronous instance method'],
+    ['a method that no base class has', 'return super.other();', 'Expected a unique instance method'],
     ['a getter', 'return super.size;', 'Unsupported expression'],
-    ['a call of a getter', 'return super.size();', 'Expected a unique synchronous instance method'],
+    ['a call of a getter', 'return super.size();', 'Expected a unique instance method'],
     ['a store', 'super.n = 3; return 1;', 'Assignment only supported'],
     ['a name in brackets', "return super['kind']();", 'Unsupported expression'],
   ])('rejects %s', async (_, body, message) => {

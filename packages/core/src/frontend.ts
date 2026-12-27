@@ -486,7 +486,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (updated) return updated;
   if (use.position) return recordCall(lowering, node as ts.CallExpression, scope, mode)!;
   const own =
-    methods?.expression(lowering, node, scope, mode) ??
+    methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);

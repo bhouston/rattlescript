@@ -189,7 +189,7 @@ export interface ObjectForms {
   /** Whether an expression is `this`, a reference, or read from or called on one. It lowers nothing. */
   refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean;
   /** Both return undefined for the forms that a function has too. */
-  expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined;
+  expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed | undefined;
   statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined;
   /** The field initializers that run before the body of a constructor. */
   initializers?(lowering: Lowering): Stmt[];

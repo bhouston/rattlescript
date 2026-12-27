@@ -829,7 +829,7 @@ Object.assign(Q.prototype, {
     return this.h();
   }
 }`,
-    message: 'Expected a unique synchronous instance method Q.h',
+    message: 'Expected a unique instance method Q.h',
   },
   {
     name: 'base ctor replaces',

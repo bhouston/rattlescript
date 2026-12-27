@@ -810,7 +810,13 @@ class Execution {
   }
 
   /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
-  private maintain(live: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'created' | 'exit' | 'throw') {
+  private maintain(
+    live: Live,
+    env: Env,
+    path: Bool,
+    loc: Location,
+    at: 'call' | 'created' | 'exit' | 'throw' | 'await',
+  ) {
     const { object, type, nullable } = live;
     if (this.unfinished.some(({ z }) => object.z.eqIdentity(z))) return path;
     const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
@@ -832,11 +838,13 @@ class Execution {
             ? `The constructor of ${type} does not establish the class invariant`
             : at === 'throw'
               ? `The class invariant of ${type} can be broken where this throws`
-              : this.others.has(object)
-                ? `This can break the invariant of another ${type}, because ` +
-                  (this.others.get(object)!.shared ??
-                    `an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, store a new object instead of changing this one, or keep the numbers that it compares in ${type} itself`)
-                : `Precondition failed calling ${type} invariant at ${at}`,
+              : at === 'await' && !this.others.has(object)
+                ? `The class invariant of ${type} can be broken at this await, where other code can use the object`
+                : this.others.has(object)
+                  ? `This can break the invariant of another ${type}, because ` +
+                    (this.others.get(object)!.shared ??
+                      `an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, store a new object instead of changing this one, or keep the numbers that it compares in ${type} itself`)
+                  : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });
       path = path.and(this.ctx.Or(there.not(), test));
@@ -3655,8 +3663,9 @@ class Execution {
     const start: [string, AnyTerm][] = [];
     // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
     const written = new Set([...this.running([stmt])].flatMap((s) => (s.kind === 'write' ? s.field : [])));
+    const waits = [...this.running([stmt])].some((s) => s.kind === 'wait' && s.heap);
     for (const field of this.heap?.fields ?? []) {
-      if (!written.has(field.name)) continue;
+      if (!waits && !written.has(field.name)) continue;
       // Its values are not inputs, so a model can be unreachable.
       this.fresh++;
       env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
@@ -3865,6 +3874,7 @@ class Execution {
       }
       if (stmt.kind === 'wait') {
         path = this.forget(stmt.names, env, path, [stmt]);
+        if (stmt.heap && this.heap) this.yields(env, path, stmt.loc);
         continue;
       }
       if (stmt.kind === 'start') {
@@ -4136,14 +4146,35 @@ class Execution {
     // The proof of an override relies on fields that the constructor of the subclass has not set yet.
     if (this.unfinished.length)
       throw new Unsupported(loc, `A constructor cannot call ${name}, which a subclass overrides`);
-    let held = path;
-    for (const live of this.live) held = this.maintain(live, env, held, loc, 'call');
+    this.maintainAll(env, path, loc, 'call');
     this.before = new Map(env);
     const exits: Exit[] = [];
     this.block(fn.body, env, path, exits);
     // A block that returns leaves its fields in the exit.
     for (const { name: field } of exits.length ? this.heap!.fields : [])
       env.set('.' + field, exits[0]!.env.get('.' + field)!);
+    this.assumeInvariants(env, path);
+    return { result: exits[0]?.result };
+  }
+
+  private maintainAll(env: Env, path: Bool, loc: Location, at: 'call' | 'await') {
+    let held = path;
+    for (const live of this.live) held = this.maintain(live, env, held, loc, at);
+  }
+
+  /** Other code runs. It finds every object as a caller of a method would, and leaves them so, with any other values. */
+  private yields(env: Env, path: Bool, loc: Location) {
+    if (this.unfinished.length) throw new Unsupported(loc, 'A constructor cannot call an async method');
+    this.maintainAll(env, path, loc, 'await');
+    this.fresh++;
+    for (const field of this.heap!.fields) {
+      const key = '.' + field.name;
+      env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
+    }
+    this.assumeInvariants(env, path);
+  }
+
+  private assumeInvariants(env: Env, path: Bool) {
     for (const { object, type, nullable, path: there } of this.live) {
       let holds = there ? path.and(there) : path;
       if (nullable) holds = holds.and(this.heap!.isNull(object).not());
@@ -4151,7 +4182,6 @@ class Execution {
       for (const { test } of this.invariantsOf(object, type, fields, holds))
         this.queries.push({ assume: holds.implies(test) });
     }
-    return { result: exits[0]?.result };
   }
 
   /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */

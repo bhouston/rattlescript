@@ -413,6 +413,45 @@ With the write before the `throw`, the check fails with `The class invariant of 
 - **A constructor can throw,** and its object does not need its invariants then. It must not store that object in a field of another object before it throws.
 - **Notifications** that the [application can replace](#follow-calls-between-methods) cannot be used in a method with a `try`.
 
+### Async methods
+
+An `async` method is checked like an [async function](supported.md#async-functions), and it can also change the object. Other code can run at each `await`, and it can call methods of the same object. So two things hold there:
+
+- **Each class `@invariant` has to hold at every `await`,** not only at the end. This includes the invariants of the other objects that the method can reach.
+- **After the `await`, every field of every object can have another value.** The check knows only the declared type of each field and that the invariants hold. It forgets what the method wrote before the `await`, too.
+
+```ts
+/** @invariant 0 <= this.used && this.used <= this.limit */
+export class Quota {
+  used: number = 0;
+  limit: number = 10;
+
+  /** @requires amount >= 0 */
+  async take(amount: number, saved: Promise<bigint>): Promise<boolean> {
+    if (this.used + amount > this.limit) return false;
+    await saved;
+    this.used += amount;
+    return true;
+  }
+}
+```
+
+```text
+✗ Quota.take
+  Precondition failed calling Quota invariant at exit
+```
+
+Two calls can both pass the test before one of them adds its amount. Write `this.used += amount` before the `await`, or repeat the test after it.
+
+- **`this.x = await e` writes the field after the wait,** so the check knows its value until the next `await`. `this.x += await e`, `this.a.x = await e` and an `await` inside another expression are rejected. Give the value a name first: `const value = await e;`.
+- **A postcondition reads `this` only in `old(...)`,** as in `@ensures result === old(this.count)`, because more code can run before the caller goes on. Write the whole path in it, as in `old(this.a.b)`. What the object keeps belongs in the `@invariant`. `@snapshot` and `@preserves` are rejected.
+- **Parameters and results** are numbers, bigints, booleans and strings. A parameter can also be a promise of one, if no checked method calls the method.
+- **`await this.load(x)` runs the body of `load`,** like any call of a method. Without `await` or `return` the call is rejected, and so is a call from a method that is not `async`, a constructor or a getter.
+- **Fields** hold numbers, bigints, booleans, strings or objects of a class. A method that uses an array, a `Map` or a `Set` in a field is rejected if it is `async`.
+- **A write to a field that an invariant uses** has to go through `this` or an object that the method makes.
+- **In a loop with an `await`,** repeat the class invariant in the `@invariant` of the loop, unless the loop runs a fixed number of times.
+- **These are rejected too:** `Promise.all`, a method that a subclass overrides or that overrides another one, and an async function with `@trusted`.
+
 ## Check class methods in isolation
 
 Use `rts check --isolated Box.js` or `verify(['Box.js'], { isolated: true })` to check JSDoc contracts in a larger JavaScript file.
