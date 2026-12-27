@@ -1,19 +1,30 @@
 import ts from 'typescript';
-import { arrayType, type Policy } from './declared-sorts.js';
+import { arrayType, nilOf, type Policy } from './declared-sorts.js';
 import {
   isGeneric,
   isNullable,
+  nullable,
   sortParts,
   sourceNames,
   type Expr,
   type Location,
+  type Nullable,
   type Shape,
   type Sort,
   type Param,
   type When,
 } from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
-import { elementFields, elementShape, members, membersOf, presentType, recordShape, type Reading } from './records.js';
+import {
+  elementFields,
+  elementShape,
+  maybeElement,
+  members,
+  membersOf,
+  presentType,
+  recordShape,
+  type Reading,
+} from './records.js';
 import { numeric } from './scalar.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
@@ -32,9 +43,17 @@ function kinds({ sort, refinement }: Shape[number], policy: Policy): string | un
 
 const nilOnly = /^(null|undefined)(\|undefined)?$/;
 
-/** The fields of a tagged union of object types, or undefined for any other type. */
-export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
-  const types = type ? membersOf(type, checker) : [];
+/** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */
+export function taggedShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  nil = false,
+): Shape | undefined {
+  const { Null, Undefined } = ts.TypeFlags;
+  const types = (type ? membersOf(type, checker) : []).filter(
+    (member) => !nil || !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
+  );
   if (types.length < 2) return;
   if (!types.every((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object)) return;
   const shapes = types.map((member) => recordShape(member, checker, policy)!);
@@ -64,8 +83,7 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
     { name: tag, sort, refinement: tags.join('|'), tag: true },
     ...names.flatMap((name): Shape => {
       const fields = named(name);
-      // A read of any other field is an error. See `recordPath`.
-      if (name === tag || typeof fields.find((f) => f)!.sort !== 'string') return [];
+      if (name === tag) return [];
       const alike = (given: typeof fields): Shape | undefined => {
         const field = given.find((f) => f);
         if (!field || !given.every((f) => !f || JSON.stringify(f) === JSON.stringify(field))) return;
@@ -74,6 +92,8 @@ export function taggedShape(type: ts.TypeNode | undefined, checker: ts.TypeCheck
       };
       const same = alike(fields);
       if (same) return same;
+      // A read of such a field is an error. See `recordPath`.
+      if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
       const cases = fields.flatMap((f, i) =>
         f ? [{ refinement: kinds(f, policy), when: { tag, sort, values: tags[i]! } }] : [],
       );
@@ -101,8 +121,11 @@ export function elementsShape(
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
-  const union = element && taggedShape(element, checker, policy);
-  return union ? elementFields(union, element!) : elementShape(type, checker, policy);
+  const union = element && taggedShape(element, checker, policy, true);
+  if (!union) return elementShape(type, checker, policy);
+  const fields = elementFields(union, element!);
+  const nil = nilOf(checker.getTypeFromTypeNode(element!));
+  return nil.null || nil.undefined ? maybeElement(fields, nullable('boolean', nil) as Nullable) : fields;
 }
 
 /** The fields of an object that can be null or undefined. */

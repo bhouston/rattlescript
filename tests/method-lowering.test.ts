@@ -1375,7 +1375,6 @@ class Target {
     ['if (flat.x === undefined) return this;', 'Flat|Deep', "Unknown or unsupported variable 'undefined'"],
     ['', 'Flat|Positive', 'Expected a parameter with a supported JSDoc type'],
     ['', 'Flat|Array<Flat>', 'Expected a parameter with a supported JSDoc type'],
-    ['', 'Flat|null', 'Expected a parameter with a supported JSDoc type'],
   ])('rejects %s with %s', async (body, type, message) => {
     await expect(check(vectors('@ensures true', body, type), 'Target.copy')).rejects.toThrow(message);
   });
@@ -1731,6 +1730,12 @@ ${pair(same + '\n' + tags, body)}`;
       'Cannot name',
     ],
     ['a local that changes', '@writes this.scale', 'let o = this; o = other; o.scale = 1;', 'Cannot name the object'],
+    [
+      'a field of a new object that leads to another',
+      '@writes none',
+      'const s = new Slot(other); s.held.scale = 1;',
+      'Cannot name',
+    ],
     ['a constructor', '@writes this.scale', 'const s = new Slot(other);', 'Cannot name the object in a write of scale'],
     ['an element', '@requires this.elements.length === 2\n@writes none', 'this.elements[0] = 1;', 'in a write of 0'],
   ])('reject %s', async (_, tags, body, message) => {
@@ -1740,7 +1745,6 @@ ${pair(same + '\n' + tags, body)}`;
 
 test.each([
   ['s', 'Expected a parameter with a supported JSDoc type'],
-  ['{Pair|null} s', 'Expected a parameter with a supported JSDoc type'],
   ['{number|boolean} s', 'Expected a parameter with a supported JSDoc type'],
 ])('rejects a parameter %s', async (param, message) => {
   await expect(check(pair(same, 'return this;', '@param ' + param), 'Pair.change')).rejects.toThrow(message);

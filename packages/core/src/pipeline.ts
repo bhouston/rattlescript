@@ -226,11 +226,22 @@ const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
 const undefinedName = ({ code }: ts.Diagnostic) => code === 2304 || code === 2552;
 // The same for a name that TypeScript knows from Node.js, a later ECMAScript version or the DOM.
 const libraryName = ({ code }: ts.Diagnostic) => [2580, 2583, 2584, 2591].includes(code);
-// A generic type without type arguments, such as `{Array}`, or an unknown namespace.
+// A generic type without type arguments, such as `{Promise}`, or an unknown namespace.
 const incompleteType = ({ code }: ts.Diagnostic) => [2314, 2707, 2503].includes(code);
 // Errors about one type name. TypeScript repeats them at each use, so none of them can stand for an error elsewhere.
 const typeName = (error: ts.Diagnostic) => incompleteType(error) || undefinedName(error) || libraryName(error);
 const errorText = ({ file, start, length }: ts.Diagnostic) => file?.text.slice(start!, start! + length!) ?? '';
+
+const inClass = (node: ts.Node, offset: number): boolean =>
+  ts.isClassLike(node) ||
+  !!ts.forEachChild(node, (child) => child.pos <= offset && offset < child.end && inClass(child, offset));
+// `{Array}` in a comment of a .js file. TypeScript reads it as `any[]`, and reports it only if `noImplicitAny` is on.
+// The methods of a class cannot use such an array.
+const bareArray = (source: ts.SourceFile, error: ts.Diagnostic) =>
+  error.code === 2314 &&
+  errorText(error) === 'Array' &&
+  javascriptFile.test(source.fileName) &&
+  !inClass(source, error.start!);
 
 // Convert a type error, with a hint for a name whose import an isolated check leaves out.
 function typeError(error: ts.Diagnostic, imported?: ReadonlySet<string>): Diagnostic {
@@ -261,6 +272,7 @@ function typeErrors(program: ts.Program, source: ts.SourceFile) {
   return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
     (error) =>
       !(error.code === 8013 && inClause(source, error.start!)) &&
+      !bareArray(source, error) &&
       !(typeName(error) && inReplacedParam(source, error.start!)),
   );
 }

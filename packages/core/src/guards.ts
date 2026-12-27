@@ -44,6 +44,8 @@ function scalar(name: string, sort: string): string {
         .join(' && ') || 'true'
     );
   switch (sort) {
+    case 'unknown':
+      return 'true';
     case 'number':
       return `globalThis.Number.isSafeInteger(${name})`;
     case 'float64':
@@ -397,13 +399,18 @@ export function guardExports(
     // A clause reads a Set as the array of its values, and a Map as an array of objects with a key and a value.
     const maps = (fn.records ?? []).filter((r) => r.map).map((r) => r.name);
     const sets = [...fn.params.filter((p) => p.set).map((p) => p.name), ...maps];
+    const unlessNil = (name: string) =>
+      (record(name)?.nil ?? fn.params.find((p) => p.name === name)?.when) ? `${name} == null ? ${name} : ` : '';
     const listed = (name: string) =>
       maps.includes(name)
         ? `[...globalThis.Map.prototype.entries.call(${name})].map(([key, value]) => ({ key, value }))`
         : `[...globalThis.Set.prototype.values.call(${name})]`;
     const clause = (e: Expr, kind: string, condition: (text: string) => string) => {
       const found = predicate(e);
-      const text = found && sets.length ? `((${sets.join(', ')}) => ${found})(${sets.map(listed).join(', ')})` : found;
+      const text =
+        found && sets.length
+          ? `((${sets.join(', ')}) => ${found})(${sets.map((name) => unlessNil(name) + listed(name)).join(', ')})`
+          : found;
       if (text) return `if (!(${condition(text)})) ${failure(e.loc, kind + ' failed')}`;
       const hint = quantified(e)
         ? '. Quantifiers and helpers such as noNaN do not run. Use every or some on an array'

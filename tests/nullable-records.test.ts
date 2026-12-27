@@ -90,9 +90,6 @@ describe('tests and reads', () => {
       'return v && v.length > 1 ? 1n : 0n;',
       "TypeScript accepts values such as '' and 0",
     ],
-    ["v: { k: 'a' } | { k: 'b' } | null", 'return 0n;', 'without null and undefined'],
-    ["v?: { k: 'a' } | { k: 'b' }", 'return 0n;', 'plain object parameter can be optional'],
-    ["v: ({ k: 'a' } | { k: 'b' } | null)[]", 'return 0n;', 'null or undefined need the type of one plain object'],
     [
       'v: ({ a?: bigint } | null)[]',
       'return v.some((x) => !x) ? 1n : 0n;',
@@ -304,7 +301,6 @@ function named(p?: Props): number { return p ? 1 : 0; }
     ['p?: Props', 'number', "return typeof p?.gap === 'string' ? 1 : p!.n;", 'p can be undefined'],
     ['u: any', 'string | number', 'return gapOf({ gap: u as string | number, n: 1 });', 'Precondition failed calling'],
     ['p: Props, u: any', 'string', "return typeof u === 'number' ? 'n' : `${u}`;", kinds],
-    ["p?: { kind: 'n'; v: number } | { kind: 's'; v: string }", 'number', 'return p ? 1 : 0;', 'can be optional'],
   ])('refuses f(%s): %s { %s }', async (param, result, body, message) => {
     const { verified, messages } = await f(param, result, body);
     expect(verified).toBe(false);

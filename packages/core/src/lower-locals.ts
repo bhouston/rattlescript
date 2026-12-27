@@ -22,7 +22,15 @@ import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { heldRecord } from './generic-fields.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
-import { chained, createdLocal, missingLocal, moveLocal, objectLocal, unnamed } from './record-results.js';
+import {
+  chained,
+  createdLocal,
+  undefinedLocal,
+  missingLocal,
+  moveLocal,
+  objectLocal,
+  unnamed,
+} from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
@@ -41,12 +49,13 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
     const record =
       !ghost &&
-      d.initializer &&
-      (parsedLocal(lowering, d, scope) ??
-        missingLocal(lowering, d, scope) ??
-        objectLocal(lowering, d, scope) ??
-        createdLocal(lowering, d, scope) ??
-        recordLocal(lowering, d, scope));
+      (undefinedLocal(lowering, d, scope) ??
+        (d.initializer &&
+          (parsedLocal(lowering, d, scope) ??
+            missingLocal(lowering, d, scope) ??
+            objectLocal(lowering, d, scope) ??
+            createdLocal(lowering, d, scope) ??
+            recordLocal(lowering, d, scope))));
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;
@@ -100,16 +109,17 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       return split;
     }
     const note = d.type ?? ts.getJSDocType(d);
-    // The first element does not show that others can be null or undefined, so the declared type decides.
+    // The first element does not show that others can have another type, so the declared type decides.
     const plain = arraySort(note, checker, policy, 'parameter');
-    const target = plain && isNullable(elementSort(plain)) ? plain : arraySort(note, checker, policy);
+    const wide = plain && (plain === 'unknown[]' || isNullable(elementSort(plain)));
+    const target = wide ? plain : arraySort(note, checker, policy);
     const before: Stmt[] = [];
     const array =
       !ghost && arrayValue(lowering, d.initializer, scope, executable, target, false, chained(lowering, scope, before));
     if (array) {
       scalarOnly(false);
       if (flags !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
-      if (lowering.nullable) refuseAny(d, checker);
+      if (lowering.nullable) refuseAny(d, checker, array.sort);
       scope.set(name, array.sort);
       return [...before, { loc: location(d), kind: 'const', name, expr: array.expr } as Stmt];
     }

@@ -58,6 +58,7 @@ import {
   classInvariants,
   type ClassRef,
   hasMethodCall,
+  isContainer,
   numberElement,
   type Overridable,
   isStaticMember,
@@ -73,13 +74,13 @@ import { constant, type Constants } from './module-scope.js';
 import { moduleWrites, wrapper } from './module-writes.js';
 import { recordResult } from './record-results.js';
 import { fieldArrays, leaves, maybeOf, members } from './records.js';
-import { elementsShape } from './tagged-unions.js';
 import { isGlobal } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
+import { checked as withCheck, elementsShape } from './tagged-unions.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
 import { Scratch } from './scratch.js';
-import { binary, compoundOperator, type ObjectType, type Typed } from './scalar.js';
+import { binary, compoundOperator, truth, type ObjectType, type Typed } from './scalar.js';
 import { listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -239,6 +240,9 @@ type Access = {
 };
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
+/** The path of an object that a method made with `new`, with a number. Other objects can have it since. */
+const local = '#made';
+const isMade = (path = '') => path.startsWith(local) && !path.includes('.');
 /** What an assignment writes. The id names its temporaries. */
 type Place = { object: Expr; key: string; index?: Expr; declared: Declared; id: number };
 /**
@@ -299,10 +303,25 @@ function present(type: ts.TypeNode): ts.TypeNode | undefined {
   return rest.length === 1 ? rest[0] : undefined;
 }
 
+/** `a ?? b` or `a || b`. */
+const isFallback = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) && /^(?:\?\?|\|\|)$/.test(node.operatorToken.getText());
+
 /** Whether a caller can leave the argument out, which gives undefined. A tag can say so with `[x]`. */
 const canBeOmitted = (param: ts.ParameterDeclaration) =>
   !param.initializer &&
   (canBeUndefined(ts.getJSDocType(param)) || ts.getJSDocParameterTags(param).some((tag) => tag.isBracketed));
+
+/** What a parameter can be instead of a value, if it can be only one of null and undefined. */
+function missingKind(param: ts.ParameterDeclaration): 'null' | 'undefined' | undefined {
+  const type = ts.getJSDocType(param);
+  const none = !!type && unionMembers(type).includes('null');
+  const omitted = canBeOmitted(param);
+  return none === omitted ? undefined : none ? 'null' : 'undefined';
+}
+
+/** Whether a parameter has `null` as its default. */
+const isNullByDefault = ({ initializer }: ts.ParameterDeclaration) => initializer?.kind === ts.SyntaxKind.NullKeyword;
 
 /** Whether a parameter without a default is a scalar that can be undefined. */
 function optionalScalar(param: ts.ParameterDeclaration): boolean {
@@ -544,6 +563,10 @@ function lowerWith(
       const declared = given && declaredType(given);
       return { declared, supported: declared?.sort === 'object', problem: undefined };
     }
+    const nil = param && (!param.initializer || isNullByDefault(param)) && missingKind(param);
+    const object = nil && declaredType(present(node));
+    if (object && object.type && object.known && !object.union && !object.unsure)
+      return { declared: { ...object, nil, nullable: nil === 'null' }, supported: true, problem: undefined };
     const { declaration, checker } = withContract(sources, method);
     const copy = param ? declaration.parameters[method.parameters.indexOf(param)]! : declaration;
     const array = arrayType(param ? ts.getJSDocType(copy) : returnType(copy), checker);
@@ -1091,13 +1114,20 @@ function lowerWith(
       // An omitted string is a field of the receiver.
       const fallback = defaultOf(method, param);
       const optional = !fallback && optionalScalar(param);
-      const omitted = !fallback && !optional && canBeOmitted(param);
-      if ((!given?.supported && !optional) || omitted || declared?.nullable)
+      const nil = declared?.nil;
+      const omitted = !fallback && !optional && !nil && canBeOmitted(param);
+      if ((!given?.supported && !optional) || omitted || (declared?.nullable && !nil))
         fail(
           param,
           omitted
-            ? 'Only a number, bigint, boolean or string can be undefined here. Give the parameter a default, such as `new C()` for an object of a class'
+            ? 'Only a number, bigint, boolean, string or an object of a class can be undefined here, and an object cannot be null too. Give the parameter a default, such as `new C()`'
             : (given?.problem ?? 'Expected a parameter with a supported JSDoc type'),
+        );
+      const name = param.name.getText();
+      if (nil && some(method.body!, (node) => isObjectDefault(node) && node.left.text === name))
+        fail(
+          param,
+          `The default of ${name} must be its first use. Put it at the start of the body, and do not name ${name} in the contract`,
         );
       nullable ||= optional;
       const fields = ts.isMethodDeclaration(method) ? methods.stringFields(type) : undefined;
@@ -1110,11 +1140,12 @@ function lowerWith(
       }
       const created = declared?.type && !declared.union && methods.freshDefault(fallback, method);
       const fresh = !!created && methods.sameType(created, declared.type!);
-      if (fallback && !scalarDefault(param) && !readsField && !fresh && !(declared?.array && isEmptyArray(fallback)))
+      const stands = nil && isNullByDefault(param);
+      const empty = declared?.array && fallback && isEmptyArray(fallback);
+      if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty)
         fail(param, 'Unsupported parameter default');
       if (fresh && !expanded) newDefaults.push(created);
-      const name = param.name.getText();
-      if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name });
+      if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name, ...(nil && { nil }) });
       params.push({
         name,
         sort:
@@ -1122,6 +1153,7 @@ function lowerWith(
             ? 'number'
             : (!optional && declared?.sort) || parameterSort(declaration.parameters[i]!, checker, policy, optional),
         ...(declared?.class && { class: declared.class }),
+        ...(nil && { nullable: nil }),
       });
     }
     const stored = records.filter(({ name }) => name.startsWith('this.'));
@@ -1238,6 +1270,7 @@ function lowerWith(
       const { loc } = self.expr;
       const known = root === 'this' ? self.object : objects.get(root);
       if (!key || !known) return fail(method, `Expected paths to fields in @${tag}`);
+      if (known.nil) fail(method, `${root} can be ${known.nil}, so its fields are unsupported in @${tag}`);
       const param: Typed = { sort: 'object', expr: { kind: 'var', name: root, loc }, object: known };
       const object = keys.reduce((from, step) => load(from, step, use(from, step, method), loc), param);
       return { object, key, declared: use(object, key, method) };
@@ -1249,12 +1282,116 @@ function lowerWith(
       return { object: object.expr, field: key, path };
     }
 
+    /** A parameter for an object that can be null or undefined, for a place that takes both. */
+    function optional(lowering: Lowering, node: ts.Expression, scope: Scope): (Typed & { nil: string }) | undefined {
+      if (ts.isParenthesizedExpression(node)) return optional(lowering, node.expression, scope);
+      if (!ts.isIdentifier(node) || given?.has(node.text)) return;
+      const name = lowering.irName(node);
+      const { nil, ...object } = objects.get(name) ?? {};
+      if (!nil || scope.get(name) !== 'object') return;
+      return { sort: 'object', expr: { kind: 'var', name, loc: location(node) }, object, nil };
+    }
+
+    const isNil = (op: '===' | '!==', left: Expr): Expr => {
+      const { loc } = left;
+      return { kind: 'binary', op, left, right: { kind: 'null', loc }, loc };
+    };
+
+    /** The same object, where it is there. */
+    const there = (lowering: Lowering, value: Typed, message: string): Typed => ({
+      ...value,
+      expr: withCheck(lowering.freshCallbackBinding(), value.expr, isNil('!==', value.expr), message, value.expr.loc),
+    });
+
+    /** `===`, `!==`, `==` or `!=` with a parameter for an object that can be null or undefined. */
+    function compareOptional(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      if (!ts.isBinaryExpression(node)) return;
+      const op = node.operatorToken.getText();
+      if (!/^[!=]==?$/.test(op)) return;
+      const [a, b] = [node.left, node.right].map((side) => optional(lowering, side, scope));
+      const param = a ?? b;
+      if (!param) return;
+      const loc = location(node);
+      const other = a ? node.right : node.left;
+      const strict = op.length === 3;
+      const none = other.kind === ts.SyntaxKind.NullKeyword ? 'null' : isUndefined(other) ? 'undefined' : undefined;
+      let expr: Expr;
+      if (none) expr = strict && none !== param.nil ? { kind: 'literal', value: false, loc } : isNil('===', param.expr);
+      else {
+        const value = (a && b) ?? lowering.expression(other, scope, mode);
+        if (!value.object?.known && value.object?.path !== 'this')
+          return fail(node, 'Expected null, undefined or an object of a class');
+        const same: Expr = { kind: 'binary', op: '===', left: param.expr, right: value.expr, loc };
+        // One object stands for null and undefined, and anything else that is missing is null.
+        const kinds = a && b ? a.nil === b.nil : param.nil === 'null';
+        expr = kinds || !strict ? same : { kind: 'binary', op: '&&', left: isNil('!==', param.expr), right: same, loc };
+      }
+      return { sort: 'boolean', expr: op[0] === '!' ? { kind: 'unary', op: '!', operand: expr, loc } : expr };
+    }
+
+    /** `x ?? y` or `x || y` for a parameter x for an object that can be null or undefined. */
+    function fallbackObject(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      const param = isFallback(node) && optional(lowering, node.left, scope);
+      if (!param) return;
+      const { right } = node as ts.BinaryExpression;
+      if (some(right, ts.isCallOrNewExpression))
+        fail(right, 'A call is unsupported here. Test the parameter with if and call in the branch');
+      const other = lowering.expression(right, scope, mode);
+      const [type, second] = [param.object!.type, other.object?.type];
+      if (!type || !second || !methods.sameType(type, second)) return fail(right, 'Expected the declared class');
+      const { expr } = param;
+      const object = { ...param.object, path: undefined };
+      return {
+        sort: 'object',
+        expr: { kind: 'conditional', test: isNil('!==', expr), yes: expr, else: other.expr, loc: location(node) },
+        object,
+      };
+    }
+
+    /** The object before the `?.` of a chain, and whether it is there. */
+    function skipped(lowering: Lowering, chain: ts.Expression, scope: Scope, mode: Mode) {
+      if (!ts.isOptionalChain(chain)) return;
+      let link: ts.Expression = chain;
+      while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
+      if (!isAccess(link) || !lowering.skips(link) || hasMethodCall(link.expression)) return;
+      if (!refers(lowering, link.expression, scope, mode)) return;
+      const { object, expr } =
+        optional(lowering, link.expression, scope) ?? lowering.expression(link.expression, scope, mode);
+      if (!object?.known) return;
+      return { link, test: isNil('!==', expr) };
+    }
+
+    /** `p?.x ?? y`, or `p?.x` where only its truth matters. */
+    function chained(
+      lowering: Lowering,
+      node: ts.Expression,
+      scope: Scope,
+      mode: Mode,
+      condition: boolean,
+    ): Typed | undefined {
+      const nullish = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
+      if (!nullish && !condition) return;
+      const chain = nullish ? node.left : node;
+      const found = skipped(lowering, chain, scope, mode);
+      if (!found) return;
+      const { link, test } = found;
+      const loc = location(node);
+      const value = lowering.chain('', link, () => lowering.expression(chain, scope, mode, { condition }));
+      if (!nullish) {
+        const right = truth(value, node, fail);
+        return { sort: 'boolean', expr: { kind: 'binary', op: '&&', left: test, right, loc } };
+      }
+      if (value.sort === 'object' || isNullable(value.sort)) return fail(node, 'Expected a plain value before ??');
+      const other = convert(lowering.expression(node.right, scope, mode), value.sort, node.right);
+      return { sort: value.sort, expr: { kind: 'conditional', test, yes: value.expr, else: other, loc } };
+    }
+
     /** What a call can rely on if it can run an override: only the fields in `@writes` change. */
     function anyOverride(): Stmt[] {
       const unsupported = (what: string) =>
         fail(method, `${what} in the contract of ${labelOf(method)}, which a subclass overrides`);
       if (views.views.size || layout) unsupported('A Float64Array is unsupported');
-      if (arrayResult || missing || result?.nullable) unsupported('This result type is unsupported');
+      if (arrayResult || missing) unsupported('This result type is unsupported');
       const lists = { reads: permissionOf(method, 'reads'), writes: permissionOf(method, 'writes') };
       // Without a list, the overrides can read anything.
       if (!lists.reads) accesses.push({ key: 'any field', kind: 'read' });
@@ -1284,10 +1421,9 @@ function lowerWith(
           ? [{ kind: 'return', expr: expr.right, loc } as const]
           : [];
       });
-      return [
-        ...changes,
-        same[0] ?? unsupported('Without `@ensures result === this`, an object as the result is unsupported'),
-      ];
+      if (same[0]) return [...changes, same[0]];
+      fn.someObject = { class: result!.class };
+      return changes;
     }
 
     /** Run an override with the arguments of this method. */
@@ -1315,6 +1451,8 @@ function lowerWith(
               initial && ts.isNumericLiteral(initial)
               ? integer(Number(initial.text), loc)
               : reject(`${name} is no parameter of ${labelOf(method)}`));
+        if (value.object?.nil && value.object.nil !== annotated(target, param)?.declared?.nil)
+          reject(`its parameter ${name} cannot be ${value.object.nil}`);
         if (value.object?.path) paths.set(name, value.object.path);
         return assigned(value, { ...annotated(target, param)?.declared, sort: sort as Sort }, param);
       });
@@ -1322,7 +1460,8 @@ function lowerWith(
         ...accessed.get(given.fn)!.map((access) => {
           const [root, ...rest] = access.root?.split('.') ?? [];
           const from = root && paths.get(root);
-          return { ...access, root: root === fresh ? access.root : from && [from, ...rest].join('.') };
+          const own = root === fresh || isMade(access.root);
+          return { ...access, root: own ? access.root : from && [from, ...rest].join('.') };
         }),
       );
       const clauses = clausesOf(target, 'requires');
@@ -1364,12 +1503,14 @@ function lowerWith(
     function refers(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): boolean {
       if (lowering.parts.has(node)) return false;
       const inner = (child: ts.Expression) => refers(lowering, child, scope, mode);
-      if (ts.isParenthesizedExpression(node) || isAccess(node)) return inner(node.expression);
+      if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || isAccess(node))
+        return inner(node.expression);
       if (ts.isIdentifier(node)) {
         const name = lowering.irName(node);
         return scope.get(name) === 'object' || !!objects.get(name)?.missing || !!global(node, mode);
       }
       if (ts.isNewExpression(node)) return !!made(node);
+      if (isFallback(node)) return !!optional(lowering, node.left, scope);
       if (!ts.isCallExpression(node)) return node.kind === ts.SyntaxKind.ThisKeyword;
       const entry = entryValue(node, mode);
       if (entry) return inner(entry);
@@ -1387,13 +1528,15 @@ function lowerWith(
       mode: Mode,
       kind: Access['kind'] = 'read',
     ): Omit<Place, 'id' | 'object'> & { object: Typed } {
-      if (node.questionDotToken) fail(node, 'Optional access is unsupported here');
+      if (lowering.skips(node)) fail(node, 'Optional access is unsupported here');
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
       const object = lowering.expression(node.expression, scope, mode);
       const path = object.object?.path;
       if (ts.isPropertyAccessExpression(node)) {
         const key = node.name.text;
         const type = object.object?.type;
+        if (kind === 'write' && key === 'length' && type && isContainer(type))
+          fail(node, 'A write to the length of an array parameter is unsupported');
         const own = type && classSequences(type);
         const states = (kind: 'arrays' | 'capacities') =>
           sequences[kind].has(path + '.' + key) || own?.[kind].has('this.' + key);
@@ -1427,7 +1570,7 @@ function lowerWith(
         // A permission names the field that holds the view.
         const [, owner, field] = /^(.+)\.(\w+)$/.exec(path ?? '') ?? [];
         if (!mode.inContract || inLoop(node))
-          accesses.push({ root: owner, key: field ?? '#cells', kind, element: true });
+          accesses.push({ root: owner, key: field ?? '#view cells', kind, element: true });
         return { object, key: element(slot(node)), index, declared: number };
       }
       const index = fixed(node.argumentExpression);
@@ -1452,6 +1595,7 @@ function lowerWith(
 
     /** The map that an expression reads, and the mode of the read. */
     function mapOf(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      if (ts.isNonNullExpression(node)) return mapOf(lowering, node.expression, scope, mode);
       if (node.kind === ts.SyntaxKind.SuperKeyword || hasMethodCall(node) || !refers(lowering, node, scope, mode))
         return;
       const value = lowering.expression(node, scope, mode);
@@ -1473,7 +1617,7 @@ function lowerWith(
       if (!ts.isPropertyAccessExpression(access)) return;
       const map = mapOf(lowering, access.expression, scope, mode);
       if (!map) return;
-      if (access.questionDotToken || (ts.isCallExpression(node) && node.questionDotToken))
+      if (lowering.skips(access) || (ts.isCallExpression(node) && node.questionDotToken))
         fail(node, 'Optional access is unsupported here');
       if (access === node) found.numeric = true;
       return mapRead(mapUse(lowering, scope, node), node as ts.CallExpression | ts.PropertyAccessExpression, map, mode);
@@ -1518,7 +1662,7 @@ function lowerWith(
     /** Whether a map stays where it is: a method of it is called, or it is compared. */
     function keepsMap(node: ts.Expression): boolean {
       const { parent } = node;
-      if (ts.isParenthesizedExpression(parent)) return keepsMap(parent);
+      if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return keepsMap(parent);
       if (ts.isCallExpression(parent))
         return parent.arguments[0] === node && !!entryValue(parent, postcondition) && keepsMap(parent);
       return (
@@ -1708,7 +1852,8 @@ function lowerWith(
       } else if (!ts.isIdentifier(left) || !scope.has(lowering.irName(left))) return;
       else if (isNullable(scope.get(lowering.irName(left)))) return;
       // A type that the class does not know can include undefined.
-      else if (objects.get(lowering.irName(left))?.unsure || objects.get(lowering.irName(left))?.missing) return;
+      const { unsure, missing, nil } = objects.get(lowering.irName(left)) ?? {};
+      if (unsure || missing || nil) return;
       if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return false;
       if (operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) return true;
     }
@@ -1979,7 +2124,7 @@ function lowerWith(
       const callee = node.expression as ts.PropertyAccessExpression | ts.Identifier;
       const name = callee.getText();
       if (
-        (ts.isPropertyAccessExpression(callee) && callee.questionDotToken) ||
+        (ts.isPropertyAccessExpression(callee) && lowering.skips(callee)) ||
         (ts.isCallExpression(node) && node.questionDotToken) ||
         node.typeArguments
       )
@@ -2034,11 +2179,13 @@ function lowerWith(
         const arg = node.arguments?.[i];
         const initializer = defaultOf(target, param);
         const omitted = !arg || (ts.isIdentifier(arg) && arg.text === 'undefined' && !scope.has(lowering.irName(arg)));
-        if (omitted && optionalScalar(param)) return { omitted };
+        const nil = !initializer && annotated(target, param)?.declared?.nil;
+        if (omitted && (optionalScalar(param) || nil === 'undefined')) return { omitted };
         const written =
           omitted && !initializer && ts.isMethodDeclaration(target) && overloadDefault(target, name.getText());
         if (part && omitted)
           fail(node, `A subclass overrides ${labelOf(target)} and can have another default. Write every argument`);
+        if (omitted && isNullByDefault(param) && annotated(target, param)?.declared?.nil) return { omitted };
         return {
           arg:
             (omitted ? (initializer ?? written) : arg) || fail(node, 'Expected every argument of ' + callee.getText()),
@@ -2076,23 +2223,32 @@ function lowerWith(
       const actuals = args.map(({ arg, omitted }, i) => {
         const { name, sort: kind } = formals[i]!;
         const sort = kind as Sort;
+        const type = annotated(target, target.parameters[i]!)?.declared;
+        const known = type?.nil && arg && optional(lowering, arg, scope);
         // A default can read a field of the receiver and the arguments before it.
         const value: Typed = !arg
-          ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc: location(node) } }
-          : omitted
-            ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
-            : lowering.expression(arg, scope, mode);
+          ? type?.nil
+            ? { sort, expr: { kind: 'null', loc: location(node) } }
+            : { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc: location(node) } }
+          : known && known.nil === type.nil
+            ? known
+            : omitted
+              ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
+              : lowering.expression(arg, scope, mode);
         // It is evaluated after the calls in the arguments, and each of them runs once.
         if (arg && omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
           fail(node, 'Unsupported default after another call');
         paths.set(name, value.object?.path);
-        const type = annotated(target, target.parameters[i]!)?.declared;
-        const expr = assigned(value, { ...type, sort }, arg ?? node);
+        const passed = !arg && type?.nil ? value.expr : assigned(value, { ...type, sort }, arg ?? node);
+        // Null would be another value there than the one that the parameter can have.
+        const whole = arg && type?.nil === 'undefined' && value !== known;
+        const expr = whole ? there(lowering, { ...value, expr: passed }, `${arg.getText()} can be null`).expr : passed;
         values.set(name, { sort, expr });
         return expr;
       });
       // A callee that calls itself has this list, and the engine rejects it.
       const moved = (path?: string) => {
+        if (isMade(path)) return path;
         const [param, ...rest] = path?.split('.') ?? [];
         const from = param && paths.get(param);
         return from && [from, ...rest].join('.');
@@ -2115,14 +2271,35 @@ function lowerWith(
           name: body.name,
           args: [...(receiver ? [receiver.expr] : []), ...actuals],
         },
-        ...(body.sort === 'object' && { object: reference(result!) }),
+        ...(body.sort === 'object' && {
+          object: { ...reference(result!), ...(created && { path: local + temporaries++ }) },
+        }),
       };
     }
 
-    function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+    function expression(
+      lowering: Lowering,
+      node: ts.Expression,
+      scope: Scope,
+      mode: Mode,
+      condition = false,
+    ): Typed | undefined {
       const loc = location(node);
       const argument = given && ts.isIdentifier(node) && given.get(node.text);
       if (argument) return argument;
+      const param = ts.isIdentifier(node) && optional(lowering, node, scope);
+      if (param)
+        return condition
+          ? { sort: 'boolean', expr: isNil('!==', param.expr) }
+          : there(lowering, param, `${node.getText()} can be ${param.nil}`);
+      // It does nothing at run time. A use of the value has to prove that there is one.
+      if (ts.isNonNullExpression(node) && refers(lowering, node.expression, scope, mode))
+        return lowering.expression(node.expression, scope, mode);
+      const chosen =
+        compareOptional(lowering, node, scope, mode) ??
+        fallbackObject(lowering, node, scope, mode) ??
+        chained(lowering, node, scope, mode, condition);
+      if (chosen) return chosen;
       if (isMethod && node.kind === ts.SyntaxKind.ThisKeyword) return { ...self, expr: { ...self.expr, loc } };
       const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
       if (shared) return shared;
@@ -2179,7 +2356,7 @@ function lowerWith(
       );
       if (value) return value;
       const { object, key, index, declared } = place(lowering, node, scope, mode);
-      if (declared.map && !keepsMap(node))
+      if (declared.map && !condition && !keepsMap(node))
         fail(
           node,
           `The ${declared.map.name} in ${key} can only be used where it is, as in ${node.getText()}.has(key). Any other use, such as an argument, a local or a result, is unsupported`,
@@ -2248,7 +2425,9 @@ function lowerWith(
         if (index && targets.length > 1) fail(node, 'Expected only fields in a chained assignment');
         return { object: object.expr, key, index, declared, id: temporaries++ };
       });
-      return assign(places, value, right);
+      // A field that can be null takes the parameter as it is.
+      const given = !op && places.every(({ declared }) => declared.nullable) && optional(lowering, right, scope);
+      return assign(places, given && given.nil === 'null' ? () => given : value, right);
     }
 
     /** Write a value to the places from right to left. */
@@ -2506,10 +2685,21 @@ function lowerWith(
         accesses.push({ root: 'this', key, kind: 'write' });
         return [{ kind: 'write', object: self.expr, field: key, loc }];
       }
-      const map = !optional && mapOf(lowering, callee.expression, scope, {});
+      const chain = !effect.questionDotToken && callee.questionDotToken && skipped(lowering, effect, scope, {});
+      if (chain)
+        return [
+          {
+            kind: 'if',
+            test: chain.test,
+            yes: lowering.chain('', chain.link, () => statement(lowering, node, scope)!),
+            else: [],
+            loc,
+          },
+        ];
+      const map = (!optional || !lowering.skips(callee)) && mapOf(lowering, callee.expression, scope, {});
       if (map) {
         const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
-        accesses.push({ root, key: key ?? '#map', kind: 'write', element: true });
+        accesses.push({ root, key: key ?? '#map entries', kind: 'write', element: true });
         changesMap = true;
         return mapUpdate(mapUse(lowering, scope, effect), effect, map, temporaries++);
       }
@@ -2689,7 +2879,7 @@ function lowerWith(
     );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
-  const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh);
+  const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
   const shared = used.find(
@@ -2715,7 +2905,8 @@ function lowerWith(
     // changes only together with its length.
     const visible = (key: string) => [key.replace('.kind', ''), ...(key.startsWith('#') ? ['length'] : [])];
     const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).flatMap(visible)));
-    const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
+    const fixed = (path?: string) =>
+      !path?.startsWith(local) && path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))
       fail(root, 'A write that can break the invariant of another object is unsupported in a method with a loop');
   }
@@ -2723,7 +2914,7 @@ function lowerWith(
   for (const { root: path, key, kind } of used)
     // Nobody else has the object yet. A path from it can lead to another one.
     if (path === fresh) continue;
-    else if (path && !path.startsWith(fresh)) accesses.add(path, key, kind);
+    else if (path && !path.startsWith('#')) accesses.add(path, key, kind);
     else accesses.unsupported();
   const texts = lowered.map(({ method }) => {
     let text = method.getFullText();
@@ -2779,10 +2970,10 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
     const allowed = permissionOf(method, `${kind}s`) ?? (override && kind === 'write' ? [] : undefined);
     if (!allowed) continue;
     for (const { root, key, kind: used, element } of accesses) {
-      // Nobody else has the object of a constructor yet.
-      if (used !== kind || root === fresh) continue;
+      // Nobody else has the object of a constructor yet, and no caller had one that the method made.
+      if (used !== kind || root === fresh || isMade(root)) continue;
       const [first, ...steps] = root?.split('.') ?? [];
-      if (!first || first === fresh || [...steps, ...(element ? [key] : [])].some((step) => replaced.has(step)))
+      if (!first || first.startsWith('#') || [...steps, ...(element ? [key] : [])].some((step) => replaced.has(step)))
         fail(method, `Cannot name the object in a ${kind} of ${key}`);
       if (override && !allowed.includes(root + '.' + key))
         fail(

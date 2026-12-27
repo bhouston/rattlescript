@@ -91,6 +91,21 @@ A sign guarantee alone permits infinity, for example when `Math.exp` overflows o
 
 A negative base has no guarantee, because a fractional exponent gives NaN. A zero base with a negative exponent can give either infinity, since `-0 >= 0`.
 
+### Numbers from text
+
+`parseFloat(s)`, `parseInt(s)`, `parseInt(s, radix)`, their forms on `Number`, and `Number(s)` take a string in executable code, in float64 and mixed mode. The result can be any number: `NaN` for `''` or `'px'`, an infinity for `'Infinity'`, a negative zero for `'-0'`, and a value past the safe integers for long digits. Two calls with the same text give unrelated values in a proof. Test the result before use:
+
+```ts
+/** @ensures result >= 0 */
+export function pixels(text: string): number {
+  const value = parseFloat(text);
+  return value >= 0 ? value : 0;
+}
+```
+
+- The argument has the type `string`. A value that can be `null`, `undefined` or of another type needs a test first.
+- A contract cannot call these functions. State what the code does with the number instead.
+
 ## Dates
 
 Pass a [Date](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-properties-of-the-date-prototype-object) as a parameter in mixed mode. Every getter returns NaN for an invalid date and for no other, so check for it before you use the value. The guarantees below hold for local and UTC getters.

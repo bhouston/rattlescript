@@ -33,7 +33,8 @@ Top-level functions in the same module keep the ordinary checker and its feature
 A parameter of a method can be optional, as in `step?: number`, `@param {number} [step]`, `@param {number=} step` or `@param {number|undefined} step`. A default in the tag, as in `[step=1]`, is only a comment:
 
 - A number, bigint, boolean or string is `undefined` if the caller omits it, as in a function. The method and its contract can test it, as in `step ?? 1` or `@ensures step === undefined || result === step`. A field with a declared numeric type cannot get such a parameter itself, also after a test. Store `step ?? this.step`.
-- For an object of a class, start the body with a default, as in `out ||= new Point();` or `out ??= new Point();`. It means the same as the parameter `out = new Point()`: the constructor may only store literals and its parameters, or `Number(x)` of one. No contract of the method can name `out`, and no statement before the default can.
+- An object of a class can be `undefined` or `null`, as in `other?: Point`, `other: Point | null` or `other: Point | null = null`, but not both. The method and its contract can test it, as in `if (other) this.copy(other)`, `other?.x ?? 0` or `const from = other ?? this`. Every use is proved to happen only where there is an object.
+- To make a new object if there is none, start the body with a default, as in `out ||= new Point();` or `out ??= new Point();`. It means the same as the parameter `out = new Point()`: the constructor may only store literals and its parameters, or `Number(x)` of one. No contract of the method can name `out`, and no statement before the default can.
 - A method with any other optional parameter cannot have a contract, and no checked method can call it. The other methods of the class are still checked. For a class with an `@invariant`, it is reported, because every method has to keep the invariant.
 
 For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. For a class with a constructor, RattleScript runs the constructor on an object without fields, for any arguments of the `@param` types, and checks each invariant at the end. It must establish the invariant for every argument that its `@requires` allows. RattleScript proves that `@requires` at each `new` in a checked method. The constructor of a class with a base class starts with `super(...)`, as described in [subclasses](#subclasses). If RattleScript cannot check a constructor, such as one with a statement before `super(...)`, it reports that and still checks the methods. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. This includes methods and accessors without a contract of their own. RattleScript reports each one that it cannot check, such as an `async` method. RattleScript does not check an instance created by other code, such as `Object.create`, which remains an obligation for the caller, as in isolated mode. A store outside a checked method to a field that an invariant reads, such as in a `static` method, a function, the value of a constant or a class expression, stops the methods that use the invariant: `Cannot use the invariant of Counter, because field count is changed in line 9 of main.ts by code that is not checked`. RattleScript looks for such a store in the files that it checks and those that they import, by the [rules of a project check](tsconfig.md).
@@ -199,11 +200,13 @@ The rules for an override:
 
 - **`@requires`.** It must hold wherever that of the base method does. The parameters must accept every value that those of the base method accept.
 - **`@ensures`.** Each clause of the base method must hold for the code of the override. The contract of the override can say more or less.
-- **`@writes` and `@reads`.** The override may change only the fields in the `@writes` of the base method, and without that tag none. It may read only the fields in the `@reads` of the base method, if there is one. List every field that an override changes, by its path, as in `@writes this.x, this.min.x`. If the base method itself changes a field that it does not list, the calls are rejected.
+- **`@writes` and `@reads`.** The override may change only the fields in the `@writes` of the base method, and without that tag none. It may read only the fields in the `@reads` of the base method, if there is one. List every field that an override changes, by its path, as in `@writes this.x, this.min.x`. A field of an object that the override makes itself, as in `const box = new Box(); box.x = 1;`, needs no tag. If the base method itself changes a field that it does not list, the calls are rejected.
 
 If no checked method calls `area` on a `Shape`, the two contracts can differ. For example, one can state `@ensures result === 1` and the other `@ensures result === 2`. `Shape.area` alone is verified for the objects that run it, and that says nothing about a `Square`.
 
 After a call, a field in `@writes` has an unknown value that fits the `@ensures`, where `old(this.x)` is the value before the call. The other fields keep theirs.
+
+If the result is an object, the call knows only what the `@ensures` says about it. It can be a new object, but also `this`, an argument or any other object, so after `const r = this.shape.copy()`, the store `r.x = 1` can change `this.shape.x`. `@ensures result === this` says which object it is.
 
 A call that runs one body for certain does not need this. Examples are `super.area()` and a call of a method that no subclass overrides. It [runs the code of the method](#follow-calls-between-methods).
 
@@ -216,7 +219,8 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 - The base method or an override can throw.
 - The call leaves out an argument, because the default of an override can differ.
 - The call is in a constructor, or can lead back to the method that contains it, as in a tree whose nodes call the method of their children.
-- The result is an object, unless the contract has the clause `@ensures result === this` or names a parameter in this way, or the result is an array or can be `null` or `undefined`.
+- The call is in a loop and can return a new object, in a method that can break the invariant of an object that it does not know.
+- The result is a `readonly` array or can be `undefined`, or is a number, string or boolean that can be `null`.
 - `@writes` lists a field that holds an object or an array.
 - An argument, or the object of the call, is a private constant with `@scratch` or `@fixed`, directly or through another method or function. The proof of the override takes it for another object.
 

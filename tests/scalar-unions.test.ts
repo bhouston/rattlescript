@@ -94,6 +94,7 @@ test.each([
   ['c: boolean', 'string | boolean', "return c && 'x';", "result === (c ? 'x' : false)"],
   ['x: string, n: number', 'string | number', 'return x || n;', "x === '' ? Object.is(result, n) : result === x"],
   ['x: string | null', 'string | number', 'return x ?? 2;', 'x === null ? result === 2 : result === x'],
+  ['x: string | number', 'string | number', 'return same(x);', 'Object.is(result, x)'],
   ['s: string, n: number', 'boolean', 'return (s || n) === n;', "s !== '' || Number.isNaN(n) || result"],
   [
     'x: unknown',
@@ -294,12 +295,6 @@ test.each([
     'Conversion of string|null to string is unsupported. Compare it with null or undefined first',
   ],
   ['x: string | number | null', 'string', "if (typeof x === 'string') return x; return `${x}`;", number],
-  [
-    'x: string | number',
-    'string | number',
-    'return same(x);',
-    'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
-  ],
   [
     'm: ReadonlyMap<string, bigint>, u: any',
     'bigint',
@@ -746,11 +741,6 @@ test.each([
     'p: { x: null; d: Date }',
     'return +p.d > 0;',
     'Date is supported only in parameters and results of top-level functions',
-  ],
-  [
-    't: { ok: true; err: null } | { ok: false; err: string } | null',
-    'return t === null;',
-    'A union of object types is supported only as the whole type',
   ],
 ])('refuses f(%s) { %s } in these forms', async (params, body, message) => {
   const { verified, messages } = await check(`${nested}export function f(${params}): boolean { ${body} }`);
