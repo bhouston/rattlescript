@@ -53,6 +53,8 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
+  /** Why a file that no import connects can replace a method or an accessor of a class. */
+  replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
   /** The fields that `new` can leave without a value in that run. */
@@ -283,6 +285,7 @@ function rewriteProgram(
     classes?.seenAs,
     classes?.unsetField ?? unsetField,
     classes?.running ?? inputs.files,
+    classes?.replaced,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

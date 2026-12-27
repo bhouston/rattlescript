@@ -1391,6 +1391,10 @@ export class Methods {
     // Assigning to an accessor calls its setter and does not replace it.
     const replaced = this.replacement([...this.chain(receiver)], key, accessor ? 'redefined' : 'properties');
     if (replaced) throw new Error(label + ' may be replaced: ' + replaced);
+    for (const c of this.chain(receiver)) {
+      const elsewhere = this.checked?.replaced?.(c, key);
+      if (elsewhere) throw new Error(`${label} ${elsewhere}`);
+    }
     let inherited = receiver !== cls;
     for (const c of this.chain(receiver)) {
       if (c === cls) inherited = false;
@@ -2465,8 +2469,11 @@ function excludes(type: Member, value: ts.Expression) {
   return !!domain && !(Number.isInteger(number) && domain.min <= number && number <= domain.max);
 }
 
-/** An error in the code around a store, or where a variable that this code uses gets a wrong value. */
-export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
+/**
+ * An error in the code around a store, or where a variable that this code uses gets a wrong value. Set `value` to follow
+ * only the variables in it.
+ */
+export function misfitOf(node: ts.Node, misfits: readonly Misfit[], value?: ts.Expression) {
   const whole = around(node);
   // The code that gives a variable its value, without the functions in it, which do not run there.
   const givers = new Set<ts.Node>();
@@ -2488,7 +2495,7 @@ export function misfitOf(node: ts.Node, misfits: readonly Misfit[]) {
   };
   const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
   if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
-  follow(whole);
+  follow(value ?? whole);
   const given = (giver: ts.Node, misfit: Misfit): boolean =>
     within(giver, misfit) &&
     !ts.isFunctionLike(giver) &&

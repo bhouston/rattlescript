@@ -7,9 +7,11 @@ import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
 import { classPlace, misfitOf } from './methods.js';
-import type { MethodSources } from './method-source.js';
-import { changes, outsideStores } from './outside-stores.js';
+import { isAccess, memberKey, wrapper } from './module-writes.js';
+import type { MethodSources, Misfit } from './method-source.js';
+import { changes, keyOf, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
+import { bindingOf, namesOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
 import type { Location } from './ir.js';
 
@@ -120,8 +122,17 @@ export function wrongStores(
         const { source } = found;
         if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
         if (isApart.has(source) && !elsewhere!.holds(store.object, cls)) continue;
+        const misfits = (found.misfits ??= find(source));
+        // The type of the object is taken as it is in a file apart, so only a wrong value counts.
+        const wrong = isApart.has(source)
+          ? misfitOf(
+              store.node,
+              misfits.filter((misfit) => !unread(misfit, store.node)),
+              placeValue(store),
+            )
+          : misfitOf(store.node, misfits);
         const misfit =
-          misfitOf(store.node, (found.misfits ??= find(source))) ??
+          wrong ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);
         if (!misfit) continue;
         const place = placeOf(source, store.node.getStart());
@@ -130,6 +141,61 @@ export function wrongStores(
     const store = numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
     if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
   };
+}
+
+/**
+ * Whether a wrong value is that of a property in the object literal of a constant that no code of the file reads. The code
+ * uses the constant only for its other properties, each by its name, and gives it to a field at most after a store.
+ */
+function unread({ start, end }: Pick<Misfit, 'start' | 'end'>, store: ts.Node): boolean {
+  const visit = (node: ts.Node): boolean => {
+    if (node.getStart() > start || end > node.end) return false;
+    const constant = ts.isPropertyAssignment(node) && node.parent.parent;
+    return (
+      (constant && ts.isVariableDeclaration(constant) && neverRead(constant, memberKey(node.name), store)) ||
+      !!ts.forEachChild(node, (child) => visit(child) || undefined)
+    );
+  };
+  return visit(store.getSourceFile());
+}
+
+const isAssignment = (node: ts.Node): node is ts.BinaryExpression =>
+  ts.isBinaryExpression(node) &&
+  node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+  node.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+
+function neverRead(constant: ts.VariableDeclaration, key: string | undefined, store: ts.Node): boolean {
+  const { name, initializer } = constant;
+  const stores = ({ parent }: ts.Node) => (isAssignment(parent) ? parent : undefined);
+  if (key === undefined || !ts.isIdentifier(name) || !(ts.getCombinedNodeFlags(constant) & ts.NodeFlags.Const))
+    return false;
+  // A method, or a function that is called as one, can read the other properties of the object, and an assignment in the
+  // literal gives the value to something else.
+  const plain = (node: ts.Node): boolean =>
+    !ts.isFunctionLike(node) && !stores(node) && !ts.forEachChild(node, (child) => !plain(child) || undefined);
+  if (!plain(initializer!)) return false;
+  const called = (node: ts.Node): boolean =>
+    wrapper(node.parent)
+      ? called(node.parent)
+      : (ts.isCallExpression(node.parent) && node.parent.expression === node) ||
+        (ts.isTaggedTemplateExpression(node.parent) && node.parent.tag === node);
+  const block = constant.parent.parent.parent;
+  // In a loop, code after the store can run before it.
+  const once =
+    ts.findAncestor(store, (n) => n === block || ts.isFunctionLike(n) || ts.isIterationStatement(n, false)) === block;
+  return namesOf(store.getSourceFile())
+    .get(name.text)!
+    .every((use) => {
+      if (use === name || bindingOf(use) !== name) return true;
+      const { parent } = use;
+      if (!isAccess(parent) || parent.expression !== use) {
+        const to = stores(use);
+        return to?.right === use && isAccess(to.left) && once && use.pos > store.end;
+      }
+      const used = keyOf(parent);
+      if (used === key) return stores(parent)?.left === parent && ts.isExpressionStatement(parent.parent.parent);
+      return used !== undefined && !called(parent);
+    });
 }
 
 /** Whether a new object gets 0 or 1, which each numeric type has. */

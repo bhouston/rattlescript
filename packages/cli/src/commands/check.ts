@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { defineCommand } from 'yargs-file-commands';
-import { nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import { leftOut, nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
 import { watch } from '../watch.js';
 import {
   verify,
@@ -78,15 +78,16 @@ export const command = defineCommand({
       process.once('SIGINT', () => process.exit());
       await watch(load, options, summaries);
     }
-    const { files, compilerOptions, skipped } = load();
+    const project = load();
+    const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
-    const skippedFiles = skipped.length ? skipped : undefined;
+    const rest = { summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
     if (genTests !== undefined) {
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
-      printReport({ ...report, summaries, skippedFiles, ...nullChecks(compilerOptions) }, json, github);
+      printReport({ ...report, ...rest }, json, github);
       return;
     }
     const run = args.evidence
@@ -96,10 +97,6 @@ export const command = defineCommand({
         : args.review
           ? reviewContracts
           : verify;
-    printReport(
-      { ...(await run(files, options)), summaries, skippedFiles, ...nullChecks(compilerOptions) },
-      args.evidence || args.assumptions || json,
-      github,
-    );
+    printReport({ ...(await run(files, options)), ...rest }, args.evidence || args.assumptions || json, github);
   },
 });

@@ -594,7 +594,7 @@ export const shadows = (node: ts.Node): node is ts.Identifier =>
   ts.isIdentifier(node) && intrinsics.has(node.text) && bindingName(node);
 
 // Any code with one of these is checked, or stops the check of its file.
-export const contractTag = /@(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)\b/;
+const contractTag = /@(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)\b/;
 
 // Whether only unchecked code can see a name: a parameter or a variable in a function without a contract. The
 // members of a top-level class are out, because a checked method can expand them. `helper` rejects such a function.

@@ -42,10 +42,10 @@ import {
   derivedClasses,
   mayDerive,
   mayReplace,
+  memberPlace,
   overrides,
   readable,
   usedClasses,
-  usesByName,
 } from './patches.js';
 import {
   either,
@@ -1450,6 +1450,8 @@ export function lower(
   skipped: number;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
+  /** Why a file that no import connects can replace a method, by its `memberPlace`. */
+  replacedMembers: ReadonlyMap<string, string>;
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Where code that was left out names a function or method with a precondition. */
@@ -2191,8 +2193,8 @@ export function lower(
   const needed = (projected ? [] : checkedClasses).flatMap((user) => {
     const { found, members } = usedClasses(user, checker, near);
     return [
-      { cls: user, user, use: undefined, members, near: [user, ...found.keys()] },
-      ...[...found].map(([cls, use]) => ({ cls, user, use, members: [], near: [user, ...found.keys()] })),
+      { cls: user, user, use: undefined, members },
+      ...[...found].map(([cls, use]) => ({ cls, user, use, members: [] })),
     ];
   });
   const replaced = new Set<string>();
@@ -2243,6 +2245,7 @@ export function lower(
   );
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
+  const replacedMembers = new Map<string, string>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
   let stores: ReturnType<typeof outsideStores> | undefined;
@@ -2295,7 +2298,7 @@ export function lower(
         if (at) assigned.set(fn.name, at);
       }
     }
-  for (const { cls, user, use, members, near } of needed)
+  for (const { cls, user, use, members } of needed)
     attempt(() => {
       owner = '';
       const own = user.getSourceFile();
@@ -2317,23 +2320,20 @@ export function lower(
             member.at,
           );
       }
-      let used: ReturnType<typeof usesByName> | undefined;
-      // A method that no proof needs can change, unless the change can break an invariant.
-      const matters = (member: ts.ClassElement) =>
-        classInvariants(cls).length > 0 ||
-        (!use && hasContractTag(member)) ||
-        (used ??= usesByName(near, checker))(member.name as ts.PropertyName);
       for (const [file, writes] of written) {
         if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
-        const member = cls.members.find(
+        const by = `may be replaced by code in ${basename(file.fileName)}`;
+        const changed = cls.members.filter(
           (m) =>
             m.name &&
             !ts.isPropertyDeclaration(m) &&
-            replaces(file, writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign') &&
-            (!elsewhere.has(file) || matters(m)),
+            replaces(file, writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign'),
         );
-        if (member)
-          reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
+        // Without an invariant, the change matters only to the methods that use the member.
+        if (elsewhere.has(file) && !classInvariants(cls).length)
+          for (const { name } of changed)
+            replacedMembers.set(memberPlace(cls.getSourceFile().fileName, cls, name!.getText()), by);
+        else if (changed[0]) reject(changed[0], `The method ${changed[0].name!.getText()} ${by}`);
         const field = members.find(
           (m) => m.data && file !== m.cls.getSourceFile() && replaces(file, writes, m.cls, m.key, 'accessors'),
         );
@@ -2448,6 +2448,7 @@ export function lower(
     fatal,
     skipped: contractsOnly ? 0 : components.length + skipped,
     patchedClasses,
+    replacedMembers,
     ...rest,
   };
 }

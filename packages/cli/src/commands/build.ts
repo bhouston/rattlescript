@@ -1,7 +1,7 @@
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
-import { nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
+import { leftOut, nullChecks, projectOf, sourceOptions, verificationOptions, printReport } from '../cli-shared.js';
 import { compile } from '@rattlescript/core';
 
 export const command = defineCommand({
@@ -19,7 +19,8 @@ export const command = defineCommand({
     const { outDir, checkedExports } = args;
     if (!outDir || outDir.startsWith('--')) throw new Error('Expected an output directory');
     const { options, summaries } = verificationOptions(args);
-    const { files, compilerOptions, skipped } = projectOf(args, '.rts');
+    const project = projectOf(args, '.rts');
+    const { files, compilerOptions, skipped } = project;
     const report = await compile(files, { ...options, compilerOptions, otherFiles: skipped, checkedExports });
     if (report.outputs.length) {
       // Compare the files and not their paths, which can differ in case or go through a link.
@@ -43,6 +44,6 @@ export const command = defineCommand({
         console.log(`Wrote ${output.javascript ? `${base}.js and ` : ''}${base}.d.ts`);
       }
     }
-    printReport({ ...report, summaries, skippedFiles: skipped, ...nullChecks(compilerOptions) });
+    printReport({ ...report, summaries, ...leftOut(project), ...nullChecks(compilerOptions) });
   },
 });

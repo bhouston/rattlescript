@@ -33,7 +33,7 @@ const mutators = new Set([
   'clear',
 ]);
 
-const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
+export const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
   ts.isPropertyAccessExpression(node)
     ? node.name.text
     : ts.isStringLiteralLike(node.argumentExpression)
@@ -213,16 +213,16 @@ export function outsideStores(
     (ts.isIdentifier(node) && !!((checker.getSymbolAtLocation(node)?.flags ?? 0) & ts.SymbolFlags.TypeParameter)) ||
     !!ts.forEachChild(node, (child) => generic(child) || undefined);
 
-  let derived: ts.ClassLikeDeclaration[] | undefined;
+  let extending: ts.ClassLikeDeclaration[] | undefined;
+  const subclasses = () => (extending ??= [...files, ...(apart ?? [])].flatMap(derivedClasses));
   const families = new Map<ts.ClassLikeDeclaration, ts.Type[]>();
   /** Whether an object of a class, or of a subclass, can have a type that names no class. */
   function fitsClass(cls: ts.ClassLikeDeclaration, other: ts.Type) {
     const own = anyArguments(cls);
     let family = families.get(cls);
     if (!family) {
-      derived ??= [...files, ...(apart ?? [])].flatMap(derivedClasses);
-      const subclasses = derived.filter((sub) => sub !== cls && mayDerive(sub, cls, checker));
-      family = [own, ...subclasses.map(anyArguments)];
+      const derived = subclasses().filter((sub) => sub !== cls && mayDerive(sub, cls, checker));
+      family = [own, ...derived.map(anyArguments)];
       families.set(cls, family);
     }
     const members = other.getProperties();
@@ -404,11 +404,23 @@ export function outsideStores(
     namesField: boolean,
     given = typeOf(object),
   ): boolean {
-    const unclear = () =>
-      namesField &&
-      [cls.name, owner?.symbol].some(
-        (name) => !!name && wordsOf(object.getSourceFile()).has('text' in name ? name.text : name.name),
+    // `Object.assign` can give the functions of an object literal to any class.
+    const mixin =
+      object.kind === ts.SyntaxKind.ThisKeyword &&
+      (!known(given) || !!((given.getSymbol()?.flags ?? 0) & ts.SymbolFlags.ObjectLiteral));
+    if (mixin) return namesField;
+    const unclear = () => {
+      if (!namesField) return false;
+      const words = wordsOf(object.getSourceFile());
+      const base = owner && classOf(owner);
+      return (
+        (!!owner?.symbol && words.has(owner.symbol.name)) ||
+        [cls, ...(base ? [base] : []), ...subclasses()].some(
+          (other) =>
+            !!other.name && words.has(other.name.text) && (related(other, cls) || (base && related(other, base))),
+        )
       );
+    };
     const may = (type: ts.Type, of: ts.Type | undefined): boolean => {
       if (type.isUnionOrIntersection()) return type.types.some((t) => may(t, of));
       if (of?.isUnionOrIntersection()) return of.types.some((t) => may(type, t));
