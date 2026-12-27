@@ -1069,7 +1069,8 @@ export class User {
     ],
   ])('%s', async (_, other) => {
     const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${other}\n` });
-    expect(verified).toEqual([]);
+    // Only the caller relies on the method that runs.
+    expect(verified).toEqual(['Counter.get']);
     expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
   });
 

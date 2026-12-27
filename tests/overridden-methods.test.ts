@@ -1,5 +1,5 @@
-// Calls that can run the method of a subclass rely on the contract of the base method, and each override is checked
-// against it (#811). In each case, the right program verifies. Its wrong twin breaks a contract in Node and is rejected.
+// Calls that can run the method of a subclass, and reads that can run its getter, rely on the contract of the base class,
+// and each override is checked against it (#811). In each case, the right program verifies. Its wrong twin breaks a contract in Node and is rejected.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,6 +119,28 @@ type Objects = ReturnType<typeof run>;
 /** Whether the contract of `H.f` holds for a run of it. */
 type Holds = (objects: Objects) => boolean;
 const keeps: Holds = ({ h }) => h.f() >= 0;
+
+/** Check that the right program verifies, and that the wrong one breaks its contract in Node and is rejected. */
+async function differs(_: string, source: string, holds: Holds, message: RegExp) {
+  const [wrong, right] = twins(source);
+  const good = await check({ 'main.ts': right });
+  expect(good.messages).toEqual([]);
+  expect(good.verified).toContain('H.f');
+  const bad = await check({ 'main.ts': wrong });
+  expect(bad.verified).not.toContain('H.f');
+  expect(bad.messages.join('\n')).toMatch(message);
+  const names = /\bE\b/.test(wrong) ? ['H', 'D', 'E'] : ['H', 'D'];
+  const { H, D, E } = run(wrong, ...names);
+  const h = new H();
+  h.b = new (E ?? D)();
+  let kept: boolean;
+  try {
+    kept = holds({ h, D });
+  } catch {
+    kept = false;
+  }
+  expect(kept).toBe(false);
+}
 
 describe('the wrong twin is rejected', () => {
   test.each<[string, string, Holds, RegExp]>([
@@ -301,26 +323,7 @@ describe('the wrong twin is rejected', () => {
       ({ h }) => ((h.b.size = -9), h.f() >= 0),
       /B\.m is overridden in D, which has a class invariant/,
     ],
-  ])('%s', async (_, source, holds, message) => {
-    const [wrong, right] = twins(source);
-    const good = await check({ 'main.ts': right });
-    expect(good.messages).toEqual([]);
-    expect(good.verified).toContain('H.f');
-    const bad = await check({ 'main.ts': wrong });
-    expect(bad.verified).not.toContain('H.f');
-    expect(bad.messages.join('\n')).toMatch(message);
-    const names = /\bE\b/.test(wrong) ? ['H', 'D', 'E'] : ['H', 'D'];
-    const { H, D, E } = run(wrong, ...names);
-    const h = new H();
-    h.b = new (E ?? D)();
-    let kept: boolean;
-    try {
-      kept = holds({ h, D });
-    } catch {
-      kept = false;
-    }
-    expect(kept).toBe(false);
-  });
+  ])('%s', differs);
 });
 
 describe('a call that cannot rely on the contract is rejected', () => {
@@ -369,6 +372,142 @@ describe('a call that cannot rely on the contract is rejected', () => {
     expect(messages).toContain(message);
   });
 });
+
+/** A getter with a contract. */
+const getter = (ensures: string, code: string) => `/** @ensures ${ensures} */\n  get v(): number { ${code} }`;
+const zero = getter('result >= 0', 'return 0;');
+const reader = '/** @ensures result >= 0 */\n  f(): number { return this.b.v; }';
+
+describe('the wrong twin with a getter is rejected', () => {
+  test.each<[string, string, Holds, RegExp]>([
+    [
+      'a weaker @ensures',
+      classes(zero, getter('result >= <<-5|||0>>', 'return <<this.size|||1>>;'), reader),
+      keeps,
+      /D\.v overrides B\.v, but does not keep its @ensures result >= 0/,
+    ],
+    [
+      'more in @requires',
+      classes(
+        zero,
+        `/** @requires <<this.size >= 0|||true>>\n   * @ensures result >= 0 */\n  get v(): number { return <<this.size|||1>>; }`,
+        reader,
+      ),
+      keeps,
+      /D\.v overrides B\.v, but needs more/,
+    ],
+    [
+      'the value of the base getter',
+      classes(
+        zero,
+        getter('result >= 0', 'return 3;'),
+        reader.replace('result >= 0', '<<result === 0|||result >= 0>>'),
+      ),
+      ({ h }) => h.f() === 0,
+      /Postcondition failed/,
+    ],
+    [
+      'a getter without a contract',
+      classes(zero, '<<|||/** @ensures result >= 0 */>>\n  get v(): number { return <<this.size|||1>>; }', reader),
+      keeps,
+      /B\.v is overridden in D, where it has no contract/,
+    ],
+    [
+      'a getter of the subclass that writes',
+      classes(
+        zero,
+        getter('result >= 0', '<<this.x = 9; |||>>return 1;'),
+        '/** @requires this.b.x === 0\n   * @ensures this.b.x === 0 */\n  f(): number { return this.b.v; }',
+      ),
+      ({ h }) => (h.f(), h.b.x === 0),
+      /D\.v overrides B\.v, but writes this\.x\. A getter that overrides another one cannot change a field/,
+    ],
+    [
+      'a getter of the base class that writes',
+      classes(
+        getter('result >= 0', '<<this.x = 9; |||>>return 1;'),
+        getter('result >= 0', 'return 1;'),
+        '/** @requires this.b.x === 0\n   * @ensures this.b.x === 0 */\n  f(): number { return this.b.v; }',
+      ),
+      ({ h, D }) => ((h.b = new (Object.getPrototypeOf(D))()), h.f(), h.b.x === 0),
+      /B\.v changes this\.x, and a subclass overrides it\. A getter that a subclass overrides cannot change a field/,
+    ],
+    [
+      'a getter that throws',
+      classes(
+        zero,
+        getter('result >= 0', '<<if (this.size < 0) throw new Error(); |||>>return 1;'),
+        '/** @ensures result >= 0 */\n  f(): number { let r = <<-1|||0>>; try { r = this.b.v; } catch { return r; } return r; }',
+      ),
+      keeps,
+      /./,
+    ],
+    [
+      'only a setter in the subclass',
+      classes(
+        zero + '\n  set v(a: number) { this.x = a; }',
+        '<<|||' + getter('result >= 0', 'return 1;') + '>>\n  set v(a: number) { this.x = a; }',
+        reader,
+      ),
+      keeps,
+      /B\.v is overridden in D, which has only a setter, so a read gives undefined/,
+    ],
+    [
+      'a read of this in the base class',
+      classes(
+        zero + '\n  /** @ensures <<result === 0|||result >= 0>> */\n  t(): number { return this.v; }',
+        getter('result >= 0', 'return 3;'),
+        '/** @ensures <<result === 0|||result >= 0>> */\n  f(): number { return this.b.t(); }',
+      ),
+      ({ h }) => h.f() === 0,
+      /Postcondition failed/,
+    ],
+  ])('%s', differs);
+
+  test.each([
+    ['in a contract', '/** @ensures this.b.v === 0 */\n  f(): number { return 0; }'],
+    ['in old(...)', '/** @ensures old(this.b.v) === 0 */\n  f(): number { return 0; }'],
+  ])('a read %s', async (_, use) => {
+    const { verified, messages } = await check({
+      'main.ts': classes(zero, getter('result >= 0', 'return 3;'), use),
+    });
+    expect(verified).not.toContain('H.f');
+    expect(messages.join()).toMatch(/B\.v/);
+  });
+
+  test('a read of super.v in the subclass', async () => {
+    const { verified, messages } = await check({
+      'main.ts': classes(zero, getter('true', 'return super.v - 1;'), reader),
+    });
+    expect(verified).not.toContain('H.f');
+    expect(messages.join()).toContain(
+      'Reading super.v is unsupported. Move the code to a method, which super can call',
+    );
+  });
+});
+
+test('a getter can differ if no checked method reads the base getter through its class', async () => {
+  const { verified, messages } = await check({ 'main.ts': classes(zero, getter('result < 0', 'return -1;'), '') });
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(['B.get.v', 'D.get.v']);
+});
+
+test.each([
+  ['a method', 'm(): number { return 0; }', 'm(): number { return 1; }', 'this.b.m()'],
+  ['a getter', 'get m(): number { return 0; }', 'get m(): number { return 1; }', 'this.b.m'],
+])(
+  '%s without a contract that another file overrides stops only the code that uses it',
+  async (_, base, derived, use) => {
+    const [b, d] = classes(base, derived, '').split('export class D');
+    const { verified, messages } = await check({
+      'b.ts': b!,
+      'd.ts': `import { B } from './b.js';\nexport class D${d!.split('export class H')[0]}`,
+      'h.ts': `import { B } from './b.js';\nexport class H {\n  b: B = new B();\n  /** @ensures result === 1 */\n  one(): number { return 1; }\n  /** @ensures result === 0 */\n  f(): number { return ${use}; }\n}\n`,
+    });
+    expect(verified).toEqual(['H.one']);
+    expect(messages).toContain('B.m is overridden in D, at d.ts:2');
+  },
+);
 
 test('a call of a class without overriding subclasses, and one through super, still run the body', async () => {
   const source = classes(

@@ -612,7 +612,7 @@ test.each<[string, Record<string, string>, string[], RegExp]>([
   [
     'a subclass that overrides a method',
     { 'b.ts': base, 'd.ts': derived('get(): number { return -1; }') },
-    [],
+    ['B.constructor', 'B.get'],
     /^B\.get is overridden in D, at d\.ts:2$/,
   ],
   [
@@ -680,7 +680,7 @@ test.each<[string, Record<string, string>, string[], RegExp]>([
       'd.ts': "import { C } from './lib/c.js';\nexport class D extends C { get(): number { return -1; } }",
       'tsconfig.json': config({}, { include: ['*'] }),
     },
-    [],
+    ['B.constructor', 'B.get'],
     /^B\.get is overridden in D, at d\.ts:2$/,
   ],
   [
