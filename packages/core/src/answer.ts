@@ -28,6 +28,7 @@ import {
   sourceNames,
   withIndexes,
 } from './ir.js';
+import { isPair } from './records.js';
 import type {
   ArraySort,
   Diagnostic,
@@ -726,10 +727,13 @@ export class Answering {
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
         }
         if (found) {
+          // A method can have other names with a number, such as `this.elements.1`.
+          const pairs = [...(fn.records ?? []), ...(fn.object ? [fn.object] : [])].some((r) => isPair(r.sort));
+          const written = (name: string) => (pairs ? withIndexes(name) : name);
           const inSource = <T extends { counterexample: Record<string, string> }>(given: T): T => ({
             ...given,
             counterexample: Object.fromEntries(
-              Object.entries(given.counterexample).map(([name, value]) => [withIndexes(name), value]),
+              Object.entries(given.counterexample).map(([name, value]) => [written(name), value]),
             ),
           });
           const describe = (model: Model) => {
@@ -934,7 +938,7 @@ export class Answering {
             try {
               return {
                 ...inSource(model ? describe(model) : shown),
-                ...(irrelevant.length ? { irrelevant: irrelevant.map(withIndexes) } : {}),
+                ...(irrelevant.length ? { irrelevant: irrelevant.map(written) } : {}),
                 ...(special && !q.hint ? { hint: this.specialHint(special, model, q.clause) } : {}),
               };
             } finally {
