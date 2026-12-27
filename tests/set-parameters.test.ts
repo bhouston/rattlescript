@@ -197,6 +197,29 @@ export function f(set: ReadonlySet<number>): number { return ${read} === undefin
   expect((await check(body('set[0]'))).diagnostics[0]!.message).toContain('supports only size, has, for...of');
 });
 
+test('refuses the methods of an array that the program declares for a Set', async () => {
+  const body = (read: string) => `declare global { interface ReadonlySet<T> {
+  slice(a?: number, b?: number): T[]; filter(f: (v: T) => boolean): T[]; map<U>(f: (v: T) => U): U[];
+} }
+/** @ensures result === 0 */
+export function f(set: ReadonlySet<number>): number { ${read} }`;
+  for (const read of [
+    'set.slice(0)',
+    'set.filter((v) => v > 0)',
+    'set.map((v) => v)',
+    '(set).slice(0)',
+    'set!.filter((v) => v > 0)',
+    'set.slice(0).filter((v) => v > 0)',
+  ])
+    for (const use of [`return ${read}.length >= 0 ? 0 : 1;`, `const xs = ${read}; return xs.length >= 0 ? 0 : 1;`]) {
+      const report = await check(body(use));
+      expect(report.verified).toEqual([]);
+      expect(report.diagnostics).toHaveLength(1);
+    }
+  const { diagnostics } = await check(body('return set.slice(0).length >= 0 ? 0 : 1;'));
+  expect(diagnostics[0]!.message).toContain('supports only size, has, for...of');
+});
+
 test('a wrong claim about the size of a Set has a counterexample', async () => {
   const report = await check(`/** @ensures result === 1 */
 export function f(set: ReadonlySet<string>): number { return set.size === 3 ? 0 : 1; }`);
