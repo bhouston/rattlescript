@@ -70,10 +70,10 @@ export class Heap {
   }
 
   /** An object that is there at entry. Any two of these can be the same object. */
-  object(name: string, type?: string): ObjectTerm {
+  object(name: string, type?: string, nullable = false): ObjectTerm {
     const value = this.reference('object' + ++this.count);
-    this.host.assume(this.isNull(value).not());
-    this.enter(name, value, { class: type });
+    if (!nullable) this.host.assume(this.isNull(value).not());
+    this.enter(name, value, { class: type, nullable });
     return value;
   }
 

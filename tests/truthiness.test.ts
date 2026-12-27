@@ -303,7 +303,7 @@ test('an array guard in a class method', async () => {
   expect((await run(method('xs', 'result === xs.length', body))).messages).toEqual([]);
   expect((await run(method('xs', 'result === 0', body))).messages).toEqual(['Postcondition failed']);
   expect((await run(method('[xs]', 'result === 1', 'return xs ? 1 : 0;'))).messages).toEqual([
-    expect.stringContaining('Only a number, bigint, boolean or string can be undefined here'),
+    expect.stringContaining('Only a number, bigint, boolean, string or an object of a class can be undefined here'),
   ]);
 });
 

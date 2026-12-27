@@ -335,14 +335,14 @@ test('the names of a pattern need the tag where they are used', async () => {
 const whole = 'A union of object types is supported only as the whole type of a named parameter';
 const tag = 'A union of object types needs a tag';
 const same = 'In a union, give this field the same scalar type in each member that has it';
-const object = 'An object in a field of a tagged union is unsupported';
+const object = 'An object in a field of a tagged union needs the same type in each member that has the field';
 const reads = 'a checked function can only read it';
 test.each([
   ['(s: { a: bigint } | { b: bigint }): bigint { return 0n; }', tag],
   ["(s: { kind: 'a'; x: bigint } | { kind: 'a' | 'b'; y: bigint }): bigint { return 0n; }", tag],
   ["(s: { kind?: 'a'; x: bigint } | { kind: 'b' }): bigint { return 0n; }", tag],
   ['(s: { kind: string; x: bigint } | { kind: "b" }): bigint { return 0n; }', tag],
-  ['(s: Shape | null): bigint { return 0n; }', whole],
+  ['(s: Shape | string | null): bigint { return 0n; }', 'Expected bigint, number, boolean or string'],
   [
     '(s: Readonly<Shape>): bigint { return 0n; }',
     'An alias with type arguments, such as Readonly<Shape>, is unsupported',
@@ -350,10 +350,13 @@ test.each([
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(p: { s: Shape }): boolean { return p.s === p.s; }', whole],
   ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],
-  ["(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b' }): bigint { return s.kind === 'a' ? s.v.x : 0n; }", object],
   [
-    "(s: { kind: 'a'; v: { x: bigint } | null } | { kind: 'b' }): bigint { if (s.kind !== 'a') return 0n; const v = s.v; return v ? v.x : 0n; }",
+    "(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b'; v: { y: bigint } }): bigint { return s.kind === 'a' ? s.v.x : 0n; }",
     object,
+  ],
+  [
+    "(o: { t: 'a'; s: Shape } | { t: 'b' }): bigint { return o.t === 'a' && o.s.kind === 'square' ? o.s.side : 0n; }",
+    whole,
   ],
   ['(c: Coded): number { return c.code === 2 ? c.list.length : 0; }', 'Record fields must be'],
   ["(s: Shape): bigint { return 'side' in s ? s.side : 0n; }", 'The operator in is supported only for a lookup table'],
@@ -435,6 +438,7 @@ test.each([
   ['d: D', 'bigint', 'return d.v ?? 0n;', "result === (d.kind === 'c' ? d.v : 0n)"],
   ['e: E', 'boolean', "return typeof e.v === 'string';", "result === (e.kind === 'b')"],
   ['e: E', 'boolean', 'return e.v === undefined;', "e.kind !== 'c' || result"],
+  ['a: A | null', 'boolean', 'return !a || a.err === null;', 'result === (a === null || a.ok)'],
   // Callers.
   ['a: A', 'number', 'return size(a);', '!a.ok || result === 0'],
   ['b: B', 'number', 'return value(b);', '!b.ok || Object.is(result, b.value)'],
@@ -530,4 +534,94 @@ export function copy(s: Shape): bigint { return s.kind === 'square' ? first({ a:
   expect(() => size!({ type: 'line' })).toThrow('precondition failed');
   expect(() => size!({ r: 3 })).toThrow('invalid argument f.type');
   expect(() => size!(null)).toThrow('invalid argument f');
+});
+
+// Objects in the fields, and the whole union beside null and undefined.
+const nested = `type P = { x: bigint; y: bigint };
+type S = { kind: 'circle'; c: P; r: uint8 } | { kind: 'line'; a: P; b: P | null } | { kind: 'none' };
+/** @ensures result === (s?.kind === 'circle' ? s.c.x : 0n) */
+export function cx(s?: S | null): bigint { return s?.kind === 'circle' ? s.c.x : 0n; }
+/** @requires s.kind !== 'none' */
+export function some(s: S): boolean { return true; }
+`;
+const some = 'xs: readonly (S | null)[]';
+test.each([
+  ['s: S', 'bigint', "return s.kind === 'circle' ? s.c.x : 0n;", "result === (s.kind === 'circle' ? s.c.x : 0n)"],
+  ['s: S', 'bigint', 'return cx(s);', "s.kind !== 'circle' || result === s.c.x"],
+  ['s: S', 'bigint', "return s.kind === 'line' && s.b ? s.b.y : 0n;", "s.kind === 'line' || result === 0n"],
+  [
+    's: S',
+    'bigint',
+    "if (s.kind !== 'line') return 0n; const { a: { x } } = s; return x;",
+    "s.kind !== 'line' || result === s.a.x",
+  ],
+  ['', 'bigint', "return cx({ kind: 'circle', c: { x: 7n, y: 1n }, r: 2 });", 'result === 7n'],
+  ['', 'bigint', "return cx({ kind: 'line', a: { x: 7n, y: 1n }, b: null });", 'result === 0n'],
+  ['s: S | null', 'number', "return s === null ? -1 : s.kind === 'circle' ? s.r : 0;", 's !== null || result === -1'],
+  ['s?: S', 'string', "return s?.kind ?? 'x';", "s !== undefined || result === 'x'"],
+  ['s?: S | null', 'bigint', 'return cx(s) + cx(null) + cx();', "s?.kind !== 'circle' || result === s.c.x"],
+  [
+    's: S | null',
+    'boolean',
+    "return s !== null && s.kind !== 'none' && some(s);",
+    "result === (s !== null && s.kind !== 'none')",
+  ],
+  [
+    some,
+    'boolean',
+    "return xs.some((s) => s?.kind === 'circle' && s.r > 3);",
+    "result === xs.some((s) => s !== null && s.kind === 'circle' && s.r > 3)",
+  ],
+  [
+    some,
+    'bigint',
+    "for (const s of xs) if (s?.kind === 'circle') return s.c.x; return 0n;",
+    'xs.length > 0 || result === 0n',
+  ],
+  [some.replace('xs:', 'xs?:') + ' | null', 'number', 'return xs?.length ?? 0;', 'xs == null || result === xs.length'],
+])('f(%s): %s { %s }', async (params, result, body, post) => {
+  const run = (ensures: string) =>
+    check(`${nested}/** @ensures ${ensures} */\nexport function f(${params}): ${result} { ${body} }`);
+  expect(await run(post)).toEqual({ verified: ['cx', 'some', 'f'], messages: [] });
+  expect(await run(`!(${post})`)).toEqual({ verified: ['cx', 'some'], messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['s: S', 'return (s as { c: P }).c.x;', 'Unsupported expression'],
+  ['s: S', "return s.kind === 'line' ? s.b!.x : 0n;", 's.b can be null'],
+  ['s: S | null', "return s!.kind === 'circle' ? 1n : 0n;", 's can be null'],
+  ['s?: S', "return s!.kind === 'circle' ? 1n : 0n;", 's can be undefined'],
+  ['s: S | null', 'return some(s!) ? 1n : 0n;', 's can be null'],
+  ['s: S', 'return some(s) ? 1n : 0n;', 'Precondition failed calling some'],
+  [some, "return xs.some((s) => s!.kind === 'none') ? 1n : 0n;", 'xs[] can be null'],
+])('refuses f(%s): bigint { %s }', async (params, body, message) => {
+  const { verified, messages } = await check(`${nested}export function f(${params}): bigint { ${body} }`);
+  expect(verified).toEqual(['cx', 'some']);
+  expect(messages).toEqual([expect.stringContaining(message)]);
+});
+
+test('checked exports test the objects of a union that can be missing', async () => {
+  const { outputs, diagnostics } = await compile(
+    [
+      fixture(`${types}${nested}
+/** @ensures true */
+export function f(s: S | null): number { return s?.kind === 'circle' ? s.r : s?.kind === 'line' && s.b ? 1 : 0; }`),
+    ],
+    { checkedExports: true },
+  );
+  expect(diagnostics).toEqual([]);
+  const { f } = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
+  const c = { x: 1n, y: 2n };
+  expect([f(null), f({ kind: 'none' }), f({ kind: 'circle', c, r: 3 }), f({ kind: 'line', a: c, b: null })]).toEqual([
+    0, 0, 3, 0,
+  ]);
+  for (const s of [
+    undefined,
+    {},
+    { kind: 'circle', r: 3 },
+    { kind: 'circle', c: { x: 1n }, r: 3 },
+    { kind: 'line', a: c },
+  ])
+    expect(() => f(s)).toThrow('invalid argument s');
+  expect(() => f({ kind: 'circle', c, r: 300 })).toThrow('precondition failed');
 });
