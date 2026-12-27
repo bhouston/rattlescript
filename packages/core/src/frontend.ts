@@ -870,7 +870,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     fail(node, 'Optional chaining is unsupported. Compare the value with null or undefined first');
   let read = ts.isCallExpression(node) ? node.expression : node;
   while (ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read)) {
+    const element = read !== node && ts.isElementAccessExpression(read);
     read = read.expression;
+    if (element && lowering.isName(read) && scope.get(lowering.irName(read)) === 'unknown[]')
+      fail(node, untested('A property or method'));
     if (isParse(strip(read), checker)) fail(read, unnamedParse);
     const chosen =
       ts.isConditionalExpression(strip(read)) && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(read));

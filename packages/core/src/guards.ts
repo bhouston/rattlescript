@@ -44,6 +44,8 @@ function scalar(name: string, sort: string): string {
         .join(' && ') || 'true'
     );
   switch (sort) {
+    case 'unknown':
+      return 'true';
     case 'number':
       return `globalThis.Number.isSafeInteger(${name})`;
     case 'float64':
