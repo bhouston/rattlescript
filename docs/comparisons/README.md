@@ -34,8 +34,6 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Lemmas about specification functions outside `.rts` files         | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993) |
 | Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
 
-The home page also links [#932](https://github.com/bhouston/rattlescript/issues/932), for the annotations that cannot be a comment: an `assert` at the end of a block and the tolerance helpers.
-
 ## Implementation progress
 
 **Done** means the requested behavior works in the stated subset. **Partial** identifies the remaining gap. **Open** means the proposed capability still needs implementation. The studies preserve historical examples and link to current evidence in their action lists. Counts below cover the eight studies only. The six priorities at the end overlap with those studies.
