@@ -13,6 +13,7 @@ import {
   whenThere,
   classFieldTypes,
   packageRecord,
+  pairShape,
   patternInputs,
   patternShape,
   reading,
@@ -130,14 +131,7 @@ import {
   withoutName,
 } from './lower-arrays.js';
 import { strip } from './inner-functions.js';
-import {
-  changedArgument,
-  changedOutside,
-  callsInner,
-  innerDeclaration,
-  localFunction,
-  unreadComments,
-} from './local-functions.js';
+import { changedObject, callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
@@ -286,10 +280,12 @@ import ts from 'typescript';
 import {
   hasContractTag,
   invariantFirst,
+  nothingGetsTo,
   readParts,
   trustedBodies,
   trustedBody,
   unreadCode,
+  unreached,
 } from './contract-expression.js';
 import type { TrustedDeclaration } from './assumptions.js';
 
@@ -549,7 +545,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
-    methods?.expression(lowering, node, scope, mode, use.condition) ??
+    methods?.expression(lowering, node, scope, mode, use) ??
     awaited(lowering, node, scope, mode, use) ??
     localFunction(lowering, node, scope, mode, use) ??
     (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
@@ -1019,6 +1015,34 @@ function readsDate({ requires, ensures, body }: Fn): boolean {
   return own.some(reads);
 }
 
+/** Refuse a clause that asks whether a parameter is undefined, although its default has replaced undefined. */
+function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
+  const { checker, declaration } = lowering;
+  if (ts.isBinaryExpression(node) && /^[!=]==$/.test(node.operatorToken.getText())) {
+    const [left, right] = [unwrap(node.left), unwrap(node.right)];
+    const asked = (side: ts.Expression, other: ts.Expression) =>
+      isUndefined(lowering, other, scope)
+        ? side
+        : ts.isTypeOfExpression(side) && ts.isStringLiteralLike(other) && other.text === 'undefined'
+          ? unwrap(side.expression)
+          : undefined;
+    let name = asked(left, right) ?? asked(right, left);
+    if (name && ts.isCallExpression(name) && name.expression.getText() === 'old') name = unwrap(name.arguments[0]!);
+    const d = name && ts.isIdentifier(name) && valueSymbol(name, checker)?.valueDeclaration;
+    if (
+      d &&
+      (ts.isParameter(d) || ts.isBindingElement(d)) &&
+      d.initializer &&
+      ts.findAncestor(d.parent, ts.isFunctionLike) === declaration
+    )
+      fail(
+        node,
+        `${name!.getText()} is never undefined here, because its default ${d.initializer.getText()} replaces undefined before the contract reads it`,
+      );
+  }
+  ts.forEachChild(node, (child) => refuseReplaced(lowering, child, scope));
+}
+
 /** The first use of a binding that passes the test. */
 function mention(
   node: ts.Node,
@@ -1361,12 +1385,27 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   return true;
 }
 
+/** Refuses the call of `assert`, of `invariant` or of a lemma that nothing gets to. It would read as a proved fact. */
+function refuseUnreached(lowering: Lowering, root: ts.Node) {
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && unreached(node)) {
+      const name = marker(lowering.checker, node);
+      const states = name === 'assert' || name === 'invariant' || name === 'lemma';
+      if (states || lowering.signatureOf(node.expression)?.fn.lemma)
+        fail(node, nothingGetsTo(states ? (generated(node) ? '@' : '') + name : 'lemma'));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+}
+
 function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
   const lowering = new Lowering(signature, environment, expression, statement, lowerBody);
+  if (!signature.fn.trusted) refuseUnreached(lowering, signature.declaration);
   lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
@@ -1558,6 +1597,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         if (call.questionDotToken || call.arguments.length !== 1) fail(call, 'Expected one contract argument');
         if (kind === 'requires') clauses.push([fn.requires.length, call.arguments[0]!]);
         const arg = call.arguments[0]!;
+        refuseReplaced(lowering, arg, params);
         if (kind === 'requires') {
           signature.preconditions++;
           const named = floating.length ? lastNamed(arg) : -1;
@@ -1695,18 +1735,12 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
-    const change = changedArgument(node.body!, p, checker);
-    if (change)
-      fail(
-        change,
-        `it changes ${change.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change an argument`,
-      );
   }
-  const outside = changedOutside(node, node.body!, checker);
-  if (outside)
+  const change = changedObject(node, checker);
+  if (change)
     fail(
-      outside,
-      `it changes ${outside.getText().replace(/\s+/g, ' ')}, and checked code can hold the same object. A trusted function can change only what it makes itself, or a variable of the module that nothing else uses as a value`,
+      change.target,
+      `it changes ${change.target.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change ${change.argument ? 'an argument' : 'an object that a caller can have too'}`,
     );
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
@@ -2310,6 +2344,7 @@ export function lower(
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
                 : (ofSchema ??
+                  pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy) ??
                   recordShape(type, checker, numericPolicy, { ...reading(keys), arrays: true }));
           // The checker does not know the type of a library object.
@@ -2332,6 +2367,7 @@ export function lower(
                     : elementsShape(array, checker, numericPolicy, () => lengthsRead(node, checker))));
           const maybe = missing
             ? (nullableSchema(array, checker, numericPolicy) ??
+              pairShape(array, checker, numericPolicy) ??
               recordShape(array, checker, numericPolicy, reading(keys)) ??
               taggedShape(type, checker, numericPolicy, true))
             : undefined;

@@ -1292,9 +1292,9 @@ test.each([
     'An async function inside a checked function is unsupported. Declare it at the top level',
   ],
   [
-    'an async method',
-    'export class C {\n/** @returns {Promise<number>}\n * @ensures result === 1 */\nasync m() { return 1; } }',
-    'Expected a unique synchronous instance method C.m',
+    'an async generator method',
+    'export class C {\n/** @returns {AsyncGenerator<number>}\n * @ensures true */\nasync *m() { yield 1; } }',
+    'Expected a unique instance method C.m',
   ],
   [
     'await at the top level',

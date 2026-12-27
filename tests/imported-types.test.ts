@@ -152,7 +152,7 @@ export function g(x: Match): number { ensures((r: number) => r > 1); return x ==
 
 test.each([
   ['a union with a RegExp', 'export type T = string | RegExp;', 'Expected bigint, number, boolean or string'],
-  ['a tuple', 'export type T = readonly [number, number];', 'Expected bigint, number, boolean or string'],
+  ['a tuple with an optional element', 'export type T = readonly [number, number?];', 'an optional or a rest element'],
   [
     'a class with an unknown base class',
     'const X: any = Object;\nexport class T extends X { x = 1; }',

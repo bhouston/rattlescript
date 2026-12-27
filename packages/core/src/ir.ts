@@ -500,8 +500,9 @@ export type Stmt = {
   // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
   | { kind: 'switch'; body: Stmt[] }
   // Other code ran, so these inputs can have any value of their type, of which only the facts are known. Those in
-  // `kept` are parameters of the type unknown: each is the same value, but an object can have changed.
-  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[] }
+  // `kept` are parameters of the type unknown: each is the same value, but an object can have changed. With `heap`, every
+  // field of every object can have another value too, and only the class invariants are known.
+  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
@@ -624,6 +625,9 @@ export const resultField = (result: string, field: string) => result + (field.st
 
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
+
+/** How the source reads the input `p.0`, an element of an array with a fixed length: `p[0]`. */
+export const withIndexes = (name: string) => name.replaceAll(/\.(\d+)/g, '[$1]');
 
 /**
  * A function that a call passes: a function parameter of the caller, or an expression over parameters of its own and
