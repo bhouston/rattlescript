@@ -122,7 +122,7 @@ import {
   withoutName,
 } from './lower-arrays.js';
 import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
-import { assign, variables } from './lower-locals.js';
+import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
   literalResult,
@@ -236,6 +236,7 @@ import {
   checkNarrow,
   checkPostcondition,
   isAsync,
+  promiseAll,
   promiseType,
   resultAnnotation,
 } from './lower-await.js';
@@ -1010,6 +1011,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
   // The value of `await e;` is dropped, like that of a call.
+  const all = update && promiseAll(lowering, update);
+  if (all) return startedTogether(lowering, all, scope);
   if (update && ts.isAwaitExpression(update)) {
     const { expr } = lowering.expression(update, scope, executable, { statement: true });
     return [{ loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr }];
