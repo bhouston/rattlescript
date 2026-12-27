@@ -8,6 +8,9 @@ import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
+import { resolve } from 'node:path';
+import { javascriptFile } from './extensions.js';
+import { MethodSources } from './method-source.js';
 import { topLevel } from './untrusted.js';
 
 /** A field that an invariant reads. The owner is undefined if TypeScript does not know the type of the object. */
@@ -106,24 +109,46 @@ const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isF
  * out the functions without a contract, and no check reads the initializer of a constant, a class expression or a
  * static member. So a store that can break what a checked method assumes about an object has to stop that method.
  */
-export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
-  const kept = new Map<ts.ClassDeclaration, boolean>();
+export function outsideStores(
+  files: ts.SourceFile[],
+  checker: ts.TypeChecker,
+  generated: NonNullable<MethodSources['generated']>,
+) {
+  // Only the texts matter: the base classes are found by name, and no type, library or other finding is read.
+  const sources = new MethodSources(
+    {},
+    ts.createCompilerHost({}),
+    () => undefined,
+    () => {
+      throw new Error('No library is read in the search for a base class');
+    },
+    generated,
+  );
+  const keeping = new Map<ts.ClassDeclaration, boolean>();
   /**
    * Whether a class or one of its base classes has an invariant, which each of its members is checked to keep. The
    * method checker finds the base classes, so a base class that it cannot find leaves the members in the search.
    */
   const keepsInvariant = (cls: ts.ClassDeclaration) => {
-    let keeps = kept.get(cls);
+    let keeps = keeping.get(cls);
     if (keeps === undefined) {
       const file = cls.getSourceFile();
+      // The method checker reads the JavaScript form of a TypeScript file, so the question is about that form.
+      const path = resolve(file.fileName) + '.js';
+      const text = generated.get(path)?.text;
+      const form = javascriptFile.test(file.fileName)
+        ? file
+        : text === undefined
+          ? undefined
+          : ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
       try {
         keeps =
           classInvariants(cls).length > 0 ||
-          (!!cls.name && new Methods([file]).invariants({ file, name: cls.name.text }).length > 0);
+          (!!cls.name && !!form && new Methods([], sources).invariants({ file: form, name: cls.name.text }).length > 0);
       } catch {
         keeps = false;
       }
-      kept.set(cls, keeps);
+      keeping.set(cls, keeps);
     }
     return keeps;
   };

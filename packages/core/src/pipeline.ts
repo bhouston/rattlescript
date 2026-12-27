@@ -838,6 +838,7 @@ function classInputs(
     sources,
     written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
+    generated,
   );
   return {
     diagnostics,

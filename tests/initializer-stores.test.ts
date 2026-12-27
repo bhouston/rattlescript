@@ -205,3 +205,42 @@ test('a project check reports the same store and verifies the same twin', async 
   expect(wrong.messages.join('\n')).toMatch(unusable);
   expect(await project('void b.x;')).toEqual({ verified, messages: [] });
 });
+
+// The method checker reads the JavaScript form of a TypeScript file, and the search for stores asks it for the base.
+describe('a subclass whose base class is in another TypeScript file', () => {
+  const derived = (store: string) => `export class D extends B {
+  constructor() { super(); }
+  /** @ensures result === 1 */
+  one(): number { return 1; }
+  set(): void { ${store} }
+}
+`;
+  const all = [...verified, 'D.constructor', 'D.one', 'D.set'];
+  const files = (store: string) => ({ 'b.ts': base, 'd.ts': `import { B } from './b.js';\n${derived(store)}` });
+  const named = async (store: string) => {
+    const dir = folder(files(store));
+    const report = await verify([join(dir, 'b.ts'), join(dir, 'd.ts')]);
+    return { verified: report.verified.toSorted(), messages: report.diagnostics.map((d) => d.message) };
+  };
+  const project = async (store: string) => {
+    const options = { target: 'es2022', module: 'nodenext', strict: true, types: [] };
+    const dir = folder({
+      'tsconfig.json': JSON.stringify({ compilerOptions: options, include: ['*'] }),
+      ...files(store),
+    });
+    const loaded = loadProject([], { project: dir });
+    const report = await verify(loaded.files, { compilerOptions: loaded.compilerOptions, contractsOnly: true });
+    return { verified: report.verified.toSorted(), messages: report.diagnostics.map((d) => d.message) };
+  };
+
+  test.each([
+    ['named files', named],
+    ['a project check', project],
+  ])('keeps the invariant in a member without a contract: %s', async (_, check) => {
+    expect(await check('this.x = 7;')).toEqual({ verified: all, messages: [] });
+    const wrong = await check('this.x = -1;');
+    expect(wrong.verified).not.toContain('D.set');
+    expect(wrong.messages).toHaveLength(1);
+    expect(run(base + derived('this.x = -1;'), 'const d = new D(); d.set(); return d.get();')).toBe(-1);
+  });
+});
