@@ -333,18 +333,18 @@ test.each([
     false,
   ],
   ["class Size {\n  /** @returns {number} */\n  get n() { return 'a'; }\n}\n", 'this.f = new Size().n', false],
-  // No `return` gives undefined, which the declared result has to include.
+  // No `return` gives undefined, which `??` replaces, but no other wrong value.
   [given('', '@returns {number|undefined}'), 'this.f = v() ?? 0', true],
   [given('if (a) return 1;', '@returns {number|undefined}'), 'this.f = v(1) ?? 0', true],
   [given('', '@returns {number=}'), 'this.f = v() ?? 0', true],
   [given('', '@returns {*}'), 'this.f = v()', true],
-  [given('', '@returns {?number}'), 'this.f = v() ?? 0', false],
-  [given('if (a) return 1;', '@returns {?number}'), 'this.f = v(1) ?? 0', false],
+  [given('', '@returns {?number}'), 'this.f = v() ?? 0', true],
+  [given('if (a) return 1;', '@returns {?number}'), 'this.f = v(1) ?? 0', true],
   [given("if (a) return 'a';", '@returns {number|undefined}'), 'this.f = v(1) ?? 0', false],
   [
     '/** @returns {Promise<number|undefined>} */\nasync function v() {}\n',
     'v().then(async () => { this.f = (await v()) ?? 0; })',
-    false,
+    true,
   ],
   [given('return 1;'), 'this.f = v()', true],
   [given('return a;'), 'this.f = v(1)', true],
@@ -669,6 +669,15 @@ test.each([
   ['size!: number;', 'copy() { this.size = 2; this.other = this.size; }', true],
   ['size!: number;', 'copy() { this.other = this.size ?? 1; }', true],
   ['size: number = 2;', 'copy() { this.other = this.size; }', true],
+  ['size!: number;', 'copy() { this.other *= this.size; this.other -= this.size; this.other += this.size; }', true],
+  ['size!: number;', 'copy() { this.other = this.size * 2 + this.size; }', true],
+  ['size!: number;', 'get() { return this.size; }\n  copy() { const n = this.get() ?? 1; this.other = n; }', true],
+  [
+    'size!: number;',
+    'get() { return this.size; }\n  copy() { this.other *= this.get(); this.other += this.get(); }',
+    true,
+  ],
+  ['size!: number;', 'get() { return this.size; }\n  copy() { this.other = 0 || this.get(); }', false],
 ])('rejects a copy of a field that can be unset: %s %s', async (field, members, valid) => {
   const { verified, messages } = await run({ 'main.ts': shape(field, members) });
   expect(verified).toEqual(valid ? ['Shape.read'] : []);
@@ -710,4 +719,34 @@ test('finds a patch object that can leave a field undefined', async () => {
   const code = (type: string) => shape('size = 1;', `set(patch: ${type}) { Object.assign(this, patch); }`);
   expect((await run({ 'main.ts': code('Partial<Shape>') })).verified).toEqual([]);
   expect((await run({ 'main.ts': code("Pick<Shape, 'other'>") })).verified).toEqual(['Shape.read']);
+});
+
+test('compares a generic class with the type of the object that a store changes', async () => {
+  const code = (type: string) => `interface Style { other?: string; ${type} }
+export class Shape<T> {
+  other: number = 1;
+  item: T | null = null;
+  /** @ensures ${either} */
+  read(): number { return this.other; }
+}
+export function change(style: Style, more: Style) { Object.assign(style, more); }
+`;
+  expect((await run({ 'main.ts': code('width: string;') })).verified).toEqual(['Shape.read']);
+  expect((await run({ 'main.ts': code('').replace('other?: string', 'other: unknown') })).verified).toEqual([]);
+});
+
+// Each object has the field itself, so a value on the prototype does not change it.
+test.each([
+  ['Shape.prototype', ['f']],
+  ['new Shape()', []],
+])('looks at the object that Object.assign changes: %s', async (object, expected) => {
+  const files = {
+    'shape.ts': 'export class Shape { other: number = 1; }\n',
+    'main.ts': `import { Shape } from './shape.js';
+/** @ensures ${either} */
+export function f(o: Shape): number { return o.other; }
+export function mix(mixin: { other?: number }): void { Object.assign(${object}, mixin); }
+`,
+  };
+  expect((await run(files, ['main.ts'])).verified).toEqual(expected);
 });

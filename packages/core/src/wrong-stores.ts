@@ -8,9 +8,9 @@ import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
 import { classPlace, misfitOf } from './methods.js';
-import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
+import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
-import { changes, keyOf, outsideStores } from './outside-stores.js';
+import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
@@ -48,7 +48,7 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
     const other = declarations.find(ts.isClassLike);
     if (other) return related(other);
     // Any object of its shape may stand for an interface.
-    return !!cls.typeParameters || checker.isTypeAssignableTo(checker.getTypeAtLocation(cls), type);
+    return checker.isTypeAssignableTo(anyArguments(cls, checker), type);
   };
   const type = checker.getTypeAtLocation(object);
   return holds(checker.getBaseConstraintOfType(type) ?? type);
@@ -119,7 +119,10 @@ export function wrongStores(
       const call = ts.isCallExpression(place.node) || (ts.isObjectLiteralElementLike(place.node) && place.node.parent);
       if (call && value) add(place.node, place.object as ts.Expression, checker.getTypeAtLocation(value));
     }
-    for (const call of assigns(source))
+    for (const call of assigns(source)) {
+      const object = call.arguments[0] && unwrap(call.arguments[0]);
+      // Each object has the field itself, so a value on the prototype does not change it.
+      if (!object || (isAccess(object) && keyOf(object) === 'prototype')) continue;
       for (const given of call.arguments.slice(1)) {
         // The names in a literal are found above.
         if (ts.isObjectLiteralExpression(given) && given.properties.some((p) => p.name && memberKey(p.name) === key))
@@ -127,9 +130,10 @@ export function wrongStores(
         const type = checker.getTypeAtLocation(given);
         for (const part of type.isUnion() ? type.types : [type]) {
           const property = checker.getPropertyOfType(part, key);
-          if (property) add(call, call.arguments[0]!, checker.getTypeOfSymbolAtLocation(property, given));
+          if (property) add(call, object, checker.getTypeOfSymbolAtLocation(property, given));
         }
       }
+    }
     return found;
   };
   let all: { source: ts.SourceFile; stores: FieldChange[]; misfits?: ReturnType<typeof find> }[] | undefined;
