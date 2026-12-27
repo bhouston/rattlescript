@@ -986,13 +986,8 @@ export class Methods {
   /** A top-level function that a method calls. Its body is checked in each call, like that of a method. */
   helper(type: ClassRef) {
     const fn = this.declaration(type, ts.isFunctionDeclaration);
-    if (
-      !fn?.body ||
-      fn.asteriskToken ||
-      fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
-      ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric')
-    )
-      throw new Error('Expected a synchronous top-level function: ' + type.name);
+    if (!fn?.body || fn.asteriskToken || ts.getJSDocTags(fn).some((t) => t.tagName.text === 'numeric'))
+      throw new Error('Expected a top-level function: ' + type.name);
     // A hidden type error in the body would reach the method.
     if (trustedBody(fn))
       throw new Error(
@@ -1029,11 +1024,11 @@ export class Methods {
       !ts.isMethodDeclaration(m) ||
       duplicate(cls, m) ||
       !m.body ||
-      m.modifiers?.length ||
+      m.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.AsyncKeyword) ||
       m.asteriskToken ||
       ts.getJSDocTags(m).some((t) => t.tagName.text === 'numeric')
     )
-      throw new Error('Expected a unique synchronous instance method ' + (above?.name?.text ?? type.name) + '.' + name);
+      throw new Error('Expected a unique instance method ' + (above?.name?.text ?? type.name) + '.' + name);
     if (reserved(m))
       throw new Error(`Names and comments in the method ${type.name}.${name} cannot contain $ or an escape`);
     this.checkMember(cls, m, above ?? own, !!above || !inherited);

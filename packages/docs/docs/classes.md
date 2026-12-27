@@ -68,7 +68,7 @@ This contract includes `point.swapFrom(point)`. Try reading `p.x` again after th
 
 ## More on classes
 
-- [Class syntax, parameters and invariants](classes/rules.md). TypeScript and class syntax, optional parameters, class invariants, private members and `throw` in a method.
+- [Class syntax, parameters and invariants](classes/rules.md). TypeScript and class syntax, optional parameters, class invariants, private members, `throw` in a method and async methods.
 - [Subclasses and overrides](classes/inheritance.md). What a subclass inherits and what an override has to keep.
 - [Getters and setters](classes/accessors.md). Getters that are read as their expression, accessors with a contract, and methods that a module replaces.
 - [Fields that hold strings, objects, collections or no value](classes/fields.md). Strings, object references, `Map` and `Set`, arrays of objects, and fields that can be `null` or `undefined`.
