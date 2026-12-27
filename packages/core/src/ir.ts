@@ -625,6 +625,9 @@ export const resultField = (result: string, field: string) => result + (field.st
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
+/** How the source reads the input `p.0`, an element of an array with a fixed length: `p[0]`. */
+export const withIndexes = (name: string) => name.replaceAll(/\.(\d+)/g, '[$1]');
+
 /**
  * A function that a call passes: a function parameter of the caller, or an expression over parameters of its own and
  * values of the caller. The expression changes nothing, and the engine proves that it has a value for all arguments.

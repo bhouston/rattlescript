@@ -114,7 +114,6 @@ test.each([
   ['List<number>', `${expected}, found List, ${generic}`],
   ['Numbers', `${expected}, found Numbers, ${generic}`],
   ['Named', `${expected}, found Named, ${generic}`],
-  ['Pair', `${expected}, found Pair`],
   ['Readonly<Pair>', expected],
   ['Grid', `${expected}, found Grid, which is an array. Array parameters need elements that are scalars`],
   ['Tree', `${expected}, found Tree, which is an array. Array parameters need elements that are scalars`],

@@ -72,6 +72,7 @@ import {
   maybeOf,
   objectLeaves,
   padding,
+  pairShape,
   presentType,
   recordShape,
 } from './records.js';
@@ -128,8 +129,8 @@ export function recordResult(
 type ObjectResult = NonNullable<Fn['object']>;
 
 /**
- * The type of a result that is one object, for a type that admits null. Other results are elements of an array, which
- * keep their identity. See `recordResult`.
+ * The type of a result that is one object, for a type that admits null or is an array with a fixed length. Other results
+ * are elements of an array, which keep their identity. See `recordResult`.
  */
 export function objectResult(
   node: ts.SignatureDeclaration,
@@ -141,8 +142,7 @@ export function objectResult(
   const nil = nilOf(checker.getTypeFromTypeNode(type));
   const missing = nil.null || nil.undefined;
   const own = missing ? presentType(type, checker) : type;
-  if (!own || !nil.null) return;
-  const sort = recordShape(own, checker, policy);
+  const sort = pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy) : undefined);
   return sort && { sort, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
 }
 
