@@ -64,12 +64,6 @@
 .demo > :first-child {
   margin-bottom: 0.75rem;
 }
-.caption {
-  margin: 0;
-  color: var(--ifm-color-emphasis-600);
-  font-size: 0.95rem;
-}
-
 .terminal {
   margin-bottom: 0.75rem;
   background: #141413;
@@ -88,32 +82,11 @@
 .fail {
   color: #f19b7e;
 }
-.pass {
-  color: #a4bb87;
-}
 
 .columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2rem clamp(2rem, 4vw, 4rem);
-}
-
-.difference {
-  margin: 1.5rem 0;
-}
-.difference > div {
-  display: grid;
-  grid-template-columns: 8rem minmax(0, 46rem);
-  padding: 0.9rem 0;
-}
-.difference > div + div {
-  border-top: 1px solid var(--ifm-color-emphasis-300);
-}
-.difference dt {
-  font-weight: 700;
-}
-.difference dd {
-  margin: 0;
 }
 
 .limits {
@@ -189,9 +162,6 @@
   }
 }
 @media (max-width: 600px) {
-  .difference > div {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .install {
     --ifm-code-font-size: 0.75rem;
   }

@@ -6,7 +6,7 @@ import { compile } from '@rattlescript/core';
 
 export const command = defineCommand({
   command: 'build [files..]',
-  describe: 'Verify modules and emit JavaScript and TypeScript declarations',
+  describe: 'Check .rts modules, then write JavaScript and TypeScript declarations if every check passes',
   builder: (parser) =>
     sourceOptions(
       parser,

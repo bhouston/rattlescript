@@ -1,0 +1,360 @@
+---
+title: Records in RattleScript modules
+sidebar_label: Records
+---
+
+# Records in RattleScript modules
+
+A function can return a record, take one as a parameter and change its fields. The examples are [`.rts` modules](../rts.md) and TypeScript files with JSDoc contracts. The rules are the same in both.
+
+## Verify a record result
+
+In [halves.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/halves.rts), the caller can use both named guarantees from one call. Reversing the two fields violates only `ordered` on odd inputs. Removing either guarantee leaves the caller unable to prove its bound from the contract.
+
+```ts
+export function halves(n: bigint): { readonly low: bigint; readonly high: bigint }
+  requires n >= 0n;
+  ensures sum: result.low + result.high === n;
+  ensures ordered: result.low <= result.high;
+{
+  const low = n / 2n;
+  return { low, high: n - low };
+}
+
+export function largerHalf(n: bigint): bigint
+  requires n >= 0n;
+  ensures 2n * result >= n;
+{
+  const pair = halves(n);
+  return pair.high;
+}
+```
+
+Use a fresh object literal with inline `readonly` fields of type `bigint`, `boolean`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
+
+Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. A function that returns `null` beside an object follows [other rules](../supported/values.md#arrays-and-objects-that-can-be-missing), and so does [one with a named type](collections.md#read-an-array-of-records). Both allow nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
+
+## Pass a record
+
+A parameter can be a record with fixed keys. In [points.rts](https://github.com/bhouston/rattlescript/blob/main/examples/native/points.rts), a box holds two points and a label.
+
+```ts
+interface Point {
+  readonly x: int;
+  readonly y: int;
+}
+
+type Box = { readonly min: Point; readonly max: Point; readonly label: string };
+
+export function width(box: Box): int
+  requires small(box.min) && small(box.max);
+  requires box.min.x <= box.max.x;
+  ensures result === box.max.x - box.min.x;
+  ensures 0 <= result && result <= 2000;
+{
+  return box.max.x - box.min.x;
+}
+
+export function span(n: int): int
+  requires 0 <= n && n <= 1000;
+  ensures result === n;
+{
+  return width({ min: { x: 0, y: 0 }, max: { x: n, y: 0 }, label: "span" });
+}
+```
+
+Each field path, such as `box.min.x`, is a separate input in proofs and counterexamples. Remove the ordering precondition and the checker reports a box with `box.min.x` greater than `box.max.x`. Declare the type inline, with an `interface` or a `type` alias, or with a JSDoc `@typedef {{ readonly x: number, readonly y: number }} Point`. The function can read fields of type `number`, `int`, `float64`, `float32`, `bigint`, `boolean`, `string`, a [union](../supported/values.md#unions-of-scalar-types) of such scalars or another such record. In JavaScript and TypeScript, a type such as [`uint8`](../numbers.md) adds its range as a precondition. A field with a scalar can be [optional, `null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined).
+
+`Pick`, `Omit`, `Partial`, `Required` and `Readonly` of such a record type work as the type of a parameter or a field, also inside each other. The fields keep their numeric types and ranges:
+
+```ts
+import type { int, uint8 } from '@rattlescript/core';
+
+type Layout = { size: int; red: uint8; gap?: int };
+type State = { layout: Partial<Pick<Layout, 'red' | 'gap'>>; full: Required<Layout> };
+
+/** @ensures 0 <= result && result <= 255 */
+export function red(s: State): int {
+  return s.layout.red ?? s.full.red;
+}
+```
+
+Which fields there are, and which can be `undefined`, follows from TypeScript. So `Partial` of a type with a nested record makes that record [optional](#pass-a-record-that-can-be-missing). The keys must be known: `Pick<T, K>` with a type parameter for `T` or `K` is rejected.
+
+`ReturnType<typeof f>` works in the same places if the result of `f` is such a record type, declared or inferred from one. It can also be the declared type of a constant `f`, such as `Reducer<Root>` in Redux. The fields keep their numeric types and ranges:
+
+```ts
+import type { int, uint8 } from '@rattlescript/core';
+
+interface Root {
+  gap: number;
+  level: uint8;
+}
+declare const reducer: (state: Root | undefined, action: string) => Root;
+
+/** @ensures 0 <= result && result <= 255 */
+export function level(state: { root: ReturnType<typeof reducer> }): int {
+  return state.root.level;
+}
+```
+
+It is rejected if the result can be `null` or `undefined`, is a utility type or has type arguments, and if its type comes from an object literal. If the result is a numeric type such as `int`, write that type directly.
+
+A field can also hold [an array](#read-an-array-in-a-field). The type can have other fields too, such as methods. Reading one of them is an error where the function does it. A parameter without any field that can be read is accepted if the function only passes it on or does not use it. Built-in objects are rejected, such as `Date`, whose properties can be getters, except those that a [contract pack](../contracts.md#contract-packs) describes. In TypeScript and JavaScript, the type can also be [a class](../classes/instances-in-functions.md#read-an-instance-in-a-function).
+
+An interface can extend others and have several declarations, and the type can have type arguments:
+
+```ts
+interface Context<D extends Date = Date> {
+  in?: (date: D) => D;
+}
+interface Options<T> extends Context {
+  start?: T;
+}
+
+/** @ensures result === (options?.start ?? 0n) */
+export function start(options?: Options<bigint>): bigint {
+  return options?.start ?? 0n;
+}
+```
+
+TypeScript says which members there are and which types they have. So a field that a child interface declares again has the type of the child, and `Options<T>` with a type parameter of the function has a field `start` that cannot be read. These are rejected where the function reads the field:
+
+- a member of a built-in base type, as in `interface Fault extends Error`
+- a field that two declarations of one interface repeat
+- a numeric type such as `uint8` or `int` as the type argument that gives the field its type, because TypeScript only knows `number`. In `Box<uint8>`, declare the field with `uint8` instead of `T`
+- a field of a numeric type such as `uint8` in a mapped type that can change it, such as `{ [K in keyof T]: number }`. `Pick`, `Omit`, `Partial`, `Required`, `Readonly` and `{ [K in keyof T]: T[K] }` keep the numeric type
+- a key of a `Record` in a base type, or one whose type is a type argument, as in `interface Row<T> { cells: Record<'a', T> }`
+
+An interface that shares its name with a class is rejected as a whole, also in a mapped type. A field cannot be read if its type is the one around it, also with other type arguments, as `v` in `Box<Box<bigint>>`. Class methods read only an interface without `extends` and type arguments.
+
+Read fields by name, as in `box.min.x`, in code and contracts. Pass a record parameter, a nested record such as `box.min`, or a fresh object literal with the declared fields to another verified function or a specification. A literal can give a field that the function cannot read another object, an array literal, an arrow function, a parameter or a field of one, as in `total({ total: 1n, tags: order.tags })`. The type of an argument must declare each field that the parameter declares, also one that is optional or cannot be read. Otherwise reading it could run a getter, which TypeScript accepts there. A fresh literal can leave out optional fields. A local pattern such as `const { x, y } = box.min` names fields, with renames and nesting but without defaults and rest elements. The record itself cannot be stored in a local, returned or read with a computed key. A literal key works, as in `box['min']`.
+
+The fields do not have to be `readonly`. A top-level function can [assign to the fields of a parameter](#change-a-record). `delete` and passing the record to a function that is not checked are errors. A package function with a contract needs `readonly` fields, because nothing else shows that it leaves them alone. Every field of its type must also be one that a checked function can read.
+
+The proof assumes every field is an own data property whose value does not change during the call, so it ignores getters, proxies and inherited fields. The same object can be passed twice, as in `dot(p, p)`. A function that only reads its records gets the same answer either way. With `--checked-exports`, an exported function first checks that each record argument is a non-null object and that each field that a checked function can read is an own data property of the declared type, using `Object.getOwnPropertyDescriptor`. An optional field can be absent. Accessors, inherited fields and nested values that are not objects throw a `TypeError`. A proxy can still report one value to the guard and another to the function.
+
+### Read an array in a field
+
+A field of a record parameter, or of a record inside it, can hold an array of scalars or of records:
+
+```ts
+interface Item {
+  price: number;
+}
+interface Order {
+  id: number;
+  items: Item[];
+  tags: readonly string[];
+}
+
+/**
+ * @requires order.items.length > 0
+ * @ensures Object.is(result, order.items[0].price)
+ */
+export function first(order: Order): number {
+  return order.items[0].price;
+}
+
+/** @ensures result === order.items.some((item) => item.price > limit) */
+export function above(order: Order, limit: number): boolean {
+  const { items } = order;
+  for (const item of items) if (item.price > limit) return true;
+  return false;
+}
+```
+
+- `order.items` works like an array parameter, with the same rules for [scalars](collections.md#check-array-callbacks) and for [records](collections.md#read-an-array-of-records). `const items = order.items`, a local pattern and a pattern in the parameter give it a name.
+- Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array. If the function reads the field, `items: []` and other array literals are rejected there. Give the array a name first, as in `const none: readonly Item[] = []`.
+- Two fields can hold the same array, and an object can be in several arrays, as for [elements of arrays](collections.md#read-an-array-of-records). Two arrays cannot be compared with `===`.
+- The function cannot change the array or its elements, and a function that [changes a record](#change-a-record) cannot read an array in a field.
+- A local array that `push` can still change cannot be passed in a literal if its elements are scalars or if the called function returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
+- These are rejected: an array field that can be `null` or `undefined`, one in a record that can be missing, in an element of an array or in a tagged union, one whose type is a type argument, a tuple, an array of arrays, and a result with an array in a field. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+
+### Change a record
+
+A top-level function can assign to the fields of an object parameter. A contract reads a field as it is when the function returns, and `old(a.value)` is the value when the function was called:
+
+```ts
+type Account = { value: bigint };
+
+/**
+ * @requires a !== b
+ * @ensures a.value === 1n
+ * @ensures b.value === 2n
+ */
+export function reset(a: Account, b: Account): void {
+  a.value = 1n;
+  b.value = 2n;
+}
+
+/** @ensures a.value === old(a.value) + 1n */
+export function bump(a: Account): void {
+  a.value += 1n;
+}
+```
+
+Two parameters can be the same object. Without `@requires a !== b`, the check of `reset` fails for the call `reset(x, x)`, and the counterexample says `alias.a.b = true`. This goes for every two objects that have a field of the same name, also for objects in fields, such as `a.owner` and `b.owner`.
+
+A caller sees what the function does. After `bump(a)`, the caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller. A value that the caller read before the call stays what it was, so `const before = a.value; bump(a); return before === a.value;` returns `false`.
+
+These rules apply to a function that assigns to a field of a parameter, and to every function that passes an object to one:
+
+- The contract is in JSDoc tags, or in `requires` and `ensures` clauses of a `.rts` file. `old` works only in `@ensures`.
+- A field is a `number`, `int`, `float64`, `bigint`, `boolean` or `string`, a numeric type such as `uint8`, or an object with such fields. A write to a `uint8` field has to prove the range. An object can have optional fields, fields that can be `null`, arrays in fields, index signatures and tagged unions, but these functions cannot read or write them.
+- A field name has one type in all these objects, also when no function reads the field. `{ value: bigint }` and `{ value: int }` in two such functions of a program is an error, because the two could be one object. So is `{ value: number }` next to `{ value: int }`: TypeScript lets an object of the second type be passed or stored as the first, where a write of `0.5` would break the `int`.
+- Write `a.x = v`, a compound assignment such as `a.x += v`, or `a.x++`, as a statement of its own. A `const` can name a parameter or an object in a field, as in `const owner = a.owner`.
+- The other parameters are numbers, bigints, booleans, strings, or arrays of those that the function only reads. The result is one of the scalars or nothing. Type parameters, default values, optional and rest parameters are rejected.
+- An argument is a parameter, a `const` for one, or an object in a field. An object literal, a module constant and an instance of a class are rejected. A class changes its instances in its [methods](../classes.md).
+- The functions cannot call themselves or each other in a cycle.
+- A loop needs an `@invariant` for each field that code after it relies on. A loop that writes `a.value` forgets `value` in every object, so say `b.value === old(b.value)` in the invariant if the loop leaves `b` alone.
+- `--checked-exports` rejects these functions, because a guard cannot show that two arguments are different objects with plain fields.
+
+As for a record that is only read, the proof assumes that every field is an own data property. It also assumes that the object can be written: a frozen object throws in a module, and no object is the prototype of another. A `readonly` field and a `Readonly<T>` parameter cannot be assigned, which TypeScript reports.
+
+### Pass a record that can be missing
+
+A record parameter can be `null` or `undefined`, as in `View | null`, `View | undefined` and `view?: View`. So can a record in a field, as in `{ margin?: Margin | null }`. In JavaScript, `{?View}`, `{View | null}` and `[view]` in a `@param` tag work too. Test the object before a read of a field:
+
+```ts
+interface View {
+  width: bigint;
+  margin: { left: bigint };
+}
+
+/** @ensures view === null ? result === 0n : result === view.width - view.margin.left */
+export function inner(view: View | null): bigint {
+  return view === null ? 0n : view.width - view.margin.left;
+}
+
+/** @ensures view === undefined || result === view.width */
+export function width(view?: View): bigint | undefined {
+  return view?.width;
+}
+
+/** @ensures result === 0n */
+export function none(): bigint {
+  return inner(null);
+}
+```
+
+- Every read is proved to happen only where there is an object. `view!.width` without a test reports `view can be null`, and so does a contract that reads a field without a test.
+- `view?.width`, `view?.margin.left` and `view?.margin?.left` give `undefined` for a missing object, also for one that is `null`. `view && view.width` gives the `null` or `undefined`.
+- Compare the object with `null` or `undefined`, or use it as a condition, as in `if (view)`. As a condition, its type needs a required field that strings and numbers do not have, because TypeScript accepts `''` for a type such as `{ length: number }` or `{ width?: bigint }`. Compare such an object with `null` instead.
+- A `const` can give the object another name, as in `const margin = view?.margin`. Test the new name before a read.
+- The object has no other value. Comparing it with another object, `typeof view`, `view ?? other` outside an argument and storing it in a `let` are rejected.
+- An argument must have a type that declares a nested record which the called function reads and which can be missing. `{ k: 1n }` as a literal is accepted, and an object of the type `{ k: bigint }` is not, because it can have the field.
+- A call can pass `null`, `undefined`, a record, a fresh literal, another parameter that can be missing, or an element of an array, such as `views[0]` or `views.find(...)`, which is `undefined` if there is none. A parameter without `null` needs a proof that the object is there, and so does one without `undefined`. The only default is `null`, as in `view: View | null = null`. It also replaces the argument `undefined`.
+- An argument can choose between such objects, as in `label(c ? views[0] : undefined)`, `label(view ?? fallback)` and `draw({ view: c ? a : b })`. RattleScript checks the call once for each choice. To the left of `??` it needs the name of an object or an element of an array. A call whose result is an object or an array does not take such an argument. Use `if` and `else` with a call in each. If the test calls a function and something to its left in the call has a check, such as `pay(at(i), valid(i) ? a : b)`, store the test in a `const` first.
+- A counterexample shows `view = null`, or `view = {…}` with the fields.
+- An [element of an array and a result](../supported/values.md#arrays-and-objects-that-can-be-missing) can be missing too. A tagged union, a record that is changed, and a parameter of a package function or a field of one cannot.
+
+### Read a key of an index signature
+
+`Record<string, T>`, an index signature such as `{ [key: string]: T }` and `Object<string, T>` in JSDoc can be the type of a parameter or of a field. A function can read a key by its name:
+
+```ts
+interface Link {
+  text: string;
+  attributes: Record<string, string>;
+}
+
+/** @ensures link.attributes.title !== undefined || result === link.text */
+export function title(link: Link): string {
+  return link.attributes.title ?? link.text;
+}
+
+/** @ensures result === 'Home' */
+export function home(): string {
+  return title({ text: 'Home', attributes: { rel: 'next' } });
+}
+```
+
+- A missing key gives `undefined`, although TypeScript says `T`. So `return link.attributes.rel` reports `link.attributes.rel can be undefined`. Test the value, as in `typeof r.a === 'string'`, use `??`, store it in a local of type `T | undefined`, or pass it to a checked function whose parameter can be `undefined`. The same holds for a branch of a conditional, as in `(c ? r.a : r.b) ?? ''`. The keys of `Record<'a' | 'b', T>` are always there, also in `Pick`, `Omit` and `Required` of one.
+- `r.a`, `r['a']`, `const { a } = r` and a pattern such as `{ a = 'x' }: Record<string, string>` read the same key. Only a plain name works as the key: `r['data-id']` and a calculated key such as `r[k]` are rejected. For a table that never changes, use a [lookup table](../supported/arrays.md#lookup-tables).
+- Every object has members such as `toString` and `constructor`, which a read gives if the key is missing. Reading one of these names is an error. Declare it as a field if you need it.
+- `T` is a scalar or a [union of scalar types](../supported/values.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](../supported/values.md#values-of-any-type), so test its type first. If `T` is a record type, a key can be [a missing record](#pass-a-record-that-can-be-missing). Test it, or read `r.a?.x`.
+- Fields that the type declares beside the index signature are read as in any record.
+- A key that is missing and one that holds `undefined` are the same in a proof. `'a' in r`, `Object.hasOwn(r, 'a')` and `for...in`, which tell them apart, are rejected. [`Object.keys(r)`](#visit-the-keys-of-an-object) gives the names, about which a proof knows nothing.
+- A call can pass a fresh literal, where a key that is left out is missing, or an object whose type also has the key. The type `{ text: string }` does not say whether there is a key `rel`, so such an object is rejected for a function that reads it.
+- Arrays of such objects, tagged unions with an index signature and the parameters of package functions are rejected.
+- With `--checked-exports`, an exported function checks the keys that a checked function reads. Each has to be an own data property of type `T`, or be absent.
+
+### Visit the keys of an object
+
+`Object.keys(o)` gives a new array of strings. Visit it with `for...of`, read its length or give it a name:
+
+```ts
+/** @ensures result.length > 1 */
+export function longKey(settings: Record<string, number>): string {
+  for (const key of Object.keys(settings)) if (key.length > 1) return key;
+  return 'none';
+}
+
+/** @ensures result >= 0 */
+export function size<T extends object>(o: T): number {
+  return Object.keys(o).length;
+}
+```
+
+- The proof knows only that there are 0 or more strings. An object can have more keys than its type lists, and an object that fits the type can lack one of them: `Object.keys` of an array has no `length`, although the array fits `{ length: number }`. So `Object.keys(p).length >= 2` is not proved for `p: { x: number; y: number }`, and neither are the order of the keys and that they differ.
+- `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first. The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
+- The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
+- `Object.values(o)` and `Object.entries(o)` are rejected, because a field that the type does not list can have a value of any type. A read with a calculated key, such as `o[key]`, is rejected too.
+
+### Pass a tagged union
+
+A parameter can be a union of object types if a field with literal types, the tag, says which one the value is. The other fields can be read where the tag is known:
+
+```ts
+import type { uint8 } from '@rattlescript/core';
+
+type Shape = { kind: 'square'; side: uint8 } | { kind: 'box'; width: uint8; height: uint8 } | { kind: 'none' };
+
+/**
+ * @ensures 0 <= result && result <= 65025
+ * @ensures s.kind !== 'square' || result === s.side * s.side
+ */
+export function area(s: Shape): number {
+  switch (s.kind) {
+    case 'square':
+      return s.side * s.side;
+    case 'box':
+      return s.width * s.height;
+    default:
+      return 0;
+  }
+}
+
+/** @ensures result === 9 */
+export function nine(): number {
+  return area({ kind: 'square', side: 3 });
+}
+```
+
+- Every read of a field that some members lack is proved to happen only where the tag allows it. TypeScript's narrowing is not enough for the proof. A `@requires` for the tag counts in the proof, but TypeScript still wants an `if` or `switch` before the read.
+- A caller proves that the tag has one of the listed values, and that the fields of that member are there and in their range. An argument can be an object literal, a parameter with the same type, or one with only some of the members, also after a test of its tag.
+- The tag is a string, number, bigint or boolean. A member can list several values, as in `kind: 'dot' | 'point'`, but no value can belong to two members. An alias, a nested union, an `interface` and a JSDoc `@typedef` work too. For the whole union, a type with type arguments, such as `Option<bigint>` or `Readonly<Shape>`, does not.
+- The other fields need a scalar type, which can be optional or `null`, or the type of a plain object, as in `{ kind: 'line'; from: Point | null }`. An object needs the same type in each member that has the field. An array, a `Map` or another tagged union in a field cannot be read. If several members have a field with different types, as in `{ kind: 'n'; value: number } | { kind: 's'; value: string }`, a test of the tag gives it the type of that member, and before one it is a [union](../supported/values.md#unions-of-scalar-types). Some members can have only `null` or `undefined` there, as in `{ ok: true; err: null } | { ok: false; err: string }` or with `err?: undefined`. A name such as `int` or `uint8` must be the same in all of the members that have the field, apart from those with only `null` or `undefined`, and then the field can be read only where the tag gives it that type. A function that does not read such a field can still take the union.
+- `const { side } = s` works after a test of the tag. The tag must allow the field wherever `side` is used.
+- A [check that every member is handled](../supported/statements.md#a-check-that-every-case-is-handled), such as `assertNever(s)`, is proved.
+- An object can have more fields than its type says, so nothing is known about `side` if `kind` is `'none'`. For the same reason, `'side' in s` is rejected. Compare the tag.
+- The union must be the type of a named parameter, or of the [elements of an array](collections.md#read-an-array-of-records). The parameter and the elements can also be `null` or `undefined`, as in `s?: Shape` and `(Shape | null)[]`. Fields and destructured parameters cannot have such a type, and neither can the parameters of package functions. A result can have it only if the function returns an element of such an array.
+- With `--checked-exports`, an exported function tests the tag first and then the fields of that member.
+
+### Destructure a parameter
+
+A top-level function can take the fields out in its parameter list. Contracts use the bound names. This works in JavaScript, TypeScript and `.rts` files.
+
+```ts
+/** @ensures result === (left + right) * scale */
+export function sum({ a: left, b: right, scale = 1n }: { a: bigint; b: bigint; scale?: bigint }): bigint {
+  return (left + right) * scale;
+}
+```
+
+- Fields can be renamed, and patterns can nest, as in `{ min: { x } }`.
+- A field with a constant default can be left out, or be optional in the type. The default replaces `undefined`, but not `null`. Without a default, an optional field can be `undefined`. A default must fit the type of its field. The whole parameter can have a constant default too, as in `{ scale = 1n } = {}`.
+- Rest elements, computed and quoted keys, array patterns, a default for a nested pattern and defaults that are not constant are rejected.
+- A package function can destructure too. A call must meet the types of all fields, also those that the pattern leaves out. It must also give a value to every optional field and parameter, because a declaration does not show the defaults. A `@param` tag for a pattern is matched by its position, so write one for each parameter, in order.
+- Name the parameter instead in methods, in callbacks and in functions that `--checked-exports` guards.

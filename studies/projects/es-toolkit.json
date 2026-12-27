@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/bhouston/es-toolkit",
   "branch": "rattlescript-contracts",
-  "commit": "661aa61b0cd548f8aad1f3715142a7359ad3cc61",
+  "commit": "f837a36415e2675be88f24ffc9304297bc110e66",
   "base": {
     "repository": "https://github.com/toss/es-toolkit",
     "tag": "v1.54.0",
@@ -9,7 +9,8 @@
   },
   "tsconfig": "tsconfig.json",
   "source": "src",
-  "rattlescript": "0.0.14",
+  "rattlescript": "0.0.15",
+  "blockedFrom": "0.0.14",
   "verified": [
     {
       "file": "_internal/bigIntRangeLength.ts",
