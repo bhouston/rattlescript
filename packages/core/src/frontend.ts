@@ -117,6 +117,7 @@ import {
 import {
   arrayValue,
   count,
+  join,
   isNewArray,
   iterate,
   noteArrays,
@@ -599,6 +600,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
           )
         : coalesce(inner, value, lowering.expression(inner.right, scope, mode));
   }
+  const joined = join(lowering, node, scope, mode);
+  if (joined) return joined;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
     const missing = `${node.getText()} can be undefined`;
