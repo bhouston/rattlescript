@@ -103,6 +103,8 @@ export function optionalPath(
   const { checker, recordParams } = lowering;
   const part = lowering.parts.get(node);
   if (part) return part.records;
+  // Nothing takes a Map as an array of its entries, whatever methods a program declares. `[...map]` gives them.
+  if (lowering.mapOf(node)) return fail(node, mapUses);
   // Neither changes the value. A read of a field still has to prove that the index is inside.
   if (ts.isParenthesizedExpression(node)) return recordPath(lowering, node.expression, scope, mode);
   if (ts.isNonNullExpression(node))
@@ -139,8 +141,6 @@ export function optionalPath(
   }
   const { name, array } = parent;
   if (array) {
-    // Only `[...map]` has entries by index, whatever a program declares.
-    if (lowering.mapOf(node.expression)) return fail(node, mapUses);
     // The length is a number, which recordValue reads.
     if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length') return;
     if (node.questionDotToken || !ts.isElementAccessExpression(node))

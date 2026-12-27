@@ -192,6 +192,29 @@ export function f(map: ReadonlyMap<string, number>): number { return map.size > 
   }
 });
 
+test('refuses the methods of an array that the program declares for a Map', async () => {
+  const body = (read: string) => `declare global { interface ReadonlyMap<K, V> {
+  slice(a?: number, b?: number): [K, V][]; filter(f: (e: [K, V]) => boolean): [K, V][]; map<U>(f: (e: [K, V]) => U): U[];
+} }
+/** @ensures result === 0 */
+export function f(map: ReadonlyMap<number, number>): number { ${read} }`;
+  for (const read of [
+    'map.slice(0)',
+    'map.filter(([k]) => k > 0)',
+    'map.map(([k]) => k)',
+    '(map).slice(0)',
+    'map!.map(([, v]) => v)',
+    'map.slice(0).filter(([k]) => k > 0)',
+  ])
+    for (const use of [`return ${read}.length >= 0 ? 0 : 1;`, `const xs = ${read}; return xs.length >= 0 ? 0 : 1;`]) {
+      const report = await check(body(use));
+      expect(report.verified).toEqual([]);
+      expect(report.diagnostics).toHaveLength(1);
+    }
+  const { diagnostics } = await check(body('return map.slice(0).length >= 0 ? 0 : 1;'));
+  expect(diagnostics[0]!.message).toContain('supports only size, has, get');
+});
+
 // Each spread makes new arrays for the entries.
 test.each([
   'const a = [...map][0]!; const b = [...map][0]!; return a === b;',

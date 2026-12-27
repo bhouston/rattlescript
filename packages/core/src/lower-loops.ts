@@ -240,7 +240,9 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
       fail(binding, 'Expected for (const [i, x] of xs.entries()) over a readonly array');
   } else element = binding;
   const before = unnamed(lowering, source, scope);
-  const path = lowering.isName(source) ? recordPath(lowering, source, scope, executable) : undefined;
+  const path =
+    lowering.entriesOf(source) ??
+    (lowering.isName(source) ? recordPath(lowering, source, scope, executable) : undefined);
   const records = path?.array && path;
   if (!records && !ts.isIdentifier(element))
     fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
