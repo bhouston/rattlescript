@@ -295,7 +295,12 @@ export function outsideStores(
           // `(this.item as null) = null` gives the item no other type. It stores a value of the second type in it.
           // `??=`, `||=` and `&&=` do both.
           const target = replacedBy(node);
-          const stored = target || (ts.isBinaryExpression(node.parent) && node.parent.left === node);
+          const stored =
+            target ||
+            (ts.isBinaryExpression(node.parent) &&
+              node.parent.left === node &&
+              node.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+              node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment);
           for (let value: ts.Expression = node; wrapper(value);) {
             value = value.expression;
             if (stored) convert(to, typeOf(value), named);

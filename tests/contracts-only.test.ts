@@ -485,6 +485,11 @@ test.each<[string, string[]]>([
     'class Same { n = 0; }\nexport function f(h: { o: Leaf }): void { ((h.o as unknown as Same) ??= new Same()).n = 100; }',
     both,
   ],
+  // A comparison stores nothing.
+  [
+    'class Same { n = 0; }\nexport function f(o: Leaf): void { const h = { s: new Same() }; if ((h.s as unknown as Leaf) === o) return; h.s.n = 100; }',
+    [],
+  ],
   [
     'class Same { n = 0; }\nexport function f(o: Leaf): void { const v = o as unknown as null; (v as unknown as Same).n = 100; }',
     both,
