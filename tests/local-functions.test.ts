@@ -574,6 +574,51 @@ test('a function that takes a requirement for granted is not one for all argumen
   expect(() => run(apply).apply((n: bigint) => 10n / n, 0n)).toThrow();
 });
 
+test('a call in a function inside a function evaluates the fields of an object in the order of the source', async () => {
+  const source = (fields: string) => `${apply}
+    export function sum(o: { a: bigint; b: bigint }): bigint { return o.a + o.b; }
+    /** @ensures true */
+    export function f(z: bigint): bigint { const k = (): bigint => sum({ ${fields} }); return k(); }`;
+  // The call of mayThrow does not return for 0, so the division after it has no 0.
+  const first = 'a: mayThrow(z), b: 10n / z';
+  const right = await check(source(first));
+  expect(right.messages).toBe('');
+  expect(right.verified).toContain('f');
+  expect(() => run(source(first)).f(0n)).toThrow('zero');
+  // The division is written first and runs first. The body has one place for all of it, which would hide that.
+  const second = 'b: 10n / z, a: mayThrow(z)';
+  const wrong = await check(source(second));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toContain('written in another order');
+  expect(() => run(source(second)).f(0n)).toThrow('Division by zero');
+  // Outside a function inside a function, the engine goes by the places.
+  const direct = await check(
+    source(second).replace('const k = (): bigint => sum', 'const k = sum').replace('k()', 'k'),
+  );
+  expect(direct.messages).toBe('Division by zero');
+});
+
+test('a parameter of a function that is passed is no new binding of a name of the caller', async () => {
+  // The function of the module is lowered in the caller, where its parameter xs is not the array xs.
+  const source = (rest: string) => `${apply}
+    export function next(xs: bigint): bigint { return xs + 1n; }
+    /** @ensures result === 2n */
+    export function f(): bigint {
+      const xs: bigint[] = [];
+      xs.push(1n);
+      const r = apply(next, 1n);
+      ${rest}
+    }`;
+  const right = await check(source('return r;'));
+  expect(right.messages).toBe('');
+  expect(right.verified).toContain('f');
+  expect(run(source('return r;')).f()).toBe(2n);
+  // The array can still change, so it is still refused as the value of another name.
+  const alias = await check(source('const ys = xs; return r + BigInt(ys.length) - 1n;'));
+  expect(alias.verified).not.toContain('f');
+  expect(alias.messages).toContain('A mutable local array cannot be aliased');
+});
+
 test('an isolated check has no functions inside functions', async () => {
   const source = `/**
      * @param {bigint} n

@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isArray, isCollection, mapChildren, sortParts } from './ir.js';
+import { byPlace, isArray, isCollection, mapChildren, sortParts } from './ir.js';
 import type { Expr, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { typedParameter, typedResult } from './lower-arrays.js';
@@ -66,9 +66,27 @@ const isScalar = (sort: Param['sort'] | undefined) =>
 
 const running = new WeakMap<Lowering, Set<Inner>>();
 
-/** Every expression of a body gets the place of the call, because the body runs there and not where it is written. */
-function moved(e: Expr, loc: Expr['loc']): Expr {
-  return { ...mapChildren(e, (child) => moved(child, loc)), loc };
+const constant = (e: Expr): boolean =>
+  e.kind === 'literal' || ((e.kind === 'convert' || e.kind === 'unary') && e.operand.kind === 'literal');
+
+/**
+ * Every expression of a body gets the place of the call, because the body runs there and not where it is written.
+ *
+ * The engine evaluates the arguments of some calls by their places, such as the fields of an object that are written in
+ * another order than its type has. With one place for all, it takes them as they are listed. So a call in the body has
+ * to list what it evaluates in the order of the source already. A constant can stand anywhere: the default of a
+ * parameter has the place of its declaration.
+ */
+function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
+  if (e.kind === 'call') {
+    const ordered = e.args.filter((arg) => !constant(arg));
+    if (ordered.some((arg, i) => i > 0 && byPlace(ordered[i - 1]!.loc, arg.loc) > 0))
+      fail(
+        node,
+        'The function that is used here has a call whose arguments and fields are written in another order than the parameters and the fields of their type. Write them in that order, or store them in constants first',
+      );
+  }
+  return { ...mapChildren(e, (child) => moved(child, loc, node)), loc };
 }
 
 /** A call of a function inside the checked one is its body, with the arguments as constants. */
@@ -118,7 +136,7 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   result = typedResult(lowering, fn, result);
   for (const { typed } of params.toReversed()) result = typed.check?.(result) ?? result;
   const loc = location(node);
-  let expr = moved(result.expr, loc);
+  let expr = moved(result.expr, loc, node);
   for (const [i, { name }] of [...params.entries()].toReversed())
     expr = { kind: 'binding', loc, name, value: given[i]!.expr, body: expr };
   return { ...result, expr };
@@ -268,10 +286,13 @@ export function functionArgument(
   if (fn.parameters.length > type.params.length)
     fail(arg, `The type of ${parameter} gives a function ${type.params.length} arguments, and this one takes more`);
   const inner = new Map(outer);
+  // A function of the module reads no name of the caller, but its parameters are still introduced among them. In an
+  // empty scope, a parameter would count as a new binding of its name and end what is known about the caller's own.
+  const names = outer === scope ? inner : new Map(scope);
   const params = type.params.map((sort, i) => {
     const name = lowering.freshCallbackBinding();
     const p = fn.parameters[i];
-    if (p) lowering.introduce(p.name as ts.Identifier, inner, true, name);
+    if (p) lowering.introduce(p.name as ts.Identifier, names, true, name);
     inner.set(name, sort as Sort);
     return { name, sort: sort as Sort };
   });
@@ -281,7 +302,7 @@ export function functionArgument(
   active.add(fn);
   try {
     const result = lowering.expected(body, inner, { quantified: true, inCallback: true }, type.sort);
-    return { params, body: moved(result, location(arg)) };
+    return { params, body: moved(result, location(arg), arg) };
   } finally {
     active.delete(fn);
   }
