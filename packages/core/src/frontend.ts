@@ -158,7 +158,7 @@ import {
   checked,
   claimsNever,
   elementsShape,
-  ifPresent,
+  wherePresent,
   present,
   onlyBranch,
   recordDeclaration,
@@ -1344,8 +1344,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     fn.arrayResult ?? fn.sort,
   );
   const there = fn.missing && whenThere(presenceOf(resultName), fn.missing);
-  const always = (expr: Expr) => (there ? ifPresent(there, expr) : expr);
-  if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: always(guarantee.expr) });
+  if (guarantee) fn.ensures.push({ result: resultName, ...guarantee, expr: wherePresent(there, guarantee.expr) });
   if (fn.object)
     lowering.refine(objectLeaves(resultName, fn.object), (expr, refinement) =>
       fn.ensures.push({ result: resultName, expr, refinement }),
@@ -1354,14 +1353,14 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false, sort);
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
-  if (fn.recordResult)
-    for (const { name, sort, refinement: type, when } of leaves(resultName + '[]', fn.recordResult.sort)) {
+  if (fn.recordResult) {
+    const fields = leaves(resultName + '[]', fn.recordResult.sort);
+    for (const { name, sort, refinement: type, when } of fields) {
       const all = type && numericRefinement(type, name, location(declaration), true, sort);
-      // Only an element whose tag gives it the field has a value there.
-      const expr =
-        all && when && all.kind === 'quantifier' ? { ...all, body: ifPresent(when, all.body, all.name) } : all;
-      if (expr) fn.ensures.push({ result: resultName, expr: always(expr), refinement: type });
+      const expr = all && wherePresent(there, wherePresent(when, all, fields));
+      if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
     }
+  }
   const implementation = declaration.body!;
   if (fn.spec) {
     if (!ts.isBlock(implementation)) fail(implementation, 'Expected a specification block');
@@ -2006,9 +2005,13 @@ export function lower(
           node.parameters.some((p) => increasingCallback(p.type, checker, true))
         )
           fail(node, 'Expected a generic step with one opaque context');
-        const array = (type: ts.TypeNode | undefined, plain?: 'parameter') =>
-          !!arraySort(type, checker, float64Policy, plain) ||
-          (!!plain && !!elementsShape(type, checker, float64Policy));
+        const array = (written: ts.TypeNode | undefined, plain?: 'parameter') => {
+          const type = presentType(written, checker);
+          return (
+            !!arraySort(type, checker, float64Policy, plain) ||
+            (!!plain && !!elementsShape(type, checker, float64Policy))
+          );
+        };
         const general = numericDefaults(
           node,
           checker,

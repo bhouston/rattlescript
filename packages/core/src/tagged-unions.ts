@@ -11,6 +11,7 @@ import {
   type Nullable,
   type Shape,
   type Sort,
+  type Param,
   type When,
 } from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
@@ -215,13 +216,26 @@ export const present = (when: When, tag: Expr): Expr =>
     : predicate(when.values, tag, when.sort)!;
 
 /** A condition on a field that counts only if the field is present. `element` names the index in an array of records. */
-export function ifPresent(when: When, condition: Expr, element?: string): Expr {
+function ifPresent(when: When, condition: Expr, element?: string): Expr {
   const { loc } = condition;
   const tag: Expr = element
     ? { kind: 'index', name: when.tag, index: { kind: 'var', name: element, loc }, loc }
     : { kind: 'var', name: when.tag, loc };
   const absent: Expr = { kind: 'unary', op: '!', operand: present(when, tag), loc };
   return { kind: 'binary', op: '||', left: absent, right: condition, loc };
+}
+
+/**
+ * A condition on an input that counts only where the input has a value: `when` says so, and the tag of `when` can be an
+ * input that has a value only sometimes too. In an array of records, each element has its own tag.
+ */
+export function wherePresent(when: When | undefined, condition: Expr, inputs: readonly Param[] = []): Expr {
+  if (!when) return condition;
+  const each = when.tag.includes('[]') && condition.kind === 'quantifier';
+  const expr = each
+    ? { ...condition, body: ifPresent(when, condition.body, condition.name) }
+    : ifPresent(when, condition);
+  return wherePresent(inputs.find(({ name }) => name === when.tag)?.when, expr, inputs);
 }
 
 /** The values of a tag, for a message. */
