@@ -249,11 +249,13 @@ export interface RecordPath {
   array?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
-  /** The parameter can be null or undefined. See `Fn.records`. */
+  /** The object can be null or undefined. See `Param.object`. */
   nil?: Nullable;
+  /** The local that says whether there is an object, for one that `?.` led to. Without it, the input `name` says it. */
+  state?: string;
   /** A key of an index signature. See `Shape`. */
   indexed?: true;
-  /** For a field behind `?.`, the element or parameter that can be missing. */
+  /** For a field behind `?.`, the object that can be missing. */
   optional?: RecordPath;
 }
 
@@ -404,8 +406,8 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
-      const { array, nil } = entry;
-      for (const [id, { sort }] of bound)
+      const { array } = entry;
+      for (const [id, { sort, nil }] of bound)
         if (typeof sort !== 'string')
           this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
             name: id.getText(),

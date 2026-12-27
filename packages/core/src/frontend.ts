@@ -8,6 +8,7 @@ import {
   packageElements,
   fieldArrays,
   leaves,
+  objectLeaves,
   classFieldTypes,
   packageRecord,
   patternInputs,
@@ -91,7 +92,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
-import { optionalRead, text } from './lower-strings.js';
+import { optionalRead, stringChain, text } from './lower-strings.js';
 import { readKeys, unreadParameter } from './read-keys.js';
 import { namesOf } from './scopes.js';
 import { collectionRead, collectionUpdate } from './lower-collections.js';
@@ -100,6 +101,7 @@ import {
   changedRecord,
   checkDefaults,
   hasElement,
+  objectAnd,
   missingBinding,
   ofRecord,
   recordValue,
@@ -444,7 +446,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const own =
     methods?.expression(lowering, node, scope, mode) ??
     awaited(lowering, node, scope, mode, use) ??
-    localFunction(lowering, node, scope, mode);
+    localFunction(lowering, node, scope, mode) ??
+    (lowering.nullable ? stringChain(lowering, node, scope, mode) : undefined);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -559,7 +562,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
   }
   const tested = lowering.nullable
-    ? (typeTest(lowering, node, scope, mode) ?? dateValue(lowering, node, scope, mode))
+    ? (objectAnd(lowering, node, scope, mode) ??
+      typeTest(lowering, node, scope, mode) ??
+      dateValue(lowering, node, scope, mode))
     : undefined;
   if (tested) return tested;
   const only =
@@ -603,6 +608,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (kept) return kept;
   const field = recordValue(lowering, node, scope, mode);
   if (field) {
+    if (field.whole) return field;
     if (!field.indexed) return narrowed(lowering, node, field, mode);
     return takesUndefined(lowering, node)
       ? field
@@ -2001,7 +2007,7 @@ export function lower(
             firstOrder(param, 'Objects that can be null or undefined');
             const sort = nullable('boolean', nil) as Nullable;
             records.push({ name: id, sort: maybe, nil: sort });
-            params.push({ name: id, sort }, ...leaves(id, maybe, { tag: id, sort, values: '' }));
+            params.push(...objectLeaves(id, { sort: maybe, nil: sort }));
           } else if (shape) {
             records.push({ name: id, sort: shape });
             params.push(...leaves(id, shape));

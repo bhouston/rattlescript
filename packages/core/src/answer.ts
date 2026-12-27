@@ -17,7 +17,7 @@ import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
 import { arrayName, elementName, identities, isCollection, sourceNames } from './ir.js';
-import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt } from './ir.js';
+import type { Diagnostic, Expr, FailureKind, Fn, Location, ProofDiagnostic, Sort, Stmt, When } from './ir.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
@@ -606,9 +606,10 @@ export class Answering {
             );
             // A field that the object does not have.
             for (const { name, when } of fn.params)
-              if (when && !shows(when, counterexample[when.tag]!)) delete counterexample[name];
-            for (const { name, nil } of fn.records ?? [])
-              if (nil && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
+              if (when && (counterexample[when.tag] === undefined || !shows(when, counterexample[when.tag]!)))
+                delete counterexample[name];
+            for (const { name, object } of fn.params)
+              if (object && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
             const records = new Map<string, Fields[]>();
             const objects: { at: string; id: string; fields: Fields }[] = [];
             for (const [array, name] of problem.inputs) {
@@ -648,12 +649,19 @@ export class Answering {
                     values.map((): Fields => new Map()),
                   );
                 // An element has no value for a field that its tag excludes.
-                const when = path ? fn.params.find((p) => p.name === name)?.when : undefined;
-                const tagged = when && [...problem.inputs].find(([, other]) => other === when.tag)?.[0];
-                const has = (k: number) =>
-                  !tagged || shows(when!, display(this.ctx, model, tagged.read(this.ctx.Int.val(k))));
+                const input = path ? fn.params.find((p) => p.name === name) : undefined;
+                const has = (when: When | undefined, k: number): boolean => {
+                  const tagged = when && [...problem.inputs].find(([, other]) => other === when.tag)?.[0];
+                  if (!tagged) return true;
+                  const outer = fn.params.find((p) => p.name === when.tag)!.when;
+                  return has(outer, k) && shows(when, display(this.ctx, model, tagged.read(this.ctx.Int.val(k))));
+                };
+                // An object that is there shows its fields.
+                const there = (value: string) => !!input?.object && /^(?:true|false)$/.test(value);
                 if (path)
-                  records.get(root)!.forEach((fields, k) => has(k) && setField(fields, path.split('.'), values[k]!));
+                  records.get(root)!.forEach((fields, k) => {
+                    if (has(input?.when, k) && !there(values[k]!)) setField(fields, path.split('.'), values[k]!);
+                  });
                 counterexample[root] = '[' + (path ? records.get(root)!.map(showFields) : values).join(', ') + ']';
                 continue;
               }

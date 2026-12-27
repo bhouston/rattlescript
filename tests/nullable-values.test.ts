@@ -372,15 +372,8 @@ export function wrongField(p: { readonly a: int | void }): int | void { return p
   };
   expect(await check(source)).toEqual(report);
   expect(await check(source.replaceAll('void', 'undefined'))).toEqual(report);
-  for (const [params, value, message] of [
-    ['x: ReadonlySet<string | void>', '0', 'Map and Set keys cannot be undefined'],
-    [
-      'x: { readonly a: { readonly b: number } | void }',
-      'x.a ? 1 : 0',
-      'A nested record cannot be optional, null or undefined',
-    ],
-  ])
-    expect((await check(`export function f(${params}): int { return ${value}; }`)).messages[0]).toContain(message);
+  const set = await check('export function f(x: ReadonlySet<string | void>): int { return 0; }');
+  expect(set.messages[0]).toContain('Map and Set keys cannot be undefined');
   // The wrong contracts are also wrong in Node.
   const run = (name: string, ...args: unknown[]) =>
     new Function(
@@ -515,16 +508,6 @@ export function several(x: int): int
 test.each([
   ['x: readonly (number | null)[] | null', 'return 0;', 'string beside null, found an array'],
   ['x: { readonly a: number } | null | string', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
-  [
-    'x: { readonly a?: { readonly b: number } }',
-    'return x.a === undefined ? 0 : 1;',
-    'A nested record cannot be optional, null or undefined',
-  ],
-  [
-    'x: { readonly a: { readonly b: number } | null }',
-    'return x.a === null ? 0 : 1;',
-    'A nested record cannot be optional',
-  ],
   ['x: { readonly a?: readonly number[] }', 'return x.a === undefined ? 0 : 1;', 'Record fields must be'],
   [
     'x: { readonly toString?: string }',
@@ -534,7 +517,6 @@ test.each([
   ['x: ReadonlySet<string | null>', 'return 0;', 'Map and Set keys cannot be null'],
   ['x: ReadonlyMap<string | undefined, number>', 'return 0;', 'Map and Set keys cannot be undefined'],
   ['x: readonly (readonly number[] | null)[]', 'return 0;', 'need the type directly, as in (number | null)[]'],
-  ['x: { readonly s?: string }', 'return x.s?.length ?? 0;', 'Read record fields by name'],
   ['x: readonly number[]', 'const y: readonly (number | null)[] = x; return y.length;', 'Expected readonly'],
   ['x: int', 'const y = [null, x]; return y.length;', 'Declare the type of an array whose first element is null'],
   ['x: string', 'const y: (string | null)[] = [x]; y.push(null); return 0;', 'numeric or bigint type'],
