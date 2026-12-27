@@ -891,7 +891,7 @@ async function checkProgram(
   const original = found.map((d): ProofDiagnostic => {
     const file = isAbsolute(d.file) ? resolve(d.file) : d.file;
     if (loaded.placed.has(d)) return { ...d, file };
-    return parsedSource(file)?.original({ ...d, file }) ?? { ...d, file };
+    return atLoops(d, (at) => parsedSource(file)?.original({ ...at, file }) ?? { ...at, file });
   });
   original.push(...suppressed);
   if (tests)
@@ -1046,6 +1046,19 @@ function classInputs(
 const schemaInClass =
   'A schema and its type are unsupported in a class. Use them in a top-level function, and give the method the values';
 
+// Give a diagnostic its place in the file. The lines of the loops that end its message are those of the checked text, so
+// they get their places too.
+function atLoops(d: ProofDiagnostic, place: (at: ProofDiagnostic) => ProofDiagnostic): ProofDiagnostic {
+  const mapped = place(d);
+  if (!d.loops) return mapped;
+  const loops = d.loops.map((loop): Location => {
+    const { file, line, column } = place({ ...loop, message: '' });
+    return { file, line, column };
+  });
+  const lines = [...new Set(loops.map(({ line }) => line))].join(', ');
+  return { ...mapped, loops, message: mapped.message.replace(/[\d, ]+$/, ' ' + lines) };
+}
+
 // Check classes with the isolated method checker and report positions in the
 // TypeScript source, not the generated JavaScript.
 async function checkClasses(
@@ -1081,7 +1094,7 @@ async function checkClasses(
   };
   return {
     ...result,
-    diagnostics: result.diagnostics.map(explain),
+    diagnostics: result.diagnostics.map((d) => atLoops(d, (at) => (at === d ? explain(d) : locate(at)))),
     assumptions: result.assumptions.map(locate),
     evidence: result.evidence.map((item) => ({ ...locate(item), goals: item.goals.map(locate) })),
   };

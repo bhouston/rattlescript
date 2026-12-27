@@ -381,3 +381,29 @@ export function positives(xs: readonly number[]): readonly number[] {
     expect(await positives(`forall(0, result.length, (${name}) => result[${name}]! > 1)`)).toEqual([]);
   }
 }, 120_000);
+
+test('the message names the line of the loop in the file for a method of a TypeScript class', async () => {
+  const report = await verify([
+    fixture(
+      `interface Item { price: number }
+export class T {
+  n = 0;
+  names: string[] = [];
+
+  /** @ensures result >= 0 */
+  sum(xs: readonly number[]): number {
+    let s = 0;
+    for (const x of xs) {
+      s += x * x;
+    }
+    return s;
+  }
+}
+`,
+      'loop-line.ts',
+    ),
+  ]);
+  expect(report.diagnostics.map((d) => d.message.replace(/.*Write/, 'Write'))).toEqual([
+    'Write an invariant for the loop at line 9',
+  ]);
+});

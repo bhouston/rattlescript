@@ -5185,7 +5185,7 @@ async function solveAlone(
     if (certify && !guessing) return (await execute(fn, options, false, items, tape)).diagnostic;
     const plain = certify ? { ...options, requireCertificates: false } : options;
     // Loops that lost a guess, named when the proof still fails.
-    const lines = new Set<number>();
+    const lines = new Map<number, Location>();
     let clean = false;
     for (let round = 0; round < maxRounds; round++) {
       const goals = certify ? undefined : items && [];
@@ -5194,7 +5194,7 @@ async function solveAlone(
         for (const [inv, loop] of refuted) {
           dropped.add(inv);
           // A loop with invariants of its own needs a better one, and the diagnostic is about that one.
-          if (loop.inferred.invariant) lines.add(loop.loc.line);
+          if (loop.inferred.invariant) lines.set(loop.loc.line, loop.loc);
         }
         continue;
       }
@@ -5209,7 +5209,8 @@ async function solveAlone(
         message:
           diagnostic.message +
           '. No inferred invariant proves it. Write an invariant for the loop at line ' +
-          [...lines].join(', '),
+          [...lines.keys()].join(', '),
+        loops: [...lines.values()],
       };
     }
     // Over budget: give up on the remaining guesses.

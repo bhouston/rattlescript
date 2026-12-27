@@ -142,6 +142,8 @@ export const failed = { postcondition: 'Postcondition failed', assertion: 'Asser
 export interface ProofDiagnostic extends Diagnostic {
   /** Present on every failure from the solver, and absent on code that never reached it. */
   kind?: FailureKind;
+  /** The loops that need an invariant. Their lines end the message. */
+  loops?: Location[];
 }
 /**
  * A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. Or
