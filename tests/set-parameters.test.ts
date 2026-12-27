@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { compile, verify, verifyWithTests } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-set-parameters-'));
@@ -320,4 +320,77 @@ test('a generated regression test passes a Set', async () => {
 export function f(set: ReadonlySet<string>): number { return set.size; }`);
   const { tests } = await verifyWithTests([file], file + '.test.mjs');
   expect(tests).toContain('subject0(new Set([""]))');
+});
+
+// A field and a parameter can be the same Set, and the field has other rules.
+describe('a method of a class with a Set in a field', () => {
+  const run = async (params: string, contract: string, body: string, isolated = false) => {
+    const file = join(dir, `method${count++}.js`);
+    writeFileSync(
+      file,
+      `/** @param {ReadonlySet<string>} s
+ * @returns {number}
+ * @ensures result === s.size */
+export function sizeOf(s) { return s.size; }
+/** @param {ReadonlySet<string>} s
+ * @param {string} k
+ * @returns {boolean}
+ * @ensures result === s.has(k) */
+export function hasIt(s, k) { return s.has(k); }
+export class Cache {
+  constructor() {
+    /** @type {Set<string>} */
+    this.s = new Set();
+    /** @type {number} */
+    this.n = 0;
+    /** @type {boolean} */
+    this.found = false;
+  }
+  /**
+   * @param {string} k${params && '\n   * @param {' + params + '} o'}
+   * @ensures ${contract}
+   */
+  m(k${params && ', o'}) { ${body} }
+}
+`,
+    );
+    const { verified, diagnostics } = await verify([file], isolated ? { isolated, numericMode: 'float64' } : {});
+    return { ok: verified.includes('Cache.m'), messages: diagnostics.map((d) => d.message).join('\n') };
+  };
+  const field = 'The Set in s can only be used where it is, as in this.s.has(key). Any other use, such as an argument';
+  test.each([
+    ['', 'true', 'this.found = hasIt(this.s, k);', field],
+    ['', 'true', 'this.n = sizeOf(this.s);', field],
+    ['Set<string>', 'true', 'this.n = o.size;', 'Declare Map and Set parameters as ReadonlyMap or ReadonlySet'],
+    ['ReadonlySet<string>', 'true', 'this.n = sizeOf(o);', 'Use a Map or Set only through size, has, get'],
+    ['', 'true', 'for (const v of this.s) this.n = 1;', 'for...of is only supported over'],
+    ['', 'true', 'this.n = [...this.s].length;', 'Only a Set parameter of a function can be spread'],
+    ['', "[...this.s].every((v) => v !== '')", 'this.n = 1;', 'Only a Set parameter of a function can be spread'],
+    ['ReadonlySet<string>', 'true', 'if (o.has(k)) this.s.add(k);', 'because both can be the same object'],
+    ['', 'true', 'const t = new Set(); t.add(k); this.n = sizeOf(t);', 'Annotate the element type'],
+  ])('refuses %s with %s: %s', async (params, contract, body, message) => {
+    for (const isolated of [false, true]) {
+      const { ok, messages } = await run(params, contract, body, isolated);
+      expect(ok).toBe(false);
+      if (!isolated) expect(messages).toContain(message);
+    }
+  });
+
+  test('reads a Set parameter where it uses no field with a Set', async () => {
+    for (const isolated of [false, true]) {
+      const body = 'this.found = o.has(k);';
+      expect((await run('ReadonlySet<string>', 'this.found === o.has(k)', body, isolated)).ok).toBe(true);
+      expect((await run('ReadonlySet<string>', 'this.found', body, isolated)).ok).toBe(false);
+    }
+  });
+});
+
+test('refuses an object of a subclass of Set as an argument', async () => {
+  const report = await check(`class Own extends Set<string> { get size(): number { return 7; } }
+/** @ensures result === s.size */
+export function sizeOf(s: ReadonlySet<string>): number { return s.size; }
+/** @ensures result === 0 */
+export function f(): number { const t = new Own(); return sizeOf(t); }`);
+  expect(report.verified).toEqual(['sizeOf']);
+  expect(report.diagnostics.map((d) => d.message)).toContain('Own must be a supplied function declaration or constant');
 });
