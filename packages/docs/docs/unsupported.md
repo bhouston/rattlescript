@@ -18,7 +18,7 @@ RattleScript leaves the features on this page out on purpose. Checked code that 
 | [`this` outside a class](#this-outside-a-class)                            | A parameter                                        |
 | [`call`, `apply` and `bind`](#call-apply-and-bind)                         | A normal call, or an arrow function                |
 | [Names of built-ins](#names-of-built-ins)                                  | Another name                                       |
-| [`for...in`](#for-in)                                                      | The names of the fields, or an array               |
+| [`for...in`](#for-in)                                                      | The names of the fields, `Object.keys` or an array |
 | [`delete`](#delete)                                                        | A new object, or a `Map`                           |
 | [Changing a prototype](#changing-the-prototype-of-an-object)               | `class`                                            |
 | [`Proxy` and `Reflect`](#proxy-and-reflect)                                | A function or a class                              |
@@ -291,7 +291,17 @@ Choose another name, such as `NativeSymbol` or `OrderedMap`.
 
 A type says which fields an object must have, but the object can have more of them. So nobody knows how often the loop runs. In an array, it visits the indexes as strings.
 
-Name the fields that the code needs, as in `p.x + p.y`. For any number of values, use an array and `for...of`:
+Name the fields that the code needs, as in `p.x + p.y`. To visit the names of the object's own fields, use [`Object.keys`](rts.md#visit-the-keys-of-an-object):
+
+```ts
+/** @ensures result.length > 1 */
+export function longKey(settings: Record<string, number>): string {
+  for (const key of Object.keys(settings)) if (key.length > 1) return key;
+  return 'none';
+}
+```
+
+For any number of values, use an array and `for...of`:
 
 ```ts
 /** @ensures result === xs.every((x) => x > 0) */

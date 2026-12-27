@@ -67,7 +67,7 @@ const comparison = [
     [
       ['Source files', null, 'JS, TS', 'TS', 'TS', 'TS', 'JS', 'TS'],
       ['Installs with npm alone', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Every annotation can be a comment', 932, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
+      ['Every annotation can be a comment', 1027, 'Partial', 'Yes', 'No', 'Yes', 'No', 'Yes'],
       ['Contracts for library functions', null, 'Yes', 'Yes', 'Yes', 'No', 'Partial', 'Yes'],
       ['Runtime checks on exports', null, 'Yes', 'Yes', 'No', 'Yes', 'No', 'No'],
       ['Errors in the editor', null, 'Yes', 'No', 'Yes', 'No', 'Yes', 'Yes'],
@@ -267,8 +267,8 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> An <code>async</code> function can hold only
-              numbers, strings and booleans, and a class method cannot be async.{' '}
+              <strong>It does not cover all of JavaScript.</strong> An <code>async</code> function can only read the
+              objects it gets, and a class method cannot be async.{' '}
               <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>

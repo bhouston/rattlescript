@@ -139,8 +139,15 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   // Each name, and the node of this file that uses it.
   const names = new Map<string, [id: ts.Identifier, at: ts.Node]>();
   const own = new Set(fn.parameters.flatMap((p) => boundNames(p.name).map(({ text }) => text)));
+  // The block or function that each local of the body belongs to.
+  const scopes: [name: string, scope: ts.Node][] = [];
   function visit(node: ts.Node, at?: ts.Node) {
-    if (ts.isIdentifier(node) && !at && bindingName(node)) own.add(node.text);
+    if (ts.isIdentifier(node) && !at && bindingName(node)) {
+      let scope = node.parent;
+      while (scope !== body && !ts.isBlock(scope) && !(ts.isFunctionLike(scope) && scope.name !== node))
+        scope = scope.parent;
+      scopes.push([node.text, scope]);
+    }
     if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node))
       names.set(node.text, [node, at ?? node]);
     ts.forEachChild(node, (child) => visit(child, at));
@@ -148,8 +155,17 @@ function constants(fn: CheckedFunction, methods: Methods): Piece[] {
   for (const { node, tags } of bodyComments(ts.isArrowFunction(fn) ? fn.parent.parent.parent : fn))
     for (const tag of tags)
       visit(ts.createSourceFile('clause.js', '(' + bodyClause(tag) + ')', ts.ScriptTarget.ES2022, true), node);
+  // A name of a clause means the module constant where no local is in scope at its comment, as in a comment before
+  // a loop or a callback whose body has a local of that name.
+  const clauses = [...names];
   visit(body);
+  for (const [name] of scopes) names.delete(name);
   for (const name of own) names.delete(name);
+  for (const [name, use] of clauses) {
+    const [, at] = use;
+    const hidden = scopes.some(([local, scope]) => local === name && scope.pos <= at.pos && at.end <= scope.end);
+    if (!own.has(name) && !hidden) names.set(name, use);
+  }
   const parts: Piece[] = [];
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;

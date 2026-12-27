@@ -55,8 +55,10 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).            |
 | `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                   |
 | `/pattern/.test(s)`                              | Membership in a regular language. See [regular expressions](#regular-expressions).                             |
+| `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                              |
+| `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                    |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `match`. `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `matchAll`. `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 
 Some arguments must be literals, because the solver cannot decide the general form:
 
@@ -65,7 +67,7 @@ Some arguments must be literals, because the solver cannot decide the general fo
 
 A top-level `const` with a string literal as its value counts as a literal.
 
-`trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace` and `split` with a character class or quantifier in a regular expression cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
+`trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `padStart`, `padEnd`, the `length` of a split, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression cannot be used inside a quantifier or an array callback. The checker reports `String method X is unsupported in a quantifier or an array callback`.
 
 ### The longest string
 
@@ -86,10 +88,10 @@ export function yellow(text: string): string {
 
 A string that only a contract, an assertion, a lemma or a `ghost const` makes never exists at run time, so it has no limit. `@ensures s.repeat(100).length >= 0` says nothing about the length of `s`. Lemmas cannot use the limit for their parameters either.
 
-A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. Store the result in a `const` and use that in the assertion:
+A build erases assertions, so nothing throws there. An assertion or a lemma cannot call a function whose proof uses the limit, itself or in a call. This also applies to a function that returns a spread of a parameter or the parts of a `split`, or passes them to another function, because JavaScript throws for an array that is too long as well. Store the result in a `const` and use that in the assertion:
 
 ```text
-Only code that runs can call label, which throws if a string gets too long. An assertion can use a const with the result
+Only code that runs can call label, which throws if a string or an array gets too long. An assertion can use a const with the result
 ```
 
 ### Computed replacements
@@ -218,7 +220,7 @@ The supported flags are:
 - `m`, so that `^` and `$` also match next to a line terminator.
 - `i`, when every literal and class lists only ASCII characters. Without the `u` flag, `/k/i` matches `k` and `K` but not the Kelvin sign. A class or escape that contains some non-ASCII letters but not all of them, such as `[é]`, is rejected, because its case pairs depend on the engine's Unicode tables. `.`, `\W`, `\S` and negated ASCII classes are allowed.
 
-Everything else is rejected with `Unsupported regular expression`: the `g` and `y` flags, which make `test` depend on `lastIndex`, the `u`, `v` and `d` flags, backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`. A regular expression stored in a variable, `exec`, `match`, `matchAll` and `search` are unsupported.
+Everything else is rejected with `Unsupported regular expression`: the `g` and `y` flags, which make `test` depend on `lastIndex` (the other methods take `g`), the `u`, `v` and `d` flags, backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`. A regular expression stored in a local variable, `exec`, `matchAll` and the properties of a regular expression, such as `source`, are unsupported.
 
 Mixing membership with other string operations can exceed the solver budget, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`. The checker then reports an inconclusive result. JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.rts` contracts accept any supported pattern.
 
@@ -235,7 +237,25 @@ export function isSlug(s: string): boolean {
 }
 ```
 
-The constant stands for its literal in `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)` and `s.split(slug)`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
+The constant stands for its literal in `slug.test(s)`, `s.replace(slug, t)`, `s.replaceAll(slug, t)`, `s.split(slug)`, `s.search(slug)` and `s.match(slug)`. Parentheses and type assertions around the literal or the name change nothing, as in `const slug = /^[a-z]+$/ as RegExp`. A regular expression is an object that other code can change, so the file cannot export it or use it in any other way, and needs an `import` or `export` of its own. With the `g` or `y` flag, `test` depends on earlier calls and is rejected. Class methods and `--isolated` functions need the literal.
+
+### Search and match
+
+`s.search(/pattern/)` is the index of the first match in UTF-16 code units, or `-1`:
+
+```ts
+/** @ensures !/[?#]/.test(result) && url.startsWith(result) */
+export function path(url: string): string {
+  const end = url.search(/[?#]/);
+  return end < 0 ? url : url.slice(0, end);
+}
+```
+
+The index is exact for the patterns that [`replace`](#replace-and-split-with-a-regular-expression) takes. For other patterns that `test` takes, such as `/a|b/`, it is exactly `-1` if there is no match, and otherwise only known to be from `0` to `s.length`.
+
+`s.match(/pattern/)` is supported only where code asks whether there is a match: compared with `null`, or as a condition, as in `if (s.match(/a/))` and `!s.match(/a/)`. The array that it returns is unsupported.
+
+Both ignore the `g` flag, and need a regular expression as the argument, not a string.
 
 ### Replace and split with a regular expression
 
@@ -297,6 +317,6 @@ Strings work in every numeric mode. Lengths and indices are safe integers. In fl
 
 The checker never treats an inconclusive answer as success. Quantified string properties and prefix facts about slices of concatenations, such as `label.startsWith(result.slice(0, -1))`, can exceed the solver budget. Restate them as equalities between slices where possible, as in the example above.
 
-Each string has at most 2<sup>53</sup> - 1 code units. JavaScript throws a `RangeError` before exceeding that limit, so a concatenation outside a quantifier or callback is checked only on paths where it succeeds. Actual engines throw at much smaller lengths. As with memory limits, that failure is outside the model.
+Each string that a parameter holds has at most 2<sup>53</sup> - 1 code units. About a string that the code makes, the checker knows this only where it uses [the limit](#the-longest-string). Actual engines throw at much smaller lengths. As with memory limits, that failure is outside the model.
 
 Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.

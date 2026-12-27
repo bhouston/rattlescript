@@ -210,6 +210,8 @@ export interface Signature {
   // Library parameters retain their original names here, even though the
   // solver sees only the individual scalar fields.
   objects: Libraries;
+  /** For a function inside another one: gives what it reads of the function around it a name among its parameters. */
+  captured?: (lowering: Lowering, params: Scope) => void;
 }
 
 /** What the report needs. A method lowered from its class has no function declaration. */
@@ -314,6 +316,8 @@ export class Lowering {
   readonly float64: boolean;
   /** Whether values can be null or undefined. Methods have rules of their own for them. */
   readonly nullable: boolean;
+  /** For a function inside another one that is lowered as a function of its own: the lowering of the outermost one. */
+  outer?: Lowering;
   /** How many loops enclose the statement. */
   loops = 0;
   /** How many `switch` statements enclose the statement. */
@@ -395,6 +399,7 @@ export class Lowering {
       use: Use,
     ) => Typed,
     private readonly lowerStatement: (lowering: Lowering, node: ts.Statement, scope: Scope) => Stmt[],
+    private readonly lowerFunction: (signature: Signature, environment: Environment, numbers: Numbers) => void,
   ) {
     ({
       signatures: this.signatures,
@@ -487,6 +492,13 @@ export class Lowering {
         else if (requirement) add(when ? ifPresent(when, requirement) : requirement, type);
       }
     }
+  }
+
+  /** What the types of these inputs say about their values. */
+  requirements(inputs: Param[]): Expr[] {
+    const found: Expr[] = [];
+    this.refine(inputs, (expr) => found.push(expr));
+    return found;
   }
 
   proofContext(mode: Mode) {
@@ -778,6 +790,11 @@ export class Lowering {
   write(stmt: Stmt, type: ts.TypeNode | undefined, name: string, at: ts.Node, sort: Sort): Stmt[] {
     const check = this.obligation(type, name, at, sort);
     return check ? [stmt, { kind: 'assert', loc: location(at), ...check }] : [stmt];
+  }
+
+  /** Lower the body of a function inside this one as a function of its own, with the same declarations and numbers. */
+  inner(signature: Signature) {
+    this.lowerFunction(signature, this, this.numbers);
   }
 
   expression(node: ts.Expression, scope: Scope, mode: Mode, use: Use = {}): Typed {

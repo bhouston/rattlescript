@@ -6,6 +6,7 @@ import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
+import { checkLocal } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
@@ -41,6 +42,9 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (kept) return kept;
     const parts = !ghost && splitPattern(lowering, d, scope);
     if (parts) return parts;
+    // This names the problem with `const [a, b] = await Promise.all([p, q])`.
+    if (!ts.isIdentifier(d.name) && d.initializer && ts.isAwaitExpression(d.initializer))
+      lowering.expression(d.initializer, scope, executable);
     if (!ts.isIdentifier(d.name)) return fail(d, 'Expected local with initializer');
     if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
     // A const can name a library object. Reads through it use the same inputs.
@@ -154,6 +158,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   return list.declarations.flatMap((d) => {
     const made = !ghost && d.initializer ? unnamed(lowering, d.initializer, scope, () => lower(d)) : lower(d);
     noteArrays(lowering, made);
+    checkLocal(lowering, d);
     return made;
   });
 }

@@ -260,14 +260,26 @@ test.each([
   expect(() => parseRegex(regex)).toThrow(message);
 });
 
+const matchForm =
+  'match is supported only with a regular expression literal, or a constant that holds one, where its result is compared with null or is a condition, as in s.match(/a/) !== null';
+const searchForm = 'search needs one argument, which is a regular expression literal or a constant that holds one';
+
 test('rejected patterns are reported at the literal', async () => {
   const result = await check(`export function f(s: string): boolean { return /(a)\\1/.test(s) || /a/g.test(s); }`);
   expect(result.messages).toEqual(['Unsupported regular expression /(a)\\1/: backreferences']);
 });
 
 test.each([
-  ['s.match(/a/) === null', 'String method match is unsupported'],
-  ['s.search(/a/) === 0', 'String method search is unsupported'],
+  ["s.match('a') === null", matchForm],
+  ['s.match(/a/) === undefined', matchForm],
+  ['Boolean(s.match(/a/))', matchForm],
+  ["(s.match(/a/) || s) === 'b'", matchForm],
+  ['s.match(/a/y) === null', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
+  ['s.match(/a(?=b)/) === null', 'Unsupported regular expression /a(?=b)/: lookaround, named groups and modifiers'],
+  ["s.search('a.') === 0", searchForm],
+  ['s.search(/a/y) === 0', 'Unsupported regular expression /a/y: the y flag makes test() stateful'],
+  ['s.search(/\\ba/) === 0', 'Unsupported regular expression /\\ba/: word boundaries'],
+  ['(/a/g).test(s)', 'Unsupported regular expression /a/g: the g flag makes test() stateful'],
   ['/a/.exec(s) === null', 'Only regex.test(s) with a regular expression literal and a string argument is supported'],
   ['/a/.source === s', 'Only regex.test(s) with a regular expression literal and a string argument is supported'],
 ])('rejects %s', async (expr, message) => {
@@ -315,10 +327,31 @@ test('a top-level constant stands for its regular expression', async () => {
 }, 60_000);
 
 test.each([
+  ['parentheses', 'const re = (/\\s/);', 'return (re).test(s);'],
+  ['a type assertion', 'const re = /\\s/ as RegExp;', 'return (re as RegExp).test(s);'],
+  ['search with the g flag', 'const re = /\\s/g;', 'return s.search(re) !== -1;'],
+  ['match with the g flag', 'const re = (/\\s/g);', 'return s.match((re)) !== null;'],
+  ['a literal', '', 'return (/\\s/).test(s);'],
+])('looks through %s', async (_, declaration, body) => {
+  const code = (claim: string) =>
+    `${declaration}\n/** @ensures ${claim} */\nexport function f(s: string): boolean { ${body} }\n`;
+  expect((await verify([fixture(code("result === (s !== s.replace(/\\s/, ''))"))])).verified).toEqual(['f']);
+  expect((await verify([fixture(code("result === s.includes(' ')"))])).verified).toEqual([]);
+});
+
+test.each([
   ['a flag with a state', 'const re = /\\s/g;', ''],
   ['another value', 'var re = /\\s/;', 'export function h() { re = /x*/; }'],
   ['let', 'let re = /\\s/;', ''],
   ['another method', 'const re = /\\s/;', 're.test = () => true;'],
+  ['another method in parentheses', 'const re = (/\\s/);', '(re).test = () => true;'],
+  ['a cast', 'const re = /\\s/;', '(/** @type {any} */ (re)).test = () => true;'],
+  ['lastIndex', 'const re = /\\s/;', '(re).lastIndex = 5;'],
+  [
+    'search of another object',
+    'const re = /\\s/;',
+    '/** @param {any} o */\nexport const h = (o) => { o.search(re); };',
+  ],
   ['a computed name', 'const re = /\\s/;', "re['test'] = () => true;"],
   ['a symbol', 'const re = /\\s/;', "re[Symbol.replace] = () => 'x';"],
   ['compile', 'const re = /\\s/;', "re.compile('x*');"],

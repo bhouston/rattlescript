@@ -4,7 +4,9 @@ import {
   arrayOf,
   collectionParts,
   elementSort,
+  excluded,
   isCollection,
+  isGeneric,
   isNullable,
   nullable,
   sortParts,
@@ -45,6 +47,7 @@ import {
 } from './records.js';
 import { canBe, checked, present, tagValues } from './tagged-unions.js';
 import { platformFile } from './library.js';
+import { platformGlobal } from './lower-unknown.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { asDeclared } from './property-origin.js';
 import { literalKey, valueSymbol } from './read-keys.js';
@@ -853,6 +856,44 @@ function effects(lowering: Lowering, value: ts.Expression, scope: Scope, mode: M
   if (path && !path.index) return reached(lowering, path, location(value), true);
   if (ts.isIdentifier(value) && scope.has(lowering.irName(value))) return [];
   return [lowering.expression(value, scope, mode).expr];
+}
+
+/** Whether an expression is `Object.keys(o)`. It refuses the values and entries, which can have any type. */
+export function isObjectKeys(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+  const { expression: object, name } = node.expression;
+  if (!['keys', 'values', 'entries'].includes(name.text) || !ts.isIdentifier(object) || object.text !== 'Object')
+    return false;
+  if (!platformGlobal(object, checker)) return false;
+  if (name.text !== 'keys')
+    fail(
+      node,
+      `Object.${name.text} is unsupported, because an object can have more fields than its type lists, with values of any type. Use Object.keys, and read the fields by name`,
+    );
+  return true;
+}
+
+/** The array of `Object.keys(o)` for an object that a parameter leads to. */
+export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) {
+  if (!ts.isCallExpression(node) || !isObjectKeys(node, lowering.checker)) return;
+  if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
+    fail(
+      node,
+      'Object.keys is unsupported in a contract, a loop condition or a callback. Store the keys in a const first',
+    );
+  const loc = location(node);
+  const object = node.arguments.length === 1 && !ts.isOptionalChain(node) && node.arguments[0];
+  const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
+  const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
+  // Every value but null and undefined has an array of keys.
+  if (isGeneric(sort) && ['null', 'undefined'].every((nil) => excluded(sort).includes(nil))) return keys([]);
+  const path = object && recordPath(lowering, object, scope, mode);
+  if (!path || path.array || typeof path.sort === 'string')
+    return fail(
+      node,
+      'Object.keys needs an object whose type lists its fields or has an index signature: a parameter, a field of one, an element of an array or a value of a type parameter that extends object. The keys of an array and of a value of any other type are unsupported',
+    );
+  return keys(path.index ? [existing(path, loc)] : reached(lowering, path, loc));
 }
 
 /** The arm that a call now passes, if the argument is one such as `c ? a : b`. */

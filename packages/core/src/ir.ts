@@ -68,6 +68,7 @@ export type StringMethod =
   | 'toLowerCase'
   | 'toUpperCase'
   | 'test'
+  | 'search'
   // String(x) of a safe integer or bigint; args[0] is the number.
   | 'String';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
@@ -132,7 +133,7 @@ export interface Diagnostic extends Location {
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'other';
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'too-long' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -234,8 +235,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'quantifier'; op: 'forall' | 'exists'; name: string; lower: Expr; upper: Expr; body: Expr }
   | { kind: 'increase'; operand: Expr }
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
-  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace` and `split` it stands
-  // for args[1], which has its text.
+  // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace`, `split` and `search` it
+  // stands for args[1], which has its text.
   | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
   | {
       kind: 'call';
@@ -295,6 +296,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'pick'; name: string; at: string }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
+  // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
+  | { kind: 'keys'; checks: Expr[] }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.
@@ -362,6 +365,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'keys':
+      return { ...e, checks: e.checks.map((x) => f(x)) };
     case 'count':
       return { ...e, array: f(e.array) };
     case 'slice':
@@ -469,6 +474,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
   // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
   | { kind: 'switch'; body: Stmt[] }
+  // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
+  | { kind: 'wait'; names: string[]; facts: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -497,6 +504,8 @@ export function expressions(s: Stmt): Expr[] {
       return [s.object, s.index, s.value].filter((e) => e !== undefined);
     case 'throw':
       return s.values;
+    case 'wait':
+      return s.facts;
     case 'external':
       return [s];
     case 'return':
@@ -640,8 +649,10 @@ export interface Fn {
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
   preserves?: { object: Expr; field: string; path: string }[];
-  // A method that is only a callee. Each call runs its body, and it has no proof of its own.
+  // A method that is only a callee, or a function inside this one. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
+  locals?: Fn[];
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */

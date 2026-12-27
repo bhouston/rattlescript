@@ -41,7 +41,8 @@ test('certifies only contradictions, including under nested guards', async () =>
   expect(certifyUnsat([x.ge(2), selected.neq(x)])).toBe(false);
   expect(certifyUnsat([x.gt(0).or(x.lt(0)), x.eq(0)])).toBe(true);
   expect(certifyUnsat([x.gt(0).or(x.lt(0)), x.eq(1)])).toBe(false);
-  expect(certifyUnsat([x.mul(2).eq(1)])).toBe(false); // needs divisibility
+  expect(certifyUnsat([x.mul(2).eq(1)])).toBe(true); // 2x >= 1 rounds to x >= 1
+  expect(certifyUnsat([x.mul(2).eq(2)])).toBe(false);
   expect(certifyUnsat([x.add(y).le(3), x.sub(y).le(1), x.gt(2)])).toBe(true);
   expect(certifyUnsat([x.add(y).le(3), x.sub(y).le(1), x.ge(2)])).toBe(false);
   expect(certifyUnsat([x.mul(y).ge(0).not()])).toBe(false);
@@ -59,14 +60,16 @@ test('certifies clamp and preserves counterexamples', async () => {
   expect(report.diagnostics[0]?.counterexample?.x).toBe('-1');
 });
 
-test('blocks emission for a true nonlinear claim in certificate mode only', async () => {
+test('blocks emission for a true claim without a certificate in certificate mode only', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rattlescript-'));
   try {
     const file = join(dir, 'square.rts');
-    writeFileSync(file, 'export function square(x: bigint): bigint ensures result >= 0n; { return x * x; }');
+    writeFileSync(file, 'export function square(x: bigint): bigint ensures result >= x; { return x * x; }');
     expect((await compile([file])).outputs).toHaveLength(1);
     const report = await compile([file], options);
-    expect(report.diagnostics[0]?.message).toContain('No checked linear certificate');
+    expect(report.diagnostics[0]?.message).toBe(
+      'The solver rules out "Postcondition failed", but this proof has no certificate that the independent checker can check',
+    );
     expect(report.outputs).toEqual([]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

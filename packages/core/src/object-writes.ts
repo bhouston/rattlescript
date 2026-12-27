@@ -22,6 +22,7 @@ import { recordShape, refuseKey } from './records.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { resolveSymbol } from './module-scope.js';
+import { isAsync } from './lower-await.js';
 import { trustedBody } from './contract-expression.js';
 import { isEntryCall } from './entry-value.js';
 import { handedOver } from './read-keys.js';
@@ -165,6 +166,11 @@ export class ObjectWrites {
    */
   signature(node: ts.Node, name: string, policy: Policy): Signature | undefined {
     if (!isCallable(node)) return;
+    if (isAsync(node) && this.changing.has(node))
+      fail(
+        node,
+        `${node.name?.text ?? 'This function'} changes an object, or calls a function that does. An async function can only read the objects that it gets. Return the new values instead`,
+      );
     if (this.called.has(node)) {
       try {
         this.bodies.push(this.declare(node, copyName(name), policy, true));

@@ -171,3 +171,61 @@ export function g(xs?: readonly bigint[]): number { return 0; }`);
   expect(() => g(null)).toThrow('invalid argument xs');
   expect(() => g([])).toThrow('precondition');
 });
+
+// Other code can store null in an object or an array while the function waits. Whether an array parameter is there stays.
+describe('in an async function', () => {
+  const run = async (param: string, result: string, body: string, post: string) => {
+    const { verified, messages } = await check(`interface P { id: bigint; q: { x: bigint } | null }
+/** @ensures k > 0n ? result !== null && result.id === k : result === null */
+function maybe(k: bigint): { id: bigint } | null { return k > 0n ? { id: k } : null; }
+/** @ensures true */
+async function wait(): Promise<void> {}
+/** @ensures ${post} */
+export async function f(${param}): Promise<${result}> { ${body} }`);
+    return { ok: verified.includes('f'), messages };
+  };
+  const long = 'old(xs === null ? -1 : xs.length) === result';
+  test.each([
+    [
+      'p: P',
+      'bigint',
+      'if (!p.q) return 0n; const v = p.q.x; await wait(); return v;',
+      'result === old(p.q ? p.q.x : 0n)',
+    ],
+    ['xs: bigint[] | null', 'number', 'if (!xs) return -1; const n = xs.length; await wait(); return n;', long],
+    ['xs: bigint[] | null', 'number', 'if (!xs) return -1; await wait(); return xs.length;', 'result >= -1'],
+    ['k: bigint', 'bigint', 'await wait(); const p = maybe(k); return p ? p.id : 0n;', 'k <= 0n || result === k'],
+  ])('f(%s): %s { %s } verifies', async (...args) => {
+    expect(await run(...args)).toEqual({ ok: true, messages: [] });
+  });
+  test.each([
+    ['p: P', 'bigint', 'if (!p.q) return 0n; await wait(); return p.q.x;', 'true', 'p.q can be null'],
+    [
+      'xs: bigint[] | null',
+      'number',
+      'if (!xs) return -1; await wait(); return xs.length;',
+      long,
+      'Postcondition failed',
+    ],
+    [
+      'xs: (P | null)[]',
+      'bigint',
+      'if (!xs.length || !xs[0]) return 0n; await wait(); return xs.length ? xs[0].id : 0n;',
+      'true',
+      'can be null',
+    ],
+    [
+      'xs: bigint[] | null',
+      'number',
+      'const ys = xs ?? []; await wait(); return ys.length;',
+      'true',
+      'ys is unsupported here',
+    ],
+    ['k: bigint', 'bigint', 'const p = maybe(k); await wait(); return p ? p.id : 0n;', 'true', 'p is unsupported here'],
+    ['k: bigint', '{ id: bigint } | null', 'await wait(); return null;', 'true', 'An async function can only return'],
+  ])('f(%s): %s { %s } fails', async (param, result, body, post, message) => {
+    const { ok, messages } = await run(param, result, body, post);
+    expect(ok).toBe(false);
+    expect(messages.join('\n')).toContain(message);
+  });
+});

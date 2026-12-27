@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { invariantFirst } from './contract-expression.js';
 import { callbackArgument } from './inner-functions.js';
 import {
   arraySort,
@@ -44,6 +45,7 @@ import {
   counted,
   elementPath,
   firstField,
+  objectKeys,
   recordPath,
   there,
   unsupportedCall,
@@ -174,7 +176,14 @@ function callbackBody(
       return bind(0, locals);
     }
     if (ts.isExpressionStatement(first))
-      return fail(first, 'Unsupported statement or write in array callback: ' + first.expression.getText());
+      return fail(
+        first,
+        'Unsupported statement or write in array callback: ' +
+          first.expression.getText() +
+          (ts.isCallExpression(first.expression) && marker(checker, first.expression) === 'invariant'
+            ? '. ' + invariantFirst
+            : ''),
+      );
     return fail(first, 'Array callbacks support only const declarations, if statements and returns');
   }
   return lowerCallback(callbackStatements ?? body.statements, mode.callbackLocals ?? new Map());
@@ -704,7 +713,8 @@ export function arrayValue(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   const loc = location(node);
   let result: { sort: ArraySort; expr: Expr } | undefined;
-  const callee = ts.isCallExpression(node) ? lowering.signatureOf(node.expression) : undefined;
+  const call = ts.isAwaitExpression(node) ? node.expression : node;
+  const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
   if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;
@@ -756,7 +766,7 @@ export function arrayValue(
     if (!source) return;
     result = { sort: scope.get(source.name) as ArraySort, expr: { kind: 'array', name: source.name, loc } };
   } else {
-    result = splitArray(lowering, node, scope, mode);
+    result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
   if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
@@ -798,7 +808,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
     default:
-      return ['elements', 'join', 'slice', 'parts', 'pick'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick'].includes(expr.kind);
   }
 }
 
