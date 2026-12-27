@@ -20,7 +20,7 @@ import {
 } from './records.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType } from './function-parameters.js';
-import { genericField } from './generic-fields.js';
+import { genericField, resultField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
@@ -49,7 +49,6 @@ import {
 import {
   either,
   opaque,
-  textOnly,
   parameterName as typeParameterName,
   scalar,
   numeric,
@@ -599,6 +598,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const ofParameter = genericField(lowering, node, scope, mode);
   if (ofParameter) return ofParameter;
+  const ofResult = resultField(lowering, node, scope, mode);
+  if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
   const field = recordValue(lowering, node, scope, mode);
@@ -835,10 +836,9 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
       return [...parts(part.left), ...parts(part.right)];
     // A message can name a value that TypeScript has ruled out, as in the last branch over a union.
     const { sort, expr } = expression(lowering, part, scope, executable, {});
-    // Its toString method can throw or do anything else.
     if (isGeneric(sortParts(sort).base)) fail(part, opaque('Conversion to string', sort));
     if (sort !== 'unknown') return [expr];
-    return [oneOf(lowering, expr, 'string|number|bigint|boolean|null|undefined', textOnly).expr];
+    return [{ kind: 'coerce', to: 'string', operand: expr, loc: expr.loc }];
   };
   return { loc: location(node), kind: 'throw', values: message ? parts(message) : [] };
 }

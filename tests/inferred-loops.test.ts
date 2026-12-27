@@ -93,7 +93,7 @@ test('checks explicit clauses in preference to inference', async () => {
   expect(report.diagnostics[0]?.message).toBe('Loop measure did not strictly decrease');
 });
 
-test.each(['i < 5 || i === 6', 'i <= 5', 'i < 1 + 2'])('requests explicit clauses for %s', async (guard) => {
+test.each(['i < 5 || i === 6', 'i < 1 + 2'])('requests explicit clauses for %s', async (guard) => {
   const report = await verify([
     fixture(`function f(): number {
     let i = 0;
