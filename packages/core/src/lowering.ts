@@ -29,6 +29,7 @@ import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { refinement } from './syntax.js';
 import { fail, location } from './unsupported.js';
+import { resultAnnotation } from './lower-await.js';
 import { thisUnsupported } from './unsupported-styles.js';
 
 /**
@@ -459,7 +460,10 @@ export class Lowering {
         const requirement = isArray(sort)
           ? numericRefinement(type.slice(0, -2), name, this.fn.loc, true, elementSort(sort))
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
-        if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+        // In an array of records, each element has its own tag.
+        if (requirement && when && requirement.kind === 'quantifier' && isArray(sort))
+          this.fn.requires.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
+        else if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
       }
     }
   }
@@ -536,9 +540,7 @@ export class Lowering {
     }
     const { declaration } = this;
     const returned = ts.isReturnStatement(parent) ? ts.findAncestor(at, ts.isFunctionLike) : parent;
-    return (
-      returned === declaration && this.restricts(declaration.type ?? ts.getJSDocReturnType(declaration), this.fn.sort)
-    );
+    return returned === declaration && this.restricts(resultAnnotation(declaration), this.fn.sort);
   }
 
   restricts(type: ts.TypeNode | undefined, sort: Param['sort']) {
@@ -556,6 +558,8 @@ export class Lowering {
     at: ts.Node,
     sort: Param['sort'] | undefined,
   ): { expr: Expr; refinement: string } | undefined {
+    // The heap has the types of the elements of an array that the program can change.
+    if (sort === 'object') return;
     if (isNullable(sort)) {
       const inner = this.freshCallbackBinding();
       const { base } = sortParts(sort);

@@ -67,12 +67,17 @@ describe('a method without a contract', () => {
         before + '/** @invariant this.x >= 0 */\n',
       );
     const errors = async (value: number, type = 'number') =>
-      (await check(source(value, type))).messages.filter((m) => !m.startsWith('Object parameter'));
+      (await check(source(value, type))).messages.filter(
+        (m) => !m.startsWith('Object parameter') && !m.startsWith('P is a class'),
+      );
     expect(await errors(-7)).not.toEqual([]);
     // Without a type that the checker supports, even the right store is an error.
-    expect(await errors(7, 'P')).toEqual([
+    // A function that stores in a field of the class also stops the use of the invariant.
+    const unchecked = await errors(7, 'P');
+    expect(unchecked).toContainEqual(
       expect.stringContaining('Cannot check that this member keeps the class invariant'),
-    ]);
+    );
+    if (!before) expect(unchecked).toHaveLength(1);
     if (followed) expect(await errors(7)).toEqual([]);
   });
 

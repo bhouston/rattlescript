@@ -8,7 +8,7 @@ import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.j
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
-import { bindRecord, changedRecord, ofRecord, recordLocal } from './lower-records.js';
+import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
 import { chained, createdLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
@@ -17,6 +17,7 @@ import { binary as scalarBinary, common, compoundOperator, numeric, type Typed }
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { localDeclaration } from './var-scope.js';
+import { parsedLocal } from './zod-schemas.js';
 
 export function variables(lowering: Lowering, list: ts.VariableDeclarationList, scope: Scope, ghost: boolean): Stmt[] {
   const { signatures, checker, projected, policy, ghosts, mutated } = lowering;
@@ -24,7 +25,10 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   // A var here behaves like let. See `checkVars`.
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
-    const record = !ghost && d.initializer && (createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
+    const record =
+      !ghost &&
+      d.initializer &&
+      (parsedLocal(lowering, d, scope) ?? createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;
@@ -125,7 +129,13 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     }
     scope.set(name, sort);
     return lowering.write(
-      { loc: location(d), kind: flags === ts.NodeFlags.Const ? 'const' : 'let', name, expr },
+      {
+        loc: location(d),
+        kind: flags === ts.NodeFlags.Const ? 'const' : 'let',
+        name,
+        expr,
+        ...(ghost && { ghost: true as const }),
+      },
       annotation,
       name,
       d,
@@ -202,6 +212,8 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       : undefined;
   if (!assignment && !step) return;
   const left = assignment ? assignment.left : step!.operand;
+  const stored = assignment && elementAssign(lowering, assignment, scope);
+  if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left);
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;

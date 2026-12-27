@@ -91,18 +91,14 @@ test('a function parameter could change the object', async () => {
 
 const changed = 'is changed here, but a checked function can only read it';
 test.each([
-  ['an assignment', 's.v = 1n; return s.v;', changed],
-  ['an update', 's.v++; return s.v;', changed],
-  ['a compound assignment', 's.v += 1n; return s.v;', changed],
   ['an assignment by key', "s['v'] = 1n; return s.v;", changed],
   ['a new object for the parameter', 's = t; return s.v;', changed],
   ['a delete', 'delete s.o; return s.v;', changed],
-  ['an assignment in an expression', 'return (s.v = 2n) + s.v;', 'Unsupported binary operator ='],
+  ['an assignment in an expression', 'return (s.v = 2n) + s.v;', 'in a statement of its own'],
   ['an array pattern', '[s.v] = [1n]; return s.v;', 'Assignment only supported'],
   ['an object pattern', '({ v: s.v } = t); return s.v;', 'Unsupported statement'],
   ['a loop', 'for (s.v = 0n; s.v < 3n; s.v++) {} return s.v;', 'Expected a let declaration'],
   ['Object.assign', 'Object.assign(s, t); return s.v;', 'Unsupported statement'],
-  ['an alias', 'const q = s; q.v = 1n; return s.v;', 'Pass a record directly'],
   ['a method', 's.set(1n); return s.v;', 's.set is a function of an object parameter'],
   ['a method with a result', 'return s.next();', 's.next is a function of an object parameter'],
   ['a function of a nested object', 'return s.in.next();', 's.in.next is a function of an object parameter'],
@@ -561,7 +557,7 @@ test.each([
   ['o.index[o.total.toString()]', 'Read record fields by name'],
   ['total', "Unknown or unsupported variable 'total'"],
   ['new Map()', 'Unsupported expression'],
-  ['(o.tags = [])', 'Unsupported binary operator ='],
+  ['(o.tags = [])', 'in a statement of its own'],
 ])('rejects %s for an unread field', async (value, message) => {
   const report = await verify([
     save(`${copies}/** @ensures true */

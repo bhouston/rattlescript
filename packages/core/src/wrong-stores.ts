@@ -5,7 +5,9 @@ import { hidesNil } from './class-fields.js';
 import { fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
-import { misfitOf } from './methods.js';
+import { classesOf, classStandIns } from './class-types.js';
+import { classPlace, misfitOf } from './methods.js';
+import type { MethodSources } from './method-source.js';
 import { changes, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
@@ -47,8 +49,8 @@ function mayHold(object: FieldChange['object'], cls: ts.ClassDeclaration, checke
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
- * Finds the stores of a value of another type in a field, in any code of the files. With `contractsOnly` it also finds
- * each store outside the classes with contracts that can break an invariant or the range of a numeric type.
+ * Finds the stores of a value of another type in a field, in any code of the files, and each store outside the classes
+ * with contracts that can break an invariant or the range of a numeric type.
  */
 export function wrongStores(
   program: ts.Program,
@@ -57,7 +59,7 @@ export function wrongStores(
   written: (path: string) => string,
   /** The place in the file that the user wrote. */
   original: (loc: Location) => Location,
-  contractsOnly = false,
+  generated: NonNullable<MethodSources['generated']>,
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => {
@@ -84,7 +86,7 @@ export function wrongStores(
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
   };
   let wrong: ReturnType<typeof find> | undefined;
-  const outside = contractsOnly ? outsideStores(files, checker) : undefined;
+  const outside = outsideStores(files, checker, generated);
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
@@ -106,7 +108,7 @@ export function wrongStores(
       ?.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === given.name?.text);
     if (!cls) return;
     if (key === undefined) {
-      const broken = outside?.breaks(cls);
+      const broken = outside.breaks(cls);
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
       return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. ${move}`;
@@ -121,7 +123,7 @@ export function wrongStores(
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
-    const store = outside && numeric(cls, key) && outside.storeFrom(cls, key, small);
+    const store = numeric(cls, key) && outside.storeFrom(cls, key, small);
     if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
   };
 }
@@ -136,3 +138,46 @@ const small = ({ node }: FieldChange) =>
         : undefined
     )?.getText() ?? '',
   );
+
+/** The other classes whose type the code gives to an object of a class, both by their `classPlace`. */
+export type SeenAs = (cls: string) => ReadonlySet<string>;
+
+/** Finds where TypeScript accepts an object of one class as one of another class, because the shape is the same. */
+export function seenAs(files: ts.SourceFile[], checker: ts.TypeChecker): SeenAs {
+  const related = (a: ts.ClassLikeDeclaration, b: ts.ClassLikeDeclaration) =>
+    a === b || mayDerive(a, b, checker) || mayDerive(b, a, checker);
+  const find = () => {
+    const classes: ts.ClassLikeDeclaration[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isClassLike(node)) classes.push(node);
+      ts.forEachChild(node, visit);
+    };
+    files.forEach(visit);
+    const steps = files
+      .flatMap((file) => classStandIns(file, checker))
+      // An object that the code writes is of no class.
+      .filter(({ own }) => !((own.getSymbol()?.flags ?? 0) & ts.SymbolFlags.ObjectLiteral))
+      .map(({ own, classes: to }) => ({ from: classesOf(own, checker), to }));
+    return { classes, steps };
+  };
+  let found: ReturnType<typeof find> | undefined;
+  const known = new Map<string, Set<string>>();
+  return (place) => {
+    const before = known.get(place);
+    if (before) return before;
+    const places = new Set<string>();
+    known.set(place, places);
+    const { classes, steps } = (found ??= find());
+    const seen = classes.filter((c) => classPlace(c) === place);
+    const rest = new Set(steps);
+    // An object can get a type in more than one step. One of an interface can be of any class.
+    for (const cls of seen)
+      for (const step of rest)
+        if (!step.from.length || step.from.some((from) => related(from, cls))) {
+          rest.delete(step);
+          seen.push(...step.to);
+          for (const c of classes) if (step.to.some((to) => related(c, to))) places.add(classPlace(c));
+        }
+    return places;
+  };
+}

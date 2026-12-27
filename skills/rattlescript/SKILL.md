@@ -44,7 +44,7 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 | `Precondition failed calling f`             | Handle the case in the caller. Do not delete the helper's `@requires`.                                                     |
 | `Unsafe integer arithmetic`                 | Add a realistic upper bound, or use `bigint`.                                                                              |
 | `NaN` in the counterexample                 | Use `int`, or require `Number.isFinite(x)` if callers guarantee it.                                                        |
-| `Inconclusive solver result`                | Not a proof and not a bug. Simplify the function or tighten realistic bounds. Rerun only if it ran out of time.            |
+| `Inconclusive solver result`                | Not a proof and not a bug. Simplify the function or tighten realistic bounds. A rerun gives the same answer.               |
 | `Unsupported ...`, `Expected ...`, `TS....` | Outside the subset. Use `--isolated`, or extract a pure function. If that is not reasonable, report it as not checked.     |
 
 ## Rules
@@ -64,7 +64,8 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - Types: `int` (safe integer), `number` (any JavaScript number, including NaN), `bigint`, `boolean`, `string`, `readonly int[]`. A scalar can include `null` or `undefined`, as in `int | null`. Compare it or use `??` before you use the value.
 - For `Unsupported loop`, write a `/** ... */` comment with `@invariant expression` and `@decreases expression` tags on its own line directly before the loop. `/** @assert expression */` before a statement states a fact that must hold there. Do not import `invariant` or `assert`.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
-- Not supported: `async`, `try`, `?.`, arrays of objects, changing parameters, most library calls.
+- `try`, `catch` and `throw new RangeError(...)` are supported. An `async` function is supported if it holds only numbers, bigints, booleans and strings, with `await` of a `Promise<T>` parameter or of a call of a checked async function.
+- Not supported: `?.`, arrays of objects in class methods, changing parameters, most library calls, `Promise.all`, `.then` and promises in locals.
 - An isolated function can call only helpers that have contracts, in the same file.
 - `rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
 

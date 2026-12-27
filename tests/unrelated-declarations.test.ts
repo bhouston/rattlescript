@@ -67,7 +67,7 @@ describe('declarations that no checked function uses', () => {
     ['namespace N { export const x = 1; }', 'a namespace'],
     ['export default { a: 1 };', 'the export of an expression'],
     ['if (Date.now() > 1) {}', 'IfStatement'],
-    ['export async function later() {}', 'an async function'],
+    ['export const later = async () => {};', 'an async arrow function'],
     ['export function* many() {}', 'a generator function'],
   ])('%s is reported', async (statement, message) => {
     const report = await check(statement + '\n' + good);
@@ -1070,9 +1070,10 @@ export class User {
       'the same contract',
       `${load}export class Loud extends Counter {\n  /** @ensures result === 1 */\n  get(): number { return 1; }\n}`,
     ],
-  ])('%s', async (_, other) => {
+  ])('%s', async (name, other) => {
     const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${other}\n` });
-    expect(verified).toEqual([]);
+    // The method of the subclass keeps its own contract. The caller of the base class is still rejected.
+    expect(verified).toEqual(name === 'the same contract' ? ['Loud.get'] : []);
     expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
   });
 

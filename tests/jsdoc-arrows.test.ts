@@ -120,7 +120,7 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
       'an async arrow',
       tags.replace('{bigint}\n', '{Promise<bigint>}\n').replace('result === a', 'true') +
         'export const f = async (a) => a;',
-      'synchronous',
+      'an async arrow function',
     ],
     ['this', tags + 'export const f = (a) => this;', 'TS2322'],
     [

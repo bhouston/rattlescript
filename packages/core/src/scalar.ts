@@ -3,6 +3,7 @@ import { commaUnsupported } from './unsupported-styles.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
 import type { Expr, Kind, Location, Scalar, Sort } from './ir.js';
 import type { ClassRef } from './methods.js';
+import { declareInt } from './number-types.js';
 import type { NullableDomain } from './null-guard.js';
 
 const binaryOperators = {
@@ -49,6 +50,8 @@ export interface ObjectType {
   array?: true;
   /** The class of the elements of an array of objects. */
   elements?: ClassRef;
+  /** The numeric type of the elements of an array of numbers, if it says more than `number`. */
+  items?: string;
   /** An array of records that a contract declares. See lower-sequences.ts. */
   sequence?: true;
   /** A Float64Array. See lower-views.ts. */
@@ -80,6 +83,8 @@ export function convert(
   if (value.sort === 'unknown')
     return fail(node, `Expected ${sort}, got a value that can have another type. ${testFirst}`);
   if (sort === 'unknown') {
+    // TypeScript only assumes the type of `x.length`, and nothing relies on it here.
+    if (value.expr.kind === 'convert' && value.expr.operand.kind === 'lengthOf') return value.expr.operand;
     const { base, ...nil } = sortParts(value.sort);
     if (base === 'object' || isGeneric(base)) fail(node, mismatch(sort, value.sort));
     // Every number is a binary64 value there.
@@ -435,7 +440,13 @@ export function binary(
   const byOne = a.sort !== 'number' && b.expr.kind === 'literal' && b.expr.value === 1;
   if (op === '%' && numeric(sort) && sort !== 'number' && !byOne) {
     const type = a.sort === 'float64' || b.sort === 'float64' ? 'float64' : 'float32';
-    fail(node, `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1`);
+    const floats = [[a, leftNode] as const, [b, rightNode] as const].filter(([value]) => value.sort === type);
+    const names = floats.every(([, at]) => ts.isIdentifier(at)) ? floats.map(([, at]) => at.getText()) : [];
+    fail(
+      node,
+      `Unsupported ${type} remainder. Only the literal 1 can divide a floating-point number, as in x % 1` +
+        (names.length ? '. ' + declareInt([...new Set(names)]) : ''),
+    );
   }
   if (op === '/' && sort === 'number' && !mixed) fail(node, 'Unsupported division or remainder on numbers. Use bigint');
   if (sort === 'float32' || (op === '/' && sort === 'number')) sort = 'float64';

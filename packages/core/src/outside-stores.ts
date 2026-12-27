@@ -2,12 +2,15 @@ import ts from 'typescript';
 import { changed, changers, fieldChanges, type FieldChange } from './field-types.js';
 import { classStandIns } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
-import { classInvariants, contractClass, isStaticMember } from './methods.js';
+import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
 import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { bindingOf } from './scopes.js';
 import { typeErrors } from './undone-checks.js';
+import { resolve } from 'node:path';
+import { javascriptFile } from './extensions.js';
+import { MethodSources } from './method-source.js';
 import { topLevel } from './untrusted.js';
 
 /** A field that an invariant reads. The owner is undefined if TypeScript does not know the type of the object. */
@@ -102,16 +105,59 @@ const builtinName = (type: ts.Type) =>
 const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isSourceFile(n));
 
 /**
- * The stores in code outside the classes with contracts. With `contractsOnly` nothing else reports such code, so a store
- * that can break what a checked method assumes about an object has to stop that method.
+ * The stores in code outside the classes with contracts. No other check covers all such code: a project check leaves
+ * out the functions without a contract, and no check reads the initializer of a constant, a class expression or a
+ * static member. So a store that can break what a checked method assumes about an object has to stop that method.
  */
-export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
-  /** Whether code is in a method that is checked: one with a contract, or any of a class with an invariant. */
+export function outsideStores(
+  files: ts.SourceFile[],
+  checker: ts.TypeChecker,
+  generated: NonNullable<MethodSources['generated']>,
+) {
+  // Only the texts matter: the base classes are found by name, and no type, library or other finding is read.
+  const sources = new MethodSources(
+    {},
+    ts.createCompilerHost({}),
+    () => undefined,
+    () => {
+      throw new Error('No library is read in the search for a base class');
+    },
+    generated,
+  );
+  const keeping = new Map<ts.ClassDeclaration, boolean>();
+  /**
+   * Whether a class or one of its base classes has an invariant, which each of its members is checked to keep. The
+   * method checker finds the base classes, so a base class that it cannot find leaves the members in the search.
+   */
+  const keepsInvariant = (cls: ts.ClassDeclaration) => {
+    let keeps = keeping.get(cls);
+    if (keeps === undefined) {
+      const file = cls.getSourceFile();
+      // The method checker reads the JavaScript form of a TypeScript file, so the question is about that form.
+      const path = resolve(file.fileName) + '.js';
+      const text = generated.get(path)?.text;
+      const form = javascriptFile.test(file.fileName)
+        ? file
+        : text === undefined
+          ? undefined
+          : ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+      try {
+        keeps =
+          classInvariants(cls).length > 0 ||
+          (!!cls.name && !!form && new Methods([], sources).invariants({ file: form, name: cls.name.text }).length > 0);
+      } catch {
+        keeps = false;
+      }
+      keeping.set(cls, keeps);
+    }
+    return keeps;
+  };
+  /** Whether code is in a method that is checked: one with a contract, or any of a class that keeps an invariant. */
   const checkedMember = (node: ts.Node) => {
     const cls = topLevel(node);
     const member = contractClass(cls) && ts.findAncestor(node, (n) => n.parent === cls);
     if (!member || !ts.isClassElement(member) || isStaticMember(member)) return false;
-    const all = classInvariants(cls).length > 0;
+    const all = keepsInvariant(cls);
     // The check of the constructor covers the first value of a field, but no function in it.
     return ts.isPropertyDeclaration(member) ? all && node === member : all || hasContractTag(member);
   };
@@ -156,12 +202,24 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
     if (given) return given;
     const named: Conversions = new Map();
     const shapes: Conversions = new Map();
-    const add = (value: ts.Expression, to: ts.Type | undefined, found = named) => {
-      const from = typeOf(value);
+    const convert = (from: ts.Type, to: ts.Type | undefined, found: Conversions) => {
       if (!to || from === to || !known(from) || !known(to)) return;
       const types = found.get(from);
       if (types) types.add(to);
       else found.set(from, new Set([to]));
+    };
+    const add = (value: ts.Expression, to: ts.Type | undefined, found = named) => convert(typeOf(value), to, found);
+    /** `list.forEach(low)` gives `low` objects of the type that the list has, whatever its own parameter says. */
+    const callback = (own: ts.Type, expected: ts.Type) => {
+      const taken = own.getCallSignatures().flatMap(({ parameters }) => [parameters]);
+      if (!taken.length) return;
+      for (const { parameters } of partsOf(expected).flatMap((type) => type.getCallSignatures()))
+        for (const [i, parameter] of parameters.entries())
+          for (const { [i]: other } of taken) {
+            const to = other && checker.getTypeOfSymbol(other);
+            const from = to && narrow(to) && constraint(checker.getTypeOfSymbol(parameter));
+            if (from && shaped(from)) convert(from, to, shapes);
+          }
     };
     for (const file of files) {
       for (const { node, classes } of classStandIns(file, checker))
@@ -177,6 +235,7 @@ export function outsideStores(files: ts.SourceFile[], checker: ts.TypeChecker) {
           add(node, checker.getContextualType(node));
         const to = passes(node) && !literal(node) && checker.getContextualType(node);
         if (to && narrow(to) && shaped(typeOf(node))) add(node, to, shapes);
+        if (to) callback(typeOf(node), to);
         ts.forEachChild(node, visit);
       };
       ts.forEachChild(file, visit);

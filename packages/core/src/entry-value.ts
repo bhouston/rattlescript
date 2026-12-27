@@ -1,0 +1,63 @@
+// `old(e)` in a postcondition of a function. Only the verifier knows the state at entry, so `old` is no export:
+// `annotate` declares it at the end of the text that TypeScript checks, which gives `old(e)` the type of `e`.
+import ts from 'typescript';
+import { javascriptFile } from './extensions.js';
+
+export const entryOnly =
+  'old() is available only in @ensures of class methods and of functions that change an object parameter';
+
+/** The declaration of `old`, as the last statement of a file. */
+export const entryDeclaration = (file: string) =>
+  javascriptFile.test(file)
+    ? '/** @type {<T>(value: T) => T} */ var old;\n'
+    : 'declare function old<T>(value: T): T;\n';
+
+/** Names that a statement declares or imports. */
+export function declaredNames(node: ts.Statement): Set<string> {
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  const bindings = clause?.namedBindings;
+  const names: (ts.Node | undefined)[] = [
+    (node as ts.DeclarationStatement).name,
+    clause?.name,
+    ...(!bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings.name] : bindings.elements.map((e) => e.name)),
+    ...(ts.isVariableStatement(node) ? node.declarationList.declarations.map((d) => d.name) : []),
+  ];
+  return new Set(names.flatMap((name) => (name && ts.isIdentifier(name) ? [name.text] : [])));
+}
+
+/** Whether a statement is the declaration of `old` that `annotate` adds. */
+export function isEntryDeclaration(statement: ts.Node | undefined): boolean {
+  if (!statement) return false;
+  const source = statement.getSourceFile();
+  if (statement !== source.statements.at(-1)) return false;
+  const text = entryDeclaration(source.fileName);
+  return source.text.endsWith(text) && statement.getStart(source, true) === source.text.length - text.length;
+}
+
+/** Whether a call is `old(e)` with the `old` that `annotate` declares. */
+export function isEntryCall(node: ts.Node, checker: ts.TypeChecker): boolean {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 'old') return false;
+  if (node.arguments.length !== 1 || node.questionDotToken) return false;
+  const declaration = checker.getSymbolAtLocation(node.expression)?.declarations?.[0];
+  return isEntryDeclaration(
+    declaration && ts.isVariableDeclaration(declaration) ? declaration.parent.parent : declaration,
+  );
+}
+
+/** The uses of `old` outside a postcondition. Nothing declares the name when the code runs, so each is an error. */
+export function strayEntryValues(source: ts.SourceFile, checker: ts.TypeChecker): ts.Identifier[] {
+  const declaration = source.statements.at(-1);
+  if (!isEntryDeclaration(declaration)) return [];
+  const found: ts.Identifier[] = [];
+  const declares = (d: ts.Declaration | undefined) =>
+    !!d && (ts.isVariableDeclaration(d) ? d.parent.parent : d) === declaration;
+  const visit = (node: ts.Node, post: boolean): void => {
+    if (node === declaration) return;
+    if (!post && ts.isIdentifier(node) && node.text === 'old')
+      if (declares(checker.getSymbolAtLocation(node)?.declarations?.[0])) found.push(node);
+    const clause = ts.isCallExpression(node) && /^__rattlescript_(?:js_)?ensures$/.test(node.expression.getText());
+    ts.forEachChild(node, (child) => visit(child, post || clause));
+  };
+  visit(source, false);
+  return found;
+}

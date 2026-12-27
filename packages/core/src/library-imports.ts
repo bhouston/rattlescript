@@ -5,7 +5,8 @@ import type { TrustedDeclaration } from './assumptions.js';
 import { confusedLimit } from './contract-expression.js';
 import { typescriptFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
-import { annotate, contractImports, declaredNames } from './jsdoc.js';
+import { annotate, contractImports } from './jsdoc.js';
+import { declaredNames } from './entry-value.js';
 import { ambientModule as ambient, platformFile } from './library.js';
 import type { ImportUse } from './module-scope.js';
 import { ownCall, ownLimit } from './module-writes.js';
@@ -426,7 +427,7 @@ export function libraryImports(
     );
     return error && `TS${error.code} ${ts.flattenDiagnosticMessageText(error.messageText, '\n')}`;
   }
-  /** Whether the contracts of a file of the project that have `@trusted` count. */
-  const approves = (file: string) => !approved || approved.has(resolve(file));
+  /** Whether the contracts of a file of the project that have `@trusted`, or those of a package by its name, count. */
+  const approves = (name: string) => !approved || approved.has(name) || approved.has(resolve(name));
   return { declaration, contract, typeProblem, types, verbatim, approves };
 }

@@ -146,7 +146,7 @@ export function refuseObjects(type: ts.Type, node: ts.Node) {
   if (type.isUnion() && type.types.every(object))
     fail(
       node,
-      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, without null and undefined. An alias with type arguments, such as Readonly<Shape>, is unsupported',
+      'A union of object types is supported only as the whole type of a named parameter of a checked function, as in s: Circle | Square, or of the elements of an array, as in xs: readonly Shape[], without null and undefined. An alias with type arguments, such as Readonly<Shape>, is unsupported',
     );
 }
 
@@ -460,7 +460,13 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
       const given = parameter && checker.getTypeOfSymbolAtLocation(parameter, child);
       // An unknown value stays unknown where a caller sees an object type, so nothing relies on that claim.
-      if (predicate?.type && !plain(predicate.type, given && anything(given)) && !same(predicate.type, given))
+      // A value whose type becomes never is an error where something relies on it.
+      if (
+        predicate?.type &&
+        !(predicate.type.flags & ts.TypeFlags.Never) &&
+        !plain(predicate.type, given && anything(given)) &&
+        !same(predicate.type, given)
+      )
         fail(result!, unproved + '. Return a boolean instead');
     }
     // `x++` gives a variable of type T a value that no T may be.
@@ -671,9 +677,12 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
   // TS erases aliases and can collapse unions of numeric types to number.
   // Do not silently drop a proof obligation in these unsupported forms.
   const visited = new Set<ts.Node>();
+  let constraints = 0;
   function checkNested(node: ts.Node): void {
     if (visited.has(node)) return;
     visited.add(node);
+    // A field of the constraint of a type parameter is only read as that field, with its own type (generic-fields.ts).
+    if (constraints && ts.isPropertySignature(node) && node.type && annotationSort(node.type, checker)) return;
     if (ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
       if (annotationSort(node, checker)) fail(node, 'Use a numeric annotation directly, without aliases or unions');
       const type = ts.isTypeReferenceNode(node) ? node.typeName : node.qualifier;
@@ -684,7 +693,9 @@ export function declared(base: Sort, type: ts.TypeNode | undefined, checker: ts.
         if (ts.isJSDocTypedefTag(binding) && binding.typeExpression) checkNested(binding.typeExpression);
         if (ts.isTypeParameterDeclaration(binding)) {
           const constraint = ts.getEffectiveConstraintOfTypeParameter(binding);
+          constraints++;
           if (constraint) checkNested(constraint);
+          constraints--;
           if (binding.default) checkNested(binding.default);
         }
         if (!ts.isTypeAliasDeclaration(binding)) continue;

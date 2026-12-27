@@ -57,6 +57,43 @@ A narrow type is a promise that callers have to keep:
 - Code that is not checked can still pass any number, because the types do nothing at run time. Test input from users, files and the network.
 - Integer arithmetic must stay in the safe range, so `x + 1` for an `int` needs a limit on `x`.
 
+If a parameter with the type `number` is the reason that a check fails, the report suggests a type:
+
+```text
+pick.ts:6:13  Conversion to int requires a safe integer
+  6 |   return xs[i]!;
+    |             ^
+  Solver model (may be abstract)  xs.length = 268435456, i = 1.0936683029334596e-303, xs[0] = NaN
+  Declare i as int if it is always whole
+```
+
+If the solver gives up and the preconditions say that a number is whole, the report names the type that says the same, such as `uint8` for `Number.isInteger(a) && 0 <= a && a <= 255`.
+
+To find the numbers that have no numeric type yet, run `rts check --warn-number-types`:
+
+```text
+pages.ts:4:23  Warning: count has the type number. Declare it as int, uint32, float32 or another numeric type, or as float64 if it can be any number
+1 declaration without a numeric type
+```
+
+Look at what the number stands for, and take its type from the table above. A count is whole and never negative, so `count: number` becomes:
+
+```ts
+import type { int, NonNegativeInteger } from '@rattlescript/core';
+
+/** @ensures result >= 0 */
+export function pages(count: NonNegativeInteger): int {
+  return Math.ceil(count / 10);
+}
+```
+
+In short: `int` for a whole number, `uint32` for a mask or a hash, `float32` for a value from a `Float32Array`, and `float64` if every number is fine, also a fraction or NaN.
+
+- It lists the parameters, results, fields and typed variables of functions, methods and classes with a contract, and of the types and constants that they use. `float64` counts as a numeric type.
+- A variable without a type, such as `let total = 0`, is listed if it gets other values later. A counter such as `i` in `for (let i = 0; i < n; i++)` is not, and neither is `const n = xs.length`: their types follow from their values.
+- It leaves out functions without a contract, even if checked code calls them, functions with `@numeric` or `@trusted`, and the types of packages.
+- A warning changes neither the results nor the exit code. With `--json`, `warnings` lists them, so a CI job can fail if the list is not empty.
+
 [All numeric types](#numeric-types-in-javascript) lists the exact ranges.
 
 ## Mix integers and floats
@@ -264,6 +301,7 @@ In float mode, `1 / 0` yields infinity and `0 / 0` yields NaN. Use `Number.isFin
 - The global `isNaN(x)` and `isFinite(x)` are the same as `Number.isNaN(x)` and `Number.isFinite(x)` for a number. For a value of another type they convert it first, which is unsupported. Test `typeof x === 'number'` before the call.
 - Numeric `x || y` with floating-point operands evaluates the fallback for either signed zero or NaN. RattleScript models `Math.PI`, `Math.floor`, `Math.ceil`, `Math.trunc`, and `Math.round` in binary64. In particular, `Math.round` breaks ties toward positive infinity and preserves negative zero for `-0.5`.
 - Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints. For example, `Math.floor(Math.random() * 6) + 1` verifies with `@ensures 1 <= result && result <= 6`. Later arithmetic with constants and rounding by `Math.floor`, `Math.ceil`, `Math.trunc` or `Math.round` keep the bounds.
+- `Math.floor(t * n)` with `0 <= t && t < 1` and a safe integer `n >= 1` is a whole number from 0 to `n - 1`. So `xs[Math.floor(Math.random() * xs.length)]` is in bounds if `xs` is not empty.
 - `Math.sin`, `Math.cos`, `Math.acos`, `Math.atan`, `Math.tan`, and `Math.atan2` are deterministic abstract functions. Contracts can compare a result with the same call on identical arguments. Executable calls use the ES pack for domain checks and range guarantees. The model supplies no trigonometric identities or accuracy bounds, and counterexamples involving these functions can be abstract.
 - For unannotated functions, `--float64` currently rejects remainder other than `x % 1`, unsupported Math methods, arrays, library object parameters and quantified expressions. Termination measures must use `bigint`. If the solver gives no answer on a possible violation, the checker retries once in a fresh, non-incremental solver, which can prove the goal or find a counterexample. It then retries with floating-point arguments fixed to one or to values satisfying the preconditions. Only a counterexample can be established this way. Otherwise the diagnostic remains inconclusive.
 - With the API, pass `{ numericMode: 'float64' }` to `verify` or `compile`. This works with native modules, TypeScript and JSDoc JavaScript.

@@ -47,15 +47,16 @@ const isLiteralText = (node: ts.Node) =>
 // A complete literal is inert text, unless it could end the comment or start
 // another tag. Blank the others, so that their contents are not read as syntax.
 // The braces of an object literal or a pattern are a pair like any other. Those of a block stay.
-function blankLiterals(text: string): string {
+function blankLiterals(text: string, all = false): string {
   const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022, true);
   let output = text;
   const replace = (node: ts.Node, blank: string) => {
     output = output.slice(0, node.getStart() - 1) + blank + output.slice(node.end - 1);
   };
   (function visit(node: ts.Node) {
-    if (isLiteralText(node) && !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText()))
-      replace(node, '0'.repeat(node.end - node.getStart()));
+    if (isLiteralText(node) && (all || !/[@\r\n\u2028\u2029]|\*\//u.test(node.getText())))
+      // Not a letter or a digit, which would join the name after the `${` of a template.
+      replace(node, '+'.repeat(node.end - node.getStart()));
     if (ts.isObjectLiteralExpression(node) || ts.isObjectBindingPattern(node)) {
       const [open, close] = [node.getFirstToken(), node.getLastToken()];
       // Text that is not an expression, such as `{@link a}`, can lack them. Its braces stay.
@@ -69,6 +70,12 @@ function blankLiterals(text: string): string {
   return output;
 }
 
+/** The syntax tree of a text without syntax errors. */
+function parses(text: string): ts.SourceFile | undefined {
+  const source = ts.createSourceFile('predicate.ts', text, ts.ScriptTarget.ES2022);
+  return (source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length ? undefined : source;
+}
+
 /** Whether `text` can follow a contract tag. */
 export function tagExpression(text: string): boolean {
   return singleExpression(blankLiterals(text)) && parsesAsExpression(text);
@@ -77,8 +84,8 @@ export function tagExpression(text: string): boolean {
 // Prose after an expression, such as `x > 0 must be positive` or `x > 0, always`,
 // would otherwise surface as several TypeScript errors in the generated call.
 function parsesAsExpression(text: string): boolean {
-  const source = ts.createSourceFile('predicate.ts', '(' + text + ')', ts.ScriptTarget.ES2022);
-  if ((source as ts.SourceFile & { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics.length) return false;
+  const source = parses('(' + text + ')');
+  if (!source) return false;
   // singleExpression has balanced the delimiters, so the outer parentheses match.
   const { expression } = (source.statements[0] as ts.ExpressionStatement).expression as ts.ParenthesizedExpression;
   return !ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.CommaToken;
@@ -89,23 +96,40 @@ export const loopMarkers = ['invariant', 'decreases'];
 
 const inBlock = (node: ts.Node) => !!node.parent && ts.isBlock(node.parent);
 
-/** A comment in a function body: assertions before a statement, or the invariants and the measure of a loop. */
+/** Whether a node is the arrow function that a call of `reduce` gets first. The lowering reads its invariants. */
+const reduceCallback = (node: ts.Node): node is ts.ArrowFunction =>
+  ts.isArrowFunction(node) &&
+  ts.isCallExpression(node.parent) &&
+  node.parent.arguments[0] === node &&
+  ts.isPropertyAccessExpression(node.parent.expression) &&
+  node.parent.expression.name.text === 'reduce';
+
+/**
+ * A comment in a function body: assertions before a statement, the invariants and the measure of a loop, or the
+ * invariants of the callback of a `reduce`.
+ */
 export interface BodyComment {
   node: ts.Node;
   tags: ts.JSDocTag[];
-  /** Absent for assertions. */
+  /** Absent for assertions and callbacks. */
   loop?: ts.IterationStatement;
+  callback?: ts.ArrowFunction;
 }
 
 /**
- * The comments that state something in the body of a function, method or variable with an arrow function, in source
- * order. Those in a function inside that body are left out, because nothing checks it.
+ * The comments that state something in the body of a function, method or variable with an arrow function, in the order
+ * of the places where their calls go. Those in a function inside that body are left out, because nothing checks it.
+ * Only the comment directly before the callback of a `reduce` is read there.
  */
 export function bodyComments(host: ts.Node): BodyComment[] {
   const fn = ts.isVariableStatement(host) ? host.declarationList.declarations[0]?.initializer : host;
   const body = fn && ts.isFunctionLike(fn) && (fn as ts.FunctionLikeDeclaration).body;
   const found: BodyComment[] = [];
   function visit(node: ts.Node) {
+    if (reduceCallback(node)) {
+      const tags = ts.getJSDocTags(node).filter(({ tagName }) => tagName.text === 'invariant');
+      if (tags.length) found.push({ node, tags, callback: node });
+    }
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     const loop = ts.isIterationStatement(node, false) && node;
     if (loop || inBlock(node)) {
@@ -118,7 +142,9 @@ export function bodyComments(host: ts.Node): BodyComment[] {
     ts.forEachChild(node, visit);
   }
   if (body) visit(body);
-  return found;
+  // The calls of a loop go into its body, after those of a callback in its head.
+  const place = ({ node, loop, callback }: BodyComment) => (loop?.statement ?? callback?.body ?? node).getStart();
+  return found.sort((a, b) => place(a) - place(b));
 }
 
 /** The tags of {@link bodyComments}. */
@@ -140,15 +166,24 @@ export function bodyClause(tag: ts.JSDocTag): string {
     : text;
 }
 
+/** The code after the name of a tag, with every literal blank. Only the code in the `${…}` of a template stays. */
+export function clauseCode(tag: ts.JSDocTag): string {
+  const text = bodyClause(tag);
+  return parses('(' + text + ')') ? blankLiterals(text, true) : text;
+}
+
 /** The first problem in a comment before a loop or a statement. The tags of a misplaced comment stay unbound. */
 export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string } | undefined {
   const loop = ts.isIterationStatement(node, false);
+  const callback = reduceCallback(node);
   let measured = false;
-  for (const tag of loop || inBlock(node) ? ts.getJSDocTags(node) : []) {
+  for (const tag of loop || callback || inBlock(node) ? ts.getJSDocTags(node) : []) {
     const name = tag.tagName.text;
     if (loop && (name === 'requires' || name === 'ensures'))
       return { tag, message: `@${name} belongs to a function. Use @invariant before a loop` };
-    if (name === 'assert' ? !inBlock(node) : !loop || !loopMarkers.includes(name)) continue;
+    const read =
+      name === 'assert' ? inBlock(node) : callback ? name === 'invariant' : loop && loopMarkers.includes(name);
+    if (!read) continue;
     const clause = bodyClause(tag);
     if (!/^\s/.test(clause) || !tagExpression(clause.trim().replace(/;$/, '')))
       return { tag, message: expressionExpected(name, '') };
@@ -157,6 +192,9 @@ export function bodyProblem(node: ts.Node): { tag: ts.JSDocTag; message: string 
   }
   return ts.forEachChild(node, bodyProblem);
 }
+
+const invariantPlace =
+  'Expected @invariant on its own line directly before a loop of a checked function, or before the callback of a reduce in one';
 
 /** Whether a position is in the body of a top-level function or of a class member. */
 export function inBody(source: ts.SourceFile, offset: number): boolean {
@@ -182,8 +220,9 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
   if (statement && addsToPrototype(statement)) return oldClassUnsupported;
   if (!inBody(source, offset)) return message;
-  return loopMarkers.includes(name)
-    ? `Expected @${name} on its own line directly before a loop of a checked function`
+  if (name === 'invariant') return invariantPlace;
+  return name === 'decreases'
+    ? 'Expected @decreases on its own line directly before a loop of a checked function'
     : `@${name} has no meaning inside a function body`;
 }
 

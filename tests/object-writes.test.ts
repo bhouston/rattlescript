@@ -1,0 +1,523 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, test } from 'vitest';
+import { compile, verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'rattlescript-object-writes-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let count = 0;
+function save(source: string, ext = 'ts') {
+  const path = join(dir, `case${count++}.${ext}`);
+  writeFileSync(path, source);
+  return path;
+}
+const load = (source: string) =>
+  import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(source)));
+const messages = (report: { diagnostics: { message: string }[] }) => report.diagnostics.map((d) => d.message);
+const account = `import type { int, uint8 } from '@rattlescript/core';
+type Account = { value: bigint };
+/** @ensures a.value === old(a.value) + 1n */
+export function inc(a: Account): void { a.value = a.value + 1n; }
+`;
+
+test('a function assigns to a field of an object parameter', async () => {
+  const source = `type Account = { value: bigint };
+/** @ensures a.value === 1n */
+export function reset(a: Account): void {
+  a.value = 1n;
+}`;
+  expect(await verify([save(source)])).toEqual({ verified: ['reset'], diagnostics: [] });
+  const a = { value: 7n };
+  (await load(source)).reset(a);
+  expect(a.value).toBe(1n);
+});
+
+// oxlint-disable-next-line typescript/no-explicit-any -- a module under test has functions of any shape
+type Module = Record<string, (...args: any[]) => any>;
+/**
+ * Each source has functions that verify and functions named `wrong...` that must fail. `breaks` runs the wrong ones
+ * in Node and returns what their contracts claim, which has to be false there, and the same for the right ones.
+ */
+const features: {
+  name: string;
+  source: string;
+  verified: string[];
+  failures: string[];
+  model?: Record<string, string>;
+  breaks: (m: Module) => { wrong: boolean[]; right: boolean[] };
+}[] = [
+  {
+    name: 'the value after a write',
+    source: `${account}/** @ensures a.value === 3n */
+export function set(a: Account): void { a.value = 3n; }
+/** @ensures a.value === 4n */
+export function wrong(a: Account): void { a.value = 3n; }`,
+    verified: ['inc', 'set'],
+    failures: ['Postcondition failed'],
+    breaks: ({ set, wrong }) => {
+      const [a, b] = [{ value: 0n }, { value: 0n }];
+      set(a);
+      wrong(b);
+      return { right: [a.value === 3n], wrong: [b.value === 4n] };
+    },
+  },
+  {
+    name: 'old() for the value at entry, with += and ++',
+    source: `type Counter = { count: int; total: bigint };
+import type { int } from '@rattlescript/core';
+/** @requires c.count < 1000
+ * @ensures c.count === old(c.count) + 1 && c.total === old(c.total) + by */
+export function add(c: Counter, by: bigint): void { c.count++; c.total += by; }
+/** @requires c.count < 1000
+ * @ensures c.count === old(c.count) && c.total === old(c.total) + by */
+export function wrong(c: Counter, by: bigint): void { c.count++; c.total += by; }`,
+    verified: ['add'],
+    failures: ['Postcondition failed'],
+    breaks: ({ add, wrong }) => {
+      const [a, b] = [
+        { count: 1, total: 5n },
+        { count: 1, total: 5n },
+      ];
+      add(a, 2n);
+      wrong(b, 2n);
+      return { right: [a.count === 2 && a.total === 7n], wrong: [b.count === 1 && b.total === 7n] };
+    },
+  },
+  {
+    name: 'two parameters that are one object',
+    source: `${account}/** @ensures a.value === 1n */
+export function wrong(a: Account, b: Account): void { a.value = 1n; b.value = 2n; }
+/** @requires a !== b
+ * @ensures a.value === 1n && b.value === 2n */
+export function apart(a: Account, b: Account): void { a.value = 1n; b.value = 2n; }
+/** @ensures b.value === 2n && (a === b || a.value === 1n) */
+export function either(a: Account, b: Account): void { a.value = 1n; b.value = 2n; }`,
+    verified: ['inc', 'apart', 'either'],
+    failures: ['Postcondition failed'],
+    model: { 'alias.a.b': 'true' },
+    breaks: ({ wrong, either }) => {
+      const [a, b] = [{ value: 0n }, { value: 0n }];
+      wrong(a, a);
+      either(b, b);
+      return { right: [b.value === 2n], wrong: [a.value === 1n] };
+    },
+  },
+  {
+    name: 'a caller that relies on the value before the call',
+    source: `${account}/** @requires a.value === 5n
+ * @ensures result === 5n */
+export function wrongStale(a: Account): bigint { inc(a); return a.value; }
+/** @requires a.value === 5n
+ * @ensures result === 6n */
+export function fresh(a: Account): bigint { inc(a); return a.value; }
+/** @ensures result === old(a.value) + 2n && a.value === result */
+export function twice(a: Account): bigint { inc(a); inc(a); return a.value; }`,
+    verified: ['inc', 'fresh', 'twice'],
+    failures: ['Postcondition failed'],
+    model: { 'a.value': '5', $result: '6' },
+    breaks: ({ wrongStale, fresh, twice }) => ({
+      right: [fresh({ value: 5n }) === 6n, twice({ value: 5n }) === 7n],
+      wrong: [wrongStale({ value: 5n }) === 5n],
+    }),
+  },
+  {
+    name: 'an object that the caller reaches under another name',
+    source: `${account}/** @requires a.value === 5n
+ * @ensures result === 5n */
+export function wrongConst(a: Account): bigint { const other = a; inc(other); return a.value; }
+/** @ensures result === old(a.value) */
+export function wrongOther(a: Account, b: Account): bigint { inc(b); return a.value; }
+/** @requires a !== b
+ * @ensures result === old(a.value) && b.value === old(b.value) + 1n */
+export function other(a: Account, b: Account): bigint { inc(b); return a.value; }
+/** @ensures result === old(a.value) + 1n */
+export function same(a: Account): bigint { const other = a; inc(other); return a.value; }`,
+    verified: ['inc', 'other', 'same'],
+    failures: ['Postcondition failed', 'Postcondition failed'],
+    breaks: ({ wrongConst, wrongOther, other, same }) => {
+      const a = { value: 5n };
+      return {
+        right: [other({ value: 5n }, { value: 1n }) === 5n, same({ value: 5n }) === 6n],
+        wrong: [wrongConst({ value: 5n }) === 5n, wrongOther(a, a) === 5n],
+      };
+    },
+  },
+  {
+    name: 'objects in fields, which can be one object too',
+    source: `type Point = { x: bigint };
+type Line = { from: Point; to: Point };
+/** @ensures l.from.x === 1n */
+export function wrong(l: Line): void { l.from.x = 1n; l.to.x = 2n; }
+/** @requires l.from !== l.to
+ * @ensures l.from.x === 1n && l.to.x === 2n */
+export function ends(l: Line): void { l.from.x = 1n; l.to.x = 2n; }
+/** @ensures l.from === p && old(l.from).x === 5n */
+export function wrongMove(l: Line, p: Point): void { l.from.x = 5n; l.from = p; p.x = 6n; }
+/** @ensures l.from === p && p.x === 6n && (old(l.from) === p || old(l.from).x === 5n) */
+export function move(l: Line, p: Point): void { l.from.x = 5n; l.from = p; p.x = 6n; }`,
+    verified: ['ends', 'move'],
+    failures: ['Postcondition failed', 'Postcondition failed'],
+    breaks: ({ wrong, ends, wrongMove, move }) => {
+      const p = { x: 0n };
+      const shared = { from: p, to: p };
+      wrong(shared);
+      const apart = { from: { x: 0n }, to: { x: 0n } };
+      ends(apart);
+      const [q, r] = [{ x: 0n }, { x: 0n }];
+      wrongMove({ from: q, to: q }, q);
+      const before = { x: 0n };
+      const line = { from: before, to: before };
+      move(line, r);
+      return {
+        right: [apart.from.x === 1n && apart.to.x === 2n, line.from === r && r.x === 6n && before.x === 5n],
+        wrong: [p.x === 1n, q.x === 5n],
+      };
+    },
+  },
+  {
+    name: 'the numeric type of a field at each write',
+    source: `import type { uint8 } from '@rattlescript/core';
+type Light = { level: uint8 };
+/** @ensures l.level === old(l.level) + 1 */
+export function wrong(l: Light): void { l.level = l.level + 1; }
+/** @requires l.level < 255
+ * @ensures l.level === old(l.level) + 1 */
+export function brighter(l: Light): void { l.level = l.level + 1; }
+/** @ensures 0 <= result && result <= 255 */
+export function level(l: Light): number { if (l.level < 255) brighter(l); return l.level; }`,
+    verified: ['brighter', 'level'],
+    failures: ['Type invariant failed: uint8'],
+    model: { 'l.level': '255' },
+    breaks: ({ wrong, brighter }) => {
+      const [a, b] = [{ level: 255 }, { level: 254 }];
+      wrong(a);
+      brighter(b);
+      return { right: [b.level === 255], wrong: [a.level <= 255] };
+    },
+  },
+  {
+    name: 'branches, loops and a function that only reads',
+    source: `${account}/** @ensures result === a.value */
+export function get(a: Account): bigint { return a.value; }
+/** @ensures a.value === (up ? old(a.value) + 1n : old(a.value) - 1n) && result === a.value */
+export function step(a: Account, up: boolean): bigint {
+  if (up) inc(a);
+  else a.value -= 1n;
+  return get(a);
+}
+/** @ensures a.value === old(a.value) + 1n */
+export function wrongStep(a: Account, up: boolean): void {
+  if (up) inc(a);
+  else a.value -= 1n;
+}
+/** @requires n >= 0
+ * @ensures a.value === old(a.value) + BigInt(n) */
+export function raise(a: Account, n: int): void {
+  const start = a.value;
+  let i: int = 0;
+  /** @invariant 0 <= i && i <= n && a.value === start + BigInt(i)
+   * @decreases n - i */
+  while (i < n) {
+    inc(a);
+    i++;
+  }
+}
+/** @requires n >= 0
+ * @ensures a.value === old(a.value) */
+export function wrongRaise(a: Account, n: int): void {
+  const start = a.value;
+  let i: int = 0;
+  /** @invariant 0 <= i && i <= n && a.value === start + BigInt(i)
+   * @decreases n - i */
+  while (i < n) {
+    inc(a);
+    i++;
+  }
+}`,
+    verified: ['inc', 'get', 'step', 'raise'],
+    failures: ['Postcondition failed', 'Postcondition failed'],
+    breaks: ({ step, wrongStep, raise, wrongRaise }) => {
+      const [a, b, c, d] = [{ value: 5n }, { value: 5n }, { value: 5n }, { value: 5n }];
+      wrongStep(b, false);
+      raise(c, 3);
+      wrongRaise(d, 3);
+      return {
+        right: [step(a, false) === 4n && a.value === 4n, c.value === 8n],
+        wrong: [b.value === 6n, d.value === 5n],
+      };
+    },
+  },
+  {
+    name: 'a write before a call that throws',
+    source: `${account}/** @ensures result >= 0 */
+function checked(x: int): int {
+  if (x < 0) throw new Error('negative');
+  return x;
+}
+/** @ensures a.value === 6n */
+export function wrong(a: Account, x: int): void {
+  try {
+    a.value = 5n;
+    checked(x);
+    a.value = 6n;
+  } catch {
+    a.value = 7n;
+  }
+}
+/** @ensures a.value === 6n || a.value === 7n */
+export function caught(a: Account, x: int): void {
+  try {
+    a.value = 5n;
+    checked(x);
+    a.value = 6n;
+  } catch {
+    a.value = 7n;
+  }
+}`,
+    verified: ['inc', 'checked', 'caught'],
+    failures: ['Postcondition failed'],
+    breaks: ({ wrong, caught }) => {
+      const [a, b] = [{ value: 0n }, { value: 0n }];
+      wrong(a, -1);
+      caught(b, -1);
+      return { right: [b.value === 7n], wrong: [a.value === 6n] };
+    },
+  },
+];
+
+test.each(features)('$name', async ({ source, verified, failures, model, breaks }) => {
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual(failures);
+  expect(report.verified).toEqual(verified);
+  // Every failure is one of a function that is wrong, and has an input to show.
+  for (const d of report.diagnostics) expect(d.counterexample).toBeDefined();
+  if (model) expect(report.diagnostics[0]!.counterexample).toMatchObject(model);
+  const ran = breaks(await load(source));
+  expect(ran.wrong.length).toBe(failures.length);
+  expect(ran.wrong).toEqual(ran.wrong.map(() => false));
+  expect(ran.right).toEqual(ran.right.map(() => true));
+});
+
+test('JavaScript with JSDoc types and .rts files', async () => {
+  const js = `/** @typedef {{ value: bigint, name: string }} Item */
+/**
+ * @param {Item} item
+ * @param {bigint} by
+ * @ensures item.value === old(item.value) + by && item.name === old(item.name)
+ */
+export function raise(item, by) { item.value += by; }
+/**
+ * @param {Item} a
+ * @param {Item} b
+ * @ensures b.value === old(b.value)
+ */
+export function wrong(a, b) { raise(a, 1n); }`;
+  const report = await verify([save(js, 'js')]);
+  expect(report.verified).toEqual(['raise']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+  expect(report.diagnostics[0]!.counterexample).toMatchObject({ 'alias.a.b': 'true' });
+  const item = { value: 1n, name: 'a' };
+  (await load(js)).wrong(item, item);
+  expect(item.value).toBe(2n);
+
+  const rts = `type Account = { value: bigint };
+export function inc(a: Account): void
+  ensures a.value === old(a.value) + 1n;
+{
+  a.value = a.value + 1n;
+}
+export function wrong(a: Account): void
+  ensures a.value === old(a.value);
+{
+  inc(a);
+}`;
+  const native = await verify([save(rts, 'rts')]);
+  expect(native.verified).toEqual(['inc']);
+  expect(messages(native)).toEqual(['Postcondition failed']);
+  // The compiled module has no declaration of old.
+  const built = await compile([save(rts.slice(0, rts.indexOf('export function wrong')), 'rts')]);
+  expect(built.diagnostics).toEqual([]);
+  expect(built.outputs[0]!.javascript).not.toMatch(/function old|var old/);
+  expect(built.outputs[0]!.declarations).not.toMatch(/function old/);
+});
+
+test('a function in another file changes the object', async () => {
+  const first = save(`export type Account = { value: bigint };
+/** @ensures a.value === old(a.value) * 2n */
+export function double(a: Account): void { a.value *= 2n; }`);
+  const name = first.slice(first.lastIndexOf('/') + 1, -3);
+  const second = save(`import { double, type Account } from './${name}.js';
+/** @requires a.value === 2n
+ * @ensures a.value === 8n */
+export function twice(a: Account): void { double(a); double(a); }
+/** @requires a.value === 2n
+ * @ensures a.value === 4n */
+export function wrong(a: Account): void { double(a); double(a); }`);
+  const report = await verify([second]);
+  expect(report.verified).toEqual(['twice', 'double']);
+  expect(messages(report)).toEqual(['Postcondition failed']);
+});
+
+test('a field name has one type, also in an object whose field no function reads', async () => {
+  const head = `import type { int } from '@rattlescript/core';
+type Whole = { v: int };
+type Half = { v: number };
+`;
+  const twoTypes = 'The field v is number here and int in another object that can change';
+  // TypeScript lets an object with a number be stored where the field is an int, and nothing here reads w.v.
+  const stored = (other: string) => `${head}/** @ensures Number.isInteger(h.o.v) */
+export function store(h: { o: Whole }, w: ${other}): void { h.o = w; }`;
+  const wrong = await verify([save(stored('Half'))]);
+  expect(wrong.verified).toEqual([]);
+  expect(messages(wrong).join('\n')).toContain(twoTypes);
+  expect(await verify([save(stored('Whole'))])).toEqual({ verified: ['store'], diagnostics: [] });
+  const [h, g] = [{ o: { v: 1 } }, { o: { v: 1 } }];
+  (await load(stored('Half'))).store(h, { v: 0.5 });
+  (await load(stored('Whole'))).store(g, { v: 2 });
+  expect([Number.isInteger(h.o.v), Number.isInteger(g.o.v)]).toEqual([false, true]);
+
+  // The same for an argument: `leave` reads no field, and its caller would keep an int that is 0.5.
+  const passed = (type: string, value: string) => `${head}/** @ensures a.v === ${value} */
+export function set(a: ${type}): void { a.v = ${value}; }
+/** @ensures true */
+export function leave(a: Whole): void { set(a); }`;
+  const narrow = await verify([save(passed('Half', '0.5'))]);
+  expect(narrow.verified).toEqual(['set']);
+  expect(messages(narrow).join('\n')).toContain('The field v is int here and number in another object that can change');
+  expect((await verify([save(passed('Whole', '2'))])).verified).toEqual(['set', 'leave']);
+  const [a, b] = [{ v: 1 }, { v: 1 }];
+  (await load(passed('Half', '0.5'))).leave(a);
+  (await load(passed('Whole', '2'))).leave(b);
+  expect([Number.isInteger(a.v), Number.isInteger(b.v)]).toEqual([false, true]);
+});
+
+test('a .rts module with a function named old keeps it', async () => {
+  const own = `function old(x: bigint): bigint
+  ensures result === x;
+{
+  return x;
+}
+export function same(x: bigint): bigint
+  ensures result === x;
+{
+  return old(x);
+}`;
+  expect(await verify([save(own, 'rts')])).toEqual({ verified: ['old', 'same'], diagnostics: [] });
+});
+
+const rejected: [name: string, body: string, message: string][] = [
+  ['a readonly field', 'export function f(a: { readonly value: bigint }): void { a.value = 1n; }', 'TS2540'],
+  ['a Readonly object', 'export function f(a: Readonly<Account>): void { a.value = 1n; }', 'TS2540'],
+  [
+    'a frozen module constant',
+    'const fixed = Object.freeze({ value: 0n });\nexport function f(): void { inc(fixed); }',
+    'inc can change this object',
+  ],
+  [
+    'a module constant',
+    'const shared: Account = { value: 0n };\nexport function f(): void { inc(shared); }',
+    'shared is a module constant',
+  ],
+  [
+    'Object.freeze',
+    'export function f(a: Account): void { Object.freeze(a); inc(a); }',
+    'Object.freeze is not a checked',
+  ],
+  ['a new object', 'export function f(): void { inc({ value: 0n }); }', 'inc can change this object'],
+  ['one of two objects', 'export function f(a: Account, b: Account, c: boolean): void { inc(c ? a : b); }', 'inc can'],
+  ['a write by key', "export function f(a: Account): void { a['value'] = 1n; }", 'is changed here'],
+  ['a delete', 'export function f(a: { value?: bigint }): void { delete a.value; }', 'is changed here'],
+  [
+    'a write in an expression',
+    'export function f(a: Account): bigint { return (a.value = 1n); }',
+    'statement of its own',
+  ],
+  ['a let for an object', 'export function f(a: Account): void { let b = a; b.value = 1n; }', 'must be const'],
+  [
+    'a new value for the parameter',
+    'export function f(a: Account, b: Account): void { a = b; a.value = 1n; }',
+    'const',
+  ],
+  ['an object as the result', 'export function f(a: Account): Account { a.value = 1n; return a; }', 'returns a number'],
+  ['a type parameter', 'export function f<T extends Account>(a: T): void { a.value = 1n; }', 'Assignment only'],
+  ['an optional field', 'export function f(a: { note?: bigint }): void { a.note = 1n; }', 'can be missing'],
+  ['a field that can be null', 'export function f(a: { note: bigint | null }): void { a.note = 1n; }', 'unsupported'],
+  ['an array in a field', 'export function f(a: { xs: number[] }): void { a.xs = []; }', 'Record fields must be'],
+  ['a field named length', 'export function f(a: { length: int }, xs: number[]): void { a.length = 0; }', 'length'],
+  [
+    'one name with two types',
+    'export function f(a: { value: int }): void { a.value = 1; }',
+    'The field value is int here and bigint in another object',
+  ],
+  ['an object that can be null', 'export function f(a: Account | null): void { if (a) a.value = 1n; }', 'changed here'],
+  [
+    'an instance of a class',
+    'class Box { size = 1; }\nexport function f(b: Box): void { b.size = 2; }',
+    'Box is a class, and only its methods can change an instance',
+  ],
+  ['an arrow function', 'export const f = (a: Account): void => { a.value = 1n; };', 'is changed here'],
+  [
+    'a write in a callback',
+    'export function f(a: Account, xs: bigint[]): void { xs.forEach((x) => { a.value += x; }); }',
+    '',
+  ],
+  ['recursion', 'export function f(a: Account, n: int): void { a.value = 1n; if (n > 0) f(a, n - 1); }', 'Recursion'],
+  [
+    'a call in a contract',
+    '/** @ensures inc(a) === undefined */\nexport function f(a: Account): void { a.value = 1n; }',
+    '',
+  ],
+  [
+    'old in the body',
+    'export function f(a: Account): bigint { a.value = 1n; return old(a.value); }',
+    'old() is available',
+  ],
+  [
+    'old in a precondition',
+    '/** @requires old(a.value) === 1n */\nexport function f(a: Account): void { a.value = 1n; }',
+    'old() is available only in @ensures',
+  ],
+  [
+    'old without a write',
+    '/** @ensures result === old(x) */\nexport function f(x: bigint): bigint { return x; }',
+    'old() is available only in @ensures of class methods and of functions that change an object parameter',
+  ],
+  [
+    'a contract that the code calls',
+    "import { ensures } from '@rattlescript/core';\nexport function f(a: Account): void { ensures(() => a.value === 1n); a.value = 1n; }",
+    'as JSDoc tags',
+  ],
+];
+test.each(rejected)('rejects %s', async (_, body, message) => {
+  const own = body.includes('/**') || body.includes('ensures(');
+  const source = own ? body : body.replace(/^export (?:function|const) f/m, '/** @ensures true */\n$&');
+  const report = await verify([save(account + source)]);
+  expect(report.verified).not.toContain('f');
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+  expect(messages(report).join('\n')).toContain(message);
+});
+
+test('a method cannot give its object to a function that changes it, and exports have no runtime check', async () => {
+  const source = `export class Point {
+  x: number = 0;
+  /** @ensures this.x === 5 */
+  viaFunction(): void { poke(this); }
+}
+/** @ensures p.x === 5 */
+export function poke(p: { x: number }): void { p.x = 5; }`;
+  const report = await verify([save(source)]);
+  expect(report.verified).toEqual(['poke']);
+  expect(report.diagnostics.length).toBe(1);
+
+  const built = await compile(
+    [
+      save(`type Account = { value: bigint };
+/** @ensures a.value === 1n */
+export function reset(a: Account): void { a.value = 1n; }`),
+    ],
+    { checkedExports: true },
+  );
+  expect(messages(built)).toEqual(['Checked exports cannot change an object parameter. Return the new values']);
+});

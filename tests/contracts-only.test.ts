@@ -34,7 +34,7 @@ async function check(files: Record<string, string>, contractsOnly = true) {
 const contains = (text: string) => expect.stringContaining(text);
 const one = '/** @ensures result === 1 */\nexport function one(): number { return 1; }\n';
 // Not supported, so a check of it reports a problem.
-const broken = 'export async function broken(): Promise<void> { await null; }\n';
+const broken = 'export function* broken(): Generator<number> { yield 1; }\n';
 
 test('a function without a contract is checked only if one with a contract uses it', async () => {
   const helper = 'const twice = (x: bigint): bigint => half(x) * 4n;\n';
@@ -64,7 +64,7 @@ test('nothing is reported for the code that no contract needs', async () => {
   };
   expect(await check(files)).toEqual({ verified: ['one'], problems: [], without: 6, calls: undefined });
   const all = await check({ 'a.ts': one + broken }, false);
-  expect(all).toEqual({ verified: ['one'], problems: [contains('async function')], without: undefined });
+  expect(all).toEqual({ verified: ['one'], problems: [contains('generator function')], without: undefined });
 }, 60000);
 
 test('a file in which no function has a contract is fine beside others, but not alone', async () => {
@@ -410,6 +410,29 @@ test.each<[string, string[]]>([
   ['function f<K extends string>(o: { [P in K]: number }, p: Record<K, number>): void { Object.assign(o, p); }', both],
   ["function f<K extends 'w' | 'z'>(o: Record<K, number>, k: K): void { o[k] = 100; }", []],
   ['function f<K extends string>(o: Record<K, number>, k: K): number { return o[k]; }', []],
+  ['function f<K extends string>(o: Record<K, string | number>, k: K): void { o[k] = 100; }', both],
+  ['function f<K extends string, T>(o: Record<K, T>, k: K, v: T): void { o[k] = v; }', both],
+  // A function that gets a shape as a dictionary.
+  [
+    'const low = (o: Record<string, number>): void => set(o, "n");\nexport function f(l: { n: number }[]): void { l.forEach(low); }\n' +
+      set,
+    both,
+  ],
+  [
+    'const low = (_i: number, o: Record<string, number>): void => set(o, "n");\nexport function f(g: (h: (i: number, o: { n: number }) => void) => void): void { g(low); }\n' +
+      set,
+    both,
+  ],
+  [
+    'const low = (o: Record<string, number>): void => set(o, "n");\nexport function f(l: { z: number }[]): void { l.forEach(low); }\n' +
+      set,
+    [],
+  ],
+  [
+    'const low = (o: Record<string, unknown>): void => void o;\nexport function f(l: { n: number }[]): void { l.forEach(low); }\n' +
+      set,
+    [],
+  ],
   // A class with the same members.
   ['class Same { n = 0; w = 0; get size(): number { return 1; } up(): void { this.n++; } }', []],
   ['class Same { n = 0; up(): void { this.n++; } }\nexport function f(o: Leaf): Same { return o; }', both],
@@ -526,7 +549,11 @@ export class Account {
 export const debt = (): Account => new Account(-1);
 export class Debt extends Account { constructor() { super(-1); } }
 `;
-  expect(await check({ 'a.ts': account })).toMatchObject({ problems: [], calls: ['a.ts:9 Account', 'a.ts:10 super'] });
+  // A subclass keeps the invariant of its base class, so its constructor is checked.
+  expect(await check({ 'a.ts': account })).toMatchObject({
+    problems: ['a.ts:10 Precondition failed calling Account.constructor'],
+    calls: ['a.ts:9 Account', 'a.ts:10 super'],
+  });
   // A function with a contract is a checked caller.
   const needed = files['a.ts'].replace('export function g', '/** @ensures true */\nexport function g');
   expect(await check({ 'a.ts': needed })).toMatchObject({ verified: ['f'], problems: [contains('Precondition')] });
@@ -593,7 +620,6 @@ test('the evidence is that of a check of all functions', async () => {
 }, 30000);
 
 test.each([
-  ['extends another class', 'class B {}\nexport class C extends B {'],
   ['has the computed member name [Symbol.iterator]', 'export class C {\n  [Symbol.iterator](): void {}'],
   ['has a static block', 'export class C {\n  static { console.log(); }'],
 ])(
@@ -646,7 +672,7 @@ test('rts check leaves functions without a contract out of a project, unless --a
   expect(run()).toMatchObject({ status: 0, stdout: contains(line), stderr: '' });
   expect(JSON.parse(run('--json').stdout)).toMatchObject({ verified: ['one'], withoutContract: 1 });
   for (const args of [['--all'], ['a.ts'], ['--require-postconditions']])
-    expect(run(...args)).toMatchObject({ status: 1, stderr: contains('async function') });
+    expect(run(...args)).toMatchObject({ status: 1, stderr: contains('generator function') });
   writeFileSync(join(cwd, 'a.ts'), broken);
   expect(run()).toMatchObject({ status: 2, stdout: '', stderr: contains('No file with contracts') });
 }, 60000);

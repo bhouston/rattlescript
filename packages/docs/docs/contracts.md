@@ -92,18 +92,18 @@ In a declaration, `int` and the other [numeric types](numbers.md) can appear in 
 
 ### What is supported
 
-| Declaration                                                                      | Status                                                                                                          |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                         |
-| Parameters                                                                       | Scalars (also optional or nullable), readonly records and arrays of scalars, `ReadonlyMap`, `ReadonlySet`.      |
-| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`.          |
-| Readonly record types                                                            | Supported, with `import type`.                                                                                  |
-| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                  |
-| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                       |
-| Mutable array and record parameters                                              | Rejected, because the function could change them.                                                               |
-| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`. |
-| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                 |
-| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                       |
+| Declaration                                                                      | Status                                                                                                                              |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Exported functions                                                               | Supported, with every [form of import and re-export](supported.md#imports-and-exports).                                             |
+| Parameters                                                                       | Scalars (also optional or nullable), readonly records, readonly arrays of scalars or of such records, `ReadonlyMap`, `ReadonlySet`. |
+| Results                                                                          | Scalars (also nullable), arrays and record types written in place, such as `{ readonly low: bigint }`.                              |
+| Readonly record types                                                            | Supported, with `import type`.                                                                                                      |
+| A function without `@requires` or `@ensures`                                     | Rejected. Its types do not say whether it can run forever or change something.                                                      |
+| Generic or overloaded functions, callbacks, classes and constants                | Rejected.                                                                                                                           |
+| Mutable array and record parameters                                              | Rejected, because the function could change them.                                                                                   |
+| Numeric enums                                                                    | Rejected, as in [your own code](unsupported.md#enums). Give the values in a tag, as in `@param {0 \| 1} level`.                     |
+| Several declarations of one function, or a contract added by module augmentation | Rejected. The checker does not merge contracts.                                                                                     |
+| Calls from class methods and with `--isolated`                                   | Rejected.                                                                                                                           |
 
 If a function needs nothing, and you know that it changes nothing and does not run forever, say so with `@requires true`.
 
@@ -132,6 +132,104 @@ Cannot use boxes from 'acme': the contracts of acme are not approved
 ```
 
 Approve the package that contains the declaration. If `acme` exports a function of `acme-core`, that is `acme-core`, and the message names it. A package that is itself called `es`, `dom` or `node` can be approved only by the path of its declaration file.
+
+## Zod schemas
+
+A [Zod](https://zod.dev) schema states rules for a value. RattleScript reads them from the source of the schema, for Zod 3 and Zod 4, so the rules need no second copy in a contract.
+
+```ts
+import { z } from 'zod';
+
+const Order = z.object({ total: z.number().positive(), quantity: z.number().int().min(1) });
+type Order = z.infer<typeof Order>;
+
+/** @ensures !(result < 0) */
+export function unitPrice(input: unknown): number {
+  const order = Order.parse(input);
+  return order.total / order.quantity;
+}
+
+/** @ensures Number.isInteger(result) && result >= 1 */
+export function quantity(order: Order): number {
+  return order.quantity;
+}
+```
+
+There are two ways to use a schema:
+
+- **`const order = Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field of `order` meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails.
+- **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
+
+The schema is a top-level `const` of the checked file or of a file that it imports. A field can name another such schema.
+
+### Rules that give facts
+
+A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where they differ, the fact is what both guarantee.
+
+| Schema                                                                                   | Fact about the value `x`                                                                                         |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `z.number()`                                                                             | `x` is not NaN. Zod 3 accepts `Infinity` and `-Infinity`, so add `.finite()` to exclude them.                    |
+| `.int()`                                                                                 | `Number.isInteger(x)`. Zod 3 accepts integers beyond the safe range, so add `.safe()` or bounds to exclude them. |
+| `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`                         | `x > 0`, `x >= 0`, `x < 0`, `x <= 0`. As in Zod, `.nonnegative()` and `.nonpositive()` admit `-0`.               |
+| `.min(n)`, `.gte(n)`, `.max(n)`, `.lte(n)`, `.gt(n)`, `.lt(n)` on a number or a `bigint` | The comparison with `n`, which must be a literal such as `2`, `-0.5` or `10n`.                                   |
+| `.finite()`                                                                              | `Number.isFinite(x)`.                                                                                            |
+| `.safe()`                                                                                | `x` is between `Number.MIN_SAFE_INTEGER` and `Number.MAX_SAFE_INTEGER`. Zod 3 accepts fractions there.           |
+| `z.bigint()` with `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`       | The comparison with `0n`.                                                                                        |
+| `z.string()` with `.min(n)`, `.nonempty()`                                               | `x.length >= n`, or `x.length >= 1`.                                                                             |
+| `z.string()` with `.max(n)`                                                              | `x.length <= 2 * n`. Zod 4 counts code points, and `'😀😀'.length` is 4.                                         |
+| `z.string()` with `.length(n)`                                                           | `n <= x.length && x.length <= 2 * n`, for the same reason.                                                       |
+| `z.boolean()`                                                                            | None beyond the type.                                                                                            |
+| `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                       |
+| `z.object({ ... })` inside an object                                                     | The facts of its fields, as in `order.address.zip`.                                                              |
+
+A base that is written with an imported `coerce`, as in `coerce.number().min(1)`, is read like `z.number().min(1)`. Its rules hold for the value after the conversion.
+
+A message after the value keeps the fact, as in `.min(1, 'Too small')` and `.min(1, { message: 'Too small' })`.
+
+These rules are accepted and give no fact. The value keeps its type:
+
+- `.multipleOf(n)` and `.step(n)`, which round in their own way.
+- `.refine(...)` on a number, string, boolean or `bigint`.
+- `.regex(...)`, `.startsWith(...)`, `.endsWith(...)` and `.includes(...)`.
+- `.describe(...)` and `.meta(...)`.
+- A rule whose limit is not a literal, as in `.min(limit)`, or that has other options.
+
+### What is rejected
+
+Everything else in a schema is an error where a function uses the schema, and the message names the part:
+
+```text
+The schema method .default() is unsupported. It can change the value or its type after the rules before it were checked
+```
+
+This includes `.optional()`, `.nullable()`, `.default()`, `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.coerce`, `z.array`, `z.union`, `z.enum`, `z.date` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
+
+- `.refine(...)` on an object is rejected, because its function gets the object and can change a field after the rules were checked.
+- `.superRefine(...)` is rejected. In Zod 4 its function can assign to `ctx.value`, so `z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; })` accepts 3 and returns -5.
+- `z.literal(0)` is rejected, because Zod accepts `-0` for it.
+- Store the result of `parse` in a `const` with one name. `safeParse`, `parseAsync`, a pattern such as `const { quantity } = Order.parse(input)` and `Order.parse(input).quantity` are unsupported.
+- A parameter of the type of a schema cannot be optional, destructured or an array, and a function cannot return one.
+- A number of a schema is a `float64`. A function in [safe-integer mode](numbers.md) cannot use one.
+- Class methods and `--isolated` checks do not read schemas.
+
+### What is trusted
+
+For `parse`, RattleScript trusts that the installed library enforces its rules. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
+
+```json
+{
+  "name": "Order.parse (order.ts)",
+  "package": "zod@4.1.0",
+  "file": "/project/order.ts",
+  "line": 3,
+  "column": 7,
+  "declaration": "const Order = z.object({ total: z.number().positive(), quantity: z.number().int().min(1) });"
+}
+```
+
+A parameter needs no such trust, because each checked caller proves the rules. Like any precondition, they are an assumption about callers that are not checked. With [`--checked-exports`](jsdoc.md#check-calls-at-run-time), an exported function tests the rules of its parameter when it is called.
+
+RattleScript reads the schema as it is written. Code that changes a schema object after it is made, or that replaces `parse`, invalidates the proofs that use it.
 
 ## Trust a function of your own
 
@@ -171,7 +269,7 @@ You trust the same things as for a [package function](#contracts-of-packages):
 
 - Each `@ensures` and the declared result type hold whenever the function returns. It [may throw](#a-package-function-may-throw).
 - It does not run forever, also when it calls the functions that call it.
-- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array that the caller changes later.
+- It changes nothing that checked code can see. This includes its arguments, a `Date` among them, and an array or object that it returned before. It does not keep an array or object that the caller changes later. It also does not return an object that checked code changes later, unless the object is new.
 
 RattleScript still proves each `@requires` at every call, and reports a call for which it finds that no result could satisfy the contract. Two calls with the same arguments can have different results.
 
@@ -180,7 +278,8 @@ The function has to be a top-level function declaration with a body, or a `const
 - It needs at least one `@requires` or `@ensures`, and a declared result type. In JavaScript, that is `@returns`.
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported.md#dates).
-- A parameter that can be `undefined` can also be a function or an object, as in `context?: (value: Date) => Date`, if the contract does not mention it. The contract then has to hold for every value of it, and the trusted function must not cause a change through it. A call can leave it out, or pass `undefined` or a function that comes from a parameter of the caller, such as `context` or `options?.in`.
+- A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. A function that is not a parameter is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
