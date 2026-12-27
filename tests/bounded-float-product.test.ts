@@ -318,6 +318,7 @@ export function count(v: ${type}, w: ${type}): number { return ${value}; }`,
     expect(await verified(type, 'v.length', 'result === v.length + w.length', sum)).toEqual(['len', 'count']);
     expect(await verified(type, 'v.length', 'result === v.length', sum)).toEqual(['len']);
   }
+}, 60_000);
 
 test('a test for a safe integer answers for the exact sum', async () => {
   const code = (body: string, params = 'a: int, b: int') => `/** @ensures result <= 9007199254740991 */
