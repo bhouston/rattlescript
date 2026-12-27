@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/verify.js';
 
@@ -274,6 +275,7 @@ test.each([
   ['(o: Record<string, any>)', 'return Object.values(o).length;', scalars],
   ['(o: Record<string, null>)', 'return Object.values(o).length;', scalars],
   ['(o: Record<string, undefined>)', 'return Object.values(o).length;', scalars],
+  ['(o: Record<string, void>)', 'return Object.values(o).length;', scalars],
   ['<T extends object>(o: T)', 'return Object.values(o).length;', scalars],
   ['(o: readonly number[])', 'return Object.values(o).length;', scalars],
   [dictionary, 'return Object.entries(o).length;', 'Object.entries is supported only in for (const [key, value] of'],
@@ -376,11 +378,18 @@ const generics = `
 `;
 const wrong = 'return v === v + 0 || v !== v ? 1 : 0;';
 const widened = 'const o = same<Record<string, number>>(p);';
+const narrow = 'const o: Record<string, number> = p;';
 test.each([
   ['p: { a: number }', 'const o: Record<string, number> = same(p); return byValue(o);', 'The called function reads'],
   ['p: { a: number }', `${widened} ${values(wrong, 'return 1;')}`, `Object.values ${scalars}`],
   ['p: { a: number }', `${widened} ${entries(wrong, 'return 1;')}`, `Object.entries ${scalars}`],
   ['p: { a: number }', `${widened} ${reads('return o[k] > 0 ? 1 : 1;', 'return 1;')}`, 'Read record fields by name'],
+  // A declared type is wider than that of the value too.
+  ['p: { a: number }', 'const o: Record<string, number> = p; return byValue(o);', 'The called function reads'],
+  ['p: { a: number }', `${narrow} ${values(wrong, 'return 1;')}`, `Object.values ${scalars}`],
+  ['p: { a: number }', `${narrow} ${entries(wrong, 'return 1;')}`, `Object.entries ${scalars}`],
+  ['p: { a: number }', `${narrow} ${reads('return o[k] > 0 ? 1 : 1;', 'return 1;')}`, 'Read record fields by name'],
+  ['p: { d: { a: number } }', `const q: { d: Record<string, number> } = p; return inside(q);`, 'The called function'],
   ['p: readonly { a: number }[]', 'return each(p);', 'The called function reads the values of all the keys'],
   ['p: readonly { a: number }[]', 'return counted(p);', 'The called function reads the values of all the keys'],
 ])('%s cannot reach a read of all the values through %s', async (param, body, message) => {
@@ -405,6 +414,57 @@ test.each(['for (const v of Object./* all */ values(o))', 'for (const [k, v] of 
     expect(messages).toEqual([expect.stringContaining('The called function reads the values of all the keys')]);
   },
 );
+
+test('a name with the declared type of its value can have its values read', async () => {
+  const body = `const o: Record<string, number> = p; ${values('if (v > 0) return v;', 'return byValue(o) - 1;')}`;
+  const { verified, messages } = await check(
+    `${readers}/** @ensures result >= 0 */\nexport function first(p: Record<string, number>): number { ${body} }`,
+  );
+  expect({ verified, messages }).toEqual({ verified: [...local, 'first'], messages: [] });
+});
+
+// JavaScript declares a type and casts in a comment.
+test.each([
+  ['\n/** @type {Record<string, number>} */\nconst o = p;\n', 'Object.values(o)'],
+  ['const o = /** @type {Record<string, number>} */ (p);', 'Object.values(o)'],
+  ['', 'Object.values(/** @type {Record<string, number>} */ (p))'],
+])('JavaScript cannot read the values of a { a: number } through %s %s', async (before, list) => {
+  const source = (type: string) => `
+    /**
+     * @param {${type}} p
+     * @returns {number}
+     * @ensures result === 1
+     */
+    export function first(p) { ${before} for (const v of ${list}) ${wrong} return 1; }`;
+  const { verified, messages } = await check(source('{ a: number }'), 'js');
+  expect(verified).toEqual([]);
+  expect(messages).toEqual([expect.stringContaining(`Object.values ${scalars}`)]);
+  expect(await check(source('Record<string, number>'), 'js')).toEqual({ verified: ['first'], messages: [] });
+});
+
+// Other code runs while a function waits. The values that a loop over the keys reads are from before the loop.
+test('a loop that waits cannot read o[key]', async () => {
+  const source = (loop: string, read: string) => `
+    /** @ensures result === true */
+    export async function same(o: Record<string, number>, p: Promise<number>): Promise<boolean> {
+      for (${loop}) { const before = ${read}; await p; if (!Object.is(${read}, before)) return false; }
+      return true;
+    }`;
+  const keyed = source('const k of Object.keys(o)', 'o[k]');
+  const { outputText } = ts.transpileModule(keyed, { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+  const { same } = (await import(`data:text/javascript,${encodeURIComponent(outputText)}`)) as {
+    same: (o: Record<string, number>, p: Promise<number>) => Promise<boolean>;
+  };
+  const o: Record<string, number> = { a: 1 };
+  const result = same(o, Promise.resolve(0));
+  o.a = 2;
+  expect(await result).toBe(false);
+  expect(await check(keyed)).toEqual({
+    verified: [],
+    messages: [expect.stringContaining('Other code can change o while this loop waits')],
+  });
+  expect(await check(source('const [k, v] of Object.entries(o)', 'v'))).toEqual({ verified: ['same'], messages: [] });
+});
 
 test.each([
   ['p: Record<string, number>', 'byValue(p) + byEntry(p) + byKey(p) + passes(p) - 3', undefined],

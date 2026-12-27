@@ -3,6 +3,7 @@ import { elementSort, isArray, statements as allStatements } from './ir.js';
 import type { Expr, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
+import { waits } from './lower-await.js';
 import { assign, variables } from './lower-locals.js';
 import { bindPath, firstField, isObjectKeys, mapUses, recordPath, valuesSort } from './lower-records.js';
 import { unnamed } from './record-results.js';
@@ -293,6 +294,12 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     ts.forEachChild(at, find);
   };
   if (object && ts.isIdentifier(object) && !value) find(node.statement);
+  // The array of the values is from before the loop.
+  if (reads.length && waits(node.statement))
+    fail(
+      reads[0]!,
+      `Other code can change ${object!.getText()} while this loop waits. Visit the values from before the loop, as in for (const [key, value] of Object.entries(${object!.getText()}))`,
+    );
   const values = object && (value || reads.length) ? valuesSort(object, checker) : undefined;
   const valuesName = '#values' + node.pos;
   if (values) scope.set(valuesName, values);

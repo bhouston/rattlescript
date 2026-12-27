@@ -129,7 +129,7 @@ const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
   });
 
 /** The first `await` from `start` on that the function itself has in this code. */
-const waits = (node: ts.Node, start = 0): ts.Node | undefined =>
+export const waits = (node: ts.Node, start = 0): ts.Node | undefined =>
   ts.isAwaitExpression(node) && node.pos >= start
     ? node
     : ts.isFunctionLike(node)

@@ -831,8 +831,10 @@ export function isObjectKeys(
 /**
  * Whether an object is a parameter, a part of one or a new object. Any other object is the result of a call, which has
  * the type that the call gives it: `id<Record<string, number>>(p)` has that type for a `p` of type `{ a: number }`.
+ * A cast and a declared type give an object another type too, as in `const o: Record<string, number> = p`.
  */
 function isGiven(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boolean {
+  const type = (of: ts.Node) => checker.getNonNullableType(checker.getTypeAtLocation(of));
   let at = node;
   while (
     ts.isParenthesizedExpression(at) ||
@@ -841,8 +843,12 @@ function isGiven(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boole
     ts.isSatisfiesExpression(at) ||
     ts.isPropertyAccessExpression(at) ||
     ts.isElementAccessExpression(at)
-  )
+  ) {
+    // JavaScript has its casts in a comment before the parentheses.
+    if ((ts.isParenthesizedExpression(at) || ts.isAssertionExpression(at)) && type(at) !== type(at.expression))
+      return false;
     at = at.expression;
+  }
   if (ts.isObjectLiteralExpression(at)) return true;
   if (!ts.isIdentifier(at) || depth > 50) return false;
   const symbol = ts.isShorthandPropertyAssignment(at.parent)
@@ -852,6 +858,9 @@ function isGiven(node: ts.Expression, checker: ts.TypeChecker, depth = 0): boole
   while (declared && (ts.isBindingElement(declared) || ts.isBindingName(declared))) declared = declared.parent;
   if (!declared || ts.isParameter(declared)) return !!declared;
   if (!ts.isVariableDeclaration(declared)) return false;
+  const { name, initializer } = declared;
+  const same = !!initializer && ts.isIdentifier(name) && type(name) === type(initializer);
+  if ((declared.type ?? ts.getJSDocType(declared)) && !same) return false;
   const loop = declared.parent.parent;
   const from = declared.initializer ?? (ts.isForOfStatement(loop) ? loop.expression : undefined);
   return !!from && isGiven(from, checker, depth + 1);
@@ -869,8 +878,8 @@ export function valuesSort(
   const type = checker.getNonNullableType(given);
   if (type.isUnionOrIntersection() || type.getProperties().length || !isGiven(object, checker)) return;
   const value = type.getStringIndexType();
-  // `Record<string, null>` has values of no scalar type.
-  const sort = value && !onlyNil(value) ? knownSort(value) : undefined;
+  // `Record<string, null>` and `Record<string, void>` have values of no scalar type.
+  const sort = value && !onlyNil(value) && !(value.flags & ts.TypeFlags.Void) ? knownSort(value) : undefined;
   return sort && arrayOf(sort);
 }
 
