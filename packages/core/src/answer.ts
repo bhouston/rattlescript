@@ -29,7 +29,7 @@ import type {
   Stmt,
   When,
 } from './ir.js';
-import { valuesOf, type Limit } from './loop-limits.js';
+import { forms, valuesOf, type Limit } from './loop-limits.js';
 import { support, type Assumption, type Support } from './premises.js';
 import { suggestWhole } from './number-types.js';
 import { simplestModel, type Special } from './simplest-model.js';
@@ -464,7 +464,7 @@ export class Answering {
         const relax = async (limits: Limit[]): Promise<Answer> => {
           const all = this.ctx.And(...solver.assertions(), q.formula, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
-          const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...tests);
+          const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
           const unit = new this.ctx.Solver();
           try {
             limitSolver(unit, resourceLimits.unit, timeoutMs);
@@ -480,7 +480,7 @@ export class Answering {
               if (found === 'sat') break;
               const { chosen, tests: known } = await valuesOf(limits, inputs, model, large);
               const same = chosen.map(([term, value]) => term.eq(value) as Bool);
-              const facts = this.ctx.substitute(this.ctx.substitute(all, ...known), ...chosen) as Bool;
+              const facts = this.ctx.substitute(this.ctx.substitute(all, ...forms(known)), ...chosen) as Bool;
               found = await search(
                 [facts, ...same, ...(problem.sets ? [problem.sets] : [])],
                 resourceLimits.restricted,

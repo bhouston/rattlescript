@@ -59,7 +59,7 @@ const conjuncts = (e: Expr): Expr[] =>
   e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
 
 /** The same comparison with its operands exchanged. */
-export const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=': '<=', '!==': '!==' };
+const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=': '<=', '!==': '!==' };
 
 // A guard that compares a counter with a limit that the body leaves alone, for the forms that `inferGuard` does not
 // know: a counter that goes down to any limit, `<=`, `!==` and a limit on the left.
@@ -226,6 +226,16 @@ export function linear(
   const both = found?.limit.kind === 'var' && step.has(found.limit.name) && previous(test, scope, body, start);
   const loop = both || (found ?? guard(test, scope, body, start) ?? previous(test, scope, body, start));
   if (!loop) return undefined;
+  // Each other test of the guard held before the last pass too.
+  const guesses = [...loop.guesses];
+  let { counter } = loop;
+  const parts = conjuncts(test);
+  for (const part of parts.length > 1 ? parts : []) {
+    const other = previous(part, scope, body, start);
+    if (other?.index !== loop.index || other.limit === loop.limit) continue;
+    guesses.push(other.invariant);
+    counter ??= other.counter;
+  }
   const by = step.get(loop.index);
   const entry: Entry[] = [];
   const relations: Expr[] = [];
@@ -257,5 +267,6 @@ export function linear(
       } else relations.push(bin('===', times(other.minus ? -by : by, change), bin('*', ref(other.name), moved)));
     }
   }
-  return { ...loop, relations, entry };
+  const from = loop.start || guesses.length > loop.guesses.length;
+  return { ...loop, guesses, start: from, relations, entry, ...(counter && { counter }) };
 }

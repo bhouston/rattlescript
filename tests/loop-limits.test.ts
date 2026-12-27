@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { init, type Bool, type Expr } from 'z3-solver';
+import { init, type Bool, type Expr, type FP } from 'z3-solver';
 import * as fp from '../packages/core/src/float64.js';
 import { LoopLimits } from '../packages/core/src/loop-limits.js';
 import { verify } from '../packages/core/src/verify.js';
@@ -54,6 +54,19 @@ test.each([
   ['a limit that is not finite', 'n === -Infinity || n !== n', n, counted('i < n'), 'result === 0', 'result > 0'],
   ['a check in the code', 'true', n, `if (!(n < 1000)) return 0; ${counted('i < n')}`, 'result >= 0', 'result > 0'],
   ['two tests', 'true', n, last('i < n && i < 10'), 'result <= 10', 'result < 10'],
+  ['the last pass', 'n < 1000', n, last('i < n'), 'result === 0 || result - 1 < n', 'result - 1 < n'],
+  ['a literal test first', 'true', n, last('i < 5 && i < n'), 'result === 0 || n > 0', 'result === 0 || n > 1'],
+  ['!== and a literal', 'true', n, last('i !== n && i < 9'), 'n !== 0 || result === 0', 'n !== 0 || result === 9'],
+  ['a negated limit', 'true', n, last('i < -n && i < 5'), 'result === 0 || n < 0', 'result === 0 || n <= -1'],
+  ['a size', 'true', n, last('i < Math.abs(n) && i < 5'), 'result === 0 || n !== 0', 'result === 0 || n > 0'],
+  [
+    'a quotient',
+    'true',
+    n,
+    last('i < 1 / n && i < 5'),
+    'result === 0 || n > 0 || Object.is(n, 0)',
+    'n !== 0 || result === 5',
+  ],
   [
     'a rounded sum',
     'n < 1000',
@@ -169,85 +182,145 @@ test('a limit or a counter that the body changes otherwise is not one', async ()
     expect((await check('n < 1000', 'true', n, body)).verified).toEqual([]);
 });
 
-// A wrong fact about a limit would prove wrong claims, so try each one with the values where rounding changes something.
-test('the integer form of a limit is exact', async () => {
+// `const i: int = x` can throw, and the tests before it are true for a fraction too. The integer of `i` says nothing
+// about `x` there.
+const between = (rest: string) => `let r: int = 0; if (x > n && x < m) { const i: int = x; r = 1; ${rest} } return r;`;
+const twice = 'if (i > n && i < m) r = 2;';
+const loops = 'let j = 0; while (j < n) j++; let k = 0; while (k < m) k++;';
+const upTo = (limit: string, bound: string) => `let k = 0; while (k < ${limit} && k < ${bound}) k++;`;
+const xnm = '(x: number, n: number, m: number): int';
+const zeroOne = 'n >= 0 && n <= 0 && m >= 1 && m <= 1';
+const whole = 'Number.isInteger(n) && n >= 0 && n <= 1000';
+test.each([
+  ['two limits', zeroOne, xnm, `${loops} ${between(twice)}`],
+  ['a sum', whole, '(x: number, n: number): int', `const m = n + 1; let k = 0; while (k < m) k++; ${between(twice)}`],
+  ['one test', whole, '(x: number, n: number): int', `const m = n + 1; let k = 0; while (k < m) k++; ${between('')}`],
+  ['no loop', zeroOne, xnm, between(twice)],
+  [
+    'loops with an invariant',
+    zeroOne,
+    xnm,
+    `let j = 0;
+    /** @invariant 0 <= j && j <= 1
+     * @decreases 1 - j */
+    while (j < n) j++;
+    ${between(twice)}`,
+  ],
+  [
+    'Math.ceil',
+    zeroOne,
+    xnm,
+    `const c = Math.ceil(x); ${upTo('c', 'm')} let r: int = 0;
+    if (c >= m && x < m) { const i: int = x; const f: number = i; r = i < m && Math.ceil(f) >= m ? 2 : 1; } return r;`,
+  ],
+  ...(['Math.max(@, n)', 'Math.min(@, 9)', '@ + 3'] as const).map((of) => [
+    of.replace('@', 'x'),
+    zeroOne,
+    xnm,
+    `const c = ${of.replace('@', 'x')}; ${upTo('c', '9')} let r: int = 0;
+    if (c > 5 && c < 6) { const i: int = x; const f: number = i; r = ${of.replace('@', 'f')} > 5 ? 2 : 1; } return r;`,
+  ]),
+] as const)('a conversion that can throw: %s', async (_, requires, head, body) => {
+  expect(await messages(requires, 'result === 0', head, body)).toEqual([
+    expect.stringMatching(/^Conversion to int requires a safe integer/),
+  ]);
+});
+
+test('a conversion of a whole number', async () => {
+  const body = `const m = n + 1; let k = 0; while (k < m) k++;
+  let r: int = 0; if (Number.isSafeInteger(x) && x > n && x < m) { const i: int = x; ${twice} } return r;`;
+  const requires = 'Number.isInteger(n) && n >= 0 && n <= 1000';
+  expect((await check(requires, 'result === 0', '(x: number, n: number): int', body)).verified).toEqual(['f']);
+});
+
+// A wrong fact about a limit would prove wrong claims, so try each one in models where rounding changes something. The
+// code can be on a path that such a model does not take, so the facts have to be right without any check of the code.
+test('the integer form of a limit is right in every model', async () => {
   const { Context } = await init();
   const ctx = Context('main');
   const sort = ctx.Float.sort64();
   const x = ctx.Float.const('x', sort);
-  const float = (value: number) => ctx.Float.val(value, sort);
-  const sum = (by: number) => (value: number) => value + by;
-  const operations: [string, number | undefined, (x: number) => number][] = [
-    ...(['floor', 'ceil', 'trunc', 'round'] as const).map((op): [string, undefined, (x: number) => number] => [
-      op,
-      undefined,
-      (value) => Math[op](value),
+  const k = ctx.Int.const('k');
+  const sign = ctx.Bool.const('sign');
+  const float = (value: number) => fp.floating(ctx.Float.val(value, sort));
+  // After `const i: int = x`, the integer of `i` is only a part of `x`.
+  const part: fp.FloatTerm = { ...fp.floating(x), integer: { sort: 'number', z: ctx.ToInt(x.toReal()), original: x } };
+  const made = (negativeZero?: Bool): fp.FloatTerm => ({
+    ...fp.floating(fp.promote(k, negativeZero)),
+    integer: { sort: 'number', z: k, negativeZero },
+  });
+  const inputs = [part, made(), made(k.eq(0).and(sign)), made(sign)];
+  const operations: [string, number?][] = [
+    ...['floor', 'ceil', 'trunc', 'round', 'abs', 'sign'].map((op): [string] => [op]),
+    ...[2.5, -3, Infinity, NaN].flatMap((y): [string, number][] => [
+      ['min', y],
+      ['max', y],
     ]),
-    ...[2.5, -3, Infinity, NaN].flatMap((y): [string, number, (x: number) => number][] => [
-      ['min', y, (value) => Math.min(value, y)],
-      ['max', y, (value) => Math.max(value, y)],
+    ...[1, -1, 3, 0.5, 2 ** 52, Number.MAX_SAFE_INTEGER, Infinity].flatMap((y): [string, number][] => [
+      ['+', y],
+      ['-', y],
     ]),
-    ...[1, -1, 3, 2 ** 52, Number.MAX_SAFE_INTEGER].flatMap((y): [string, number, (x: number) => number][] => [
-      ['+', y, sum(y)],
-      ['-', y, sum(-y)],
-    ]),
-    ...[0, 0.1, 0.5, 1 - 2 ** -53].map((y): [string, number, (x: number) => number] => ['*', y, (value) => value * y]),
-    ...[1.5, 2, 1e308].map((y): [string, number, (x: number) => number] => ['/', y, (value) => value / y]),
+    ...[0, 0.1, 0.5, 1 - 2 ** -53, 2, -1].map((y): [string, number] => ['*', y]),
+    ...[0.5, 1.5, 2, 1e308, Infinity].map((y): [string, number] => ['/', y]),
   ];
-  const near = (value: number) => [value - 1, value - 0.5, value - 0.25, value, value + 0.25, value + 0.5, value + 1];
+  const near = [-1, -0.5, 0, 0.5, 1];
   const values = [
-    ...[0, 2, 1e6, 2 ** 51, 2 ** 52, 2 ** 53, 2 ** 53 + 4].flatMap((value) => [...near(value), ...near(-value)]),
-    -0,
-    5e-324,
-    -5e-324,
-    0.1,
-    1 - 2 ** -53,
-    1e300,
-    -1e300,
-    Infinity,
-    -Infinity,
-    NaN,
+    ...[0, 2, 2 ** 51, 2 ** 52, 2 ** 53].flatMap((v) => near.flatMap((d) => [v + d, -v - d])),
+    ...[-0, 5e-324, -5e-324, 0.1, 1 - 2 ** -53, 1e300, -1e300, Infinity, -Infinity, NaN],
   ];
-  const integers = [0, 1, -1, 2, 2 ** 51, 2 ** 52, Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER];
+  const big = 2n ** 53n;
+  const integers = [0n, 1n, -1n, 2n, big - 1n, 1n - big, big, -big, big + 1n, 2n * big, 5n * big + 3n];
   const wrong: string[] = [];
-  for (const [op, by, calculate] of operations) {
-    const args = by === undefined ? [fp.floating(x)] : [fp.floating(x), fp.floating(float(by))];
-    const limits = new LoopLimits(ctx);
-    const y = by !== undefined && fp.arithmetic(ctx, op, args[0]!, args[1]!)?.z;
-    const z =
-      y ||
-      fp.math(
-        ctx,
-        op,
-        args.map((arg) => arg.z),
-      )!;
-    limits.from(op, z, args);
-    const compared = ['<', '<=', '>', '>=', '===', '!=='].flatMap((test) =>
-      integers.map((n) => {
-        const holds = fp.compare(test, float(n), z)!;
-        limits.comparison(test, ctx.Int.val(n), z, holds, true);
-        return holds;
-      }),
-    );
-    limits.whole(fp.floating(z), fp.classify('isInteger', fp.floating(z)));
-    const used = limits.used();
-    expect(used.some((limit) => limit.x.eqIdentity(x))).toBe(true);
-    expect(used.flatMap(({ tests }) => tests).length).toBeGreaterThan(compared.length);
-    const all = ctx.And(...used.flatMap(({ facts, tests }) => [facts, ...tests.map(([a, b]) => a.eq(b))]));
-    for (const value of values) {
-      const given = used.flatMap(({ x: term, floor, fraction, nan }): [Expr, Expr][] => {
-        if (fp.constant(term) !== undefined) return [];
-        const real = term.eqIdentity(x) ? value : calculate(value);
-        const whole = Math.min(Math.max(Math.floor(real), -(2 ** 53)), 2 ** 53);
-        return [
-          [floor, ctx.Int.val(BigInt(Number.isNaN(real) ? 0 : whole))],
-          [fraction, ctx.Bool.val(Number.isFinite(real) && !Number.isInteger(real))],
-          [nan, ctx.Bool.val(Number.isNaN(real))],
-        ];
-      });
-      const result = await ctx.simplify(ctx.substitute(all, ...given, [x, float(value)]) as Bool);
-      if (!ctx.isTrue(result)) wrong.push(`${op} ${by} at ${value}: ${result.sexpr().slice(0, 200)}`);
+  let decided = 0;
+  for (const input of inputs)
+    for (const [op, by] of operations) {
+      const args = by === undefined ? [input] : [input, float(by)];
+      const limits = new LoopLimits(ctx);
+      const made = by !== undefined && fp.arithmetic(ctx, op, args[0]!, args[1]!)?.z;
+      const zs = args.map((arg) => arg.z);
+      const z = fp.floating(made || fp.math(ctx, op, zs)!);
+      // The same operation on the same value, for which the code knows no integer.
+      limits.from(op, z.z, args);
+      limits.from(op, z.z, zs.map(fp.floating));
+      for (const other of [input, z, float(2.5)])
+        for (const test of ['<', '<=', '>', '>=', '===', '!=='])
+          limits.comparison(test, z, other, fp.compare(test, z.z, other.z)!, true);
+      for (const method of ['isInteger', 'isSafeInteger'] as const)
+        for (const value of [z, input]) {
+          limits.whole(method, value.z, fp.classify(method, value));
+          limits.whole(method, value.z, fp.classify(method, fp.floating(value.z)));
+        }
+      const used = limits.used();
+      const tests = used.flatMap((limit) => limit.tests);
+      expect(tests.length).toBeGreaterThan(10);
+      const right = ctx.And(
+        ...used.map(({ facts }) => facts),
+        ...tests.map((t) => t.decided.implies(t.test.eq(t.form))),
+      );
+      const model = input.z.eqIdentity(x) ? values.map((value): [Expr, Expr][] => [[x, float(value).z]]) : [];
+      const whole = integers.flatMap((value) =>
+        [true, false].map((minus): [Expr, Expr][] => [
+          [k, ctx.Int.val(value)],
+          [sign, ctx.Bool.val(minus)],
+        ]),
+      );
+      for (const given of model.length ? model : whole) {
+        const floors: [Expr, Expr][] = [];
+        for (const limit of used) {
+          const value = fp.constant((await ctx.simplify(ctx.substitute(limit.x, ...given))) as FP)!;
+          const floor = Math.min(Math.max(Math.floor(value), -(2 ** 53)), 2 ** 53);
+          if (fp.constant(limit.x) !== undefined) continue;
+          floors.push(
+            [limit.floor, ctx.Int.val(BigInt(Number.isNaN(value) ? 0 : floor))],
+            [limit.fraction, ctx.Bool.val(Number.isFinite(value) && !Number.isInteger(value))],
+            [limit.nan, ctx.Bool.val(Number.isNaN(value))],
+          );
+        }
+        const result = await ctx.simplify(ctx.substitute(right, ...floors, ...given) as Bool);
+        if (!ctx.isTrue(result)) wrong.push(`${op} ${by} at ${given.map(([, v]) => v.sexpr()).join()}`);
+        else decided++;
+      }
     }
-  }
   expect(wrong).toEqual([]);
-});
+  expect(decided).toBeGreaterThan(1000);
+}, 120_000);

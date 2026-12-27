@@ -14,7 +14,6 @@ import { errorChecks } from './error-budget.js';
 import { callGroups } from './call-groups.js';
 import type { Assumption } from './premises.js';
 import type { ProofPass, Proof, Wider } from './incremental.js';
-import { mirrored } from './linear-invariants.js';
 import { LoopLimits } from './loop-limits.js';
 import { reviewFunction, type ReviewCase } from './review.js';
 import * as fp from './float64.js';
@@ -1579,7 +1578,11 @@ class Execution {
 
   private isSafe(x: fp.FloatTerm): Bool {
     if (x.integer || x.whole || x.scaled) return fp.classify('isSafeInteger', x);
-    return fp.each(x.z, (z) => fp.classify('isSafeInteger', fp.floating(z)));
+    return fp.each(x.z, (z) => {
+      const test = fp.classify('isSafeInteger', fp.floating(z));
+      this.loopLimits.whole('isSafeInteger', z, test);
+      return test;
+    });
   }
 
   /** Whether the code or a contract tests that the value is a safe integer, in each arm of a conditional. */
@@ -3008,11 +3011,13 @@ class Execution {
           }
           const rounded = fp.compare(e.op, a.z, b.z);
           if (rounded) {
-            if (!leftPart !== !rightPart && e.op !== 'is') {
-              const [n, x] = leftPart ? [leftPart.z, b.z] : [rightPart!.z, a.z];
-              const loop = this.testing && !this.ctx.isIntVal(n) && !this.checked(x);
-              this.loopLimits.comparison(leftPart ? e.op : (mirrored[e.op] ?? e.op), n, x, rounded, loop);
-            }
+            const [counter, limit] = leftPart ? [a, b] : [b, a];
+            const loop =
+              this.testing &&
+              !leftPart !== !rightPart &&
+              fp.constant(counter.z) === undefined &&
+              !this.checked(limit.z);
+            this.loopLimits.comparison(e.op, a, b, rounded, loop);
             const unit = fp.unitImplies(e.op, a, b);
             // An ordering says that neither side is NaN. With a sum of squares, whose NaN test is one of its inputs,
             // the solver would find that out only from the rounded sum.
@@ -3211,7 +3216,8 @@ class Execution {
           if (value.sort === 'float64') {
             if (e.method === 'isSafeInteger') this.checkedIntegers.add(value.z.id());
             const test = fp.classify(e.method, value);
-            if (e.method === 'isInteger') this.loopLimits.whole(value, test);
+            if (e.method === 'isInteger' || e.method === 'isSafeInteger')
+              this.loopLimits.whole(e.method, value.z, test);
             return bool(test);
           }
           if (value.sort === 'generic') {

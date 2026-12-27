@@ -16,7 +16,20 @@ export interface Limit {
   /** The integers that the value is calculated from. */
   integers: Arith[];
   facts: Bool;
-  tests: [Bool, Bool][];
+  tests: Test[];
+}
+
+/**
+ * The integer form of a test. It replaces each copy of the test, also one on a path from before the code that gave the
+ * form. So both must be equal in every model where `decided` is true, and not only on the paths where the code checked
+ * something. Elsewhere the form says nothing.
+ */
+interface Test {
+  test: Bool;
+  form: Bool;
+  decided: Bool;
+  /** The other limit in the form. */
+  other?: Limit;
 }
 
 /** `near` has the values that this one is calculated from, and those that are calculated from it. */
@@ -28,6 +41,8 @@ interface Source {
   op: string;
   args: fp.FloatTerm[];
 }
+
+export const forms = (tests: Test[]) => tests.map(({ test, form }): [Bool, Bool] => [test, form]);
 
 const exact = (ctx: Context, value: number) => ({
   floor: ctx.Int.val(BigInt(Number.isNaN(value) ? 0 : Math.min(Math.max(Math.floor(value), -(2 ** 53)), 2 ** 53))),
@@ -54,27 +69,54 @@ export class LoopLimits {
     this.sources.set(z.id(), { z, op, args });
   }
 
-  /** Remember that `test` compares a safe integer with a float64. `loop` says that a loop does. */
-  comparison(op: string, n: Arith, x: FP, test: Bool, loop: boolean) {
+  /** Remember that `test` compares two values. `loop` says that a loop does. */
+  comparison(op: string, x: fp.FloatTerm, y: fp.FloatTerm, test: Bool, loop: boolean) {
     this.looped ||= loop;
-    this.later.push(() => this.compare(op, n, x, test, loop));
+    this.later.push(() => this.compare(op, x, y, test, loop));
   }
 
-  /** Remember that `test` asks whether a float64 is an integer. */
-  whole(x: fp.FloatTerm, test: Bool) {
+  /** Remember that `test` asks whether a float64 is an integer, or a safe one. */
+  whole(method: 'isInteger' | 'isSafeInteger', x: FP, test: Bool) {
     this.later.push(() => {
-      const limit = this.limit(x.z);
+      // What the code knows of the value can give a simpler test, which says something else in other models.
+      if (!test.eqIdentity(fp.classify(method, fp.floating(x)))) return;
+      const limit = this.limit(fp.floating(x));
       const { floor, fraction, nan } = limit;
-      const finite = floor
-        .gt(-(2n ** 53n))
-        .and(floor.lt(2n ** 53n))
-        .or(fp.classify('isFinite', x));
-      limit.tests.push([test, this.ctx.And(nan.not(), fraction.not(), finite)]);
+      const safe = floor.gt(-(2n ** 53n)).and(floor.lt(2n ** 53n));
+      const fits = method === 'isInteger' ? safe.or(fp.classify('isFinite', fp.floating(x))) : safe;
+      this.replace(limit, test, this.ctx.And(nan.not(), fraction.not(), fits));
     });
   }
 
+  private replace(limit: LoopLimit, test: Bool, form: Bool, decided = this.ctx.Bool.val(true), other?: Limit) {
+    const free = this.ctx.Bool.const('#undecided' + test.id());
+    limit.tests.push({
+      test,
+      form: this.ctx.isTrue(decided) ? form : this.ctx.If(decided, form, free),
+      decided,
+      other,
+    });
+  }
+
+  /** The floor of a value, and what the integer says that it is made from. */
+  private limit(term: fp.FloatTerm): LoopLimit {
+    const limit = this.floor(term.z);
+    const { z, integer } = term;
+    if (!integer || fp.constant(z) !== undefined || limit.integers.some((n) => n.eqIdentity(integer.z))) return limit;
+    // After `const i: int = x`, the integer of `i` is a part of `x`, and only the check of the conversion says that both
+    // are equal. So this needs a value that is made from its integer. An integer that is not safe gives another value.
+    if (!z.eqIdentity(fp.promote(integer.z, integer.negativeZero))) return limit;
+    const { z: n, negativeZero } = integer;
+    const safe = n.ge(Number.MIN_SAFE_INTEGER).and(n.le(Number.MAX_SAFE_INTEGER));
+    const same = negativeZero ? safe.and(negativeZero.implies(n.eq(0))) : safe;
+    limit.input = false;
+    limit.integers.push(n);
+    limit.facts = limit.facts.and(same.implies(limit.floor.eq(n).and(limit.fraction.not()).and(limit.nan.not())));
+    return limit;
+  }
+
   /** The floor of a value, as an integer. */
-  private limit(x: FP): LoopLimit {
+  private floor(x: FP): LoopLimit {
     const known = this.limits.get(x.id());
     if (known) return known;
     const { Int, Bool } = this.ctx;
@@ -97,34 +139,34 @@ export class LoopLimits {
     const cheap = this.ctx.isConst(x);
     if (cheap) facts = facts.and(nan.eq(x.isNaN()));
     const from = this.sources.get(x.id());
-    const tests: Limit['tests'] = cheap ? [] : [[x.isNaN(), nan]];
-    const limit: LoopLimit = { x, floor, fraction, nan, input: !from, integers: [], facts, tests, near: [] };
+    const limit: LoopLimit = { x, floor, fraction, nan, input: !from, integers: [], facts, tests: [], near: [] };
     this.limits.set(x.id(), limit);
-    if (from)
-      limit.facts = facts.and(
-        nan.or(this.ctx.And(...this.related(limit, from), ...limit.near.map((n) => n.nan.not()))),
+    if (!cheap) this.replace(limit, x.isNaN(), nan);
+    const related = from && this.related(limit, from);
+    // Each of these operations gives NaN exactly for an operand that is NaN.
+    if (related)
+      limit.facts = this.ctx.And(
+        facts,
+        nan.eq(this.ctx.Or(...limit.near.map((n) => n.nan))),
+        nan.or(this.ctx.And(...related)),
       );
     return limit;
   }
 
   /** What the operands of a calculated value say about its floor, unless it is NaN. */
-  private related(limit: LoopLimit, { op, args }: Source): Bool[] {
+  private related(limit: LoopLimit, { op, args }: Source): Bool[] | undefined {
     const { ctx } = this;
     const { floor, fraction } = limit;
     const operands = args.map((arg) => {
       const value = fp.constant(arg.z);
-      if (value === undefined && arg.integer) {
-        limit.integers.push(arg.integer.z);
-        return { value, floor: arg.integer.z, fraction: ctx.Bool.val(false) };
-      }
-      const own = this.limit(arg.z);
+      const own = this.limit(arg);
       // A constant connects nothing.
       if (value === undefined) own.near.push(limit);
       limit.near.push(own);
       return { value, floor: own.floor, fraction: own.fraction };
     });
     const [x, y] = operands;
-    if (!x) return [];
+    if (!x) return;
     const up = ctx.If(x.fraction, x.floor.add(1), x.floor);
     const whole = fraction.not();
     switch (op) {
@@ -143,7 +185,7 @@ export class LoopLimits {
         return [whole, floor.ge(x.floor), floor.le(up)];
       case '+':
       case '-': {
-        if (!Number.isSafeInteger(y?.value)) return [];
+        if (!Number.isSafeInteger(y?.value)) return;
         // The sum of integers up to 2^53 is exact, and rounding keeps the order.
         const by = op === '+' ? y!.value! : -y!.value!;
         const low = x.floor.add(by);
@@ -162,30 +204,49 @@ export class LoopLimits {
       case '*':
       case '/': {
         const by = y?.value;
-        if (by === undefined || !(op === '*' ? by >= 0 && by <= 1 : by >= 1 && by < Infinity)) return [];
+        if (by === undefined || !(op === '*' ? by > 0 && by <= 1 : by >= 1 && by < Infinity)) return;
         // The result is between 0 and the operand.
         const positive = floor.ge(0).and(floor.le(x.floor));
         return [ctx.If(x.floor.ge(0), positive, floor.ge(x.floor).and(floor.le(0)))];
       }
       default:
-        return [];
+        return;
     }
   }
 
-  /** Keep how a safe integer compares with a value that is not a constant, in integers. */
-  private compare(op: string, n: Arith, x: FP, test: Bool, loop: boolean) {
-    const limit = this.limit(x);
-    if (loop) limit.loop = true;
-    const { floor, fraction, nan } = limit;
-    const below = n.lt(floor).or(n.eq(floor).and(fraction));
-    const above = floor.lt(n);
-    const equal = n.eq(floor).and(fraction.not());
-    const holds = { '<': below, '<=': below.or(equal), '>': above, '>=': above.or(equal), '===': equal, '!==': equal }[
-      op
-    ];
+  /** Keep how two values compare, by their floors. */
+  private compare(op: string, x: fp.FloatTerm, y: fp.FloatTerm, test: Bool, loop: boolean) {
+    const [a, b] = [this.limit(x), this.limit(y)];
+    const same = a.floor.eq(b.floor);
+    // A value equals itself, unless it is NaN.
+    const equal = this.ctx.Or(this.ctx.Bool.val(a === b), this.ctx.And(same, a.fraction.not(), b.fraction.not()));
+    const less = (p: Limit, q: Limit) => p.floor.lt(q.floor).or(same.and(p.fraction.not()).and(q.fraction));
+    const holds = {
+      '<': less(a, b),
+      '<=': less(a, b).or(equal),
+      '>': less(b, a),
+      '>=': less(b, a).or(equal),
+      '===': equal,
+      '!==': equal,
+    }[op];
     if (!holds) return;
-    const ordered = nan.not().and(holds);
-    limit.tests.push([test, op === '!==' ? ordered.not() : ordered]);
+    // The floors do not order two fractions between the same integers, or two values from 2^53.
+    const small = a.floor.gt(-(2n ** 53n)).and(a.floor.lt(2n ** 53n));
+    const decided = this.ctx.Or(
+      this.ctx.Bool.val(a === b),
+      same.not(),
+      small.and(a.fraction.and(b.fraction).not()),
+      a.nan,
+      b.nan,
+    );
+    const ordered = this.ctx.And(a.nan.not(), b.nan.not(), holds);
+    // The test belongs to the value that is not made from an integer. One that is connects no others.
+    const made = (limit: LoopLimit) => limit.integers.length > 0 || fp.constant(limit.x) !== undefined;
+    const [own, other] = made(a) ? [b, a] : [a, b];
+    if (loop) own.loop = true;
+    own.near.push(other);
+    if (!made(other)) other.near.push(own);
+    this.replace(own, test, op === '!==' ? ordered.not() : ordered, decided, other);
   }
 
   /** The limits of the loops, and the values that one of them is calculated from or that are calculated from it. */
@@ -201,7 +262,7 @@ export class LoopLimits {
 
 /**
  * Values for the limits of the loops like those in a model, with their exact floors. `tests` has the integer form of each
- * test of a limit that gets its value from them.
+ * test that these values decide.
  */
 export async function valuesOf(limits: Limit[], numbers: FP[], model: Model, large?: FP) {
   const { ctx } = limits[0]!.x;
@@ -220,13 +281,19 @@ export async function valuesOf(limits: Limit[], numbers: FP[], model: Model, lar
     if (!inputs.some((limit) => limit.x.eqIdentity(x)))
       chosen.push([x, !large ? model.eval(x, true) : float(x.eqIdentity(large) ? Infinity : 1)]);
   const floors: [Z3Expr, Z3Expr][] = [];
-  const known: Limit['tests'] = [];
-  for (const { x, floor, fraction, nan, tests } of limits) {
+  const known = new Set<Limit>();
+  for (const limit of limits) {
+    const { x, floor, fraction, nan } = limit;
     const value = fp.constant((await ctx.simplify(ctx.substitute(x, ...chosen))) as FP);
     if (value === undefined) continue;
     const real = exact(ctx, value);
     floors.push([floor, real.floor], [fraction, real.fraction], [nan, real.nan]);
-    known.push(...tests);
+    known.add(limit);
   }
-  return { chosen: [...chosen, ...floors], tests: known };
+  const values = [...chosen, ...floors];
+  const tests: Test[] = [];
+  for (const test of [...known].flatMap((limit) => limit.tests))
+    if (!test.other || known.has(test.other))
+      if (ctx.isTrue(await ctx.simplify(ctx.substitute(test.decided, ...values)))) tests.push(test);
+  return { chosen: values, tests };
 }
