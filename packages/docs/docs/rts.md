@@ -291,10 +291,32 @@ export function home(): string {
 - Every object has members such as `toString` and `constructor`, which a read gives if the key is missing. Reading one of these names is an error. Declare it as a field if you need it.
 - `T` is a scalar or a [union of scalar types](supported.md#unions-of-scalar-types), also with `null` or `undefined`. If `T` is `unknown` or `any`, the value of a key is an [unknown value](supported.md#values-of-any-type), so test its type first. If `T` is a record type, only `Record<'a' | 'b', T>` works, because a nested record cannot be missing.
 - Fields that the type declares beside the index signature are read as in any record.
-- A key that is missing and one that holds `undefined` are the same in a proof. `'a' in r`, `Object.hasOwn(r, 'a')`, `Object.keys(r)` and `for...in`, which tell them apart, are rejected.
+- A key that is missing and one that holds `undefined` are the same in a proof. `'a' in r`, `Object.hasOwn(r, 'a')` and `for...in`, which tell them apart, are rejected. [`Object.keys(r)`](#visit-the-keys-of-an-object) gives the names, about which a proof knows nothing.
 - A call can pass a fresh literal, where a key that is left out is missing, or an object whose type also has the key. The type `{ text: string }` does not say whether there is a key `rel`, so such an object is rejected for a function that reads it.
 - Arrays of such objects, tagged unions with an index signature and the parameters of package functions are rejected.
 - With `--checked-exports`, an exported function checks the keys that a checked function reads. Each has to be an own data property of type `T`, or be absent.
+
+### Visit the keys of an object
+
+`Object.keys(o)` gives a new array of strings. Visit it with `for...of`, read its length or give it a name:
+
+```ts
+/** @ensures result.length > 1 */
+export function longKey(settings: Record<string, number>): string {
+  for (const key of Object.keys(settings)) if (key.length > 1) return key;
+  return 'none';
+}
+
+/** @ensures result >= 0 */
+export function size<T extends object>(o: T): number {
+  return Object.keys(o).length;
+}
+```
+
+- The proof knows only that there are 0 or more strings. An object can have more keys than its type lists, and an object that fits the type can lack one of them: `Object.keys` of an array has no `length`, although the array fits `{ length: number }`. So `Object.keys(p).length >= 2` is not proved for `p: { x: number; y: number }`, and neither are the order of the keys and that they differ.
+- `o` is a parameter with a record type or a type parameter that extends `object`, a field of such a record, or an element of an array of records. If it can be `null` or `undefined`, test it first. The keys of an array, a string, a value of type `unknown` or `any`, and an object in a class are rejected, and so is a parameter with a field that the function changes.
+- The array works like the result of `filter`. In a contract, a loop condition or a callback, it is rejected. For a loop condition, store it first, as in `const keys = Object.keys(o)`.
+- `Object.values(o)` and `Object.entries(o)` are rejected, because a field that the type does not list can have a value of any type. A read with a calculated key, such as `o[key]`, is rejected too.
 
 ### Pass a tagged union
 
@@ -762,7 +784,7 @@ for (const [i, x] of xs.entries())
 }
 ```
 
-Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. `for...of` over strings, `Map`, `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
+Here `i` is that hidden index. On entry to each iteration it equals the number of processed elements, and after the loop it equals `xs.length`. It cannot be assigned. Both forms assume the standard array iterator, like the dense array assumption. The array can also be [`Object.keys(o)`](#visit-the-keys-of-an-object). `for...of` over strings, `Map`, `Set`, array literals or other iterables, `for...in` and `for await` are rejected. Diagnostics point at the original loop. The compiler emits the loop unchanged.
 
 ### Build an array with push
 

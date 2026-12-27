@@ -35,7 +35,7 @@ const wrapper = (name: string) =>
   `new ${name} is unsupported, because it makes an object. Use the plain value, or ${name}(x) to convert one`;
 const labels = 'Labels are unsupported. Move the inner loop to a function of its own, and return from it';
 const forIn =
-  'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array';
+  'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over Object.keys or a readonly array';
 
 const tags = '/** @param {number} x\n * @returns {number}\n * @ensures true */\n';
 const other = '/** @returns {number}\n * @ensures true */\nexport function other() { return 1; }\n';
