@@ -184,6 +184,7 @@ test.each([
   ['{ s = 1 }: { s?: number }', '@ensures s !== undefined', replaced('s', '1')],
   // These comparisons say something.
   ['s?: string', '@ensures s !== undefined || true', ''],
+  ['{ s }: { s?: number } = {}', '@ensures s !== undefined || true', ''],
   ['s: string | null = null', '@ensures s !== null || true', ''],
   ["s: string | undefined = ''", "@ensures s !== '' || true", ''],
   ["s: string | undefined = ''", "@ensures typeof s === 'string'", ''],
@@ -194,6 +195,26 @@ test.each([
   );
   expect(messages).toBe(message);
   expect(verified).toEqual(message ? [] : ['f']);
+});
+
+// A default that can be undefined itself is refused, so a clause never asks about one.
+test.each([
+  ['s: string | undefined = undefined', constant],
+  ['s: string | undefined = U', constant],
+  ['s: string | undefined = void 0', constant],
+  ['t?: number, s: number | undefined = t', 'Expected float64, got float64|undefined'],
+  ['t?: number | null, s: number | null | undefined = t', 'Expected float64|null, got float64|null|undefined'],
+  ['b: boolean, t?: number, s: number | undefined = b ? t : 1', 'Expected float64, got float64|undefined'],
+  ['{ s = undefined }: { s?: number }', 'Defaults of a destructured parameter must be constant'],
+  ['{ t, s = t }: { t?: number; s?: number }', 'Defaults of a destructured parameter must be constant'],
+  ['t?: number, { s = t }: { s?: number } = {}', 'Defaults of a destructured parameter must be constant'],
+])('rejects f(%s)', async (parameters, message) => {
+  const { verified, messages } = await check(
+    `const U = undefined;\n/** @ensures s !== undefined || true */\nexport function f(${parameters}): string { return ''; }`,
+  );
+  expect(messages).toContain(message);
+  expect(messages).not.toContain('is never undefined here');
+  expect(verified).toEqual([]);
 });
 
 test('a default in a method and in an async function', async () => {
