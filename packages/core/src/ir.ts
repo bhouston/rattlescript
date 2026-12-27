@@ -454,7 +454,15 @@ export function children(e: Expr): Expr[] {
 
 export type ArrayMethod = 'every' | 'some' | 'find' | 'findIndex' | 'findLast' | 'findLastIndex' | 'map' | 'filter';
 /** `calls` says that the source has a call here, also if nothing below shows it, such as `Math.abs(x)` or a getter. */
-export type Stmt = { loc: Location; calls?: boolean } & (
+export type Stmt = {
+  loc: Location;
+  calls?: boolean;
+  /**
+   * The check of a default. No caller that leaves the argument out gives a value that a requirement could restrict, so
+   * the check assumes only the requirements up to `after`, or none of them.
+   */
+  early?: { after?: Expr };
+} & (
   | ExternalCall
   // A build erases a `ghost`.
   | { kind: 'const' | 'let' | 'assign'; name: string; expr: Expr; ghost?: true }

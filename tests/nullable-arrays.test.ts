@@ -324,3 +324,19 @@ export function f(a) { return a === undefined ? -1 : a.length; }`,
   expect(await run('a === undefined || result === a.length')).toMatchObject({ verified: ['f'], diagnostics: [] });
   expect((await run('result >= 0')).diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
 });
+
+test('a default cannot break the element type of an array that can be null', async () => {
+  const body = 'xs !== null && xs.length > 0 ? xs[0]! : 0';
+  const inFunction = await check(`import { type uint8 } from '@rattlescript/core';
+/** @ensures result <= 255 */
+export function f(xs: readonly uint8[] | null = [300]): number { return ${body}; }`);
+  expect(inFunction.verified).toEqual([]);
+  expect(inFunction.messages.join()).toContain('Parameter defaults must be closed constant expressions');
+  const inMethod = await check(`import { type uint8 } from '@rattlescript/core';
+export class V {
+  /** @ensures result <= 255 */
+  f(xs: readonly uint8[] | null = [300]): number { return ${body}; }
+}`);
+  expect(inMethod.verified).toEqual([]);
+  expect(inMethod.messages).toHaveLength(1);
+});
