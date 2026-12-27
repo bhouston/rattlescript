@@ -12,13 +12,7 @@ It is experimental and handles a [subset of the language](supported.md). You nee
 npm install -g @rattlescript/cli
 ```
 
-This adds the `rts` command, which you run on files much like `tsc`. You can also install it in a project and add it to the `package.json` scripts:
-
-```sh
-npm install --save-dev @rattlescript/cli
-npm pkg set scripts.verify="rts check"
-npm run verify -- discount.js
-```
+This adds the `rts` command, which you run on files much like `tsc`.
 
 ## Check a function
 
@@ -60,7 +54,28 @@ $ rts check discount.js
 1 verified, 0 diagnostics
 ```
 
-The contract is a comment, so it adds no runtime cost. In an existing file that also has code RattleScript cannot check, use `rts check --isolated file.js`.
+The contract is a comment, so it adds no runtime cost. To see failures as you type, [set up your editor](editor.md).
+
+## Install it in a project
+
+You can also install the command in a project and add it to the `package.json` scripts:
+
+```sh
+npm install --save-dev @rattlescript/cli
+npm pkg set scripts.verify="rts check"
+npm run verify -- discount.js
+```
+
+## Find the command you need
+
+| I want to…                                              | Start with                                                                                                                                                             | Then read                                                          |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Check one annotated function in a mixed JavaScript file | `rts check --isolated file.js` checks only the functions with contracts.                                                                                               | [What isolated mode skips](supported.md#default-and-isolated-mode) |
+| Check a TypeScript file                                 | `rts check file.ts` checks the file as a whole. Every function in it should be typed and supported.                                                                    | [JSDoc on TypeScript](jsdoc.md#check-a-typescript-function)        |
+| Check a project                                         | `rts check` without files uses the nearest `tsconfig.json`. It checks the functions with contracts and what their proofs use.                                          | [Which files are checked](tsconfig.md#which-files-are-checked)     |
+| Understand a failure                                    | A `Counterexample` lists inputs you can run. A `Solver model (may be abstract)` is a state the program might never reach. `Inconclusive` is neither a proof nor a bug. | [Diagnostics](diagnostics.md)                                      |
+| Keep a failing example                                  | `rts check --gen-tests pages.test.mjs pages.js` writes the failing input to a Node test. `node --test` runs it.                                                        | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)     |
+| Review a suspiciously easy pass                         | `rts check --review file.ts` tries trivial replacements, such as returning a constant. A line marked `allowed` means the contract would accept that replacement.       | [Review a contract](ai-agents.md#review-the-contract)              |
 
 ## Where to go next
 
@@ -71,10 +86,6 @@ The contract is a comment, so it adds no runtime cost. In an existing file that 
 - The [JSDoc guide](jsdoc.md) covers arrays, loops, helpers and TypeScript.
 - [RattleScript modules](rts.md) (`.rts`) put contracts in the syntax and compile to JavaScript and `.d.ts` files.
 
-To work on RattleScript itself, follow the [contributing guide](https://github.com/bhouston/rattlescript/blob/main/CONTRIBUTING.md).
-
 ## Before you rely on a result
 
-A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust).
-
-RattleScript is inspired by [Anthropic's Rattle](https://github.com/anthropics/rattle), a research preview of a Rust-like language whose verified backend carries proofs from its intermediate representation to x86-64 executables. RattleScript is an independent project, not affiliated with or endorsed by Anthropic, and has no verified backend. The [comparison](verification.md#how-it-compares-with-rattle) explains the difference.
+A verified function meets the contract you wrote, within the checker's model. The contract can still miss something, and the checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust). The [FAQ](faq.md) answers the common questions, including [who makes RattleScript](faq.md#is-this-made-by-anthropic).

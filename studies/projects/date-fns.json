@@ -9,7 +9,8 @@
   },
   "tsconfig": "pkgs/core/tsconfig.json",
   "source": "pkgs/core/src",
-  "rattlescript": "0.0.14",
+  "rattlescript": "0.0.15",
+  "blockedFrom": "0.0.14",
   "verified": [
     {
       "file": "_lib/addLeadingZeros/index.ts",

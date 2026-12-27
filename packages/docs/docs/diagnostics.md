@@ -1,36 +1,98 @@
 # Diagnosing failures and reviewing guarantees
 
+A failed check ends in one of three ways: with inputs that break the function, with a state that might not be reachable, or with no answer. This page shows how to tell them apart and what to do next.
+
 ## Find a bug
 
-This function should return an absolute value, but tests `x < -1n`. Save it as `broken.rts`.
+A shop takes a coupon and store credit. Each must fit the price. Save this as `checkout.js`.
 
-```ts
-// An off-by-one threshold leaves -1n unchanged.
-export function brokenAbs(x: bigint): bigint
-  ensures result >= 0n;
-{
-  if (x < -1n) return -x;
-  return x;
+```js
+/**
+ * @param {bigint} price
+ * @param {bigint} coupon
+ * @param {bigint} credit
+ * @returns {bigint}
+ * @requires coupon >= 0n && coupon <= price
+ * @requires credit >= 0n && credit <= price
+ * @ensures result >= 0n
+ */
+export function amountDue(price, coupon, credit) {
+  return price - coupon - credit;
 }
 ```
 
 ```sh
-rts check broken.rts
+rts check checkout.js
 ```
 
 ```text
-broken.rts:3:11  Postcondition failed
-  3 |   ensures result >= 0n;
-    |           ^
-  Counterexample  x = -1, $result = -1
+checkout.js:8:13  Postcondition failed
+  8 |  * @ensures result >= 0n
+    |             ^
+  Counterexample  price = 1, coupon = 1, credit = 1, $result = -1
 0 verified, 1 diagnostics
 ```
 
-Only `-1n` exposes this mistake. Change the condition to `x < 0n` and rerun the check.
+Read it from the top:
+
+- **The first line** gives the file, line and column, and the kind of failure. `Postcondition failed` means an `@ensures` did not hold.
+- **The source line** has a caret under the promise that broke.
+- **The last line** gives inputs that break it, and `$result` is what the function returned. The price is one cent, and the coupon and the credit are one cent each. Each fits the price alone. Together they make the amount negative.
+
+Call `amountDue(1n, 1n, 1n)` in Node and you get `-1n`. The bug is real. Fix the body and rerun the check.
+
+```js
+export function amountDue(price, coupon, credit) {
+  const due = price - coupon - credit;
+  return due > 0n ? due : 0n;
+}
+```
+
+The report has the same form for TypeScript files and for [`.rts` modules](rts.md). The values can differ between runs.
+
+## What to do with each result
+
+Look at the last line of the failure.
+
+| Last line                                                       | What it is                                                                 | What to do                                                                                                                                                   |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Counterexample`                                                | Concrete inputs that break the contract                                    | Run the function on them. Fix the code, or correct the contract if it says the wrong thing. [Save it as a test](#turn-counterexamples-into-regression-tests) |
+| `Solver model (may be abstract)`                                | A state that the model allows. It might be unreachable from any real input | Reproduce it in JavaScript first. If you cannot, strengthen a loop invariant or the contract of a helper                                                     |
+| `Inconclusive solver result for …` as the message, and no model | The solver timed out or gave up. It is neither a proof nor a bug           | Try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions                                                                       |
+
+A message without a model can also be a type error or code that RattleScript [does not support](supported.md). [Unsupported features](unsupported.md) lists what to write instead.
+
+### A concrete input
+
+A `Counterexample` lists values that you can pass to the function, as in `price = 1, coupon = 1, credit = 1`. Run them. Then decide which is wrong: the code, or the contract. If callers never pass such values, say so with a `@requires`, and check that every caller really guarantees it.
+
+`--gen-tests` can [write the failing call as a Node test](#turn-counterexamples-into-regression-tests) for a failed postcondition.
+
+### An abstract model
+
+This example describes a possible state in the model. Reproduce it in JavaScript before treating it as a bug.
+
+```text
+count.rts:7:15  Loop invariant not preserved
+  7 |     invariant 0 <= i && i <= n && k === i;
+    |               ^
+  Solver model (may be abstract)  n = 1, k (iteration start) = 0, i (iteration start) = 0, k (iteration end) = 2, i (iteration end) = 1
+```
+
+The checker does not run a loop from its first iteration. It looks at one arbitrary iteration, and assumes only what the invariants say at its start. An abstract model may involve such an iteration, the contract of a library or of a function that is called, or a quantifier. These states might be unreachable from any real input.
+
+- **If you can reproduce it,** it is a bug. Here it is: the invariant `k === i` holds at the start, but `k` grows by two per iteration, so it fails at the end.
+- **If you cannot,** the checker knows too little about the state. Add what is true to the loop invariant, or to the `@ensures` of the helper whose result appears in the model. [With `reduce`](common-functions.md#with-reduce) shows a total that needs one invariant.
+
+### An inconclusive check
+
+`Inconclusive solver result for …` means the solver reached a limit or gave up without a model. The check fails, and nothing is known about the function. A rerun gives the same answer, unless the solver used its processor time or crashed. The message says which.
+
+Try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions. Where the solver does not find a proof alone, a [lemma](jsdoc.md#state-and-use-a-lemma) can state the missing fact.
 
 ## Read a model
 
-A failure prints its location and message, then the source line with a caret. If the solver found a model, the last line is either a `Counterexample` or a `Solver model (may be abstract)`. The values can differ between runs. A counterexample lists concrete inputs, and `--gen-tests` can replay a failed postcondition in Node. An abstract model may involve an arbitrary loop iteration, a library or callee contract, or a quantifier. These states might be unreachable from any real input. `Inconclusive solver result for …` means the solver timed out or gave up without a model. It is neither a proof nor a bug.
+A failure prints its location and message, then the source line with a caret. If the solver found a model, the last line is either a `Counterexample` or a `Solver model (may be abstract)`, as [above](#what-to-do-with-each-result). This section describes how values are chosen and printed.
 
 When inputs are `float64` or `float32`, the checker looks for a violation with simple values: 0 and 1, then integers up to 10 in magnitude, then other ordinary finite numbers. If it cannot find one within a fixed amount of work, it prints a violation with less simple values. This search never changes whether a check passes.
 
@@ -42,7 +104,7 @@ total.rts:2:11  Postcondition failed
   This failure needs an input that is NaN or infinite. NaN === NaN is false, so compare with Object.is if NaN is intended, or require finite inputs
 ```
 
-The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. A failure can also suggest a [narrower numeric type](numbers.md#narrow-your-numbers) there. JSON and API diagnostics carry this line as `hint`.
+The last line appears only when the solver proves that this clause cannot fail with ordinary inputs. It says whether the failure needs NaN, an infinity or a negative zero, and suggests a change. A failure can also suggest a [narrower numeric type](numbers.md#narrow-your-numbers) there. [Clamp a number that might be NaN](common-functions.md#clamp-a-number-that-might-be-nan) and [Add up fractions](common-functions.md#add-up-fractions) show the two usual answers: handle NaN in the body, or rule it out with a `@requires`. JSON and API diagnostics carry this line as `hint`.
 
 The CLI leaves out inputs that cannot affect the failure. An input that a precondition, the failing path or an aliasing choice uses is always shown, and so are arrays, maps and sets. JSON and API diagnostics keep every input in `counterexample` and list the names that do not matter in `irrelevant`.
 
@@ -59,7 +121,7 @@ count.rts:7:15  Loop invariant not preserved
   Solver model (may be abstract)  n = 1, k (iteration start) = 0, i (iteration start) = 0, k (iteration end) = 2, i (iteration end) = 1
 ```
 
-The iteration-start state satisfies the loop test and the invariants. It need not be reachable from the inputs shown. In this example the invariant `k === i` holds at the start, but `k` grows by two per iteration, so it fails at the end. JSON and API diagnostics carry the same entries in `counterexample` and set `abstract: true` for abstract models.
+The iteration-start state satisfies the loop test and the invariants. It need not be reachable from the inputs shown. JSON and API diagnostics carry the same entries in `counterexample` and set `abstract: true` for abstract models.
 
 ## Name individual guarantees
 
@@ -70,7 +132,7 @@ ensures inRange: low <= result && result <= high;
 ensures unchanged: x < low || x > high || result === x;
 ```
 
-Use the same syntax in JSDoc, including isolated methods, as in `@ensures inRange: low <= result && result <= high`. Names start with an ASCII letter or underscore and may also contain digits. They are case-sensitive and must be unique within the function. Named and unnamed clauses can coexist.
+Use the same syntax in JSDoc, including isolated methods, as in `@ensures inRange: low <= result && result <= high`. Most examples in [Common functions](common-functions.md) name their guarantees this way. Names start with an ASCII letter or underscore and may also contain digits. They are case-sensitive and must be unique within the function. Named and unnamed clauses can coexist.
 
 On failure the CLI prints `Postcondition failed [inRange]`. JSON and API diagnostics carry `clause: "inRange"` alongside the usual message and source location. Labels have no effect on proof obligations or emitted code.
 
@@ -86,7 +148,7 @@ After a group verifies, the checker independently tries replacing each eligible 
 
 Use `--json` or `reviewContracts(paths, options)` from `@rattlescript/core` to see every case in `review`. An `allowed` case includes a model where results differ, which may be abstract. An `equivalent` case proved equality. A `rejected` candidate failed verification. An `inconclusive` case could not be decided. The CLI highlights allowed and inconclusive cases without changing the normal verification exit code.
 
-Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure, functions that [may throw](supported.md#functions-that-throw) and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
+Review skips specifications, lemmas, functions without guarantees, functions with a recursion measure, functions that [may throw](supported/statements.md#functions-that-throw) and isolated methods or specialized projections with synthetic names. Passing this finite set of checks cannot establish that a specification is complete. Use `--review` separately from `build` and `--gen-tests`.
 
 ## Turn counterexamples into regression tests
 
@@ -112,7 +174,7 @@ rts check --gen-tests clamp.test.mjs clamp.ts
 node --test clamp.test.mjs
 ```
 
-The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. If the function [may throw](supported.md#functions-that-throw), its test is skipped when the call throws, because the postcondition describes only results. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
+The first command exits with 1 because verification failed. The generated test fails too. Change the high branch to `return high;` and rerun the same test to confirm the fix. If the function [may throw](supported/statements.md#functions-that-throw), its test is skipped when the call throws, because the postcondition describes only results. Use the project's TypeScript loader (for example, `node --import tsx --test clamp.test.mjs`) if Node cannot import the source directly.
 
 Use a new `.mjs` path in an existing directory. The CLI never overwrites a file. It writes nothing if there are no eligible cases. The generator supports concrete scalar and short array inputs to named JS and TS exports with postconditions using literals, parameters, the result, unary and binary operators, and conditionals. It skips abstract models, native modules, default exports, async functions, calls and quantifiers in predicates, and other kinds of failures. The API `verifyWithTests(paths, testFile, options)` returns the report plus a `tests` string or `undefined` without writing to disk.
 
