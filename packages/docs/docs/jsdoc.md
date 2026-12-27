@@ -190,6 +190,48 @@ The comment starts with `/**`. Before a loop or a statement it stands on its own
 
 A comment that the checker cannot use is an error, for example before another statement, inside a callback, before the callback of another method than `reduce`, or in a function that is not checked. So is `@decreases` or `@assert` before a callback, and a second comment before the same callback. Labeled loops and `do` loops are unsupported.
 
+## State and use a lemma
+
+A lemma is a fact with a proof of its own. Use one where the solver does not find a proof alone, which the report shows as `Inconclusive solver result`. Save this as `spread.js`. Without the comment in `spread`, the check of its guarantee is inconclusive: that each element is at most its right neighbor does not directly say that the first is at most the last.
+
+```js
+/**
+ * @lemma
+ * @param {readonly bigint[]} a
+ * @param {int} i
+ * @param {int} j
+ * @returns {void}
+ * @requires 0 <= i && i <= j && j < a.length
+ * @requires forall(0, a.length - 1, (k) => a[k] <= a[k + 1])
+ * @ensures a[i] <= a[j]
+ * @decreases j - i
+ */
+function ordered(a, i, j) {
+  if (i < j) ordered(a, i, j - 1);
+}
+
+/**
+ * @param {readonly bigint[]} xs
+ * @returns {bigint}
+ * @requires xs.length > 0
+ * @requires forall(0, xs.length - 1, (k) => xs[k] <= xs[k + 1])
+ * @ensures result >= 0n
+ */
+export function spread(xs) {
+  /** @lemma ordered(xs, 0, xs.length - 1) */
+  return xs[xs.length - 1] - xs[0];
+}
+```
+
+- **`@lemma` alone on a line of the comment of a function** makes the function a lemma. Its `@requires` tags say when the fact holds, its `@ensures` tags state the fact and its body is the proof. RattleScript checks it like any other function, even if nothing uses it. The body can call the lemma itself, which is a proof by induction and needs a `@decreases` measure, and other lemmas. The rules are those of a [`lemma function`](rts.md#reuse-a-proof-in-a-native-module) in a `.rts` module: the parameters are scalars or read-only arrays, the result is `void`, there is at least one `@ensures`, and the body cannot throw, change anything or call a function that is no lemma.
+- **`@lemma name(a, b)` before a statement** uses the lemma there. The checker proves the preconditions of the lemma for these arguments, and a use that does not meet them fails with a counterexample. Later code on that path can use its guarantees. The arguments are expressions without effects, as in `@assert`. The comment stands on its own line inside braces, can share a comment with `@assert` tags and can appear several times.
+
+Nothing calls the lemma when the program runs. A call such as `ordered(xs, 0, 0);` outside a lemma is an error, because it would run. The function itself stays in the file. A file can import a lemma from another checked `.ts` or `.js` file by name and use it in a comment. TypeScript's `noUnusedLocals` and linters do not read these comments, so they report a lemma or an import that only comments use. Exporting the lemma avoids that in its own file.
+
+A lemma that fails its own proof proves nothing: each function that uses it is reported with `Unverified callee`. A name that is no lemma, a wrong number or type of arguments and a comment that is not directly before a statement are errors.
+
+A lemma must be a top-level function declaration with a body. `@lemma` is unsupported in a class, with `--isolated`, with `@trusted` and on a function that a declaration file of a package declares. A `.ts` or `.js` file cannot import a lemma from a `.rts` module.
+
 ## Check array callbacks
 
 JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
@@ -284,6 +326,6 @@ A clause has the same meaning as in the proof. The build stops with a message if
 - Classes, JSX and the extensions `.mts`, `.cts`, `.mjs` and `.cjs` are rejected.
 - A module must import other files of the project by a relative path.
 
-`@decreases`, `@invariant` and `@assert` are only proved. They add no runtime checks.
+`@decreases`, `@invariant`, `@assert` and the uses of a [lemma](#state-and-use-a-lemma) are only proved. They add no runtime checks. An exported lemma is checked like any other exported function, and a call of it runs its proof.
 
 The output is an ES module. It includes the `.ts` and `.js` files that the module imports, in the same folders. Functions that are not exported have no checks. An exported function checks every call, including calls from its own module. Each of its array parameters is read in full on every call, and the command lists them. Declarations of files with types such as `int` import them from `@rattlescript/core`.

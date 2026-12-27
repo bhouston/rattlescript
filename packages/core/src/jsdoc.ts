@@ -20,6 +20,7 @@ import {
   hasContractTag,
 } from './contract-expression.js';
 import ts from 'typescript';
+import { lemmaTag } from './syntax.js';
 import { typescriptFile } from './extensions.js';
 import { declaredNames, entryDeclaration } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -59,7 +60,7 @@ interface Contracted {
 /** The names that inserted contract calls use. A module's own `forall` or `exists` wins. */
 export const contractImports = (bound: (name: string) => boolean) =>
   [
-    ...[...markers, 'invariant', 'assert'].map((name) => name + ' as ' + prefix + name),
+    ...[...markers, 'invariant', 'assert', 'lemma'].map((name) => name + ' as ' + prefix + name),
     ...operations.filter((name) => !bound(name)),
   ].join(', ');
 
@@ -82,7 +83,8 @@ export const inReplacedParam = (node: ts.Node, offset: number): boolean => {
 };
 
 const permissions = ['snapshot', 'reads', 'writes', 'preserves'];
-const everyTag = /@(requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves|numeric|structural)\b/g;
+const everyTag =
+  /@(requires|ensures|decreases|invariant|assert|lemma|snapshot|reads|writes|preserves|numeric|structural)\b/g;
 
 /** The names that the clauses of a function use, with the name of the function itself. */
 function contractNames(node: ts.Node, own: string) {
@@ -121,7 +123,7 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
       return b;
   }
 }
-const contractTags = [...markers, 'invariant', 'assert'];
+const contractTags = [...markers, 'invariant', 'assert', 'lemma'];
 const knownTags = [...contractTags, 'trusted', 'fresh'];
 
 const unknownTag = (name: string, suggestion: string) =>
@@ -490,9 +492,15 @@ export function annotate(
     if (kind !== ts.SyntaxKind.MultiLineCommentTrivia || !input.startsWith('/**', start)) return;
     const pattern = project
       ? /^(?:requires|ensures|decreases|invariant|assert|snapshot|reads|writes|preserves)$/
-      : /^(?:requires|ensures|decreases|invariant|assert)$/;
-    for (const match of input.slice(start, end).matchAll(everyTag))
-      if (pattern.test(match[1]!) || inChecked(start + match.index)) unbound.add(start + match.index);
+      : /^(?:requires|ensures|decreases|invariant|assert|lemma)$/;
+    for (const match of input.slice(start, end).matchAll(everyTag)) {
+      const at = start + match.index;
+      if (match[1] !== 'lemma' || !project) {
+        if (pattern.test(match[1]!) || inChecked(at)) unbound.add(at);
+      } else if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= at && at < s.end))
+        // The ordinary check owns the lemmas of top-level functions in a class-only pass.
+        reject(at, '@lemma is unsupported in a class and with --isolated');
+    }
   }
   // Every problem by its position, so that one run lists them all.
   const problems = new Map<number, string>();
@@ -567,6 +575,11 @@ export function annotate(
   }
   const inserted = insertClauses(file, input, functions, projected);
   if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed.tagName.text));
+  for (const { node } of functions) {
+    const stated = lemmaTag(node);
+    // With text after it, the tag would be a use of a lemma, which belongs before a statement.
+    if (stated && !ts.getTextOfJSDocComment(stated.comment)?.trim()) unbound.delete(stated.getStart());
+  }
   for (const { node } of functions)
     for (const tag of [
       ...ts.getJSDocTags(node).filter(({ tagName }) => markers.has(tagName.text)),
