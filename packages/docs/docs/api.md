@@ -117,19 +117,32 @@ const saved = JSON.stringify(proof);
 const report = await replayLinearProof(files, JSON.parse(saved));
 ```
 
-Generation returns a complete versioned proof only if every check succeeds. It records ordered goals, original formulas and nonnegative decimal weights for each branch. Replay rebuilds the obligations from the current files and options, compares every premise and goal, and checks the weights against the newly reconstructed inequalities. It skips witness search and solver checks for unsatisfiability. Z3 still checks precondition feasibility and supplies the expression representation.
+Generation returns a complete versioned proof only if every check succeeds. It records ordered goals, original formulas and, for each branch, nonnegative decimal weights or the steps of a derivation. Replay rebuilds the obligations from the current files and options, compares every premise and goal, and checks the weights or steps against the newly reconstructed inequalities. It skips witness search and solver checks for unsatisfiability. Z3 still checks precondition feasibility and supplies the expression representation.
 
 Use the same resolved file paths, source order and numeric settings. Changing even one premise can invalidate the recording despite the new theorem still being true. Missing, extra, unsupported and invalid steps produce diagnostics. The recording includes absolute file paths and symbolic formulas, so review it before sharing.
 
-## Require checked linear certificates
+## Require checked certificates
 
 ```ts
 const report = await verify(['clamp.rts'], { requireCertificates: true });
 ```
 
-Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), RattleScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of linear integer comparisons into cases and uses bounded Fourier–Motzkin elimination to find Farkas certificates. A separate checker uses exact `bigint` arithmetic to confirm that a nonnegative weighted sum of the inequalities in each case produces a contradiction. This option checks certificates in memory.
+Both `verify` and `compile` accept this opt-in API option. Inspired by [formver-ts](https://github.com/n3m6/formver-ts), RattleScript checks each successful unsatisfiability proof against the original query and assumptions. It splits Boolean combinations of integer comparisons into cases and writes each case as a list of inequalities between polynomials with integer coefficients. Bounded Fourier–Motzkin elimination then looks for a certificate of one of two kinds. A separate checker uses exact `bigint` arithmetic to confirm it. This option checks certificates in memory.
 
-If any proof lacks a certificate, verification fails and compilation emits nothing. Even valid properties can fail this check. Nonlinear products, quantifiers, proofs requiring divisibility and large case splits can exceed the supported fragment or search budget. A proof that needs [the limit of the length](strings.md#the-longest-string) of a string or an array has no certificate either, as for a function that returns `[...xs, x]`. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
+- **Weights.** A nonnegative weighted sum of the inequalities of the case is a negative constant.
+- **Derivation.** A list of steps, each of which adds one inequality that follows from two earlier ones, ends in a negative constant. A step either adds the two with nonnegative scales, divides the sum by the common divisor of its coefficients and rounds the constant down, or multiplies the two. The first proves facts about divisibility, such as `2n * a !== 1n`. The second proves facts about the sign and size of a product, such as `a * b <= 100n` for `a` and `b` from 0 to 10.
+
+The checker reads the following from a formula. It refuses a formula with anything else in the position of an integer.
+
+| In the formula                                              | What the checker knows                                                                            |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Sums, differences and products of integers                  | The polynomial, up to degree 4. So `a * b` and `b * a` are the same, and a square is not negative |
+| `/` and `%` of integers                                     | The dividend is the divisor times the quotient plus the remainder, and the range of the remainder |
+| The length of a string                                      | It is not negative, and the length of `a + b` is the sum of the two lengths                       |
+| An element of an array or the result of an unknown function | One unknown integer for each distinct term. Equal indices are not known to give equal elements    |
+| A boolean, or a comparison of values that are not integers  | One unknown truth value for each distinct term                                                    |
+
+If any proof lacks a certificate, verification fails with the message `The solver rules out "Postcondition failed", but this proof has no certificate that the independent checker can check`, and compilation emits nothing. Even valid properties can fail this check. There is no certificate for a proof that needs a quantified fact such as `forall`, `float64` arithmetic, bit operations, the content of a string, or two equal indices to give the same element. A proof that needs [the limit of the length](strings.md#the-longest-string) of a string or an array has none either, as for a function that returns `[...xs, x]`. A proof that needs a case split that the formula does not contain has none, such as `a * a >= a`, and neither has one with more cases or longer sums than the search budget allows. The checker still trusts the frontend, symbolic execution, Z3 expression construction and inspection, translation into inequalities, and Z3's satisfiability checks for preconditions. It does not certify the emitted program.
 
 ## Strided writes in isolated JavaScript
 

@@ -338,7 +338,7 @@ Rounded operations are monotone on rectangles split at zero signs and infinities
 
 ## Error guarantees on methods
 
-Use `--isolated` to check error predicates in ordinary method postconditions. The checker runs the method body and enforces the guarantee on the returned value or updated fields. These predicates also have runtime implementations exported by `@rattlescript/core`.
+Error predicates state how far a result can be from a reference. Use them in the contract of a top-level function or of a method, in the default mode and with `--isolated`. The checker runs the body and enforces the guarantee on the returned value or updated fields. A contract needs no import for them. These predicates also have runtime implementations exported by `@rattlescript/core`, and a call in code that runs is an error.
 
 ```js
 class Span {

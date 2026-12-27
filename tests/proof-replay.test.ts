@@ -63,9 +63,9 @@ test('reject stale, missing, extra and unsupported steps, malformed weights and 
   expect(await error(proof)).toContain('Stale proof');
 });
 
-test('unsupported nonlinear proof generation reports the gap and publishes no partial proof', async () => {
+test('unsupported proof generation reports the gap and publishes no partial proof', async () => {
   const file = join(dir, 'square.rts');
-  writeFileSync(file, 'export function square(x:bigint):bigint ensures result >= 0n; { return x*x; }');
+  writeFileSync(file, 'export function square(x:bigint):bigint ensures result >= x; { return x*x; }');
   const report = await generateLinearProof([file]);
   expect(report.proof).toBeUndefined();
   expect(report.diagnostics[0].message).toContain('Unsupported linear proof step');
