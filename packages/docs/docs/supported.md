@@ -4,7 +4,7 @@ RattleScript works best on small synchronous functions that compute a value, suc
 
 Unsupported code in a checked function is meant to fail the check. If you see it reported as verified, that is a soundness bug. Please [report it](https://github.com/bhouston/rattlescript/blob/main/SECURITY.md).
 
-For a sense of scale, a [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Seven verified, and four used something unsupported. A [larger study](case-studies/open-source.md) added contracts to 50 small functions inside five TypeScript projects. None verified in its original file, and 4 did in a file of their own.
+For a sense of scale, a [small study](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) tried 12 preselected functions from d3-ease, simple-statistics and lodash-es without changing their code. Seven verified, and four used something unsupported. A [larger study](case-studies/open-source.md) added contracts to five whole TypeScript projects. In them, 506 of 5,500 functions verify, 396 of them with the original code.
 
 See [common functions](common-functions.md) for complete examples that verify as written. A few features, such as enums and `arguments`, are [left out on purpose](unsupported.md).
 
