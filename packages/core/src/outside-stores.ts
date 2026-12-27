@@ -303,8 +303,12 @@ export function outsideStores(
           }
     };
     for (const file of files) {
-      for (const { own, classes } of classStandIns(file, checker))
-        for (const cls of classes) convert(constraint(own), checker.getTypeAtLocation(cls), named);
+      for (const { node, own, classes } of classStandIns(file, checker))
+        for (const cls of classes) {
+          // The value can be of more than one class, as with `Square | Circle`.
+          add(node, checker.getTypeAtLocation(cls));
+          convert(constraint(own), checker.getTypeAtLocation(cls), named);
+        }
       const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
       const visit = (node: ts.Node): void => {
         if (wrapper(node) && !wrapper(node.parent)) {

@@ -1053,6 +1053,28 @@ export class K {
     expect((await check({ 'a.ts': counter, 'b.ts': load + wrong })).verified).not.toContain('K.get');
     expect((await check({ 'a.ts': counter, 'b.ts': load + right })).verified).toContain('K.get');
   });
+
+  test('a store through a value of one of two classes', async () => {
+    const counter = (name: string) => `/** @invariant this.n >= 0 */
+export class ${name} {
+  n = 0;
+  m = 0;
+  /** @ensures result >= 0 */
+  get(): number { return this.n; }
+}
+`;
+    const code = `class Z { n = 0; m = 0; get(): number { return 1; } }
+const put = (z: Z) => { z.n = -9; };
+const both = (u: K | Q) => { put(u); return u.get(); };
+export const f = () => both(new K());
+export const g = () => both(new Q());
+`;
+    const classes = counter('K') + counter('Q');
+    const node = run(classes + code, 'f', 'g');
+    expect([node['f'](), node['g']()]).toEqual([-9, -9]);
+    const { verified } = await check({ 'a.ts': classes, 'b.ts': "import { K, Q } from './a.js';\n" + code });
+    expect(verified).toEqual(['K.constructor', 'Q.constructor']);
+  });
 });
 
 describe('a base class that another file names through an object', () => {

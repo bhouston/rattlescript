@@ -3,7 +3,7 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
-import { classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
+import { baseOf, classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
 
 /**
  * A program of the files as they are written, with their imports. An isolated run checks a projection of them
@@ -73,6 +73,17 @@ const partsOf = (type: ts.Type, checker: ts.TypeChecker) => {
   return known.isUnion() ? known.types : [known];
 };
 
+/** The type of the objects that `new` makes with a class. */
+const madeBy = (type: ts.Type) => type.getConstructSignatures()[0]?.getReturnType();
+
+/** Whether TypeScript knows no base of a class, as below a mixin whose parameter has no type. */
+function openBase(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
+  const base = baseOf(cls);
+  if (!base) return false;
+  if (checker.getTypeAtLocation(base.expression).flags & ts.TypeFlags.Any) return true;
+  return classesOf(checker.getTypeAtLocation(base), checker).some((c) => c !== cls && openBase(c, checker));
+}
+
 /** The part of a type that fits a declared type only by its shape, with the classes that the declared type names there. */
 function misplaced(
   own: ts.Type,
@@ -91,19 +102,21 @@ function misplaced(
     if (!(part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) continue;
     const named = partsOf(declared, checker);
     const fitting = named.filter((type) => checker.isTypeAssignableTo(part, type));
-    // An isolated run does not report a value that fits nowhere.
-    const places = fitting.length || trusted ? fitting : named;
-    const found = places.map((place) => {
+    // An isolated run reports no type error, so a class can fit nowhere.
+    const open = classesOf(part, checker).some((c) => openBase(c, checker));
+    const places = fitting.length || trusted ? fitting : open ? named : madeBy(part) ? named.filter(madeBy) : [];
+    const found = places.map((where) => {
       // `const C: typeof Shape = Other` gives each object that `new C()` makes the type Shape.
-      const [made, as] = [part, place].map((type) => type.getConstructSignatures()[0]?.getReturnType());
-      if (made && as) return misplaced(made, as, checker, trusted, compared);
+      const [made, as] = [madeBy(part), madeBy(where)];
+      const [value, place] = made && as ? [made, as] : [part, where];
       // RattleScript checks no class of a package.
       const classes = classesOf(place, checker).filter((c) => !c.getSourceFile().isDeclarationFile);
-      if (classes.length) return classes.some((c) => isInstance(part, c, checker)) ? undefined : { own: part, classes };
+      if (classes.length)
+        return classes.some((c) => isInstance(value, c, checker)) ? undefined : { own: value, classes };
       // An array, or another object with the same generic type, such as a `Map`.
-      const [from, to] = [part, place].map((type) => type.getNumberIndexType());
+      const [from, to] = [value, place].map((type) => type.getNumberIndexType());
       if (from && to) return misplaced(from, to, checker, trusted, compared);
-      const [a, b] = [part, place] as ts.TypeReference[];
+      const [a, b] = [value, place] as ts.TypeReference[];
       if (!a!.target || a!.target !== b!.target) return;
       const types = checker.getTypeArguments(b!);
       return checker

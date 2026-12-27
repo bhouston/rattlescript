@@ -162,7 +162,7 @@ export interface Overrider {
 export const memberPlace = (file: string, cls: ts.ClassDeclaration, key: string) =>
   [resolve(file), cls.name?.text, key].join('\0');
 
-const baseOf = (cls: ts.ClassLikeDeclaration) =>
+export const baseOf = (cls: ts.ClassLikeDeclaration) =>
   cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
 
 /** Every class of a file with a base class, also one in a function or an expression. */
