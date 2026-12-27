@@ -23,9 +23,11 @@ import {
 } from './ir.js';
 import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import type { Lowering, Mode, Use } from './lowering.js';
+import type { Lowering, Mode, Signature, Use } from './lowering.js';
 import { overloaded } from './module-scope.js';
+import { literalResult } from './record-results.js';
 import type { Typed } from './scalar.js';
+import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -71,8 +73,8 @@ export const immutable = (type: ts.Type): boolean =>
   type.isUnion() ? type.types.every(immutable) : !!(type.flags & values);
 
 /** The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. */
-export function resultAnnotation(node: ts.SignatureDeclaration): ts.TypeNode | undefined {
-  const written = node.type ?? ts.getJSDocReturnType(node);
+export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  const written = resultType(node, checker);
   if (!written || !givesPromise(node)) return written;
   return promised(written) ?? fail(written, 'Write the result type of an async function as Promise<T>');
 }
@@ -99,7 +101,7 @@ export function promiseType(
   policy: Policy,
 ): FunctionType | undefined {
   if (!isAsync(param.parent) || !fulfilled(checker.getTypeAtLocation(param), checker)) return;
-  const written = param.type ?? ts.getJSDocType(param);
+  const written = parameterType(param, checker);
   const inner = written && promised(written);
   if (!inner || !ts.isIdentifier(param.name) || param.initializer || param.questionToken)
     return fail(
@@ -143,30 +145,35 @@ const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
     return ts.isIdentifier(p.name) && !immutable(type) && !fulfilled(type, checker);
   });
 
-/** The first `await` from `start` on that the function itself has in this code. */
-const waits = (node: ts.Node, start = 0): ts.Node | undefined =>
-  ts.isAwaitExpression(node) && node.pos >= start
+/** The first `await` from `start` on that the function itself has in this code, or other node with the test `is`. */
+const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = ts.isAwaitExpression): ts.Node | undefined =>
+  is(node) && node.pos >= start
     ? node
     : ts.isFunctionLike(node)
       ? undefined
-      : ts.forEachChild(node, (child) => waits(child, start));
+      : ts.forEachChild(node, (child) => waits(child, start, is));
+
+/** An `await`, or a `Promise.all` that the function returns, whose calls can change an object while others start. */
+const startsOrWaits = (node: ts.Node) =>
+  ts.isAwaitExpression(node) ||
+  (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
 /** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
 export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
-  const signature = checker.getSignatureFromDeclaration(node);
-  const declared = signature && checker.getReturnTypeOfSignature(signature);
-  const result = declared && checker.getAwaitedType(declared);
+  const declared = returnType(node, checker);
+  const result = checker.getAwaitedType(declared);
   // Only the function that makes an array and the one that gets it know a new array. Other code can have a trusted one.
   const made = result && checker.isArrayType(result) && result.symbol.name === (trusted ? 'ReadonlyArray' : 'Array');
   const [value] = made ? checker.getTypeArguments(result as ts.TypeReference) : [result];
   if (trusted) {
-    if (!fulfilled(declared!, checker)) fail(node.type ?? node, 'Expected the Promise of the standard library');
-    const written = node.type && resultAnnotation(node);
+    if (!fulfilled(declared, checker)) fail(node.type ?? node, 'Expected the Promise of the standard library');
+    const written = resultAnnotation(node, checker);
     // `recordFields` reads the fields.
     const record = written && (ts.isUnionTypeNode(written) ? written.types : [written]).some(ts.isTypeLiteralNode);
+    if (record && !node.type && ts.getJSDocReturnType(node)) fail(node, literalResult);
     if (!record && !(value && (value.flags & ts.TypeFlags.Void || immutable(value))))
       fail(
         node.type ?? node,
@@ -252,7 +259,7 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
     d.parent,
     (n) => ts.isBlock(n) || ts.isCaseBlock(n) || ts.isIterationStatement(n, false) || ts.isFunctionLike(n),
   );
-  if (!scope || !ts.forEachChild(scope, (child) => waits(child, d.end))) return;
+  if (!scope || !ts.forEachChild(scope, (child) => waits(child, d.end, startsOrWaits))) return;
   for (const id of boundNames(d.name)) {
     const type = checker.getTypeAtLocation(id);
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
@@ -493,9 +500,29 @@ export function startedMap(lowering: Lowering, node: ts.Expression, all: ts.Expr
     );
   if (mode.inContract || mode.inAssertion || ts.findAncestor(node.parent, ts.isFunctionLike) !== declaration)
     fail(node, 'Promise.all is supported only in a statement of the async function itself');
-  if (callee.fn.trusted) refuseShared(lowering, all, callee.fn.name);
+  const starts = reachesTrusted(lowering, callee);
+  if (starts) refuseShared(lowering, all, starts);
   started.set(body as ts.Expression, { statement: !returned && ts.isExpressionStatement(skipParentheses(node)) });
   return all;
+}
+
+/**
+ * The trusted function whose promise a call of an async function can wait for, through any calls. The call runs it
+ * before it gives its own promise, and nothing says which objects such a function changes.
+ */
+export function reachesTrusted(lowering: Lowering, target: Signature): string | undefined {
+  const seen = new Set<Signature>();
+  const from = (signature: Signature): string | undefined => {
+    if (seen.has(signature) || !givesPromise(signature.declaration)) return;
+    seen.add(signature);
+    if (signature.fn.trusted) return signature.fn.name;
+    const visit = (node: ts.Node): string | undefined => {
+      const callee = ts.isCallExpression(node) ? lowering.signatureOf(unwrap(node.expression)) : undefined;
+      return (callee && from(callee)) ?? ts.forEachChild(node, visit);
+    };
+    return visit(signature.declaration);
+  };
+  return from(target);
 }
 
 /**

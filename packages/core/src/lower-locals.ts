@@ -12,6 +12,7 @@ import {
   givesPromise,
   immutable,
   promiseAll,
+  reachesTrusted,
   refuseShared,
   refuseStarted,
   unwrap,
@@ -330,8 +331,9 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
 
 /**
  * Lower `const [a, b] = await Promise.all([f(x), g(y), p])`, or this `await` as a statement. JavaScript evaluates the
- * elements in order, where each call runs up to its first `await`. An async function changes no object of its caller, so
- * each call finds the objects as they were before the first. It has to be right without the guarantees of the others,
+ * elements in order, where each call runs up to its first `await`. A checked function changes no object of its caller, so
+ * each call finds the objects as they were before the first. No later element can read them once a call can run a
+ * trusted function, see `reachesTrusted`. Each call has to be right without the guarantees of the others,
  * which come only when they are done.
  */
 export function startedTogether(lowering: Lowering, all: ts.Expression, scope: Scope, d?: ts.VariableDeclaration) {
@@ -376,14 +378,12 @@ export function startedTogether(lowering: Lowering, all: ts.Expression, scope: S
         value,
         'An argument of a call in Promise.all cannot choose between objects or read an element of an array of objects. Store the fields that it needs in constants, or await the call on its own',
       );
-    if (waited && callee.fn.trusted) {
-      if (callee.fn.arrayResult)
-        fail(
-          value,
-          `Other code can change the array that ${callee.fn.name} gives while Promise.all waits for the rest. Await this call on its own`,
-        );
-      starts ??= callee.fn.name;
-    }
+    if (waited && callee.fn.trusted && callee.fn.arrayResult)
+      fail(
+        value,
+        `Other code can change the array that ${callee.fn.name} gives while Promise.all waits for the rest. Await this call on its own`,
+      );
+    if (waited) starts ??= reachesTrusted(lowering, callee);
     return { sort: (waited && callee.fn.arrayResult) || sort, expr };
   });
   return [

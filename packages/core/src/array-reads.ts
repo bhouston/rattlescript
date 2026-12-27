@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { arrayType } from './declared-sorts.js';
 import type { Param } from './ir.js';
 import type { CheckedFunction } from './module-scope.js';
+import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
@@ -9,7 +10,7 @@ export const unsupportedMethod = (method: string) =>
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
-  const array = arrayType(param.type ?? ts.getJSDocType(param), checker);
+  const array = arrayType(parameterType(param, checker), checker);
   return array && !array.readonly ? array.element : undefined;
 }
 
