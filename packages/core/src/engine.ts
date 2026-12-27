@@ -4158,6 +4158,18 @@ class Execution {
     return { result: made ?? exits[0]?.result };
   }
 
+  /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
+  private satisfiable(fn: Fn, facts: Bool[], path: Bool, loc: Location) {
+    if (!facts.length) return;
+    this.queries.push({
+      loc,
+      message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
+      formula: this.ctx.And(path, ...facts),
+      expectSat: true,
+      library: path,
+    });
+  }
+
   private invoke(
     fn: Fn,
     args: (AnyTerm | Coll)[],
@@ -4255,11 +4267,12 @@ class Execution {
       const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.fresh++, this.ctx.Int.val(0));
       Object.assign(starting, { name: fn.name, made });
       const result = made.read(index);
-      if (previous || summary)
+      if (previous || summary || refined)
         for (const post of fn.ensures)
           starting.facts.push(
             predicate(this.clause(post.expr, postScope(post.result, result), this.ctx.Bool.val(false)), post.expr.loc),
           );
+      if (fn.trusted) this.satisfiable(fn, starting.facts, path, loc);
       return { result, output, arrays, path };
     }
     // A proven callee, or a smaller legal recursive call by induction,
@@ -4322,15 +4335,7 @@ class Execution {
         const scope = postScope(post.result, result);
         return predicate(this.clause(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
       });
-      // No proof stands behind these facts. Facts that no result satisfies would prove anything.
-      if (fn.trusted && facts.length)
-        this.queries.push({
-          loc,
-          message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
-          formula: this.ctx.And(path, ...facts),
-          expectSat: true,
-          library: path,
-        });
+      if (fn.trusted) this.satisfiable(fn, facts, path, loc);
       for (const test of facts)
         this.queries.push({
           source,

@@ -2,7 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { hasContractTag } from './contract-expression.js';
 import { foreignWrites, memberKey, wrapper, unwrap } from './module-writes.js';
-import { constantTable, resolveSymbol, type Constants } from './module-scope.js';
+import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
 import { location, Unsupported } from './unsupported.js';
 import { assigned } from './untrusted.js';
 
@@ -25,7 +25,7 @@ export function builtinUse(
   // A read of a missing field reaches Object.prototype, and code that only reads a table calls built-in methods.
   if (!names && constantTable(node, checker, constants)) return node;
   if (ts.isIdentifier(node) && !['undefined', 'NaN', 'Infinity'].includes(node.text)) {
-    const declarations = checker.getSymbolAtLocation(node)?.declarations;
+    const declarations = valueSymbol(node, checker)?.declarations;
     if (declarations?.some((d) => d.getSourceFile().isDeclarationFile))
       return declarations.every(ownLength) || (names && (!names.has(node.text) || isStatic(node))) ? undefined : node;
     const value = resolveSymbol(node, checker)?.valueDeclaration;

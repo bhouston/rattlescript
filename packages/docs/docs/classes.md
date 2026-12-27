@@ -497,7 +497,7 @@ class Counter {
 
 After a loop, a field that the loop can write has only its declared type and what the invariant says, in every object. A method called in the loop counts too. If `other` can be `this`, a loop that writes `this.total` also forgets `other.total`. Other fields keep their values. The invariant runs with the loop, so it cannot use `old`. Keep an entry value in a `const`, as `start` above. The same holds for a class `@invariant`: if the loop writes a field that it uses, repeat it in the invariant of the loop. In a method with a loop, a write to such a field must go through `this`, a parameter, or a field path that the method does not replace.
 
-Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an array element. A loop without an `invariant` that runs a fixed number of times, at most 64, is checked iteration by iteration. For any other loop RattleScript guesses the bounds of the counter, as in a function, and a field that the loop writes keeps only its declared type.
+Readonly arrays, local arrays, `Map` and `Set` work as in a function, but a method with a readonly array parameter cannot write an element or the length of an array. A loop without an `invariant` that runs a fixed number of times, at most 64, is checked iteration by iteration. For any other loop RattleScript guesses the bounds of the counter, as in a function, and a field that the loop writes keeps only its declared type.
 
 ## Check field assumptions in library tests
 

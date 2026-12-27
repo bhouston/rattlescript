@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
+import { valueSymbol } from './module-scope.js';
 import { runsText } from './module-writes.js';
 import { enumUnsupported, fail, holesUnsupported, namespaceUnsupported, replacesNames } from './unsupported.js';
 
@@ -35,7 +36,7 @@ export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker): void {
   if (ts.isIdentifier(node)) {
     if (runsText(node)) fail(node, replacesNames(node));
     const { parent, text } = node;
-    const symbol = checker.getSymbolAtLocation(node);
+    const symbol = valueSymbol(node, checker);
     const declaration = symbol?.valueDeclaration;
     // The object that JavaScript makes has no declaration, unlike a parameter or a field of this name.
     if (text === 'arguments' && symbol && !symbol.declarations) fail(node, argumentsUnsupported);
