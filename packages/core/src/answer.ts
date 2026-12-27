@@ -1,4 +1,14 @@
-import type { Arith, Bool, Context, FP, IntNum, Model, Solver } from 'z3-solver';
+import {
+  Z3_decl_kind as Op,
+  type Arith,
+  type Bool,
+  type Context,
+  type Expr as Z3Expr,
+  type FP,
+  type IntNum,
+  type Model,
+  type Solver,
+} from 'z3-solver';
 import type { ArrayValue } from './arrays.js';
 import { certifyUnsat, type ProofTape } from './certificates.js';
 import type { Coll } from './collections.js';
@@ -93,6 +103,27 @@ function modelOf(solver: Solver): Model | undefined {
     // Z3 keeps the error until its next call, where an asynchronous check would throw it again.
     solver.numScopes();
   }
+}
+
+/** The float64 constants of a formula that no term defines. */
+function unknownFloats(formula: Z3Expr): FP[] {
+  const { ctx } = formula;
+  const found = new Map<number, FP>();
+  const seen = new Set<number>();
+  const rest = [formula];
+  for (let term = rest.pop(); term; term = rest.pop()) {
+    if (seen.has(term.id()) || !ctx.isApp(term)) continue;
+    seen.add(term.id());
+    if (
+      ctx.isFP(term) &&
+      term.sort.ebits() === 11 &&
+      ctx.isConst(term) &&
+      term.decl().kind() === Op.Z3_OP_UNINTERPRETED
+    )
+      found.set(term.id(), term);
+    rest.push(...term.children());
+  }
+  return [...found.values()];
 }
 
 function display(ctx: Context, model: Model, term: AnyTerm | Coll): string {
@@ -320,7 +351,7 @@ export class Answering {
           if (outcome === 'unknown') {
             // Z3 gives the same reason for both limits.
             if (resources >= resourceLimit) limit ??= 'resources';
-            else if (/^(?:timeout|canceled)$/.test(active.reasonUnknown())) limit = 'time';
+            else if (/^(?:interrupted|canceled)$/.test(active.reasonUnknown())) limit = 'time';
           }
           this.options.onQuery?.({
             ...q.loc,
@@ -378,36 +409,63 @@ export class Answering {
         // A float32 parameter also introduces a binary32 round-trip
         // constraint. Guarded float indices can also make finding a single
         // feasible value expensive because of the integer projection.
+        // The same goes for a check that only finds a mistake in a contract.
         // Never carry the extra constraints into the guarantee checks.
+        const mistake = q.library ?? q.optional;
         if (
           !tape &&
           q.expectSat &&
           (q.short ||
+            mistake ||
             problem.hasGuardedIntegers ||
             fn.params.some((p) => p.sort === 'float32') ||
             args.filter((a) => a.sort === 'float64').length >= 4)
         ) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
-          const sample = new this.ctx.Solver();
-          try {
-            limitSolver(sample, resourceLimits.sample, timeoutMs);
-            sample.add(solver.assertions());
-            for (const arg of args) {
-              if (arg.sort === 'float64') sample.add(arg.z.eq(one));
-              const text = q.short && stringIn(arg);
-              if (text) sample.add(text.z.length().le(1));
+          const premises = this.ctx.And(...solver.assertions());
+          const values: [Z3Expr, Z3Expr][] = [];
+          const extra: Bool[] = [];
+          for (const arg of args) {
+            if (arg.sort === 'float64') values.push([arg.z, one]);
+            if (mistake && arg.sort === 'unknown') {
+              const { z, whole } = timeOf(arg);
+              const { number } = arg.views;
+              if (whole) values.push([whole.valid, this.ctx.Bool.val(true)], [whole.z, this.ctx.Int.val(0)]);
+              else values.push([z, one]);
+              // It is slow to find the whole number of a float64, and the argument can still be the Date.
+              if (number?.sort === 'float64')
+                values.push([number.z, whole ? this.ctx.Float.NaN(this.ctx.Float.sort64()) : one]);
             }
-            if ((await attempt('sample', resourceLimits.sample, () => sample.check(), sample)) === 'sat') {
+            const text = q.short && stringIn(arg);
+            if (text) extra.push(text.z.length().le(1));
+          }
+          // First with 1 for every float64 that the solver can choose, such as a result of Math.pow.
+          const steps = mistake ? resourceLimits.mistake : resourceLimits.sample;
+          const others = mistake ? unknownFloats(premises).filter((z) => !values.some(([x]) => x.eqIdentity(z))) : [];
+          let found = false;
+          for (const all of others.length ? [true, false] : [false]) {
+            const chosen = all ? [...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])] : values;
+            const sample = new this.ctx.Solver();
+            try {
+              limitSolver(sample, steps, timeoutMs);
+              sample.add(this.ctx.substitute(premises, ...chosen) as Bool, ...extra);
+              for (const [term, value] of chosen) sample.add(term.eq(value));
+              if ((await attempt('sample', steps, () => sample.check(), sample)) !== 'sat') continue;
+              // As below, the answer alone is enough where only a mistake counts.
+              const model = modelOf(sample);
+              if (!model && !mistake) continue;
               witness?.release();
-              witness = modelOf(sample);
-              if (witness) {
-                if (goals) await record(q);
-                solver.pop();
-                continue;
-              }
+              witness = model;
+              found = true;
+              break;
+            } finally {
+              sample.release();
             }
-          } finally {
-            sample.release();
+          }
+          if (found) {
+            if (goals) await record(q);
+            solver.pop();
+            continue;
           }
         }
         const guessed = this.houdini && !!q.candidate;
@@ -504,7 +562,7 @@ export class Answering {
               : limit === 'resources'
                 ? '. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help'
                 : limit === 'time'
-                  ? '. The solver ran out of time before its resource limit. A rerun on a less busy machine may help'
+                  ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
                   : '. The solver gave up. Tighter bounds may help';
           const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
           return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
