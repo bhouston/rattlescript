@@ -833,6 +833,26 @@ test.each<[string, string, boolean]>([
     false,
   ],
   ['a subclass of Set', 'class S extends Set {}\nS.prototype.has = () => false;', false],
+  ['an empty object', 'const o = {};\no.has = () => 2;', true],
+  ['a Set that a getter gives', 'const o = { get S() { return Set; } };\no.S.prototype.has = () => false;', false],
+  ['a Set in place of a method', 'const o = { S() {} };\no.S = Set;\no.S.prototype.has = () => false;', false],
+  [
+    'a Set for a class',
+    'class Own { has() { return true; } }\n/** @param {Own} o */\nexport function f(o) { o.has = () => false; }\nf(new Set());',
+    false,
+  ],
+  ['a Set in a variable', 'let o = { has: () => true };\no = new Set();\no.has = () => false;', false],
+  ['a default value', 'export function f(o = { has: () => true }) { o.has = () => false; }\nf(new Set());', false],
+  [
+    'a prototype that a function of a function gives',
+    'export function H() {}\nH.share = function (p) { this.prototype = p; };\nH.share(Set.prototype);\nH.prototype.has = () => 1;',
+    false,
+  ],
+  [
+    'an object of a subclass of Set',
+    'class S extends Set { has() { return true; } }\nconst o = new S();\no.has = () => false;',
+    false,
+  ],
 ])('a method of %s in another file counts only if it can be one of a built-in', async (_, code, verified) => {
   const report = await check({ 'a.js': has, 'b.js': code, 'tsconfig.json': config({ allowJs: true }) });
   expect(report.verified).toEqual(verified ? ['has'] : []);

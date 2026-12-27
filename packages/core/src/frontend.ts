@@ -2243,15 +2243,17 @@ export function lower(
     }
   /** The function or class of the project that a name always has as its value. */
   const codeOf = (object: ts.Expression) => {
-    const declared = resolveSymbol(unwrap(object), checker)?.valueDeclaration;
-    if (!declared) return;
+    const of = unwrap(object);
+    const declared = resolveSymbol(of, checker)?.valueDeclaration;
+    if (!declared || of.kind === ts.SyntaxKind.ThisKeyword) return;
     const file = declared.getSourceFile();
     const writes = written.get(file);
     const name = ts.getNameOfDeclaration(declared)?.getText();
     if (file.isDeclarationFile || writes instanceof Unsupported || (name && writes?.bindings.has(name))) return;
     const constant = ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
     const code = constant && declared.initializer ? unwrap(declared.initializer) : declared;
-    return ts.isFunctionLike(code) || ts.isClassLike(code) ? code : undefined;
+    // Not a getter, which can give any value, nor a method, which code can replace.
+    return ts.isFunctionDeclaration(code) || ts.isFunctionExpression(code) || ts.isClassLike(code) ? code : undefined;
   };
   const prototypes = [...written.values()]
     .flatMap((writes) => ('foreign' in writes ? (writes.foreign.get('prototype') ?? []) : []))
@@ -2265,13 +2267,26 @@ export function lower(
     const of = ts.isPropertyAccessExpression(access) && access.expression.kind === ts.SyntaxKind.ThisKeyword && access;
     return !!of && !!ts.findAncestor(of, (n) => ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n));
   };
+  const hasBase = (code: ts.Node) => ts.isClassLike(code) && !!code.heritageClauses;
   // Whether a write to a member in a file that no import leads to can replace that of a built-in. It cannot replace it on
-  // the prototype of a function or a class of the project, unless code gives that one another prototype.
+  // the prototype of a function or a class of the project, unless code gives that one another prototype. Nor can it on
+  // an object that is certainly new. The type of any other object is no proof: TypeScript accepts a Set for a class that
+  // has only some of its members.
   const mayBeBuiltin = (given: ts.Expression, key: string) => {
     const object = unwrap(given);
     const code = ts.isPropertyAccessExpression(object) && object.name.text === 'prototype' && codeOf(object.expression);
-    if (code && !(ts.isClassLike(code) && code.heritageClauses))
-      return prototypes.some((other) => !other || other === code);
+    if (code && !hasBase(code)) return prototypes.some((other) => !other || other === code);
+    if (object.kind === ts.SyntaxKind.ThisKeyword) {
+      if (ts.findAncestor(object, ts.isClassLike)) return true;
+    } else {
+      const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
+      const constant =
+        declared && ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
+      const value = constant && declared.initializer && unwrap(declared.initializer);
+      if (value && ts.isObjectLiteralExpression(value)) return false;
+      const made = value && ts.isNewExpression(value) && codeOf(value.expression);
+      if (!made || hasBase(made)) return true;
+    }
     return !checker.getPropertyOfType(checker.getTypeAtLocation(object), key)?.declarations?.every(ownMember);
   };
   const foreignNames = new Set(
