@@ -194,6 +194,7 @@ A schema gives its rules in these places:
 
 - **`Order.parse(input)`.** The call throws for the inputs that the schema rejects, so the report says that the function [may throw](#a-package-function-may-throw). After the call, each field meets its rules. The proof of `unitPrice` needs `quantity >= 1`: without `.min(1)` the quantity can be negative, and the check fails. The result can go into a `const` or a pattern such as `const { quantity } = Order.parse(input)`, and `Order.parse(input).quantity` works too.
 - **`Order.safeParse(input)`.** The rules hold for `data` where `success` is true, so a use of `data` needs that check. The report says that the function may throw, because a function in the schema or an accessor of the input can.
+- **`await Order.parseAsync(input)`** and **`await Order.safeParseAsync(input)`** in an [async function](supported.md#async-functions). They give the same facts as `parse` and `safeParse`, and a rejection is a throw. Here the function of a `.refine` can be `async`. Other code can change the objects of the caller during the `await`, but not the result. `parseAsync` of a schema with a field `then` is rejected, because a promise calls `then` if it is a function. Zod 4 needs version 4.0.6 or later here: earlier ones accept a wrong value of an optional field if other code removes the field from the input during the `await`.
 - **A parameter of type `z.infer<typeof Order>`** or `z.output<typeof Order>`, also through a type alias, as an optional parameter and as the element of an array such as `readonly Order[]`. The rules are preconditions, like a written `@requires`. The body relies on them, and each caller has to prove them. TypeScript does not check them: it accepts `quantity({ total: 1, quantity: 0 })`, and RattleScript reports `Precondition failed calling quantity`.
 - **A result of such a type.** The rules are postconditions. The function has to prove the [facts](#rules-that-give-facts) that they give, and its callers rely on them.
 
@@ -265,7 +266,7 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.re
 - An array inside a schema cannot be optional or nullable, and neither can an object in an array. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
 - `.default(...)` with another value than a literal, `null` or `[]` is rejected, because Zod 4 does not check it. `.default([])` is rejected for Zod 4 before 4.1.7, which gives the same array at each parse, so code that changes one result changes the next.
 - An element of an array from a parse, as in `const item = order.items[0]`, cannot be in use at an `await`, like [any other object that a local names](supported.md#async-functions). The result of the parse and an object in it can, as in `const order = parsed.data`.
-- `parseAsync` and the other methods of a schema are unsupported. Name the data of `safeParse` before you use an array in it: `const order = parsed.data`, then `order.items`.
+- The other methods of a schema, such as `.keyof()`, are unsupported. Name the data of `safeParse` before you use an array in it: `const order = parsed.data`, then `order.items`.
 - A parameter of the type of a schema cannot be a pattern. A function cannot return an object of a schema with an array, a nullable object or an unread field. For an array of scalars, declare the result as `readonly number[]`.
 - A field of another type, as in `{ order: Order }`, cannot have the type of a schema. Put that object in a schema too.
 - A number of a schema is a `float64`. A function in [safe-integer mode](numbers.md) cannot use one.
@@ -273,7 +274,7 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.re
 
 ### What is trusted
 
-For `parse`, RattleScript trusts that the installed library enforces its rules. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
+For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
 
 ```json
 {
@@ -340,7 +341,7 @@ The function has to be a top-level function declaration with a body, or a `const
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
 - For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function). A function that the caller makes is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
-- A write in its body to a field or an element of a parameter, as in `m.id = 9`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
+- A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
 

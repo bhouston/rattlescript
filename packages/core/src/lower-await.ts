@@ -30,7 +30,7 @@ import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
-import { isParse } from './zod-schemas.js';
+import { isParse, unnamedParse } from './zod-schemas.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
 // a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`
@@ -193,7 +193,7 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
       if (!immutable(type) && !(id === param.name && (unknown || fulfilled(type, checker) || isPlain(type))))
         fail(
           param,
-          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string or an object with fields, which can be null or undefined, an array, a Map, a Set, or a promise of a number, a bigint, a boolean or a string`,
+          `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string, an object with fields, an array, a Map or a Set, which can be null or undefined, or a promise of a number, a bigint, a boolean or a string`,
         );
     }
   const held = shared(node, checker).map((p) => p.name.getText());
@@ -279,7 +279,7 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
     const type = checker.getTypeAtLocation(id);
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
     if (!path && immutable(type)) continue;
-    const name = lowering.irName(id);
+    const name = lowering.nameOf(id);
     const own = !path && (mutable.has(name) || newArrays.has(name) || made.has(name));
     if (!own || !checker.getTypeArguments(type as ts.TypeReference).every(immutable))
       fail(
@@ -451,6 +451,11 @@ export function awaited(
       sort: promise.sort,
       expr: { kind: 'apply', loc: location(node), name: name!, sort: promise.sort, args: [], fresh: true },
     };
+  }
+  if (isParse(node, checker)) {
+    // The statement has given its value a name.
+    if (lowering.parts.has(node)) return;
+    fail(node, unnamedParse);
   }
   const called = ts.isCallExpression(value) && !value.questionDotToken && lowering.signatureOf(value.expression);
   if (!(called && givesPromise(called.declaration)) && !immutable(checker.getTypeAtLocation(value)))

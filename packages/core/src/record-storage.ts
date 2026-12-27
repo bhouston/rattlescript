@@ -1,5 +1,6 @@
 import ts from 'typescript';
-import { nilOf } from './declared-sorts.js';
+import { interfaceForm } from './class-fields.js';
+import { hasDate, nilOf } from './declared-sorts.js';
 import {
   byPlace,
   elementSort,
@@ -68,9 +69,9 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
     const sort = elementsShape(annotation, checker, policy);
     return sort && { sort, type: element };
   }
-  if (!isObject(checker.getNonNullableType(type), checker)) return;
+  if (hasDate(type) || !isObject(checker.getNonNullableType(type), checker)) return;
   const nil = nilOf(type);
-  const own = nil.null ? presentType(annotation, checker) : annotation;
+  const own = presentType(annotation, checker);
   const shape = taggedShape(own, checker, policy) ?? recordShape(own, checker, policy);
   if (!shape) return;
   const sort = elementFields(shape, annotation);
@@ -78,9 +79,12 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
 }
 
 /** Whether an expression gives an array in which each element is an object. */
-export function holdsObjects({ checker, methods }: Lowering, node: ts.Expression): boolean {
+export function holdsObjects(lowering: Lowering, node: ts.Expression): boolean {
+  const { checker, methods } = lowering;
   if (methods) return false;
-  const type = checker.getTypeAtLocation(node);
+  const whole = checker.getTypeAtLocation(node);
+  // Behind `xs?.` there is an `xs`.
+  const type = ts.isOptionalChain(node) && !lowering.chains(node) ? checker.getNonNullableType(whole) : whole;
   const element = checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
   if (!element || !isObject(checker.getNonNullableType(element), checker)) return false;
   return true;
@@ -135,7 +139,11 @@ function stored(
   place: Expr[] = [],
 ): Expr[] {
   const kind = type && lowering.checker.getNonNullableType(type);
-  if (kind?.isClass() && ts.isObjectLiteralExpression(node))
+  if (
+    kind?.isClass() &&
+    ts.isObjectLiteralExpression(node) &&
+    !interfaceForm(kind.symbol.valueDeclaration, lowering.checker)
+  )
     fail(
       node,
       `${kind.symbol.name} is a class, and an object literal is no instance of it. Give the value an object type`,

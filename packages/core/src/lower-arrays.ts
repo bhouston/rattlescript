@@ -38,6 +38,7 @@ import {
   narrowTo,
   once,
   parameterName,
+  plainName,
   type Lowering,
   type Mode,
   localLists,
@@ -70,10 +71,10 @@ export function aliasing(operation: string) {
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || base === 'string' || sort === 'object' || sort === 'unknown')
+  if (base === 'boolean' || sort === 'object' || sort === 'unknown')
     return fail(
       node,
-      `Array elements must be bigint or numeric${sort === 'unknown' ? ', but this value has the type unknown or any' : ''}`,
+      `Array elements must be strings, bigint or numeric${sort === 'unknown' ? ', but this value has the type unknown or any' : ''}`,
     );
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
@@ -716,6 +717,33 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
+/** `xs.join(separator)` for an array of strings. */
+export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression: object, name } = node.expression;
+  if (name.text !== 'join' || !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object))) return;
+  const [separator, extra] = node.arguments;
+  if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
+    fail(node, 'Expected join(separator) with at most one argument');
+  const loc = location(node);
+  const source = receiver(lowering, object, scope, mode);
+  const own = source && scope.get(source.name);
+  const array =
+    source && !source.records && isArray(own)
+      ? { sort: own, expr: { kind: 'array', name: source.name, loc } as const }
+      : source
+        ? fail(node, joinForm)
+        : arrayValue(lowering, object, scope, mode, undefined, true);
+  if (!array) return withoutName(object, mode);
+  if (elementSort(array.sort) !== 'string') fail(node, joinForm);
+  const between: Expr = separator
+    ? lowering.expected(separator, scope, mode, 'string')
+    : { kind: 'literal', value: ',', loc };
+  return { sort: 'string', expr: { kind: 'joined', array: array.expr, separator: between, loc } };
+}
+const joinForm =
+  'join needs an array of strings without null and undefined. Convert other elements first, as in const words = xs.map((x) => String(x))';
+
 export interface Source {
   name: string;
   records?: RecordPath;
@@ -740,13 +768,21 @@ export function receiver(
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
 
+/** The link of `xs?.map(f)`, which gives a new array wherever there is an `xs`. */
+export function skippedArray(lowering: Lowering, given: ts.Expression) {
+  const node = plainName(given);
+  const callee = ts.isCallExpression(node) && node.expression;
+  if (!callee || !ts.isPropertyAccessExpression(callee)) return;
+  return ['map', 'filter', 'slice', 'toSorted'].includes(callee.name.text) ? lowering.skipping(node) : undefined;
+}
+
 export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: ts.Identifier });
 /** Whether an expression chooses between arrays by a test or, as `xs ?? ys`, by whether a parameter is there. */
 export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choice =>
   ts.isConditionalExpression(node) ||
   (ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
-    !!lowering.missing(node.left));
+    !!(lowering.missing(node.left) ?? skippedArray(lowering, node.left)));
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
@@ -803,9 +839,8 @@ export function arrayValue(
     result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
   } else if (
     ts.isCallExpression(node) &&
-    !node.questionDotToken &&
+    !lowering.chains(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    !node.expression.questionDotToken &&
     ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
