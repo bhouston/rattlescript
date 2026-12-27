@@ -249,6 +249,21 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
     'a property of a pattern with another name',
     'let t = { x: 1 }; ({ s: t } = { s: this }); this.y = t.x; this.x = a;',
   ],
+  [
+    'a method after an array pattern',
+    'let t = { m: () => 1 }; [t] = [this]; this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+  ],
+  [
+    'a method after a pattern',
+    'let t = { m: () => 1 }; ({ t } = { t: this }); this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+  ],
+  [
+    'a method after a pattern in a pattern',
+    'let t = { m: () => 1 }; [{ t }] = [{ t: this }]; this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+  ],
   ['a default in a pattern', 'let t = { x: 1 }; [t = { x: 2 }] = [this]; this.y = t.x; this.x = a;'],
   ['a pattern in a pattern', 'let t = { x: 1 }; [{ t }] = [{ t: this }]; this.y = t.x; this.x = a;'],
   ['the rest of a pattern', 'let t = [{ x: 1 }]; [...t] = [this]; this.y = t[0].x; this.x = a;'],

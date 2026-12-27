@@ -869,8 +869,9 @@ function walk(
     );
   }
 
-  function assign(target: ts.Expression, self: boolean, value?: Known, from?: ts.Type) {
+  function assign(target: ts.Expression, self: boolean, value?: Known, from?: ts.Type, source?: ts.Expression) {
     const node = unwrap(target);
+    const right = source && unwrap(source);
     /** Store a part of the value, as in `[t] = [this]` and `({ g } = { g: () => this.x })`. */
     const give = (to: ts.Expression, key?: string, otherwise?: ts.Expression) => {
       const part = key === undefined ? undefined : from?.getProperty(key);
@@ -881,10 +882,13 @@ function walk(
         .find((d) => hasBody(d));
       const fn = hasBody(code) && !platformFile(code.getSourceFile()) && code;
       const near = value === 'near' ? value : undefined;
+      const item = right && key !== undefined ? itemOf(right, key) : undefined;
       const given: Known | undefined = fn
         ? { code: fn, self: ts.isArrowFunction(fn) && self && within(fn), guess: true }
-        : near;
-      assign(to, self, otherwise ? orElse(given, known(otherwise, self)) : given, type);
+        : item
+          ? known(item, self)
+          : near;
+      assign(to, self, otherwise ? orElse(given, known(otherwise, self)) : given, type, item);
     };
     const above =
       isAccess(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword
@@ -937,6 +941,16 @@ function walk(
       maybe(() => visit(node.right, self));
       assign(node.left, self, orElse(value, known(node.right, self)), from);
     } else visit(node, self);
+  }
+
+  /** The value that a literal gives an element or a property. */
+  function itemOf(literal: ts.Expression, key: string) {
+    if (ts.isArrayLiteralExpression(literal))
+      return literal.elements.some(ts.isSpreadElement) ? undefined : literal.elements[Number(key)];
+    if (!ts.isObjectLiteralExpression(literal) || literal.properties.some(ts.isSpreadAssignment)) return;
+    const p = literal.properties.findLast((at) => at.name && nameIn(at.name) === key);
+    if (p && ts.isPropertyAssignment(p)) return p.initializer;
+    return p && ts.isShorthandPropertyAssignment(p) ? p.name : undefined;
   }
 
   /** Read the member of `this` that `({ x: y } = this)` stores. */
@@ -1170,7 +1184,7 @@ function walk(
           return;
         }
         next(node.right);
-        assign(node.left, self, known(node.right, self), checker.getTypeAtLocation(node.right));
+        assign(node.left, self, known(node.right, self), checker.getTypeAtLocation(node.right), node.right);
       } else if (lazyStore.includes(op)) {
         next(node.left);
         maybe(() => next(node.right));
