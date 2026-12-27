@@ -684,15 +684,40 @@ function passed(lowering: Lowering, arg: ts.Expression, scope: Scope): { fn: Inn
 const typeTag = (node: ts.Node) => ts.getJSDocTypeTag(node) ?? ts.getJSDocSatisfiesTag(node);
 
 /**
+ * Reject a function whose parameter at a position takes less than the type of the parameter that gets the function
+ * allows. TypeScript compares the parameters of a method in both directions. `narrow` is a type that it does not see.
+ */
+function refuseNarrow(
+  { checker }: Lowering,
+  arg: ts.Expression,
+  type: FunctionType,
+  parameter: string,
+  given: { at: number; name: string; type: ts.Type | undefined; narrow?: string | undefined; wanted?: string },
+) {
+  const { base } = sortParts(type.params[given.at] as Sort);
+  const expected = checker.getContextualType(arg)?.getCallSignatures()[0]?.parameters[given.at];
+  const from = expected && checker.getTypeOfSymbol(expected);
+  const to = given.type;
+  const less = from && to && !checker.isTypeAssignableTo(from, to) && checker.isTypeAssignableTo(to, from);
+  const narrow = given.narrow ?? (less ? checker.typeToString(to) : undefined);
+  if (!narrow) return;
+  const all = base === 'float64' ? 'number' : base === 'number' ? 'int' : base;
+  const callee = (arg.parent as ts.CallExpression).expression.getText();
+  fail(
+    arg,
+    `${given.name} has the type ${narrow} here, and the parameter ${parameter} of ${callee} allows every ${all}, so ${callee} can call this function with an argument that it does not take. Pass a function whose ${given.name} has the type ${given.wanted ?? all}`,
+  );
+}
+
+/**
  * Reject a function that takes less than the type of the parameter that gets it allows. Its body has a value for more
  * arguments than its own types do, so nothing else would show that the callee can break them. TypeScript takes every
- * numeric type for a number, and it compares the parameters of a method in both directions.
+ * numeric type for a number.
  */
 function takesAll(lowering: Lowering, arg: ts.Expression, fn: Inner, type: FunctionType, parameter: string) {
   const { checker } = lowering;
-  const own = lowering.signatureOf(strip(arg) as ts.Identifier);
-  const policy = own?.declaration === fn ? own.policy : undefined;
-  const expected = checker.getContextualType(arg)?.getCallSignatures()[0]?.parameters ?? [];
+  const target = lowering.signatureOf(strip(arg) as ts.Identifier);
+  const policy = target?.declaration === fn ? target.policy : undefined;
   if (fn.typeParameters)
     fail(arg, 'A function that is passed to a checked function cannot have type parameters. Pass an arrow function');
   // A comment can give the function, the parentheses around it or its constant a type.
@@ -720,18 +745,15 @@ function takesAll(lowering: Lowering, arg: ts.Expression, fn: Inner, type: Funct
     const wide = name === 'float64' || (name === 'int' && base === 'number');
     // The word number means a safe integer in a function with @numeric int.
     const integers = !name && base === 'float64' && policy?.defaultSort === 'number';
-    let narrow = wide ? undefined : integers ? 'int' : name;
-    const from = expected[i] && checker.getTypeOfSymbol(expected[i]);
-    const declaredType = checker.getTypeAtLocation(p);
-    const to = declaredType.isTypeParameter() ? checker.getBaseConstraintOfType(declaredType) : declaredType;
-    if (!narrow && from && to && !checker.isTypeAssignableTo(from, to) && checker.isTypeAssignableTo(to, from))
-      narrow = checker.typeToString(to);
-    if (!narrow) continue;
-    const all = base === 'float64' ? 'number' : base === 'number' ? 'int' : base;
-    fail(
-      arg,
-      `${p.name.getText()} has the type ${narrow} here, and the type of ${parameter} allows every ${all}, so ${parameter} can get an argument that this function does not take. Pass a function whose ${p.name.getText()} has the type ${integers ? 'float64' : all}`,
-    );
+    const own = checker.getTypeAtLocation(p);
+    refuseNarrow(lowering, arg, type, parameter, {
+      at: i,
+      name: p.name.getText(),
+      // A call gives the type parameter of the function that is passed any type in its constraint.
+      type: own.isTypeParameter() ? checker.getBaseConstraintOfType(own) : own,
+      narrow: wide ? undefined : integers ? 'int' : name,
+      ...(integers && { wanted: 'float64' }),
+    });
   }
 }
 
@@ -758,8 +780,11 @@ export function functionArgument(
     if (!own || JSON.stringify(own) !== JSON.stringify(type))
       fail(
         arg,
-        `${name} can only be passed on if the contract names it with @pure and its type is the type of ${parameter}`,
+        `The parameter ${name} can only be passed on if the contract names it with @pure and its type is the type of the parameter ${parameter} of ${(arg.parent as ts.CallExpression).expression.getText()}`,
       );
+    // A type parameter is that of this function here, so only its callers know what it is.
+    for (const [at, p] of (checker.getTypeAtLocation(param).getCallSignatures()[0]?.parameters ?? []).entries())
+      refuseNarrow(lowering, arg, type, parameter, { at, name: p.name, type: checker.getTypeOfSymbol(p) });
     return { parameter: name };
   }
   if (lowering.projected) fail(arg, 'A function is passed only by a function at the top level of a module');

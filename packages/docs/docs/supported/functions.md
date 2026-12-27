@@ -190,7 +190,7 @@ The argument can be:
 
 - **An arrow function** whose body is one expression. It computes with its parameters, literals, and the numbers, bigints, booleans and strings of the function around it, with arithmetic, comparisons, `&&`, `||`, `??` and `? :`. It reads a variable such as `step` as it is at the call. It can also read `xs.length` and an element `xs[i]` of an array of the function around it that the function does not change.
 - **The name of a function** with such a body: a [function inside the function](#functions-inside-functions), or a checked function of the module that reads only its parameters. The check uses its body and not its contract. A function with `@requires` is an error, because nothing proves it for the calls that the callee makes. So is one with a narrower parameter, as described below.
-- **A function parameter of the caller** that its own contract names with `@pure`, of the same type.
+- **A function parameter of the caller** that its own contract names with `@pure`, of the same type. One that takes less, such as `0 | 1` where the callee's type has `number`, is an error.
 
 The function must take every argument that the function type allows. One with `k: uint8` or `k: int` cannot be passed for `(k: number) => number`, because the callee can call it with 300 or 0.5. The same holds for `k: uint8` where the type has `int`, and for a function with `@numeric int` where it has `number`. Declare the parameter with the type that the callee uses. A wider one, such as `k: number` for `int`, is fine. In JavaScript, write the type on the parameter, not on the whole function.
 

@@ -268,7 +268,8 @@ export function poly<T>(k: T): T { return k; }
 `;
 
 test('a passed function takes every argument that the function type allows', async () => {
-  const narrow = (type: string, all: string) => `k has the type ${type} here, and the type of f allows every ${all}`;
+  const narrow = (type: string, all: string) =>
+    `k has the type ${type} here, and the parameter f of CALLEE allows every ${all}`;
   const calls: [string, string, string?][] = [
     ['ap(low, 300)', 'result === 300', narrow('uint8', 'number')],
     ['ap(bare, 300)', 'result === 300', narrow('uint8', 'number')],
@@ -297,7 +298,7 @@ test('a passed function takes every argument that the function type allows', asy
       `${takers}/** @ensures ${claim} */\nexport function use(): number { return ${call}; }\n`,
     );
     expect(verified.includes('use'), call).toBe(!problem);
-    if (problem) expect(messages).toContain(problem);
+    if (problem) expect(messages).toContain(problem.replace('CALLEE', call.split('(')[0]!));
   }
 });
 
@@ -339,10 +340,10 @@ export function use() { return ap(low, 300); }
   writeFileSync(path, js);
   const { verified, diagnostics } = await verify([path], { numericMode: 'safe-integer' });
   expect(verified.toSorted()).toEqual(['ap', 'low']);
-  expect(diagnostics.map((d) => d.message).join()).toContain('the type of f allows every int');
+  expect(diagnostics.map((d) => d.message).join()).toContain('the parameter f of ap allows every int');
   const mixed = await check(js.replace('result === f(x)', 'Object.is(result, f(x))'), 'js');
   expect(mixed.verified.toSorted()).toEqual(['ap', 'low']);
-  expect(mixed.messages).toContain('the type of f allows every number');
+  expect(mixed.messages).toContain('the parameter f of ap allows every number');
   // The type of k stands in a comment on the whole function, where the parameter does not show it.
   const cast = await check(
     js
@@ -353,4 +354,50 @@ export function use() { return ap(low, 300); }
   );
   expect(cast.verified.toSorted()).toEqual(['ap', 'low']);
   expect(cast.messages).toContain('Write the type of k on the parameter itself');
+});
+
+test('a function parameter is passed on only where it takes every argument', async () => {
+  const code = `interface M { any(k: number): number; bit(k: 0 | 1): number; str(k: string): number; ab(k: 'a' | 'b'): number }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function m(f: M['any'], x: number): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function ms(f: M['str'], x: string): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function gen<T>(f: (k: T) => number, x: T): number { return f(x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function same(f: M['any'], x: number): number { return m(f, x); }
+/** @pure f
+ * @ensures Object.is(result, f(x)) */
+export function sameT<T>(f: (k: T) => number, x: T): number { return gen(f, x); }
+/** @pure f */
+export function wider(f: (k: number) => number): number { return bits(f); }
+/** @pure f */
+export function bits(f: (k: 0 | 1) => number): number { return f(1); }
+/** @pure f */
+export function method(f: M['bit']): number { return m(f, 300); }
+/** @pure f */
+export function plain(f: (k: 0 | 1) => number): number { return m(f, 300); }
+/** @pure f */
+export function text(f: (k: 'a' | 'b') => number): number { return ms(f, 'zz'); }
+/** @pure f */
+export function param<T extends number>(f: (k: T) => number, x: T): number { return m(f, 300); }
+/** @pure f */
+export function big(f: (k: bigint) => number): number { return gen(f, 1n); }
+`;
+  const { verified, messages } = await check(code);
+  expect(verified.toSorted()).toEqual(['big', 'bits', 'gen', 'm', 'ms', 'same', 'sameT', 'wider']);
+  expect(messages.split('k has the type 0 | 1 here, and the parameter f of m allows every number')).toHaveLength(3);
+  expect(messages).toContain('k has the type "a" | "b" here, and the parameter f of ms allows every string');
+  expect(messages).toContain('k has the type T here, and the parameter f of m allows every number');
+  const other = await check(`${int}/** @pure f */
+export function m(f: (k: number) => number, x: number): number { return f(x); }
+/** @pure f */
+export function whole(f: (k: int) => number): number { return m(f, 300); }
+`);
+  expect(other.verified).toEqual(['m']);
+  expect(other.messages).toContain('its type is the type of the parameter f of m');
 });
