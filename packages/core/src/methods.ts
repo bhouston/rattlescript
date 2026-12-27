@@ -59,6 +59,7 @@ import ts from 'typescript';
 // `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
 // where the type was declared, if that is a field of a class. `hidden` is the
 // name of a type parameter or of a type in an inner scope, which is no class of the file.
+// `made` says that no type names the class, only the objects that the code at hand stores.
 export type ClassRef = {
   file: ts.SourceFile;
   name: string;
@@ -67,7 +68,11 @@ export type ClassRef = {
   record?: ReadonlySet<string>;
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
+  made?: boolean;
 };
+
+/** Whether an object is found through a field without a declared type. */
+const isMade = (type: ClassRef): boolean => !!type.made || (!!type.field && isMade(type.field.owner));
 
 /** Whether a name in a type is that of a type parameter, or of a type in an inner scope, instead of one of the file. */
 function hides(type: ts.Node, name: string): boolean {
@@ -1437,7 +1442,7 @@ export class Methods {
       if (wrong) throw new Error(wrong);
       return;
     }
-    if (ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
+    if (isMade(type) || ts.getJSDocTags(cls).some((t) => t.tagName.text === 'structural')) this.undeclared(type, key);
     const label = type.name + '.' + key;
     let field = false;
     const accessors: ts.AccessorDeclaration[] = [];
@@ -1499,7 +1504,7 @@ export class Methods {
   // as data. A field that the module never stores is an input that the caller
   // supplies, as is an object whose class cannot be found.
   through(type: ClassRef | undefined, field: string, key: string) {
-    if (type && (type.record || type.element || this.field(type, field))) return;
+    if (type && (type.record || type.element || typeof this.field(type, field) === 'object')) return;
     const declared = type && this.fieldTypeNode(type, field);
     if (declared) {
       if (key === 'length' && containerType(declared)) return;
@@ -1640,7 +1645,9 @@ export class Methods {
       .flatMap((value) => (value === 'unseen' ? [undefined] : results(value).filter((node) => !isAbsent(node))))
       .map((node) => (node && ts.isNewExpression(node) ? this.newClass(node) : undefined));
     const [first] = classes;
-    return first && classes.every((other) => other && this.sameType(first, other)) ? first : undefined;
+    return first && classes.every((other) => other && this.sameType(first, other))
+      ? { ...first, made: true, field: { owner: type, key } }
+      : undefined;
   }
 
   private newClass({ expression }: ts.NewExpression) {

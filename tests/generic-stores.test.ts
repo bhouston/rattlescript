@@ -169,7 +169,45 @@ export const set = ${store};
     expect(await verified(files('', 'this.box.size', store, 'Sized'))).toBe(false);
     expect(await verified(files('', 'this.box.size', undefined, 'Sized'))).toBe(true);
   });
+  test.each([
+    ['Object.assign', 'export const set = (b: Box%) => Object.assign(b, { inner: new Acc() });'],
+    ['a derived class', 'export class Sub extends Box% { inner = new Acc(); }'],
+  ])('is refused if %s in another file gives a field without a type an accessor', async (_, code) => {
+    const other = `import { Acc, Box } from './box';
+${code.replace('%', argument)}
+`;
+    const accessor = 'export class Acc { get size(): number { return 1; } }\n';
+    for (const read of ['this.box.inner.size', 'this.box.inner.leaf.size']) {
+      const box = files('inner = new In();', read)['box.ts'];
+      expect(await verified({ 'box.ts': accessor + box, 'other.ts': other })).toBe(false);
+    }
+  });
   test('can hold null', async () => {
     expect(await verified(files('inner: In = new In();', 'this.box.inner.maybe!.size'))).toBe(false);
   });
+});
+
+test.each([
+  ['boolean', 'true', 'this.box.inner.on.size', false],
+  ['float64', '1', 'this.box.inner.on.size', false],
+  ['boolean', 'true', 'this.box.on.size', false],
+  ['Leaf', 'new Leaf()', 'this.box.inner.on.size', true],
+])('with --isolated, a field of a %s that holds %s has a number in %s: %s', async (type, value, read, expected) => {
+  const on = `/** @type {${type}} */
+    this.on = ${value};`;
+  const code = `export class Leaf { constructor() {
+    /** @type {number} */
+    this.size = 1; } }
+export class In { constructor() {
+    ${on} } }
+export class Box { constructor() { this.inner = new In();
+    ${on} } }
+export class User {
+  constructor() { this.box = new Box(); }
+  /** @returns {number}
+   * @ensures Number.isNaN(result) || result <= 0 || result > 0 */
+  read() { return ${read}; }
+}
+`;
+  expect((await check({ 'box.js': code }, true)).verified.includes('User.read')).toBe(expected);
 });
