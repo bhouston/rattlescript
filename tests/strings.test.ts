@@ -315,7 +315,7 @@ test.each([
   ['s.replace(/a|b/, "c")', 'Unsupported regular expression /a|b/: alternatives'],
   ['s.length.toString(2)', 'Only toString() of a number, bigint, boolean or string is supported, without a radix'],
   ['s.slice()', 'Invalid argument count for String method slice'],
-  ['s?.slice(1)', 'Optional chaining on strings is unsupported'],
+  ['s.trim?.()', 'Optional chaining on a method is unsupported'],
   ['s.at === s.charAt ? s : s', 'String property at is unsupported'],
   ['s.slice(1.5)', 'Only safe integer literals are supported. Try --float64'],
 ])('rejects %s', async (expr, message) => {

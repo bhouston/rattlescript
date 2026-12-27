@@ -55,7 +55,7 @@ Code that is not checked can still change what a proof relies on. RattleScript l
 - If a script, a file without imports and exports, declares a name such as `Math`, functions that use a built-in object are errors. The names that a module declares or imports, such as its own `isNaN`, change nothing in other files, and neither does an assignment to a local variable.
 - If it writes a property called `every`, functions that read or call a built-in member of that name are errors.
 - If it changes a class, as `Counter.prototype.next = f` and `Object.assign(Counter.prototype, methods)` do, the methods of that class are errors. So are the methods of a class with contracts in a file that uses methods or getters of the changed class.
-- If it has a subclass that overrides a method, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. A subclass that only adds other members is accepted.
+- If it has a subclass that overrides a method without a contract, as in `class Loud extends Counter { get() { return -7; } }`, checked methods that call `get` on a `Counter` are errors. With a contract, the override is [checked against that of the base class](classes.md#override-a-method). A subclass that only adds other members is accepted.
 - If it gives a checked function another value, as in `(clamp as any) = other`, that function is an error.
 
 ```text
@@ -158,7 +158,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 - Give a local that starts as `null` a type, as in `let best: int | null = null`.
 - A local [without an initial value](#locals-without-an-initial-value) is `undefined` at first.
 - Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](#values-as-conditions) takes a missing value as false.
-- `?.` is unsupported, and so is `as` for these values.
+- `s?.length`, `s?.trim().length` and other reads of a string that can be missing give `undefined` without one. `?.` also reads a [record that can be missing](rts.md#pass-a-record-that-can-be-missing). `f?.()` and `s.trim?.()` are unsupported, and so is `as` for these values.
 
 This function reads an array and a record with missing values:
 
@@ -542,7 +542,7 @@ export function escapeChar(char: string): string {
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).                                                                                          |
 | `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                                                                                                          |
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                                                                                               |
-| `async` and `await`                 | Partial     | [Async functions](#async-functions) that hold numbers, bigints, booleans and strings, and take promises of them.                                                                                                  |
+| `async` and `await`                 | Partial     | [Async functions](#async-functions) that hold numbers, bigints, booleans and strings, take promises of them, and read objects and arrays.                                                                         |
 | Generators                          | Unsupported | Checked functions return one value.                                                                                                                                                                               |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                              |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result and none on `f` itself. Also [inside a function](#functions-inside-functions).                                     |
@@ -550,7 +550,7 @@ export function escapeChar(char: string): string {
 | Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                              |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                                                                                                           |
 | Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions. A call can [pass one](#pass-a-function).                                                          |
-| Closures and nested functions       | Partial     | [With one expression as the body](#functions-inside-functions), which can read the variables around it. Not as a result or a stored value.                                                                        |
+| Closures and nested functions       | Partial     | [With an expression or statements as the body](#functions-inside-functions), which can read the variables around it. No write to one of them, and not as a result or a stored value.                              |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                                                                                            |
 | Module-level `let`                  | Unsupported | A function cannot use one. Module-level constants work in the default mode.                                                                                                                                       |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.                                                                                        |
@@ -813,9 +813,38 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 - **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`.
 - **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise. In a `try` statement they are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - **`await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.**
-- **Other code runs while the function waits.** So an async function can hold nothing that other code can change. Each parameter and local is a number, a bigint, a boolean or a string, which can be `null` or `undefined`, and a parameter can also be a `Promise` of one of the four. Objects, arrays, `Map`, `Set`, `Date`, function parameters, type parameters and values of type `unknown` are rejected. A module variable declared with `let` is rejected in every checked function.
+- **A new array can be the result.** `Promise<bigint[]>` is a result type if the function makes the array itself, and `const ys = await f(n)` gives the caller an array that nothing else can change. An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
 - **A promise is a parameter, and a call is awaited where it is written.** `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.all`, `Promise.race`, `new Promise`, thenables, a promise that can be `null`, and a call of a function that takes a promise are rejected. So is `await` in a loop condition.
 - **Loops need a measure as in any function.** RattleScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
+
+#### What other code can change
+
+Other code runs while a function waits, and it can have the same objects. So after each `await`, also `await 1`, the check knows nothing about the fields and elements of the objects that the function got from its caller. This holds for a branch, a loop, a `catch` and a `finally` too.
+
+```ts
+/** @ensures result >= 0n */
+async function load(x: bigint): Promise<bigint> {
+  return x < 0n ? 0n : x;
+}
+
+/** @ensures result === old(o.balance) */
+export async function before(o: { balance: bigint }): Promise<bigint> {
+  const balance = o.balance;
+  await load(1n);
+  return balance; // o.balance can have another value here
+}
+```
+
+- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map` or a `Set`. All but a promise can be `null` or `undefined`. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `unknown` are rejected.
+- **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/rattlescript/issues/1017)).
+- **Read what you need into constants.** A check such as `if (o.x === null) return 0n;` or `if (s.kind === 'circle')` says nothing about `o.x` or `s.kind` after an `await`. Read the field into a `const` first, or repeat the check.
+- **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`.
+- **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` follows in its scope. Write `const x = items[i].x`.
+- **`await` is a statement of its own.** In a function that gets an object, write `await f(x);`, `const v = await f(x);`, `v = await f(x);` or `return await f(x);`. In another place of an expression, it is rejected.
+- **Numeric types.** After an `await`, a field or element of a type such as `int` or `uint8` cannot be read, because TypeScript lets other code store any number there. Read it into a `const` before the first `await`.
+- **`@ensures` needs `old`.** More code can run before the caller goes on. So a postcondition reads an object in `old(...)`, as in `old(o.balance)`, which gives the values at the call.
+
+A module variable declared with `let` is rejected in every checked function.
 
 These are not checked: async arrow functions, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files and with `@trusted`, overloads of an async function, and functions of a package that return a promise. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
 
@@ -890,17 +919,17 @@ export function forward(x: bigint, step: bigint): bigint {
 
 The argument can be:
 
-- **An arrow function** whose body is one expression. It computes with its parameters, literals, and the numbers, bigints, booleans and strings of the function around it, with arithmetic, comparisons, `&&`, `||`, `??` and `? :`. It reads a variable such as `step` as it is at the call.
+- **An arrow function** whose body is one expression. It computes with its parameters, literals, and the numbers, bigints, booleans and strings of the function around it, with arithmetic, comparisons, `&&`, `||`, `??` and `? :`. It reads a variable such as `step` as it is at the call. It can also read `xs.length` and an element `xs[i]` of an array of the function around it that the function does not change.
 - **The name of a function** with such a body: a [function inside the function](#functions-inside-functions), or a checked function of the module that reads only its parameters.
 - **A function parameter of the caller** that its own contract names with `@pure`, of the same type.
 
-The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, also if the caller requires that `x` is not zero, and a result that has to be an `int` must be a safe integer for every argument.
+The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, also if the caller requires that `x` is not zero, and a result that has to be an `int` must be a safe integer for every argument. In the same way `(n) => n + xs[0]` is rejected with `Array index out of bounds` unless the caller knows that `xs` has an element.
 
-Anything else is rejected: a call, also of `Math` and of a checked function, a read of an array or a field, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions. A function type with an array argument or without a result cannot be passed, and neither can a promise.
+Anything else is rejected: a call, also of `Math` and of a checked function, a read of a field, of a `Map` or a `Set`, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions. A function type with an array argument or without a result cannot be passed, and neither can a promise.
 
 ### Functions inside functions
 
-A function can declare a function and call it. The body is one expression, or one `return` of an expression:
+A function can declare a function and call it:
 
 ```ts
 /** @ensures result === n + 2n */
@@ -912,25 +941,42 @@ export function next(n: bigint): bigint {
 }
 ```
 
-A call is checked as the body, with each argument evaluated once and before it. So the function reads a variable as it is when the call runs, here `step` after the assignment. It can call checked functions and other functions inside the function, and throw through them.
+A call is checked with the body, with each argument evaluated once and before it. So the function reads a variable as it is when the call runs, here `step` after the assignment. It has no contract of its own: what a caller knows about a call is what the body does with these arguments. It can call checked functions and other functions inside the function, and throw.
 
-- **Forms:** `const f = (k) => e`, `const f = function (k) { return e; }`, a function declaration, which can stand below its calls, and an arrow function that is called where it is written. An arrow function in a method can read `this`.
+The body can also have statements: locals, `if`, loops, `switch`, `try`, `throw` and more than one `return`.
+
+```ts
+/** @ensures result === (n > 9n ? 9n : n < 0n ? 0n : n) */
+export function clamp(n: bigint): bigint {
+  const low = 0n;
+  function limit(k: bigint): bigint {
+    if (k > 9n) return 9n;
+    if (k < low) return low;
+    return k;
+  }
+  return limit(n);
+}
+```
+
+- **Forms:** `const f = (k) => e`, `const f = (k) => { ... }`, `const f = function (k) { ... }`, a function declaration, which can stand below its calls, and an arrow function that is called where it is written. An arrow function in a method can read `this`, if its body is one expression.
 - **Array methods** take the name of a `const` with an arrow function where they take an [inline arrow callback](rts.md#check-array-callbacks), as in `xs.filter(isBig)`.
-- **A call needs every argument.** Parameters are simple names without defaults, and take numbers, bigints, booleans and strings. An array, a `Map` or a `Set` of the function around it is read by its name.
-- **Unsupported:** statements in the body, an assignment or `++` in the body, a function that calls itself or that calls another which calls it, `async` functions and generators, type parameters, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, two function declarations of one name in a function, a call in the body that writes the fields of an object argument in another order than its type, and [isolated checks](classes.md#check-class-methods-in-isolation).
+- **A call needs every argument.** Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
+- **A body that is one expression** (or one `return` of one) reads an array, a `Map` or a `Set` of the function around it by its name. It cannot assign.
+- **A body with statements** reads only the numbers, bigints, booleans and strings of the function around it. It can assign to its own parameters and locals, but not to a variable of the function around it: return the new value and assign it at the call. Declare the types of its parameters, as for a checked function: a parameter of type `number` holds any number, and `int` keeps it whole. It returns a number, a bigint, a boolean, a string or nothing. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback. A loop in it states its invariant with calls of `invariant(...)` and `decreases(...)`, because a comment before a loop is read only in the checked function itself.
+- **Unsupported:** a function that calls itself or that calls another which calls it, a write to a variable of the function around it, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, two function declarations of one name in a function, a function with statements in a method, a call in a body of one expression that writes the fields of an object argument in another order than its type, and [isolated checks](classes.md#check-class-methods-in-isolation).
 - **Only calls and those arguments use the name.** A function cannot be returned, stored in a `let`, an array or a field, or get a second name.
 
 ## Classes
 
-| Feature                                    | Status      | Notes                                                                                                                       |
-| ------------------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                    |
-| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                  |
-| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).  |
-| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. Overridden methods that a checked method calls are rejected. |
-| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                       |
-| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                |
-| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                         |
+| Feature                                    | Status      | Notes                                                                                                                                                   |
+| ------------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                                                |
+| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                                              |
+| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).                              |
+| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. An [override](classes.md#override-a-method) has to keep the contract of the base method. |
+| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                                                   |
+| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                                            |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                                                     |
 
 ## Common rejections and what to do
 

@@ -133,7 +133,7 @@ export interface Diagnostic extends Location {
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'other';
+export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'too-long' | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -156,6 +156,8 @@ export interface Param {
   when?: When;
   /** The refinements of a field that has another type in some members of a tagged union. */
   cases?: { refinement: string; when: When }[];
+  /** The value only says whether there is an object: any boolean if there is one, or null or undefined. */
+  object?: true;
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
@@ -469,6 +471,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
   // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
   | { kind: 'switch'; body: Stmt[] }
+  // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
+  | { kind: 'wait'; names: string[]; facts: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -497,6 +501,8 @@ export function expressions(s: Stmt): Expr[] {
       return [s.object, s.index, s.value].filter((e) => e !== undefined);
     case 'throw':
       return s.values;
+    case 'wait':
+      return s.facts;
     case 'external':
       return [s];
     case 'return':
@@ -552,6 +558,8 @@ export type Shape = {
   sort: Sort | Shape;
   refinement?: string;
   optional?: true;
+  /** An object that can be null or undefined has an input of this sort under its own name. See `Param.object`. */
+  nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
   indexed?: true;
   tag?: true;
@@ -593,12 +601,11 @@ export interface Fn {
   constrained?: true;
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
-  // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
-  // an input of the sort `nil` under its own name, which is a boolean if there is an object. A Map is the array of its
-  // entries, which have the fields `key` and `value`.
-  records?: (Shape[number] & { array?: true; map?: true; nil?: Nullable })[];
+  // Record parameters and arrays of records by source name, in declaration order. A Map is the array of its entries,
+  // which have the fields `key` and `value`.
+  records?: (Shape[number] & { array?: true; map?: true })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
-  copied?: { name: string; optional?: boolean }[][];
+  copied?: { name: string; optional?: boolean; nil?: Nullable }[][];
   // Record returns carry ordered projections alongside a boolean completion
   // value. The completion value is never accessible as a source expression.
   fields?: Field[];
@@ -628,8 +635,24 @@ export interface Fn {
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
   preserves?: { object: Expr; field: string; path: string }[];
-  // A method that is only a callee. Each call runs its body, and it has no proof of its own.
+  // A method that is only a callee, or a function inside this one. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
+  locals?: Fn[];
+  /**
+   * The contract of a method that subclasses override, for a call that can run any of them. It is `expanded`, and the
+   * body only gives new values to the fields in `@writes`. These are the names of the proofs that it needs: that of the
+   * method, and one for each override.
+   */
+  relies?: string[];
+  /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
+  overrides?: string;
+  /** Why no call can use the contract of the method, but only its body: it writes a field that no `@writes` lists. */
+  unlisted?: string;
+  /** The messages for `requires`, if the calls of an override are checked. */
+  asks?: string[];
+  /** Why this proof cannot be made. It matters only if a call relies on it. */
+  refused?: string;
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */
