@@ -379,6 +379,37 @@ test('a clause keeps the outer meaning of a name that a local of the callback hi
   expect((await load(right)).total([1n]) >= 0n).toBe(true);
 });
 
+// The copy of a module constant goes to the start of the function, and the local of the callback hides it there only.
+test.each([{}, { isolated: true }])(
+  'a clause names a module constant that a local of the callback hides with %o',
+  async (options) => {
+    const hidden = (limit: string) => `const LIMIT = ${limit};
+/** @param {readonly number[]} xs
+ * @returns {number}
+ * @requires xs.every((c) => 0 <= c && c <= 1)
+ * @ensures result >= 0 */
+export function total(xs) {
+  return xs.reduce(/** @invariant sum >= LIMIT */ (sum, c) => { const LIMIT = c; return sum + LIMIT; }, 0);
+}`;
+    expect(await check(hidden('0'), 'js', options)).toMatchObject(good);
+    expect((await check(hidden('1'), 'js', options)).problems).toEqual(['7:35 Reduce invariant failed on entry']);
+  },
+);
+
+test('a call of invariant behind a comment and a hiding local says where invariants go', async () => {
+  const text =
+    helper +
+    total(
+      'ts',
+      '/** @invariant sum >= floor */ (sum, c) => { invariant(sum >= 0n); const floor = c; return sum + floor; }',
+    );
+  const { verified, problems } = await check(text);
+  expect(verified).toEqual([]);
+  expect(problems).toEqual([
+    '8:68 Unsupported statement or write in array callback: invariant(sum >= 0n). Put invariant first in the body of a loop or of the callback of a reduce. Where a local of that body has a name that an @invariant comment uses, state every invariant in the comment',
+  ]);
+});
+
 test('each of two comments in one statement belongs to its own callback', async () => {
   const two = (first: string, second: string, ensures: string) =>
     total(

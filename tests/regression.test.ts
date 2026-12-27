@@ -176,7 +176,7 @@ test('a postcondition without a counterexample keeps its wording and position bu
     `export class Point {
   /** @param {number} v
    * @requires 0 <= v && v <= 9
-   * @ensures xSet: this.x % 3 < 3
+   * @ensures xSet: this.x * this.x >= this.x
    */
   set(v) { this.x = v; return this; }
 }`,
@@ -189,7 +189,8 @@ test('a postcondition without a counterexample keeps its wording and position bu
       line: 4,
       column: 21,
       clause: 'xSet',
-      message: 'No checked linear certificate for Postcondition failed',
+      message:
+        'The solver rules out "Postcondition failed", but this proof has no certificate that the independent checker can check',
     },
   ]);
   expect(report.generation.reasons).toEqual([{ diagnostic: 0, reason: 'not-postcondition' }]);

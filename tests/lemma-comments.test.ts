@@ -181,9 +181,9 @@ test.each([
 
 test.each([
   [
-    'a use after the last statement',
-    spread('').replace('\n}\n', '\n  /** @lemma ordered(xs, 0, 0) */\n}\n'),
-    /Expected @lemma alone/,
+    'a use after the return',
+    spread('').replace(/\n}\n$/, '\n  /** @lemma ordered(xs, 0, 0) */\n}\n'),
+    /Nothing gets to this @lemma, because the statement before it leaves the block/,
   ],
   [
     'a use before a function',

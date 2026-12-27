@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { createVerificationSession, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-local-functions-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -147,6 +147,256 @@ const cases: Case[] = [
     [],
   ],
   [
+    'a body with statements',
+    'f(n: bigint): bigint { const cap = (k: bigint): bigint => { const t = k * 2n; if (t > 9n) return 9n; return t; }; return cap(n); }',
+    'result === (n * 2n > 9n ? 9n : n * 2n)',
+    'result === n * 2n',
+    [5n],
+  ],
+  [
+    'a function declaration with statements below its call',
+    'f(n: bigint): bigint { return cap(n); function cap(k: bigint): bigint { const t = k * 2n; if (t > 9n) return 9n; return t; } }',
+    'result === (n * 2n > 9n ? 9n : n * 2n)',
+    'result === n * 2n',
+    [5n],
+  ],
+  [
+    'a function expression with statements',
+    'f(n: bigint): bigint { const cap = function (k: bigint): bigint { let t = k; t = t * 2n; return t; }; return cap(n); }',
+    'result === n * 2n',
+    'result === n',
+    [5n],
+  ],
+  [
+    'an arrow function with statements that is called at once',
+    'f(): bigint { return (() => { const a = 3n; const b = 4n; return a + b; })(); }',
+    'result === 7n',
+    'result === 8n',
+    [],
+  ],
+  [
+    'a division behind a test',
+    'f(z: bigint): bigint { const part = (k: bigint): bigint => { if (k === 0n) return 0n; const q = 10n / k; return q; }; return part(z); }',
+    'z === 0n ? result === 0n : result === 10n / z',
+    'result === 1n',
+    [0n],
+  ],
+  [
+    'an early return in a loop',
+    `f(n: bigint): bigint {
+      function first(limit: bigint): bigint {
+        for (let i = 0n; i < limit; i++) {
+          invariant(i >= 0n && i <= 3n);
+          decreases(limit - i);
+          if (i >= 3n) return i;
+        }
+        return limit;
+      }
+      return first(n);
+    }`,
+    'result === (n > 3n ? 3n : n)',
+    'result === n',
+    [5n],
+    "import { invariant, decreases } from '@rattlescript/core';",
+  ],
+  [
+    'a let that changes between two calls of a function with statements',
+    `f(): bigint {
+      let d = 1n;
+      const add = (k: bigint): bigint => { const t = k + d; return t; };
+      const a = add(0n);
+      d = 2n;
+      const b = add(0n);
+      return a + b;
+    }`,
+    'result === 3n',
+    'result === 2n',
+    [],
+  ],
+  [
+    'a parameter with the name of a constant that the function around it has',
+    'f(d: bigint): bigint { const next = (d: bigint): bigint => { const t = d + 1n; return t; }; return next(4n) + d - d; }',
+    'result === 5n',
+    'result === d + 1n',
+    [7n],
+  ],
+  [
+    'a parameter with the name of a constant that a called function reads',
+    `f(x: bigint, y: bigint): bigint {
+      const addY = (k: bigint): bigint => k + y;
+      const run = (y: bigint): bigint => { const t = addY(y); return t; };
+      return run(x);
+    }`,
+    'result === x + y',
+    'result === x + x',
+    [1n, 2n],
+  ],
+  [
+    'a name in the body that hides the one which the body read',
+    'f(): bigint { const d = 1n; const add = (k: bigint): bigint => { const a = d; { const d = 10n; return a + d + k; } }; return add(1n); }',
+    'result === 12n',
+    'result === 21n',
+    [],
+  ],
+  [
+    'a name at the call that hides the one which a body with statements reads',
+    'f(): bigint { const d = 1n; const add = (k: bigint): bigint => { const t = k + d; return t; }; { const d = 100n; return add(0n) + d; } }',
+    'result === 101n',
+    'result === 200n',
+    [],
+  ],
+  [
+    'a function with statements that calls another one',
+    `f(): bigint {
+      const inc = (k: bigint): bigint => { const t = k + 1n; return t; };
+      const two = (k: bigint): bigint => { const a = inc(k); return inc(a); };
+      return two(two(0n));
+    }`,
+    'result === 4n',
+    'result === 2n',
+    [],
+  ],
+  [
+    'functions with one expression and with statements that call each other',
+    `f(x: bigint): bigint {
+      const one = (k: bigint): bigint => k + 1n;
+      const two = (k: bigint): bigint => { const a = one(k); return one(a); };
+      const three = (k: bigint): bigint => two(k);
+      return three(x);
+    }`,
+    'result === x + 2n',
+    'result === x + 3n',
+    [0n],
+  ],
+  [
+    'a function with statements in a function with statements',
+    `f(x: bigint): bigint {
+      const d = 1n;
+      function outer(k: bigint): bigint {
+        const e = 2n;
+        function inner(j: bigint): bigint { const s = j + d + e; return s; }
+        const first = inner(k);
+        return first + 3n;
+      }
+      return outer(x);
+    }`,
+    'result === x + 6n',
+    'result === x + 5n',
+    [0n],
+  ],
+  [
+    'calls in a loop of a function with statements that reads what the loop changes',
+    `f(): bigint {
+      let s = 0n;
+      const add = (k: bigint): bigint => { const t = s + k; return t; };
+      /** @invariant i >= 0n && i <= 4n && s === i * (i - 1n) / 2n
+       *  @decreases 4n - i */
+      for (let i = 0n; i < 4n; i++) { s = add(i); }
+      return s;
+    }`,
+    'result === 6n',
+    'result === 5n',
+    [],
+  ],
+  [
+    'a function made in each turn of a loop, with statements',
+    `f(): bigint {
+      let r = 0n;
+      /** @invariant j >= 0n && j <= 2n && (j === 0n || r === 5n)
+       *  @decreases 2n - j */
+      for (let j = 0n; j < 2n; j++) {
+        const five = j - j + 5n;
+        function get(): bigint { const t = five; return t; }
+        r = get();
+      }
+      return r;
+    }`,
+    'result === 5n',
+    'result === 0n',
+    [],
+  ],
+  [
+    'a function without a result that throws',
+    `f(x: bigint): bigint {
+      const refuse = (k: bigint): void => { if (k === 0n) throw new RangeError('zero'); };
+      refuse(x + 1n - x);
+      return x + 1n;
+    }`,
+    'result === x + 1n',
+    'result === x',
+    [0n],
+  ],
+  [
+    'a function with statements that throws, in try',
+    `f(x: bigint): bigint {
+      const one = (k: bigint): bigint => { if (k === 0n) throw new RangeError('zero'); return 1n; };
+      let r = 0n;
+      try { r = one(x); } catch { r = 2n; }
+      return r;
+    }`,
+    'result === 1n || result === 2n',
+    'result === 1n',
+    [0n],
+  ],
+  [
+    'a function with statements that calls one which throws, in try',
+    'f(x: bigint): bigint { const g = (k: bigint): bigint => { const t = mayThrow(k); return t - t + 1n; }; try { return g(x); } catch { return 2n; } }',
+    'result === 1n || result === 2n',
+    'result === 1n',
+    [0n],
+    apply,
+  ],
+  [
+    'a result that can be undefined',
+    'f(x: number): number | undefined { const g = (k: number): number | undefined => { if (k > 0) return 1; return; }; return g(x); }',
+    'result === (x > 0 ? 1 : undefined)',
+    'result === 1',
+    [0],
+  ],
+  [
+    'a value that can be null, which the body tests',
+    'f(x: bigint | null): bigint { const g = (): bigint => { if (x === null) return 0n; return x; }; return g(); }',
+    'result === (x === null ? 0n : x)',
+    'result === 0n',
+    [2n],
+  ],
+  [
+    'a string',
+    'f(s: string): string { const g = (t: string): string => { const u = t + "a"; return u + "b"; }; return g(s); }',
+    'result === s + "ab"',
+    'result === s + "ba"',
+    [''],
+  ],
+  [
+    'a parameter that the body changes',
+    'f(): number { const g = (k: number): number => { k = k / 2; return k; }; return g(3); }',
+    'result === 1.5',
+    'result === 1',
+    [],
+  ],
+  [
+    'a local in the body that starts at an integer and gets any number',
+    'f(): number { const g = (): number => { let r = 1; r *= 0.5; return r; }; return g(); }',
+    'result === 0.5',
+    'Number.isInteger(result)',
+    [],
+  ],
+  [
+    'a var in a body with statements',
+    'f(): bigint { var d = 1n; const g = (k: bigint): bigint => { var t = k + d; return t; }; d = 2n; return g(1n); }',
+    'result === 3n',
+    'result === 2n',
+    [],
+  ],
+  [
+    'a module constant that a name hides at the call of a function with statements',
+    'f(): bigint { const get = (): bigint => { const t = limit; return t; }; { const limit = 1n; return get() + limit; } }',
+    'result === 11n',
+    'result === 2n',
+    [],
+    'const limit = 10n;',
+  ],
+  [
     'a call as a statement, which can throw',
     'f(x: bigint): bigint { const check = (k: bigint): bigint => mayThrow(k); try { check(x); return 1n; } catch { return 2n; } }',
     'result === 1n || result === 2n',
@@ -233,6 +483,43 @@ const cases: Case[] = [
     'result === x + 5n',
     'result === x + 1n',
     [0n],
+    apply,
+  ],
+  [
+    'an argument that reads an element of an array',
+    'f(x: bigint, xs: readonly bigint[]): bigint { return xs.length > 0 ? apply((n) => n + xs[0]!, x) : x; }',
+    'result === x + (xs.length > 0 ? xs[0]! : 0n)',
+    'result === x',
+    [1n, [5n]],
+    apply,
+  ],
+  [
+    'an argument that reads the length of an array',
+    'f(x: boolean, xs: readonly bigint[]): boolean { return test((b) => b && xs.length > 1, x); }',
+    'result === (x && xs.length > 1)',
+    'result === x',
+    [true, [5n]],
+    `/** @pure g
+     * @ensures result === g(x) */
+    export function test(g: (b: boolean) => boolean, x: boolean): boolean { return g(x); }`,
+  ],
+  [
+    'an argument that reads an array with the name of an array of the callee',
+    'f(xs: readonly bigint[], ys: readonly bigint[]): bigint { return xs.length > 0 && ys.length > 0 ? first(ys, (n) => n + xs[0]!) : 0n; }',
+    'result === (xs.length > 0 && ys.length > 0 ? ys[0]! + xs[0]! : 0n)',
+    'result === (xs.length > 0 && ys.length > 0 ? ys[0]! + ys[0]! : 0n)',
+    [[1n], [2n]],
+    `/** @pure g
+     * @requires xs.length > 0
+     * @ensures result === g(xs[0]!) */
+    export function first(xs: readonly bigint[], g: (n: bigint) => bigint): bigint { return g(xs[0]!); }`,
+  ],
+  [
+    'a function inside the function that reads an array, as an argument',
+    'f(x: bigint, xs: readonly bigint[]): bigint { const add = (n: bigint): bigint => n + xs[0]!; return xs.length > 0 ? apply(add, x) : x; }',
+    'result === x + (xs.length > 0 ? xs[0]! : 0n)',
+    'result === x',
+    [1n, [5n]],
     apply,
   ],
   [
@@ -337,6 +624,7 @@ function holds(c: Case, ensures: string): boolean {
   const [declaration] = ts.createSourceFile('f.ts', `function ${c[1]}`, ts.ScriptTarget.ES2022, true).statements;
   const names = (declaration as ts.FunctionDeclaration).parameters.map((p) => p.name.getText());
   const helpers = `const invariant = (x: boolean) => x;
+    const decreases = (x: bigint) => x;
     function forall(from: number, to: number, test: (i: number) => boolean) {
       for (let i = from; i < to; i++) if (!test(i)) return false;
       return true;
@@ -380,6 +668,179 @@ test('a function that is declared below runs where it is called, before a later 
   expect(early.messages).toBe('Division by zero');
   expect(early.diagnostics[0]!.counterexample).toEqual({ x: '0' });
   expect(() => run(body('return h(x) + mayThrow(x);')).f(0n)).toThrow('Division by zero');
+});
+
+test('a body with statements that can throw is checked at each call', async () => {
+  const source = (call: string) => `
+    /** @ensures true */
+    export function f(z: bigint): bigint {
+      const part = (k: bigint): bigint => { if (k < 0n) return 0n; const q = 10n / k; return q; };
+      return ${call};
+    }`;
+  const wrong = await check(source('part(z)'));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toBe('Division by zero');
+  expect(wrong.diagnostics[0]!.counterexample).toEqual({ z: '0' });
+  expect(() => run(source('part(z)')).f(0n)).toThrow('Division by zero');
+  // The same body at a call that never gives it 0.
+  const right = await check(source('part(z * z + 1n)'));
+  expect(right.messages).toBe('');
+  expect(right.verified).toContain('f');
+  expect(run(source('part(z * z + 1n)')).f(0n)).toBe(10n);
+});
+
+test('the arguments of a function with statements run in the order of the source, before its body', async () => {
+  const source = (call: string) => `${apply}
+    /** @ensures true */
+    export function f(z: bigint): bigint {
+      const add = (a: bigint, b: bigint): bigint => { const t = a + b; return t; };
+      const risky = (a: bigint): bigint => { const t = mayThrow(a); return t; };
+      return ${call};
+    }`;
+  // The call of mayThrow does not return for 0, and what comes after it can rely on that.
+  for (const call of ['add(mayThrow(z), 10n / z)', 'risky(z) + 10n / z', 'add(risky(z), 10n / z)']) {
+    const right = await check(source(call));
+    expect(right.messages).toBe('');
+    expect(right.verified).toContain('f');
+    expect(() => run(source(call)).f(0n)).toThrow('zero');
+  }
+  for (const call of ['add(10n / z, mayThrow(z))', '10n / z + risky(z)', 'add(10n / z, risky(z))']) {
+    const wrong = await check(source(call));
+    expect(wrong.verified).not.toContain('f');
+    expect(wrong.messages).toBe('Division by zero');
+    expect(wrong.diagnostics[0]!.counterexample).toEqual({ z: '0' });
+    expect(() => run(source(call)).f(0n)).toThrow('Division by zero');
+  }
+});
+
+test('a numeric type on a parameter or the result of a function with statements is proved at each call', async () => {
+  const source = (g: string, call: string) => `import type { int } from '@rattlescript/core';
+    /** @ensures true */
+    export function f(x: number): number {
+      const g = ${g};
+      return ${call};
+    }`;
+  const whole = '(k: int): number => { const t = k + 1; return t; }';
+  expect((await check(source(whole, 'g(2)'))).verified).toContain('f');
+  const parameter = await check(source(whole, 'g(x)'));
+  expect(parameter.verified).not.toContain('f');
+  expect(parameter.messages).toContain('Conversion to int requires a safe integer');
+  const result = await check(source('(k: number): int => { const t = k / 2; return t; }', 'g(3)'));
+  expect(result.verified).not.toContain('f');
+  expect(result.messages).toContain('Conversion to int requires a safe integer');
+});
+
+test('an integer that leaves the safe range in or around a function with statements is a float64', async () => {
+  // 2 ** 53 + 1 is no float64, so the sum stays at 2 ** 53.
+  const around = (claim: string) => `/** @ensures result === ${claim} */
+    export function f(): number {
+      let r = 9007199254740991;
+      const next = (): number => { const t = r + 1; return t; };
+      r = next();
+      r = next();
+      return r;
+    }`;
+  const inBody = (claim: string) => `/** @ensures result === ${claim} */
+    export function f(): number {
+      const g = (): number => { let r = 9007199254740991; r += 1; r += 1; return r; };
+      return g();
+    }`;
+  for (const source of [around, inBody]) {
+    const right = await check(source('9007199254740992'));
+    expect(right.messages).toBe('');
+    expect(right.verified).toEqual(['f']);
+    const wrong = await check(source('9007199254740994'));
+    expect(wrong.verified).toEqual([]);
+    expect(wrong.messages).toBe('Postcondition failed');
+    expect(run(source('0')).f()).toBe(2 ** 53);
+  }
+});
+
+test('a JavaScript file takes the types of a function with statements from JSDoc', async () => {
+  const source = (ensures: string) => `
+    /**
+     * @param {bigint} x
+     * @returns {bigint}
+     * @ensures ${ensures}
+     */
+    export function f(x) {
+      /**
+       * @param {bigint} k
+       * @returns {bigint}
+       */
+      function cap(k) { if (k > 9n) return 9n; return k; }
+      return cap(x);
+    }`;
+  expect(await check(source('result === (x > 9n ? 9n : x)'), 'js')).toMatchObject({ verified: ['f'], messages: '' });
+  const wrong = await check(source('result === x'), 'js');
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toContain('Postcondition failed');
+  expect(run(source('true')).f(12n)).toBe(9n);
+});
+
+test('a function with statements has no contract and no loop comment of its own', async () => {
+  const contract = await check(`
+    /** @ensures result === x */
+    export function f(x: bigint): bigint {
+      /** @requires k > 0n
+       * @ensures result === 5n */
+      function g(k: bigint): bigint { const t = k; return t; }
+      return g(x);
+    }`);
+  expect(contract.verified).toEqual([]);
+  expect(contract.messages).toContain('@requires has no meaning inside a function body');
+  const marker = await check(`import { requires } from '@rattlescript/core';
+    /** @ensures result === x */
+    export function f(x: bigint): bigint {
+      function g(k: bigint): bigint { requires(k > 0n); const t = k; return t; }
+      return g(x);
+    }`);
+  expect(marker.verified).toEqual([]);
+  expect(marker.messages).toContain(`${inside} cannot have a contract`);
+  const loop = await check(`
+    /** @ensures result === 0n */
+    export function f(x: bigint): bigint {
+      function g(k: bigint): bigint {
+        /** @invariant i >= 0n */
+        for (let i = 0n; i < k; i++) {}
+        return 0n;
+      }
+      return g(x);
+    }`);
+  expect(loop.verified).toEqual([]);
+  expect(loop.messages).toContain('Expected @invariant on its own line directly before a loop of a checked function');
+});
+
+test('a method has no functions with statements inside it', async () => {
+  const source = `export class C {
+    n = 0;
+    /** @ensures result === 6 */
+    m(): number {
+      const get = (k: number): number => { const t = this.n + k; return t; };
+      this.n = 5;
+      return get(1);
+    }
+  }`;
+  const { verified, messages } = await check(source);
+  expect(verified).toEqual([]);
+  expect(messages).toContain('A function with statements inside a method is unsupported');
+});
+
+test('a session checks a function again when a body with statements inside it changes', async () => {
+  const session = createVerificationSession();
+  const file = join(dir, 'session.ts');
+  const verifyWith = async (step: string) => {
+    writeFileSync(
+      file,
+      `/** @ensures result === n + 1n */
+      export function f(n: bigint): bigint { const next = (k: bigint): bigint => { const t = k + ${step}; return t; }; return next(n); }`,
+    );
+    const { verified, checked, reused } = await session.verify([file]);
+    return { verified, checked, reused };
+  };
+  expect(await verifyWith('1n')).toEqual({ verified: ['f'], checked: 1, reused: 0 });
+  expect(await verifyWith('1n')).toEqual({ verified: ['f'], checked: 0, reused: 1 });
+  expect((await verifyWith('2n')).verified).toEqual([]);
 });
 
 test('a method can call an arrow function that reads this', async () => {
@@ -463,9 +924,109 @@ test.each([
     `${inside} cannot call itself`,
   ],
   [
-    'statements',
-    'function g(k: bigint): bigint { const a = k + 1n; return a; } return g(x);',
-    'has to be one expression',
+    'a call of itself in a body with statements',
+    'function down(k: bigint): bigint { if (k <= 0n) return 0n; return down(k - 1n); } return down(x);',
+    `${inside} cannot call itself`,
+  ],
+  [
+    'two functions with statements that call each other',
+    'function a(k: bigint): bigint { if (k <= 0n) return 0n; return b(k); } function b(k: bigint): bigint { const j = k - 1n; return a(j); } return a(x);',
+    `${inside} cannot call itself`,
+  ],
+  [
+    'a function with statements and one with an expression that call each other',
+    'const a = (k: bigint): bigint => b(k); function b(k: bigint): bigint { if (k <= 0n) return 0n; return a(k - 1n); } return a(x);',
+    `${inside} cannot call itself`,
+  ],
+  [
+    'a write of a variable in a body with statements',
+    'let c = 0n; const bump = (k: bigint): bigint => { c = c + k; return c; }; bump(x); return c;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'an increment in a body with statements',
+    'let c = 0n; const bump = (): void => { c++; }; bump(); return c;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'a loop that assigns to a variable around the function',
+    'let last = 0n; const g = (): bigint => { for (last of [1n, 2n]) {} return 1n; }; return g() + last;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'a pattern that assigns to variables around the function',
+    'let a = 0n; let b = 1n; const g = (): bigint => { [a, b] = [b, a]; return 1n; }; return g() + a;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'a pattern with a field that has the name of a variable around the function',
+    'let c = 0n; const g = (): bigint => { ({ c } = { c: 1n }); return 1n; }; return g() + c;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'a pattern with such a field in a loop',
+    'let c = 0n; const g = (): bigint => { for ({ c } of [{ c: 1n }]) {} return 1n; }; return g() + c;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'a write in a function inside a function with statements',
+    'let c = 0n; const g = (): bigint => { const h = (): bigint => { c = 1n; return c; }; return h(); }; return g() + c;',
+    `${inside} cannot assign`,
+  ],
+  [
+    'an array that a body with statements reads',
+    'const g = (): bigint => { const t = xs[0] ?? 0n; return t; }; return g();',
+    'reads only the numbers, bigints, booleans and strings',
+  ],
+  [
+    'an array as an argument of a function with statements',
+    'const first = (ys: readonly bigint[]): bigint => { const t = ys[0] ?? 0n; return t; }; return first(xs);',
+    'has to be a number, a bigint, a boolean or a string',
+  ],
+  [
+    'a default in a function with statements',
+    'const g = (k: bigint, j = 2n): bigint => { const t = k * j; return t; }; return g(x, 1n);',
+    'Only simple required parameters',
+  ],
+  [
+    'a function with statements in an assertion',
+    'const g = (k: bigint): bigint => { const t = k; return t; }; assert(g(x) === x); return x;',
+    'can only be called in code that runs',
+  ],
+  [
+    'a function with statements in a callback',
+    'const g = (k: bigint): bigint => { const t = k; return t; }; return xs.every((y) => g(y) > 0n) ? x : 0n;',
+    'can only be called in code that runs',
+  ],
+  [
+    'the result of a function that returns nothing',
+    'const g = (k: bigint): void => { if (k === 0n) throw new RangeError("zero"); }; const r = g(x); return r === undefined ? x : 0n;',
+    'Void functions cannot be used as values',
+  ],
+  [
+    'a function with statements that is called before a constant that it reads has a value',
+    'const r = g(x); const one = 1n; return r + one; function g(k: bigint): bigint { const t = k + one; return t; }',
+    "Unknown or unsupported variable 'one'",
+  ],
+  [
+    'a function with statements that calls one whose declaration has not run',
+    'const r = first(x); const g = (k: bigint): bigint => k; return r; function first(k: bigint): bigint { const t = g(k); return t; }',
+    'g is used here before its declaration has run',
+  ],
+  [
+    'a function parameter that a body with statements calls',
+    'const g = (k: bigint): bigint => { const t = h(k); return t; }; return g(x);',
+    "Unknown or unsupported variable 'h'",
+  ],
+  [
+    'an async function with statements',
+    'const g = async (k: bigint): Promise<bigint> => { const t = k; return t; }; g(x); return x;',
+    'cannot be async',
+  ],
+  [
+    'this in a function declaration with statements',
+    'function g(this: { n: bigint }, k: bigint): bigint { const t = this.n + k; return t; } return g(x);',
+    '',
   ],
   ['a default', 'const g = (k: bigint, j = 2n): bigint => k * j; return g(x, 1n);', 'Only simple required parameters'],
   [
@@ -499,7 +1060,17 @@ test.each([
   ['an argument that assigns', 'let c = 0n; return apply((n) => (c = c + n), x);', `${inside} cannot assign`],
   ['an argument with a call', 'return apply((n) => n + BigInt(Math.floor(Math.random() * 2)), x);', computes],
   ['an argument that calls a function which throws', 'return apply((n) => mayThrow(n), x);', computes],
-  ['an argument that reads an array', 'return apply((n) => xs[0]! + n, x);', computes],
+  [
+    'an argument that reads an array which may be empty',
+    'return apply((n) => xs[0]! + n, x);',
+    'Array index out of bounds',
+  ],
+  [
+    'an argument that reads an array which the function changes',
+    'const a: bigint[] = []; a.push(1n); return apply((n) => n + a[0]!, x);',
+    computes,
+  ],
+  ['an argument that reads a method of an array', 'return apply((n) => n + xs.at(0)!, x);', computes],
   ['an argument that reads a field', 'return apply((n) => n + BigInt(xs.length), x);', computes],
   ['an argument that is chosen', 'return apply(x > 0n ? inc : inc, x);', lost],
   ['an argument whose value is unknown', 'return apply(mystery, x);', 'unknown here'],
@@ -514,7 +1085,8 @@ test.each([
     lost,
   ],
 ])('rejects %s', async (_, body, message) => {
-  const source = `${apply}
+  const source = `import { assert } from '@rattlescript/core';
+    ${apply}
     declare const mystery: (n: bigint) => bigint;
     declare function make(): (n: bigint) => bigint;
     const scale = 2n;
@@ -523,7 +1095,8 @@ test.each([
     /** @trusted
      * @ensures result === n */
     export function trusted(n: bigint): bigint { return n; }
-    export function f(x: bigint, xs: readonly bigint[]${body.includes('(h,') ? ', h: (n: bigint) => bigint' : ''}): bigint { ${body} }`;
+    /** ${/\bh\(/.test(body) ? '@pure h' : '@ensures true'} */
+    export function f(x: bigint, xs: readonly bigint[]${/\bh\(|\(h,/.test(body) ? ', h: (n: bigint) => bigint' : ''}): bigint { ${body} }`;
   const { verified, messages } = await check(source);
   expect(verified).not.toContain('f');
   expect(messages).not.toBe('');
@@ -562,6 +1135,29 @@ test('a function cannot return a function', async () => {
   );
   expect(verified).toEqual([]);
   expect(messages).toContain('found a function');
+});
+
+test('an argument that reads an array has an element for every argument', async () => {
+  const source = (requires: string) => `${apply}
+    /** @requires ${requires}
+     * @ensures result === x + xs[0]! */
+    export function f(x: bigint, xs: readonly bigint[]): bigint { return apply((n) => n + xs[0]!, x); }`;
+  const right = await check(source('xs.length > 0'));
+  expect(right.messages).toBe('');
+  expect(right.verified).toContain('f');
+  expect(run(source('true')).f(1n, [5n])).toBe(6n);
+  const wrong = await check(source('true'));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toBe('Array index out of bounds');
+  expect(() => run(source('true')).f(1n, [])).toThrow(TypeError);
+  // An index that is the argument is in the array for no array.
+  const index = await check(`/** @pure g
+     * @ensures Object.is(result, g(x)) */
+    export function at(g: (n: number) => number, x: number): number { return g(x); }
+    /** @requires xs.length > 5 */
+    export function f(x: number, xs: readonly number[]): number { return at((i) => xs[i]!, x); }`);
+  expect(index.verified).not.toContain('f');
+  expect(index.messages).not.toBe('');
 });
 
 test('a function that takes a requirement for granted is not one for all arguments', async () => {
@@ -633,4 +1229,7 @@ test('an isolated check has no functions inside functions', async () => {
   const { verified, messages } = await check(source, 'js', true);
   expect(verified).toEqual([]);
   expect(messages).not.toBe('');
+  const statements = await check(source.replace('(k) => k + 1n', '(k) => { const t = k + 1n; return t; }'), 'js', true);
+  expect(statements.verified).toEqual([]);
+  expect(statements.messages).toContain('checked with --isolated is unsupported');
 });
