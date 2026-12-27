@@ -65,7 +65,7 @@ export function constantType(fn: ts.Node, checker: ts.TypeChecker): Given | unde
       // TypeScript lets the parameter of a method take less than its type says.
       const taken = checker.getTypeAtLocation(own);
       const values = wanted.isUnion() ? wanted.types : [wanted];
-      if (!values.every((t) => (own.initializer && t.flags & Undefined) || checker.isTypeAssignableTo(t, taken)))
+      if (!values.every((t) => (!!own.initializer && !!(t.flags & Undefined)) || checker.isTypeAssignableTo(t, taken)))
         return refuse(`it lets callers pass a value to ${own.name.getText()} that the function does not take`);
     }
   }

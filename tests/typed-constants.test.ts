@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { verify } from '../packages/core/src/verify.js';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'rattlescript-typed-constants-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -159,6 +159,18 @@ test('numeric types keep their meaning', async () => {
   ]);
 });
 
+test('an error for a type in another file is at the function', async () => {
+  const files = ['numeric-user.ts', 'numeric-type.ts'].map((name) => join(dir, name));
+  writeFileSync(files[1]!, `${names}\n\nexport type F = (x: uint8) => uint8;`);
+  writeFileSync(files[0]!, "import type { F } from './numeric-type.js';\nexport const f: F = (x) => x + 1;");
+  const { diagnostics } = await verify(files);
+  expect(diagnostics).toMatchObject([{ file: files[0], line: 2, message: 'Return type invariant failed: uint8' }]);
+
+  writeFileSync(files[0]!, "import type { F } from './numeric-type.js';\nexport const f: F = (x) => x;");
+  const { outputs } = await compile([files[0]!], { checkedExports: true });
+  expect(outputs[0]!.javascript).toContain('numeric-user.ts:2:22 f precondition failed');
+});
+
 const oneSignature = 'it does not have exactly one call signature';
 test.each([
   ['overloads', '{ (x: string): string; (x: number): number }', '(x: any): any => x', oneSignature],
@@ -225,4 +237,13 @@ test('contracts on the type, let and satisfies', async () => {
     verified: ['g'],
     messages: ['Unsupported top-level arrow declaration'],
   });
+});
+
+test('inside a function, the types stay on the function', async () => {
+  for (const body of ['k', '{ if (k > 0n) return k; return k; }']) {
+    const code = (type: string, arrow: string) =>
+      `export function g(x: bigint): bigint { const f${type} = ${arrow} => ${body}; return f(x); }`;
+    expect(await check(code('', '(k: bigint): bigint'))).toEqual(ok('g'));
+    expect((await check(code(': (k: bigint) => bigint', '(k)'))).verified).toEqual([]);
+  }
 });
