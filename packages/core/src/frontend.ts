@@ -118,7 +118,7 @@ import {
   setUses,
   withoutName,
 } from './lower-arrays.js';
-import { callsInner, innerDeclaration, localFunction } from './local-functions.js';
+import { callsInner, innerDeclaration, localFunction, unreadComments } from './local-functions.js';
 import { assign, variables } from './lower-locals.js';
 import {
   chained,
@@ -1420,6 +1420,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   }
   // The engine checks direct induction for lemmas and executable functions alike.
   if (fn.lemma && !fn.ensures.length) fail(declaration, 'Lemmas require a guarantee');
+  if (!lowering.outer && !fn.trusted) unreadComments(lowering);
   if (returnsVoid) fn.body.push(complete(fn.loc));
   // The end of a function returns undefined.
   if (omits(lowering) && !fn.trusted) fn.body.push(returnsNothing(lowering, fn.loc));
