@@ -117,6 +117,7 @@ export function wrongStores(
     for (const { source, misfits, stores } of (wrong ??= find()))
       for (const store of stores) {
         if (!changes(store, key, checker) || !mayHold(store.object, cls, checker)) continue;
+        if (unchecked.has(source) && !outside!.mayChange(store.object, cls)) continue;
         const misfit =
           misfitOf(store.node, misfits) ??
           (hiding(store) ? { message: `${placeValue(store)!.getText()} hides that the value is missing` } : undefined);

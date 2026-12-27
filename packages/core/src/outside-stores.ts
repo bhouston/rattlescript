@@ -592,6 +592,9 @@ export function outsideStores(
   return {
     /** Whether an expression can have an object of a class as its value. */
     mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => maySame(typeOf(object), checker.getTypeAtLocation(cls)),
+    /** Whether a store in an object may change one of a class. */
+    mayChange: (object: FieldChange['object'], cls: ts.ClassDeclaration) =>
+      ts.isClassLike(object) || (!literal(object) && maySame(typeOf(object), checker.getTypeAtLocation(cls))),
     /** A store in a field of a class from outside the classes with contracts. */
     storeFrom: (cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) =>
       storeOf(
