@@ -30,6 +30,11 @@ interface Run {
 }
 /** What a value can be: the new object, a function, or a value such as `{ c: this }` that can lead to the object. */
 type Known = 'object' | 'near' | Run;
+/** The right side of an assignment, with its parts that are the new object before the first store. */
+interface Source {
+  node: ts.Expression;
+  objects: ReadonlySet<ts.Expression>;
+}
 /** A field, or a variable that holds what a field had before it was set. */
 type Place = string | ts.Symbol;
 /**
@@ -869,9 +874,8 @@ function walk(
     );
   }
 
-  function assign(target: ts.Expression, self: boolean, value?: Known, from?: ts.Type, source?: ts.Expression) {
+  function assign(target: ts.Expression, self: boolean, value?: Known, from?: ts.Type, source?: Source) {
     const node = unwrap(target);
-    const right = source && unwrap(source);
     /** Store a part of the value, as in `[t] = [this]` and `({ g } = { g: () => this.x })`. */
     const give = (to: ts.Expression, key?: string, otherwise?: ts.Expression) => {
       const part = key === undefined ? undefined : from?.getProperty(key);
@@ -882,13 +886,19 @@ function walk(
         .find((d) => hasBody(d));
       const fn = hasBody(code) && !platformFile(code.getSourceFile()) && code;
       const near = value === 'near' ? value : undefined;
-      const item = right && key !== undefined ? itemOf(right, key) : undefined;
+      const item = source && key !== undefined ? itemOf(unwrap(source.node), key) : undefined;
       const given: Known | undefined = fn
         ? { code: fn, self: ts.isArrowFunction(fn) && self && within(fn), guess: true }
-        : item
-          ? known(item, self)
+        : item && source!.objects.has(item)
+          ? 'object'
           : near;
-      assign(to, self, otherwise ? orElse(given, known(otherwise, self)) : given, type, item);
+      assign(
+        to,
+        self,
+        otherwise ? orElse(given, known(otherwise, self)) : given,
+        type,
+        item && { ...source!, node: item },
+      );
     };
     const above =
       isAccess(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword
@@ -943,12 +953,29 @@ function walk(
     } else visit(node, self);
   }
 
+  /** The parts of a literal that are the new object. In `[a, b] = [b, a]`, a store in `a` does not change the literal. */
+  function objectsIn(given: ts.Expression, self: boolean): ts.Expression[] {
+    const node = unwrap(given);
+    if (known(node, self) === 'object') return [given];
+    if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((e) => objectsIn(e, self));
+    if (!ts.isObjectLiteralExpression(node)) return [];
+    return node.properties.flatMap((p) =>
+      ts.isPropertyAssignment(p)
+        ? objectsIn(p.initializer, self)
+        : ts.isShorthandPropertyAssignment(p)
+          ? objectsIn(p.name, self)
+          : [],
+    );
+  }
+
   /** The value that a literal gives an element or a property. */
   function itemOf(literal: ts.Expression, key: string) {
     if (ts.isArrayLiteralExpression(literal))
       return literal.elements.some(ts.isSpreadElement) ? undefined : literal.elements[Number(key)];
-    if (!ts.isObjectLiteralExpression(literal) || literal.properties.some(ts.isSpreadAssignment)) return;
-    const p = literal.properties.findLast((at) => at.name && nameIn(at.name) === key);
+    if (!ts.isObjectLiteralExpression(literal)) return;
+    // A spread or a key such as `[k]` can replace any property.
+    if (literal.properties.some((at) => !at.name || nameIn(at.name) === undefined)) return;
+    const p = literal.properties.findLast((at) => nameIn(at.name!) === key);
     if (p && ts.isPropertyAssignment(p)) return p.initializer;
     return p && ts.isShorthandPropertyAssignment(p) ? p.name : undefined;
   }
@@ -1184,7 +1211,8 @@ function walk(
           return;
         }
         next(node.right);
-        assign(node.left, self, known(node.right, self), checker.getTypeAtLocation(node.right), node.right);
+        const source = { node: node.right, objects: new Set(objectsIn(node.right, self)) };
+        assign(node.left, self, known(node.right, self), checker.getTypeAtLocation(node.right), source);
       } else if (lazyStore.includes(op)) {
         next(node.left);
         maybe(() => next(node.right));
