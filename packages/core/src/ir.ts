@@ -158,7 +158,10 @@ export interface Param {
   when?: When;
   /** The refinements of a field that has another type in some members of a tagged union. */
   cases?: { refinement: string; when: When }[];
-  /** The value only says whether there is an object: any boolean if there is one, or null or undefined. */
+  /**
+   * The value only says whether there is an object or an array: any boolean if there is one, or null or undefined. That
+   * of an array has the name from `presenceOf`.
+   */
   object?: true;
   range?: Range;
   name: string;
@@ -598,6 +601,12 @@ export function displayName(name: string, { methodNames }: { methodNames?: boole
   return method.replaceAll('$', '.') + name.slice(method.length);
 }
 
+/** The input that says whether the array parameter with this name is there. */
+export const presenceOf = (array: string) => array + '#0';
+
+/** The name of a field of a result, or of the value that says whether there is an array. See `Fn.missing`. */
+export const resultField = (result: string, field: string) => result + (field.startsWith('#') ? '' : '.') + field;
+
 /** Text about a function without the numbers that keep shadowing bindings apart, as in `x#1`. */
 export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
@@ -646,6 +655,11 @@ export interface Fn {
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.
   recordResult?: { sort: Shape; array?: true; optional?: boolean; made?: true };
+  // An array result that can be null or undefined. `fields` is then only the value that says whether there is an array.
+  missing?: Nullable;
+  // The result is one object, or can be null or undefined instead of one. `sort` is then `nil`, whose value is a boolean
+  // if there is an object, and `fields` has the scalars in the object by their paths.
+  object?: { sort: Shape; nil?: Nullable };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

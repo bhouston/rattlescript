@@ -5,8 +5,8 @@ import { arrayType, literalText, nilOf, type Policy } from './declared-sorts.js'
 import { isNullable, nullable } from './ir.js';
 import type { Expr, Location, Nullable, Scalar, Shape, Sort } from './ir.js';
 import { resolveSymbol } from './module-scope.js';
-import { arraysOf, explain, inputsOf, mixedElement, refuseKey, whenThere } from './records.js';
-import { ifPresent, onlyObject } from './tagged-unions.js';
+import { arraysOf, explain, inputsOf, mixedElement, presentType, refuseKey, whenThere } from './records.js';
+import { ifPresent } from './tagged-unions.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
 // A Zod schema as a contract. `z.infer<typeof Schema>` on a parameter makes each rule of the schema a precondition, and
@@ -779,7 +779,7 @@ export function nullableSchema(
   checker: ts.TypeChecker,
   policy: Policy,
 ): Shape | undefined {
-  const schema = schemaOfType(type && onlyObject(type, checker), checker);
+  const schema = schemaOfType(presentType(type, checker), checker);
   if (!schema?.fields) return;
   const { sort } = partOf(schema, policy, 'nullable');
   return sort as Shape;
@@ -815,7 +815,7 @@ export function schemaFacts(
   single?: 'always' | 'optional',
   nil?: Nullable,
 ): Expr[] {
-  const object = nil && type && onlyObject(type, checker);
+  const object = nil && type && presentType(type, checker);
   const schema = schemaOfType(object ?? type, checker);
   if (!schema) return [];
   const loc = location(type!);
