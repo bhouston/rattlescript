@@ -1709,7 +1709,8 @@ class Execution {
     const keyAt = (i: Arith) => keyOf(ctx, array.read(i) as Term) as Arith;
     if (wanted.sort !== array.read(ctx.Int.val(0)).sort) return;
     const k = keyOf(ctx, wanted as Term) as Arith;
-    const known = this.inputs.get(array) ?? this.positions.get(array) ?? 'at' + this.fresh++;
+    // A Set parameter gives its own name, and none starts with `#`.
+    const known = this.inputs.get(array) ?? this.positions.get(array) ?? '#at' + this.fresh++;
     this.positions.set(array, known);
     const found = positionOf(ctx, known, k);
     const inside = found.ge(0).and(found.lt(array.length)).and(keyAt(found).eq(k));

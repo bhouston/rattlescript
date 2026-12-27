@@ -341,3 +341,25 @@ export function get(map: ReadonlyMap<string, bigint>, k: string): bigint { retur
   expect(() => has(new Map([[1, 1]]), 'a')).toThrow('invalid argument map');
   expect(() => has(new Set(['a']), 'a')).toThrow('invalid argument map');
 });
+
+test('a Set parameter shares no facts with a local Map, whatever its name is', async () => {
+  // The verifier numbers the names that it makes, and one of these was the name of the keys of `m`.
+  const names = Array.from({ length: 10 }, (_, i) => `at${i}`);
+  const report = await check(`
+/** @ensures result === m.get(k) */
+export function get(m: ReadonlyMap<string, string>, k: string): string | undefined { return m.get(k); }
+${names
+  .map(
+    (name) => `/** @requires ${name}.has('b')
+ * @ensures result === 1 */
+export function wrong_${name}(${name}: ReadonlySet<string>): number {
+  const m = new Map<string, string>();
+  const v = get(m, 'b');
+  return 2;
+}`,
+  )
+  .join('\n')}`);
+  expect(report.diagnostics.map((d) => d.message)).toEqual(
+    names.map(() => expect.stringContaining('Postcondition failed')),
+  );
+}, 60_000);
