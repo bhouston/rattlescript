@@ -559,9 +559,9 @@ function created(
   }
   if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))
     return { path: listed(lowering, call.elements, call, name, scope, naming, made, declared), made, checked: true };
-  if (!ts.isCallExpression(call)) return;
   const parse = parsed(lowering, call, name, scope);
   if (parse) return parse;
+  if (!ts.isCallExpression(call)) return;
   const { recordResult: result, object: one } = lowering.signatureOf(call.expression)?.fn ?? {};
   if (result || one) {
     const { expr } = lowering.expression(call, scope, executable, { bind: name });

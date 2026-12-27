@@ -4,7 +4,17 @@ import { afterAll, expect, test } from 'vitest';
 import { z as zod4 } from 'zod';
 import { z as zod3 } from 'zod3';
 import { compile, verify, verifyWithAssumptions, type Options } from '../packages/core/src/verify.js';
-import { differences, forms, holds, outputs, rules, type Library, type Value } from './zod-rules.js';
+import {
+  differences,
+  forms,
+  holds,
+  outputs,
+  rules,
+  waitingDifferences,
+  waitingOutputs,
+  type Library,
+  type Value,
+} from './zod-rules.js';
 
 // Zod schemas as contracts (#501). The fixtures stand in the repository, where `zod` resolves to Zod 4. `zod3` is
 // Zod 3 under another name, which only Node runs here.
@@ -26,6 +36,13 @@ test('every value that Zod 3 or Zod 4 gives has the facts of its rule', () => {
   for (const [name, z] of Object.entries(libraries)) {
     expect(differences(z), name).toEqual([]);
     for (const { rule } of [...rules, ...forms]) expect(outputs(z, rule), `${name} ${rule}`).toBeDefined();
+  }
+});
+
+test('the same holds for parseAsync, also if other code changes the input while it waits', async () => {
+  for (const [name, z] of Object.entries(libraries)) {
+    expect(await waitingDifferences(z), name).toEqual([]);
+    expect(await waitingOutputs(z, 'z.object({ a: z.number().min(1) })', 'replace'), name).toContainEqual({ a: 1 });
   }
 });
 
@@ -785,7 +802,7 @@ export function replaced(exam: z.infer<typeof Exam>): number { exam.scores = [];
   expect(verified).toEqual([]);
   expect(diagnostics.toSorted((a, b) => a.line - b.line).map((d) => d.message)).toEqual([
     'Store the result of a parse in a const',
-    expect.stringContaining('Order.parseAsync is unsupported. Only parse and safeParse of a schema are read'),
+    'Order.parseAsync gives a promise. Read its value with await Order.parseAsync(input)',
     expect.stringContaining('Store the result of a parse in a const before this expression'),
     expect.stringContaining('A parameter with the type of a schema cannot be a pattern'),
     'z.input is the type of a value before the parse, so no rule holds. Use z.infer',
@@ -1055,6 +1072,28 @@ export function f(input: unknown): number { const v = S.parse(input); return v.t
   expect(await defaults('4.1.7', 'v4/index.d.ts')).toBe('read');
   expect(await defaults('4.1.6', 'v3/index.d.ts')).toBe('read');
   expect(await defaults('3.25.76', 'v3/index.d.ts')).toBe('read');
+  // Zod 4 before 4.0.6 reads the input of `parseAsync` again after the wait.
+  const waiting = async (version: string, file: string) => {
+    const folder = 'waits' + version + file.slice(0, 2);
+    const root = join(dir, folder, 'node_modules', 'zod');
+    mkdirSync(join(root, file.slice(0, 2)), { recursive: true });
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'zod', version, types: file }));
+    writeFileSync(
+      join(root, file),
+      declarations.replace('parse(x: unknown): T', '$&; parseAsync(x: unknown): Promise<T>'),
+    );
+    const text = `import { z } from 'zod';
+const S = z.object({ n: z.number().min(1) });
+/** @ensures result >= 1 */
+export async function f(input: unknown): Promise<number> { const v = await S.parseAsync(input); return v.n; }`;
+    const { verified, diagnostics } = await verify([fixture(text, join(folder, 'use.ts'))]);
+    return verified.length ? 'read' : diagnostics[0]!.message.replace(/, which.*/, '');
+  };
+  const early = 'parseAsync is unsupported for Zod 4 before 4.0.6';
+  expect(await waiting('4.0.5', 'v4/index.d.ts')).toBe(early);
+  expect(await waiting('3.25.76', 'v4/index.d.ts')).toBe(early);
+  expect(await waiting('4.0.6', 'v4/index.d.ts')).toBe('read');
+  expect(await waiting('3.25.76', 'v3/index.d.ts')).toBe('read');
   // A patch that is newer than the comparison is read, and the assumptions say so.
   const { assumptions } = await verifyWithAssumptions([join(dir, '4.6.99', 'use.ts')]);
   expect(assumptions.find((a) => a.name === 'parsed')!.trusted.map((one) => one.package)).toEqual([
@@ -1093,4 +1132,99 @@ const S = z.object({ q: z.number().min(1) });
 export const f = async (x: unknown): Promise<number> => S.parse(x).q;`;
   expect(await check(text(1))).toMatchObject({ verified: ['f'], messages: [] });
   expect(await check(text(2))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+const waits = (body: string, params = 'x: unknown') => `import { z } from 'zod';
+const S = z.object({ q: z.number().min(0), a: z.array(z.number().min(1)) });
+const N = z.number().min(1).refine(async (n) => { await null; return n !== 2; });
+const T = z.object({ q: z.number().min(0), then: z.any() });
+/** @ensures result */
+export async function f(${params}): Promise<boolean> { ${body} }`;
+
+test('parseAsync gives the facts after its await, and its rejection is a throw', async () => {
+  for (const [wrong, right] of [
+    ['const p = await S.parseAsync(x); return p.q > 0;', 'const p = await S.parseAsync(x); return p.q >= 0;'],
+    ['const { q } = await S.parseAsync(x); return q > 0;', 'const { q } = await S.parseAsync(x); return q >= 0;'],
+    ['const n = await N.parseAsync(x); return n > 1;', 'const n = await N.parseAsync(x); return n >= 1;'],
+    [
+      'const p = await S.parseAsync(x); await null; return p.q > 0;',
+      'const p = await S.parseAsync(x); await null; return p.q >= 0 && p.a.every((v) => v >= 1);',
+    ],
+    [
+      'const p = await S.safeParseAsync(x); return p.success;',
+      'const p = await S.safeParseAsync(x); return !p.success || p.data.q >= 0;',
+    ],
+    [
+      'try { await S.parseAsync(x); } catch { return false; } return true;',
+      'try { await S.parseAsync(x); } catch { return true; } return true;',
+    ],
+    // The caller can change x between the two.
+    [
+      'const p = await S.parseAsync(x); const r = await S.parseAsync(x); return p.q === r.q;',
+      'const p = await S.parseAsync(x); const r = await S.parseAsync(x); return p.q + r.q >= 0;',
+    ],
+  ] as const) {
+    expect(await check(waits(wrong)), wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+    expect(await check(waits(right)), right).toMatchObject({ verified: ['f'], messages: [] });
+  }
+  expect((await check(waits('await S.parseAsync(x); return true;'))).mayThrow).toHaveLength(1);
+  // Node: 0 is accepted, which breaks `q > 0`, and a bad input is rejected.
+  for (const z of [zod4, zod3 as unknown as typeof zod4]) {
+    const S = z.object({ q: z.number().min(0) });
+    expect(await S.parseAsync({ q: 0 })).toEqual({ q: 0 });
+    await expect(S.parseAsync({ q: -1 })).rejects.toThrow();
+  }
+});
+
+test('other code can change the objects of the caller while parseAsync waits', async () => {
+  const params = 'x: unknown, o: { n: number }';
+  const text = (last: string) => waits(`const n = o.n; const p = await S.parseAsync(x); ${last}`, params);
+  expect(await check(text('return o.n === n;'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  expect(await check(text('return p.q >= 0 || o.n === n;'))).toMatchObject({ verified: ['f'], messages: [] });
+  for (const z of [zod4, zod3 as unknown as typeof zod4]) {
+    const o = { n: 1 };
+    const wrong = async () => {
+      const { n } = o;
+      await z.number().parseAsync(1);
+      return o.n === n;
+    };
+    const result = wrong();
+    o.n = 2;
+    expect(await result).toBe(false);
+  }
+});
+
+test('an await of a parse can stand in an expression that no other code affects', async () => {
+  for (const [body, verified] of [
+    ['return (await S.parseAsync(k)).q >= 0;', true],
+    ['return (await S.parseAsync(k)).q > 0;', false],
+    ['return (await N.parseAsync(k)) >= 1;', true],
+    ['return (await N.parseAsync(k)) > 1;', false],
+    ['let n = 1; n = await N.parseAsync(k); return n >= 1;', true],
+  ] as const)
+    expect((await check(waits(body, 'k: number'))).verified, body).toEqual(verified ? ['f'] : []);
+});
+
+test('other uses of parseAsync have a message', async () => {
+  for (const [body, message] of [
+    ['S.parseAsync(x); return true;', 'S.parseAsync gives a promise. Read its value with await S.parseAsync(x)'],
+    ['const p = S.parseAsync(x); return true;', 'Only a parameter can hold a promise'],
+    ['const [p] = await Promise.all([S.parseAsync(x)]); return true;', 'S.parseAsync gives a promise'],
+    ['return (await S.parseAsync(x)).q >= 0;', 'Give the value a name first'],
+    ['const p = await T.parseAsync(x); return p.q >= 0;', 'T has a field then, which a promise calls'],
+    ['const p = await S.spa(x); return true;', 'Only parse, safeParse, parseAsync and safeParseAsync of a schema'],
+  ] as const) {
+    const { verified, messages } = await check(waits(body));
+    expect(verified, body).toEqual([]);
+    expect(messages, body).toContainEqual(expect.stringContaining(message));
+  }
+  const safe = 'const p = await T.safeParseAsync(x); return !p.success || p.data.q >= 0;';
+  expect((await check(waits(safe))).verified).toEqual(['f']);
+  // Node: the promise calls `then`, so the value has none of the rules.
+  const input = { q: 1, then: (give: (value: unknown) => void) => give({ q: -5 }) };
+  for (const z of [zod4, zod3 as unknown as typeof zod4]) {
+    const T = z.object({ q: z.number().min(0), then: z.any() });
+    expect(await T.parseAsync(input)).toEqual({ q: -5 });
+    expect((await T.safeParseAsync(input)).data!.q).toBe(1);
+  }
 });

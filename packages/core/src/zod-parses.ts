@@ -6,7 +6,7 @@ import { bindPath } from './lower-records.js';
 import { executable, type Lowering, type RecordPath } from './lowering.js';
 import { explain } from './records.js';
 import { fail, location } from './unsupported.js';
-import { inputsIn, isParse, readParse } from './zod-schemas.js';
+import { inputsIn, isParse, parseCall, readParse } from './zod-schemas.js';
 
 export const unnamedParse =
   'Store the result of a parse in a const before this expression, which may not reach the call or evaluates it again';
@@ -14,9 +14,10 @@ export const unnamedParse =
 const compare = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc: left.loc });
 
 /**
- * The value of `Schema.parse(input)` or `Schema.safeParse(input)` under a name. `parse` throws for some inputs, of which
- * nothing is known. Otherwise each field of the result is a new value that meets the rules of the schema. That the
- * library enforces them is trusted, and the assumption report names the schema.
+ * The value of `Schema.parse(input)` or `Schema.safeParse(input)` under a name, or of `await Schema.parseAsync(input)` or
+ * `await Schema.safeParseAsync(input)`. `parse` throws for some inputs, of which nothing is known, and the promise of
+ * `parseAsync` is rejected. Otherwise each field of the result is a new value that meets the rules of the schema. That
+ * the library enforces them is trusted, and the assumption report names the schema.
  */
 export function parsed(
   lowering: Lowering,
@@ -25,15 +26,15 @@ export function parsed(
   scope: Scope,
 ): { path: RecordPath; made: Stmt[] } | undefined {
   const { checker, policy, fn } = lowering;
-  if (!isParse(node, checker)) return;
-  const call = node as ts.CallExpression & { expression: ts.PropertyAccessExpression };
-  const method = call.expression.name.text;
+  const found = parseCall(node, checker);
+  if (!found) return;
+  const { call, method } = found;
   if (lowering.methods)
     fail(call, `Schema.${method} is unsupported in a method of a class. Call it in a top-level function`);
   if (fn.spec || fn.lemma) fail(call, `Schema.${method} is supported only in executable code`);
   if (ts.isOptionalChain(call) || call.arguments.length !== 1 || call.typeArguments)
     fail(call, `Expected Schema.${method}(value) with one argument`);
-  const { part, trusted, facts } = readParse(call, checker, policy);
+  const { part, trusted, facts } = readParse(node, checker, policy);
   const loc = location(call);
   const fresh = (sort: Sort | ArraySort, ensures: Expr[] = [], length?: Expr): ExternalCall => ({
     kind: 'external',
@@ -60,7 +61,7 @@ export function parsed(
     { kind: 'const', name: '#input:' + name, expr: input.expr, loc },
     { kind: 'const', name: accepted, expr: { ...run, spec: { ...run.spec, throws: true } }, loc },
   ];
-  const safe = method === 'safeParse';
+  const safe = method.startsWith('safe');
   const value = safe ? name + '.data' : name;
   // Each input is any value of its type. All arrays of one array of objects have one length.
   const lengths = new Map<string, Expr>();
@@ -107,7 +108,7 @@ export function parsed(
   return { path: { name, sort: shape }, made };
 }
 
-/** `const order = Schema.parse(input)`, `const { total } = Schema.parse(input)` and the same with `safeParse`. */
+/** `const order = Schema.parse(input)`, `const { total } = Schema.parse(input)` and the same with the other methods. */
 export function parsedLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   let node = d.initializer!;
   while (ts.isParenthesizedExpression(node)) node = node.expression;

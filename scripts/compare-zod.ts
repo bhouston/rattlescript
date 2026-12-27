@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sharesDefaults } from '../packages/core/src/zod-schemas.js';
-import { differences, forms, outputs, rules, type Library } from '../tests/zod-rules.js';
+import { losesRules, sharesDefaults } from '../packages/core/src/zod-schemas.js';
+import { differences, forms, outputs, rules, waitingDifferences, type Library } from '../tests/zod-rules.js';
 
 const wanted = process.argv.slice(2);
 const listed = JSON.parse(execFileSync('npm', ['view', 'zod', 'versions', '--json'], { encoding: 'utf8' })) as string[];
@@ -43,7 +43,11 @@ try {
         continue;
       }
       const file = entry === './v3' || (entry === '.' && version.startsWith('3.')) ? 'v3/' : 'v4/';
-      const found = differences(z, sharesDefaults({ file, version }) ? /\.default\(\[\]\)/ : undefined);
+      const refused = sharesDefaults({ file, version }) ? /\.default\(\[\]\)/ : undefined;
+      const found = [
+        ...differences(z, refused),
+        ...(losesRules({ file, version }) ? [] : await waitingDifferences(z, refused)),
+      ];
       const missing = [...rules, ...forms].filter(({ rule }) => !outputs(z, rule));
       failed += found.length;
       console.log(
