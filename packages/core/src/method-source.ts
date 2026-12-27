@@ -5,7 +5,7 @@ import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { ClassInputs } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
-import { hiddenMisfits } from './undone-checks.js';
+import { hiddenMisfits, unsetNames } from './undone-checks.js';
 import { locate } from './unsupported.js';
 import type { UnsetField } from './early-reads.js';
 import type { OtherMap, SeenAs, WrongStore } from './wrong-stores.js';
@@ -81,6 +81,8 @@ export function misfitsOf(
   diagnostics: readonly ts.Diagnostic[],
   /** Why `new` can leave a field without a value. */
   unset: UnsetField,
+  /** What {@link unsetNames} finds in the files of the program. */
+  passed: ReadonlyMap<ts.Symbol, string>,
   /** The line of an offset, as the user wrote it. */
   lineOf: (offset: number) => number,
 ): Misfit[] {
@@ -90,7 +92,7 @@ export function misfitsOf(
     const message = typeof messageText === 'string' ? messageText : messageText.messageText;
     return { start, end, message, ...mayFit(source, start, end, checker) };
   });
-  const hidden = hiddenMisfits(source, { checker, unset }).map(({ store, by, message, nullable }): Misfit => {
+  const hidden = hiddenMisfits(source, { checker, unset, passed }).map(({ store, by, message, nullable }): Misfit => {
     const change = by && `, and the code that line ${lineOf(by.getStart())} runs can change it after a check. `;
     return {
       start: store.getStart(),
@@ -219,7 +221,8 @@ export class MethodSources {
       const types = linked.getTypeChecker();
       const line = (offset: number) => this.line(file, origin(offset));
       const unset: UnsetField = (...field) => this.unsetField?.(...field);
-      return misfitsOf(source, types, linked.getSemanticDiagnostics(source), unset, line).map((misfit) => ({
+      const passed = unsetNames([source], types, unset);
+      return misfitsOf(source, types, linked.getSemanticDiagnostics(source), unset, passed, line).map((misfit) => ({
         ...misfit,
         start: origin(misfit.start),
         end: origin(misfit.end),
