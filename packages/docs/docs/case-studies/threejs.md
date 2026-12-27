@@ -8,7 +8,7 @@ Three.js methods usually write their result into a vector you pass in, which avo
 
 The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72). We proposed [one correction upstream](https://github.com/mrdoob/three.js/pull/36146), described [below](#parameters-that-only-look-optional). No fix has been accepted there, and we do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target.
 
-The solver results and counts on this page are from RattleScript 0.0.14.
+The solver results and counts on this page are from RattleScript 0.0.15.
 
 ## Two results you can reproduce
 
@@ -175,7 +175,7 @@ The expected result is `5 1`. Upstream copies the new start first, which overwri
 
 ## How much of Three.js was checked
 
-RattleScript verifies **882 of 3,909 eligible declarations (22.6%)** on the fork. Of these, 376 are among the 541 functions and methods in `src/math` (69.5%). Outside math, it verifies 409 of 3,178 functions and methods. It also verifies 97 of 190 accessors. Constructors, static members and members with computed names are not counted.
+RattleScript verifies **881 of 3,909 eligible declarations (22.5%)** on the fork. Of these, 376 are among the 541 functions and methods in `src/math` (69.5%). Outside math, it verifies 408 of 3,178 functions and methods. It also verifies 97 of 190 accessors. Constructors, static members and members with computed names are not counted.
 
 Read those figures with these limits in mind:
 
@@ -187,7 +187,7 @@ Read those figures with these limits in mind:
 
 ## What was not proved
 
-- The other 3,027 eligible declarations, which include most of the code outside math.
+- The other 3,028 eligible declarations, which include most of the code outside math.
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
 - That the fork is free of the remaining problems. The Bézier error and the scene graph cycle are open there.
