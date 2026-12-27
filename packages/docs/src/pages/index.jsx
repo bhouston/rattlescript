@@ -82,7 +82,7 @@ const comparison = [
     [
       ['Models floating-point rounding', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
       ['Models NaN and Infinity', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
-      ['Verifies the contents of split() results', null, 'Yes', 'No', 'No', 'No', 'No', 'No'],
+      ['Verifies the contents of split() results', null, 'Yes', 'Partial', 'No', 'No', 'No', 'No'],
       ['Proves that loops end', null, 'Yes', 'Yes', 'Optional', 'Yes', 'No', 'No'],
       ['Gives a failing input', null, 'Yes', 'No', 'Yes', 'Yes', 'Yes', 'No'],
       ['Writes a regression test', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
