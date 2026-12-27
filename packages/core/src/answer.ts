@@ -473,7 +473,7 @@ export class Answering {
         const search = async (facts: Bool[], resources: number) => {
           const other = new this.ctx.Solver();
           limitSolver(other, resources, timeoutMs);
-          other.add(solver.assertions(), ...facts);
+          other.add(...facts);
           const outcome = await attempt('retry', resources, () => other.check(), other);
           if (outcome === 'sat') retry = other;
           else other.release();
@@ -483,7 +483,7 @@ export class Answering {
         // The length of such a string is a constant, so nothing is hard about it.
         const short =
           problem.relaxed.length && texts.length && !tape && !q.expectSat
-            ? await search(texts, resourceLimits.restricted)
+            ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
         let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
         if (filled) limitSolver(solver, budget, timeoutMs);
@@ -507,6 +507,31 @@ export class Answering {
           problem.refuted.set(...q.candidate!);
           solver.pop();
           continue;
+        }
+        // Z3 turns a fact about a float64 into bits, which can take all the steps even if the goal does not depend on it.
+        // So try without the facts about those that the goal does not name. Only unsat proves something there. For a
+        // violation, all facts have to hold, and NaN is the simplest value for a fact about a cut to a whole number. Then
+        // try with all facts and any value. After push() Z3 solves incrementally, which can take a hundred times the
+        // steps of a new solver.
+        if (status === 'unknown' && !q.expectSat) {
+          const fresh = Math.min(budget, resourceLimits.fresh);
+          const all = [...solver.assertions()];
+          const named = unknownFloats(q.formula);
+          const others = unknownFloats(this.ctx.And(...all)).filter((z) => !named.some((x) => x.eqIdentity(z)));
+          if (others.length) {
+            const about = (fact: Bool) => !unknownFloats(fact).some((z) => others.some((x) => x.eqIdentity(z)));
+            status = await search(all.filter(about), fresh);
+            if (status === 'sat') {
+              retry!.release();
+              retry = undefined;
+              const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
+              const chosen = others.map((z): [Z3Expr, Z3Expr] => [z, nan]);
+              const facts = all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
+              status = await search([...facts, ...others.map((z) => z.eq(nan))], fresh);
+              if (status === 'unsat') status = 'unknown';
+            }
+          }
+          if (status === 'unknown') status = await search(all, fresh);
         }
         // Without an answer, try a concrete violation at unit inputs or at the
         // precondition witness, then with every array parameter at most three
@@ -537,7 +562,7 @@ export class Answering {
           if (floating) restrictions.push([]);
           for (const facts of restrictions) {
             const outcome = await search(
-              facts,
+              [...solver.assertions(), ...facts],
               facts.length ? resourceLimits.restricted : Math.min(budget, resourceLimits.retry),
             );
             if (outcome === 'sat' || (outcome === 'unsat' && !facts.length)) {
