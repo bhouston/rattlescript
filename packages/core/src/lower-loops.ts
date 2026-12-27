@@ -123,11 +123,15 @@ function loop(
     if (!invariants.length) {
       const { index, sort, limit, guesses } = candidate;
       inferred.invariant = candidate.bounds;
+      // Ahead of the other guesses, whose number is limited.
+      candidates.push(...candidate.relations);
       const found = guess(index, sort, limit, scope, body, fn, candidate.down, guesses);
       candidates.push(...found.guesses);
       filled.push(...found.filled);
       const loc = location(node);
       if (candidate.start) before.push({ kind: 'const', name: start, expr: { kind: 'var', name: index, loc }, loc });
+      for (const { name, of } of candidate.entry)
+        before.push({ kind: 'const', name, expr: { kind: 'var', name: of, loc }, loc });
     }
     if (!invariants.length || counter) invariants.push(candidate.invariant);
     if (!decreases) {

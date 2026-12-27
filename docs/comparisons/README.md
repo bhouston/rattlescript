@@ -29,7 +29,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Objects and arrays in async functions, `Promise.all`              | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/rattlescript/issues/894) |
 | `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
 | Iterating a local `Map` or `Set`                                  | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
-| Linear loop invariants                                            | Theorem suggests them. RefScript infers refinements                  | [#502](https://github.com/bhouston/rattlescript/issues/502) |
+| Loop invariants for steps that are not constant                   | Theorem suggests them. RefScript infers refinements                  | [#997](https://github.com/bhouston/rattlescript/issues/997) |
 | Arrays, optional fields and unions in Zod schemas, Effect schemas | Theorem                                                              | [#910](https://github.com/bhouston/rattlescript/issues/910) |
 | Lemmas about specification functions outside `.rts` files         | LemmaScript, esverify                                                | [#993](https://github.com/bhouston/rattlescript/issues/993) |
 | Proofs checked by a small kernel                                  | formver-ts, and LemmaScript with Lean                                | [#503](https://github.com/bhouston/rattlescript/issues/503) |
