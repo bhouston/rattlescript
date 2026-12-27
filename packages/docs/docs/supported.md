@@ -416,7 +416,7 @@ export function step(d: Dir): number {
 | Feature                                               | Status      | Notes                                                                                                                                                                                                                                                                                                                                |
 | ----------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Reading `xs[i]`                                       | Supported   | The index must be provably valid, or the check reports `Array index out of bounds`.                                                                                                                                                                                                                                                  |
-| `map`, `filter`, `every`, `some`, `find`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks).                                                                                                                                                                                                                                                                         |
+| `map`, `filter`, `every`, `some`, `find`, `findIndex` | Supported   | With [inline arrow callbacks](rts.md#check-array-callbacks), or the name of a [function inside the function](#functions-inside-functions).                                                                                                                                                                                           |
 | `includes`, `indexOf`, `slice`, array spread          | Supported   | Without a start position for a search. See [the rules](rts.md#search-copy-and-join-arrays).                                                                                                                                                                                                                                          |
 | `reduce`                                              | Partial     | Needs an initial value, and usually an [`invariant`](rts.md#fold-an-array-with-reduce).                                                                                                                                                                                                                                              |
 | Building a local array with `push`                    | Partial     | Usually needs [loop invariants](rts.md#build-an-array-with-push).                                                                                                                                                                                                                                                                    |
@@ -489,12 +489,12 @@ export function escapeChar(char: string): string {
 | `async` and `await`                 | Partial     | [Async functions](#async-functions) that hold numbers, bigints, booleans and strings, and take promises of them.                                                                                                  |
 | Generators                          | Unsupported | Checked functions return one value.                                                                                                                                                                               |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                              |
-| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`. Put types on the parameters and the result. A type on `f` itself is not supported.                                                                             |
+| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result and none on `f` itself. Also [inside a function](#functions-inside-functions).                                     |
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                            |
 | Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                              |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                                                                                                           |
-| Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions.                                                                                                   |
-| Closures and nested functions       | Unsupported | Inline array callbacks are the exception.                                                                                                                                                                         |
+| Function parameters                 | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters), in top-level functions. A call can [pass one](#pass-a-function).                                                          |
+| Closures and nested functions       | Partial     | [With one expression as the body](#functions-inside-functions), which can read the variables around it. Not as a result or a stored value.                                                                        |
 | `var`                               | Partial     | Where it behaves [like `let`, or like a constant](#variables-declared-with-var) at the top level. Not in `.rts` files.                                                                                            |
 | Module-level `let`                  | Unsupported | A function cannot use one. Module-level constants work in the default mode.                                                                                                                                       |
 | `Math`                              | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.                                                                                        |
@@ -803,14 +803,66 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 }
 ```
 
-**`@pure test` is a requirement on every caller, and RattleScript does not check it.** It says that `test` changes nothing, always returns, and gives the same result for the same arguments. The same number means the same for `Object.is`, and an array argument is the same while its contents are. A caller that passes `() => Math.random() < 0.5` or a function that counts its calls breaks the contract, and then nothing holds that was proved. Without `@pure`, a function with such a parameter is an error.
+**`@pure test` is a requirement on every caller.** RattleScript checks it where a [checked function passes the function](#pass-a-function), and for no other caller. It says that `test` changes nothing, always returns, and gives the same result for the same arguments. The same number means the same for `Object.is`, and an array argument is the same while its contents are. A caller that passes `() => Math.random() < 0.5` or a function that counts its calls breaks the contract, and then nothing holds that was proved. Without `@pure`, a function with such a parameter is an error.
 
 Nothing else is known of the function, so a proof holds for each one that callers may pass. Contracts can call it too, also in `forall`, `exists` and array callbacks.
 
 - **Arguments and results** can be `number`, `int`, `bigint`, `boolean`, `string` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A result can also be `void`, for a call as a statement.
 - **Literal types** such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
-- **Unsupported:** optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method or to a function that calls it, methods of classes, and `.rts` files. Checked code cannot call a function that takes one.
+- **A requirement on the function** is a `@requires` that calls it, as in `@requires g(x) > x` or `@requires forall(0, n, (i) => g(i) >= 0)`. A caller has to prove it for the function that it passes.
+- **Unsupported:** optional and rest parameters, a parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.rts` files.
 - **Passing it on.** A function parameter that can be `undefined` needs no `@pure` if the function does not use it, or only passes it on to a [trusted function](contracts.md#trust-a-function-of-your-own) or to another such parameter. The same holds for a field of a parameter, as in `toDate(date, options?.in)`.
+
+### Pass a function
+
+A checked function can call a function that takes a function. The proof of the callee holds for every function that changes nothing, always returns and gives the same result for the same arguments, so the caller has to pass one that RattleScript can see to be such a function:
+
+```ts
+/**
+ * @pure g
+ * @ensures result === g(g(x))
+ */
+export function twice(g: (n: bigint) => bigint, x: bigint): bigint {
+  return g(g(x));
+}
+
+/** @ensures result === x + 2n * step */
+export function forward(x: bigint, step: bigint): bigint {
+  return twice((n) => n + step, x);
+}
+```
+
+The argument can be:
+
+- **An arrow function** whose body is one expression. It computes with its parameters, literals, and the numbers, bigints, booleans and strings of the function around it, with arithmetic, comparisons, `&&`, `||`, `??` and `? :`. It reads a variable such as `step` as it is at the call.
+- **The name of a function** with such a body: a [function inside the function](#functions-inside-functions), or a checked function of the module that reads only its parameters.
+- **A function parameter of the caller** that its own contract names with `@pure`, of the same type.
+
+The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, also if the caller requires that `x` is not zero, and a result that has to be an `int` must be a safe integer for every argument.
+
+Anything else is rejected: a call, also of `Math` and of a checked function, a read of an array or a field, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions. A function type with an array argument or without a result cannot be passed, and neither can a promise.
+
+### Functions inside functions
+
+A function can declare a function and call it. The body is one expression, or one `return` of an expression:
+
+```ts
+/** @ensures result === n + 2n */
+export function next(n: bigint): bigint {
+  let step = 1n;
+  const add = (k: bigint): bigint => k + step;
+  step = 2n;
+  return add(n);
+}
+```
+
+A call is checked as the body, with each argument evaluated once and before it. So the function reads a variable as it is when the call runs, here `step` after the assignment. It can call checked functions and other functions inside the function, and throw through them.
+
+- **Forms:** `const f = (k) => e`, `const f = function (k) { return e; }`, a function declaration, which can stand below its calls, and an arrow function that is called where it is written. An arrow function in a method can read `this`.
+- **Array methods** take the name of a `const` with an arrow function where they take an [inline arrow callback](rts.md#check-array-callbacks), as in `xs.filter(isBig)`.
+- **A call needs every argument.** Parameters are simple names without defaults, and take numbers, bigints, booleans and strings. An array, a `Map` or a `Set` of the function around it is read by its name.
+- **Unsupported:** statements in the body, an assignment or `++` in the body, a function that calls itself or that calls another which calls it, `async` functions and generators, type parameters, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, two function declarations of one name in a function, and [isolated checks](classes.md#check-class-methods-in-isolation).
+- **Only calls and those arguments use the name.** A function cannot be returned, stored in a `let`, an array or a field, or get a second name.
 
 ## Classes
 

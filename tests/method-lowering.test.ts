@@ -2556,7 +2556,7 @@ function receiver(v) { return this.x; }
     ['a missing argument', 'return clamp(1, 2) > 0;', 'Expected every argument of clamp'],
     ['a receiver', 'return receiver(1) > 0;', 'this is unsupported outside a class'],
     ['a module variable', 'return count(1) > 0;', 'Assignment only supported'],
-    ['a nested function', 'return nested(1) > 0;', 'FunctionDeclaration'],
+    ['a nested function', 'return nested(1) > 0;', 'Expected a synchronous top-level function: inner'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Point.change')).rejects.toThrow(message);
   });

@@ -175,9 +175,18 @@ test.each([
   ],
   ['named like a parameter', 'var xs = xs; return 1;', 'The var xs is declared again'],
   ['named arguments', 'var arguments = 1; return 1;', "Invalid use of 'arguments'"],
-  ['with a nested function', 'var x = 1; function g() { return x; } return 1;', 'Unsupported statement'],
+  [
+    'with a nested function that has statements',
+    'var x = 1; function g() { const y = x; return y; } return g();',
+    'has to be one expression',
+  ],
+  [
+    'that a nested function reads too early',
+    'var y = g(); var x = 1; function g() { return x; } return y;',
+    "Unknown or unsupported variable 'x'",
+  ],
   ['named like a nested function', 'var x = 1; function x() {} return 1;', "Duplicate identifier 'x'"],
-  ['in a closure', 'var x = 1; const g = () => x; return g();', 'Unsupported expression: ArrowFunction'],
+  ['in a closure that is stored', 'var x = 1; let g = () => x; return g();', 'It cannot be stored in another way'],
   ['in for...of', 'for (var x of xs) {} return 1;', 'Expected for (const x of xs)'],
   [
     'in a callback',
