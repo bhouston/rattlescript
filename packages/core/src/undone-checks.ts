@@ -3,8 +3,8 @@ import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn } from './extensions.js';
-import { changed, changers, reassigned } from './field-types.js';
-import { memberKey, storing, unwrap, wrapper } from './module-writes.js';
+import { changed, changers } from './field-types.js';
+import { memberKey, storing, wrapper } from './module-writes.js';
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
@@ -24,16 +24,10 @@ interface Context {
 }
 
 /** The expressions that can give a value its result, also through a variable without a type. */
-function sources(
-  value: ts.Expression,
-  checker: ts.TypeChecker,
-  /** Leave out the operands of `+`, whose result is a number or a string also if an operand is undefined. */
-  asIs = false,
-  seen = new Set<ts.Node>(),
-): ts.Expression[] {
+function sources(value: ts.Expression, checker: ts.TypeChecker, seen = new Set<ts.Node>()): ts.Expression[] {
   if (seen.has(value)) return [];
   seen.add(value);
-  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, asIs, seen));
+  const inner = (...values: ts.Expression[]) => values.flatMap((x) => sources(x, checker, seen));
   // A cast is trusted.
   if (ts.isParenthesizedExpression(value) && !ts.getJSDocType(value)) return inner(value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
@@ -41,9 +35,9 @@ function sources(
   if (ts.isBinaryExpression(value) && ['??', '||'].includes(value.operatorToken.getText())) return inner(value.right);
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
-    if (operator === '&&' || (operator === '+' && !asIs)) return inner(value.left, value.right);
+    if (['&&', '&&=', '+'].includes(operator)) return inner(value.left, value.right);
     // Any other operator gives a new number, string or boolean.
-    return [',', '=', '&&=', '||=', '??='].includes(operator) ? inner(value.right) : [];
+    return [',', '=', '||=', '??='].includes(operator) ? inner(value.right) : [];
   }
   const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
   if (variable && ts.isVariableDeclaration(variable) && variable.initializer && !ts.getJSDocType(variable))
@@ -58,37 +52,43 @@ const passing = new Set(['+', '&&', '||', '??', ',', '=']);
 interface Result {
   value: ts.Expression;
   defined: boolean;
+  /** Whether the code uses what a promise gives, and not the promise. */
+  awaited: boolean;
 }
 
 /** The calls and getters that can give a value its result, also through a variable. */
 function results(
   value: ts.Expression,
   checker: ts.TypeChecker,
-  defined = false,
-  seen = [new Set<ts.Node>(), new Set<ts.Node>()] as const,
+  { defined, awaited } = { defined: false, awaited: false },
+  seen: (readonly [ts.Node, boolean, boolean])[] = [],
 ): Result[] {
-  const visited = seen[defined ? 1 : 0];
-  if (visited.has(value)) return [];
-  visited.add(value);
-  const inner = (...values: ts.Expression[]) => values.flatMap((x) => results(x, checker, defined, seen));
+  if (seen.some(([v, d, a]) => v === value && d === defined && a === awaited)) return [];
+  seen.push([value, defined, awaited]);
+  const as = (how: Omit<Result, 'value'>, ...values: ts.Expression[]) =>
+    values.flatMap((x) => results(x, checker, how, seen));
+  const inner = (...values: ts.Expression[]) => as({ defined, awaited }, ...values);
+  // `??` replaces an object that is missing, but nothing in it.
+  const within = (...values: ts.Expression[]) => as({ defined: false, awaited: false }, ...values);
   // A cast is trusted.
   if (ts.isAssertionExpression(value) || (ts.isParenthesizedExpression(value) && ts.getJSDocType(value))) return [];
-  if (wrapper(value) || ts.isAwaitExpression(value)) return inner(value.expression);
+  if (wrapper(value)) return inner(value.expression);
+  if (ts.isAwaitExpression(value)) return as({ defined, awaited: true }, value.expression);
   if (ts.isConditionalExpression(value)) return inner(value.whenTrue, value.whenFalse);
-  if (ts.isArrayLiteralExpression(value)) return inner(...value.elements);
+  if (ts.isArrayLiteralExpression(value)) return within(...value.elements);
   if (ts.isObjectLiteralExpression(value))
-    return inner(...value.properties.flatMap((p) => (ts.isPropertyAssignment(p) ? p.initializer : [])));
+    return within(...value.properties.flatMap((p) => (ts.isPropertyAssignment(p) ? p.initializer : [])));
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
     if (!passing.has(operator)) return [];
-    const kept = (side: ts.Expression) => results(side, checker, true, seen);
-    // `undefined + 1` is a number, and `undefined + 'a'` a string.
-    if (operator === '+') return [...kept(value.left), ...kept(value.right)];
-    return [...(['??', '||'].includes(operator) ? kept(value.left) : inner(value.left)), ...inner(value.right)];
+    // In `await (p() ?? 2)`, a promise is there, so `??` does not replace what it gives.
+    const left =
+      ['??', '||'].includes(operator) && !awaited ? as({ defined: true, awaited }, value.left) : inner(value.left);
+    return [...left, ...inner(value.right)];
   }
   const variable = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
   if (variable && ts.isVariableDeclaration(variable)) return variable.initializer ? inner(variable.initializer) : [];
-  return [{ value, defined }];
+  return [{ value, defined, awaited }];
 }
 
 /** The function that a call or a getter runs, with the declaration that says what it returns. */
@@ -114,7 +114,6 @@ function called(value: ts.Expression, checker: ts.TypeChecker) {
   }
 }
 
-const nil = ts.TypeFlags.Undefined | ts.TypeFlags.Null;
 const primitive =
   ts.TypeFlags.NumberLike |
   ts.TypeFlags.StringLike |
@@ -205,108 +204,29 @@ function unsetField(read: ts.Expression, { checker, unset }: Context): string | 
   return unset(cls.getSourceFile().fileName, cls.name.text, symbol!.name);
 }
 
-/** The results of `typeof` for the values of a type, or undefined if any is possible. */
-function typeofs(type: ts.Type): Set<string> | undefined {
-  const found = new Set<string>();
-  for (const part of type.isUnion() ? type.types : [type]) {
-    const name = [
-      [ts.TypeFlags.NumberLike, 'number'],
-      [ts.TypeFlags.StringLike, 'string'],
-      [ts.TypeFlags.BooleanLike, 'boolean'],
-      [ts.TypeFlags.BigIntLike, 'bigint'],
-      [ts.TypeFlags.ESSymbolLike, 'symbol'],
-      [ts.TypeFlags.Undefined, 'undefined'],
-      [ts.TypeFlags.Null, 'object'],
-    ].find(([flag]) => part.flags & (flag as ts.TypeFlags))?.[1] as string | undefined;
-    if (name) found.add(name);
-    // An object type such as `{}` or `{ length: number }` also accepts a number or a string.
-    else return;
-  }
-  return found;
-}
-
-const exits = (node: ts.Statement): boolean =>
-  ts.isBlock(node) ? node.statements.some(exits) : ts.isReturnStatement(node) || ts.isThrowStatement(node);
-
-/**
- * Whether a call by an overload never gets to a place in the function, because of a check such as `typeof a === 'number'`
- * before it. Without a place, it is the end of the function.
- */
-function unreachable(
-  fn: ts.SignatureDeclaration & { body?: ts.Node },
-  declared: ts.SignatureDeclaration,
-  checker: ts.TypeChecker,
-  place?: ts.Node,
-) {
-  if (fn === declared) return false;
-  const kinds = (name: ts.Identifier) => {
-    const at = checker.getSymbolAtLocation(name)?.valueDeclaration;
-    const index = fn.parameters.findIndex((p) => p === at);
-    const [own, given] = [fn.parameters[index], declared.parameters[index]];
-    if (!own || !given || own.initializer || own.dotDotDotToken || given.dotDotDotToken || reassigned(name)) return;
-    // The type of an optional parameter includes undefined.
-    return typeofs(checker.getTypeAtLocation(given.name));
-  };
-  /** Whether the types of the overload exclude that a test has a result. */
-  const excludes = (given: ts.Expression, holds: boolean): boolean => {
-    const test = unwrap(given);
-    if (ts.isPrefixUnaryExpression(test))
-      return test.operator === ts.SyntaxKind.ExclamationToken && excludes(test.operand, !holds);
-    if (!ts.isBinaryExpression(test)) return false;
-    const operator = test.operatorToken.getText();
-    if (operator === (holds ? '&&' : '||')) return excludes(test.left, holds) || excludes(test.right, holds);
-    if (!['===', '==', '!==', '!='].includes(operator)) return false;
-    if (!ts.isTypeOfExpression(test.left) || !ts.isStringLiteralLike(test.right)) return false;
-    const name = unwrap(test.left.expression);
-    const found = ts.isIdentifier(name) && kinds(name);
-    if (!found) return false;
-    const has = found.has(test.right.text);
-    return operator.startsWith('=') === holds ? !has : has && found.size === 1;
-  };
-  const passed = (statements: readonly ts.Statement[]) =>
-    statements.some((s) => ts.isIfStatement(s) && exits(s.thenStatement) && excludes(s.expression, false));
-  if (!place) return !!fn.body && ts.isBlock(fn.body) && passed(fn.body.statements);
-  for (let at = place; at !== fn; at = at.parent) {
-    const { parent } = at;
-    if (ts.isIfStatement(parent) && at !== parent.expression)
-      if (excludes(parent.expression, at === parent.thenStatement)) return true;
-    if (ts.isConditionalExpression(parent) && at !== parent.condition)
-      if (excludes(parent.condition, at === parent.whenTrue)) return true;
-    if (ts.isBlock(parent) && passed(parent.statements.filter((s) => s.end <= at.pos))) return true;
-  }
-  return false;
-}
-
 /** The type of a value that a function returns although its declared type says something else. */
 function wrongResult(
-  { value, defined }: Result,
+  { value, defined: replaced, awaited }: Result,
   context: Context,
-  seen = [new Set<ts.Node>(), new Set<ts.Node>()] as const,
+  /** The functions on the way here, each with the overload of the call. */
+  seen: (Omit<Result, 'value'> & { fn: ts.Node; declared: ts.Node | undefined })[] = [],
 ): string | undefined {
   const { checker } = context;
   const { fn, declared } = called(value, checker) ?? {};
-  const visited = seen[defined ? 1 : 0];
-  if (!fn?.body || visited.has(fn) || ('asteriskToken' in fn && fn.asteriskToken)) return;
-  visited.add(fn);
+  if (!fn?.body || ('asteriskToken' in fn && fn.asteriskToken)) return;
   const signature = checker.getSignatureFromDeclaration(declared as ts.SignatureDeclaration);
   if (!signature) return;
   const awaits = !!(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async);
+  // `??` replaces no promise of an async function, whatever is in it.
+  const defined = replaced && (!awaits || awaited);
+  if (seen.some((s) => s.fn === fn && s.declared === declared && s.defined === defined && s.awaited === awaited))
+    return;
+  seen.push({ fn, declared, defined, awaited });
   const typeOf = (type: ts.Type) => (awaits && checker.getAwaitedType(type)) || type;
   const target = typeOf(checker.getReturnTypeOfSignature(signature));
   if (target.flags & ts.TypeFlags.Void) return;
-  // The type parameters of an overload are not those of the function, so only the other types can be compared.
-  const generic = declared !== fn && !!(signature.typeParameters ?? fn.typeParameters);
-  const fits = (type: ts.Type) =>
-    generic
-      ? (type.isUnion() ? type.types : [type]).every(
-          (part) => !(part.flags & (primitive | nil)) || checker.isTypeAssignableTo(part, target),
-        )
-      : checker.isTypeAssignableTo(type, target);
-  const wrong = (result: ts.Expression | undefined, at: ts.Node): string | undefined => {
-    if (unreachable(fn, declared!, checker, at)) return;
-    const arms = result && unwrap(result);
-    if (arms && ts.isConditionalExpression(arms) && declared !== fn)
-      return wrong(arms.whenTrue, arms.whenTrue) ?? wrong(arms.whenFalse, arms.whenFalse);
+  const fits = (type: ts.Type) => checker.isTypeAssignableTo(type, target);
+  const wrong = (result: ts.Expression | undefined): string | undefined => {
     if (!result && defined) return;
     const given = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
     const type = defined ? checker.getNonNullableType(given) : given;
@@ -314,30 +234,26 @@ function wrongResult(
     const plain = result && plainValue(result, target, checker);
     if (plain) return checker.typeToString(plain);
     if (result && !defined && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
-      if (sources(result, checker, true).some((read) => unsetField(read, context))) return 'undefined';
-    for (const inner of result ? results(result, checker, defined) : []) {
+      if (sources(result, checker).some((read) => unsetField(read, context))) return 'undefined';
+    for (const inner of result ? results(result, checker, { defined, awaited: awaits || awaited }) : []) {
       const found = wrongResult(inner, context, seen);
       if (found) return found;
     }
   };
   const visit = (node: ts.Node): string | undefined =>
     ts.isReturnStatement(node)
-      ? wrong(node.expression, node)
+      ? wrong(node.expression)
       : ts.isFunctionLike(node)
         ? undefined
         : ts.forEachChild(node, visit);
-  if (!ts.isBlock(fn.body)) return wrong(fn.body, fn.body);
+  if (!ts.isBlock(fn.body)) return wrong(fn.body);
   // TypeScript also asks for a `return` if the declared result includes undefined.
   const allows = (type: ts.Type) => !awaits && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
   // It does not ask if only the function itself allows undefined, and not its overload or the type of its variable.
   const own = declared !== fn && checker.getSignatureFromDeclaration(fn as ts.SignatureDeclaration);
   const empty = (type: ts.Type) => checker.isTypeAssignableTo(checker.getUndefinedType(), typeOf(type));
   const silent =
-    own &&
-    !unreachable(fn, declared!, checker) &&
-    fn.flags & ts.NodeFlags.HasImplicitReturn &&
-    empty(checker.getReturnTypeOfSignature(own)) &&
-    !empty(target);
+    own && fn.flags & ts.NodeFlags.HasImplicitReturn && empty(checker.getReturnTypeOfSignature(own)) && !empty(target);
   const ends = !defined && (silent || (!allows(target) && endsWithout(fn, checker)));
   return visit(fn.body) ?? (ends ? 'undefined' : undefined);
 }
@@ -439,7 +355,7 @@ export function hiddenIn(
       message: `a value of type ${checker.typeToString(plain)} is no object of type ${checker.typeToString(target)}`,
       nullable: false,
     });
-  for (const result of results(value, checker, added)) {
+  for (const result of results(value, checker, { defined: added, awaited: false })) {
     const type = wrongResult(result, context);
     if (type)
       found.push({
@@ -449,7 +365,7 @@ export function hiddenIn(
       });
   }
   if (!added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target))
-    for (const read of sources(value, checker, true)) {
+    for (const read of sources(value, checker)) {
       const unset = unsetField(read, context);
       if (unset) found.push({ store: node, message: unset, nullable: false });
     }

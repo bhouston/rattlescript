@@ -667,10 +667,12 @@ test.each([
   ['size!: number;', 'constructor(from: Shape) { this.other = from.size; }', false],
   ['size!: number;', 'constructor() { this.size = 2; }\n  copy() { this.other = this.size; }', true],
   ['size!: number;', 'copy() { this.size = 2; this.other = this.size; }', true],
+  ['size!: number;', 'copy() { this.other = (this.size &&= 1); }', false],
   ['size!: number;', 'copy() { this.other = this.size ?? 1; }', true],
   ['size: number = 2;', 'copy() { this.other = this.size; }', true],
   ['size!: number;', 'copy() { this.other *= this.size; this.other -= this.size; this.other += this.size; }', true],
-  ['size!: number;', 'copy() { this.other = this.size * 2 + this.size; }', true],
+  ['size!: number;', 'copy() { this.other = this.size * 2 + this.size; }', false],
+  ['size!: number;', 'copy() { this.other = this.size * 2 - this.size; }', true],
   ['size!: number;', 'get() { return this.size; }\n  copy() { const n = this.get() ?? 1; this.other = n; }', true],
   [
     'size!: number;',
@@ -752,6 +754,7 @@ export function change(style: Style, more: Style) { Object.assign(style, more); 
 test.each([
   ['Shape.prototype', ['f']],
   ['new Shape()', []],
+  ['({} as typeof Shape).prototype', []],
 ])('looks at the object that Object.assign changes: %s', async (object, expected) => {
   const files = {
     'shape.ts': 'export class Shape { other: number = 1; }\n',
@@ -774,53 +777,77 @@ export function f(o: Shape): number { return o.size; }
   expect((await run({ 'main.ts': code('2') })).verified).toEqual(['f']);
 });
 
-// The type parameters of an overload are not those of the function.
 test.each([
-  ['function v<T>(a: T): T;', 'function v<T>(a: T, b?: T): T { return b ?? a; }', true],
+  ['function v(a: number): number;', 'function v(a: number, b?: number): number { return b ?? a; }', true],
+  ['function v<T>(a: T): number;', 'function v<T>(a: T): unknown { return [a]; }', false],
   ['function v<T>(a: T): T;', 'function v<T>(a: T, b?: T): T | undefined { return b; }', false],
   ['function v<T>(a: T): T;', 'function v<T>(a: T, b?: T): T | undefined { if (b) return a; }', false],
   ['function v<T>(a: T): T;', 'function v<T>(a: T, b?: T): T | undefined { return b ? a : undefined; }', false],
-])('compares the results of a generic function with an overload: %s %s', async (head, fn, valid) => {
+])('compares the results of a function with an overload: %s %s', async (head, fn, valid) => {
   const code = `${head}\n${fn}\n${shape('size = 1;', 'set() { this.other = v(1); }')}`;
   expect((await run({ 'main.ts': code })).verified.includes('Shape.read')).toBe(valid);
 });
 
-// A call by one overload does not get to the returns for the parameters of another.
-const numbers = 'function v(a: number, b?: number): number;\nfunction v(a: string): string;\n';
 test.each([
-  ["if (typeof a === 'number') return a + 1; return a + 'x';", true],
-  ["if (typeof a === 'number') { return a + 1; } else { return a + 'x'; }", true],
-  ["if (typeof a !== 'number') { return a + 'x'; } return 1;", true],
-  ["if (!(typeof a === 'number')) throw new Error('a'); return 1;", true],
-  ["return typeof a === 'number' ? a + 1 : a + 'x';", true],
-  ["if (typeof a === 'string' && b) return 'x'; return 1;", true],
-  ["if (typeof a === 'number') return 'x'; return 1;", false],
-  ["if (typeof a === 'string') return 1; return 'x';", false],
-  ["if (typeof a === 'number' && b) return 1; return 'x';", false],
-  ["if (typeof a === 'number' || b) return 'x'; return 1;", false],
-  ["if (typeof b === 'number') return 1; return 'x';", false],
-  ["if (typeof a === 'number') { b = 2; } return 'x';", false],
-  ["a = String(a); if (typeof a === 'number') return 1; return 'x';", false],
-  ["return typeof a === 'number' ? 'x' : 1;", false],
-  ["for (const a of ['x']) { if (typeof a === 'string') return a; } return 1;", false],
-])('follows typeof in the function of an overload: %s', async (body, valid) => {
-  const code = `${numbers}function v(a: any, b?: any): number | string { ${body} }
-${shape('size = 1;', 'set() { this.other = v(1); }')}`;
-  expect((await run({ 'main.ts': code })).verified.includes('Shape.read')).toBe(valid);
+  // The function calls itself by another overload.
+  [
+    "const v: { (a: number): number; (a: string): number } = (a: any): any => (typeof a === 'number' ? v('q') : RESULT);",
+    'this.other = v(1);',
+  ],
+  // `typeof` does not tell which overload the call uses.
+  [
+    "const v: (a: number, b: string) => number = function (this: any, a: any, b: any): any { if (typeof a === 'string') return 1; return RESULT; };",
+    "this.other = v(1, 'q');",
+  ],
+  [
+    'function v(a: {}): number;\nfunction v(a: any): any { if (typeof a === "number") return RESULT; return 1; }',
+    'this.other = v(5);',
+  ],
+  ['const v: <T>(a: T) => number = (a: any): any => RESULT;', 'this.other = v(1);'],
+])('compares each result of a function with the overload of the call: %s', async (fn, store) => {
+  const code = (result: string) => `${fn.replace('RESULT', result)}\n${shape('size = 1;', `set() { ${store} }`)}`;
+  for (const wrong of ["'x'", '[1]'])
+    expect((await run({ 'main.ts': code(wrong) })).verified).not.toContain('Shape.read');
+  expect((await run({ 'main.ts': code('2') })).verified).toContain('Shape.read');
 });
 
-// An object type can also accept a number.
-test.each(['{}', 'Number', '{ toFixed(digits?: number): string }'])(
-  'does not take typeof as a sign that a value of type %s is no number',
-  async (type) => {
-    const code = (end: string) => `function v(a: ${type}): number;
-function v(a: null): string;
-function v(a: any): any { if (typeof a === 'number') return ${end}; return 1; }
-${shape('size = 1;', 'set() { this.other = v(5); }')}`;
-    expect((await run({ 'main.ts': code("'a'") })).verified).not.toContain('Shape.read');
-    expect((await run({ 'main.ts': code('2') })).verified).toContain('Shape.read');
-  },
-);
+// `??` replaces a missing promise, but not a missing value that the promise gives.
+test('finds a missing value that ?? does not replace', async () => {
+  const code = (store: string, result = 'undefined') => `function v(): Promise<number>;
+async function v(): Promise<number | undefined> { return ${result}; }
+async function w(): Promise<number | undefined> { return undefined; }
+${shape('size = 1;', `async set() { this.other = ${store}; }`)}`;
+  expect((await run({ 'main.ts': code('await (v() ?? 2)') })).verified).not.toContain('Shape.read');
+  expect((await run({ 'main.ts': code('await (v() ?? 2)', '1') })).verified).toContain('Shape.read');
+  expect((await run({ 'main.ts': code('(await w()) ?? 2') })).verified).toContain('Shape.read');
+});
+
+test('finds two missing strings that + makes a number', async () => {
+  const code = (result: string) => `function v(): string;
+function v(): string | undefined { return ${result}; }
+export class Shape {
+  name: string = 'a';
+  set() { this.name = v() + v(); }
+  /** @ensures result.length >= 0 */
+  read(): string { return this.name; }
+}
+`;
+  expect((await run({ 'main.ts': code('undefined') })).verified).not.toContain('Shape.read');
+  expect((await run({ 'main.ts': code("'b'") })).verified).toContain('Shape.read');
+});
+
+test('compares a generic class with a type by the names of its members', async () => {
+  const code = (value: string) => `export class Shape<T> {
+  other: number = 1;
+  held: Readonly<T> | null = null;
+  /** @ensures ${either} */
+  read(): number { return this.other; }
+}
+export function set(s: { other: number | null; held: { a: number } | null }) { s.other = ${value}; }
+`;
+  expect((await run({ 'main.ts': code('null') })).verified).not.toContain('Shape.read');
+  expect((await run({ 'main.ts': code('2') })).verified).toContain('Shape.read');
+});
 
 // An interface can give a field a wider type than the class of the object.
 test.each([
@@ -835,13 +862,4 @@ export function set(s: ${type}) { ${(store || 's.other = VALUE;').replace('VALUE
 `;
   expect((await run({ 'main.ts': code(store ? "'a'" : 'null') })).verified).not.toContain('Shape.read');
   expect((await run({ 'main.ts': code('2') })).verified).toContain('Shape.read');
-});
-
-test('follows typeof to the end of the function of an overload', async () => {
-  const code = (type: string) => `function v(a: number): number;
-function v(a: string): undefined;
-function v(a: any): number | undefined { if (typeof a === '${type}') return 1; }
-${shape('size = 1;', 'set() { this.other = v(1); }')}`;
-  expect((await run({ 'main.ts': code('number') })).verified).toContain('Shape.read');
-  expect((await run({ 'main.ts': code('string') })).verified).not.toContain('Shape.read');
 });

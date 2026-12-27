@@ -54,7 +54,13 @@ function mayHold(
     const other = declarations.find(ts.isClassLike);
     if (other) return related(other);
     // Any object of its shape may stand for an interface.
-    return [cls, ...derived].some((c) => checker.isTypeAssignableTo(anyArguments(c, checker), type));
+    return [cls, ...derived].some((c) => {
+      const own = anyArguments(c, checker);
+      // `C<any>` does not fit each type that some `C<T>` fits, so only the names of its members count.
+      return c.typeParameters
+        ? type.getProperties().every((p) => p.flags & ts.SymbolFlags.Optional || checker.getPropertyOfType(own, p.name))
+        : checker.isTypeAssignableTo(own, type);
+    });
   };
   const type = checker.getTypeAtLocation(object);
   return holds(checker.getBaseConstraintOfType(type) ?? type);
@@ -77,17 +83,18 @@ function reflections(source: ts.SourceFile) {
 /** Whether an object is the prototype of a class. Each object has the fields itself, so a value there does not change them. */
 const isPrototype = (object: ts.Expression, checker: ts.TypeChecker) => {
   const node = unwrap(object);
-  return (
-    ts.isPropertyAccessExpression(node) &&
-    !!((checker.getSymbolAtLocation(node.name)?.flags ?? 0) & ts.SymbolFlags.Prototype)
-  );
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'prototype') return false;
+  const symbol = checker.getSymbolAtLocation(node.expression);
+  const cls = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  // A parameter of the type `typeof C` can have any object in its `prototype`.
+  return !!cls && !!(cls.flags & ts.SymbolFlags.Class);
 };
 
-/** Whether an object is a constant that starts as an object literal, which is no instance of a class. */
+/** Whether an object is a constant that starts as an object literal and is not declared as an object of a class. */
 function writtenHere(object: ts.Expression, checker: ts.TypeChecker) {
   const at = ts.isIdentifier(object) && checker.getSymbolAtLocation(object)?.valueDeclaration;
   if (!at || !ts.isVariableDeclaration(at) || !(ts.getCombinedNodeFlags(at) & ts.NodeFlags.Const)) return false;
-  return !!at.initializer && ts.isObjectLiteralExpression(unwrap(at.initializer));
+  return !at.type && !!at.initializer && ts.isObjectLiteralExpression(unwrap(at.initializer));
 }
 
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
