@@ -16,7 +16,17 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import { showGeneric } from './generics.js';
 import type { Heap } from './heap.js';
-import { arrayName, elementName, elementSort, identities, isCollection, sortParts, sourceNames } from './ir.js';
+import {
+  arrayName,
+  elementName,
+  elementSort,
+  identities,
+  isArray,
+  isCollection,
+  presenceOf,
+  sortParts,
+  sourceNames,
+} from './ir.js';
 import type {
   ArraySort,
   Diagnostic,
@@ -525,7 +535,13 @@ export class Answering {
           problem.hasGuardedIntegers ||
           fn.params.some((p) => p.sort === 'float32') ||
           args.filter((a) => a.sort === 'float64').length >= 4;
-        if (!tape && q.expectSat && (units || alike)) {
+        // Without a value, no rule for it is left, such as one for the length of a string.
+        const absent = [...args, ...problem.parsed].flatMap((term): [Z3Expr, Z3Expr][] =>
+          term.sort === 'nullable'
+            ? [[this.ctx.isFalse(term.null) ? term.undefined : term.null, this.ctx.Bool.val(true)]]
+            : [],
+        );
+        if (!tape && q.expectSat && (units || alike || absent.length)) {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const premises = this.ctx.And(...solver.assertions());
           const values: [Z3Expr, Z3Expr][] = [];
@@ -561,6 +577,7 @@ export class Answering {
             if (mixed.length) attempts.unshift([[...values, ...ones], empty]);
           }
           if (others.length) attempts.unshift([[...values, ...others.map((z): [Z3Expr, Z3Expr] => [z, one])], []]);
+          if (absent.length) attempts.push([absent, []]);
           if (alike) attempts.push([[], []]);
           for (const [given, extra] of attempts) {
             const chosen = [...given, ...(alike?.elements ?? [])];
@@ -668,17 +685,26 @@ export class Answering {
             const same = alike.elements.map(([cells, value]) => cells.eq(value) as Bool);
             if ((await search([...facts, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
           }
-          // Without a value, no rule for it is left, such as one for the length of a string.
-          const absent = [...args, ...problem.parsed].flatMap((term): [Bool, Bool][] =>
-            term.sort === 'nullable'
-              ? [[this.ctx.isFalse(term.null) ? term.undefined : term.null, this.ctx.Bool.val(true)]]
+          const fresh = Math.min(budget, resourceLimits.fresh);
+          const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
+          const withValues = (chosen: [Z3Expr, Z3Expr][]) => [
+            ...all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool),
+            ...chosen.map(([term, value]) => term.eq(value) as Bool),
+          ];
+          // For an argument of several types, NaN is the simplest number.
+          const mixed = args.flatMap((arg): [Z3Expr, Z3Expr][] =>
+            arg.sort === 'unknown' && arg.views.number?.sort === 'float64'
+              ? [
+                  [arg.tag, this.ctx.Int.val(tags.indexOf('number'))],
+                  [arg.views.number.z, nan],
+                ]
               : [],
           );
-          if (status === 'unknown' && absent.length) {
-            const facts = all.map((fact) => this.ctx.substitute(fact, ...absent) as Bool);
-            const fresh = Math.min(budget, resourceLimits.fresh);
-            if ((await search([...facts, ...absent.map(([flag]) => flag)], fresh)) === 'sat') status = 'sat';
-          }
+          // A violation can need one of the values.
+          const allButOne = absent.length > 1 && absent.length < 5 ? absent.map((_, i) => absent.toSpliced(i, 1)) : [];
+          for (const chosen of [absent, ...allButOne, mixed])
+            if (status === 'unknown' && chosen.length && (await search(withValues(chosen), fresh)) === 'sat')
+              status = 'sat';
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
             const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
@@ -699,7 +725,6 @@ export class Answering {
           // Z3 turns a fact about a float64 into bits, which can take all the steps even if the goal does not depend on
           // it. So try without the facts about those that the goal does not name. Only unsat proves something there. For
           // a violation, all facts have to hold, and NaN is the simplest value for a fact about a cut to a whole number.
-          const fresh = Math.min(budget, resourceLimits.fresh);
           // A new term here, such as a conjunction, can change which way Z3 goes in the last retry.
           const named = unknownFloats(q.formula);
           const others = unknownFloats(...all).filter((z) => !named.some((x) => x.eqIdentity(z)));
@@ -711,10 +736,7 @@ export class Answering {
             if (status === 'sat') {
               retry!.release();
               retry = undefined;
-              const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
-              const chosen = others.map((z): [Z3Expr, Z3Expr] => [z, nan]);
-              const facts = all.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
-              status = await search([...facts, ...others.map((z) => z.eq(nan))], fresh);
+              status = await search(withValues(others.map((z): [Z3Expr, Z3Expr] => [z, nan])), fresh);
               if (status === 'unsat') status = 'unknown';
             }
           }
@@ -770,11 +792,24 @@ export class Answering {
             for (const { name, when } of fn.params)
               if (when && (!(when.tag in counterexample) || !shows(when, counterexample[when.tag]!)))
                 delete counterexample[name];
+            // An array that is missing has no elements. One that is there shows them, so it needs no other line.
+            const without = new Set<string>();
+            for (const { name, sort } of fn.params) {
+              const array = arrayName(name);
+              const nil = isArray(sort) ? counterexample[presenceOf(array)] : undefined;
+              if (nil === 'null' || nil === 'undefined') without.add(array);
+            }
+            for (const array of without) {
+              counterexample[array] = counterexample[presenceOf(array)]!;
+              delete counterexample[array + '.length'];
+            }
+            for (const { name } of fn.params) if (name === presenceOf(sourceNames(name))) delete counterexample[name];
             for (const { name, object } of fn.params)
               if (object && /^(?:true|false)$/.test(counterexample[name]!)) counterexample[name] = '{…}';
             const records = new Map<string, Fields[]>();
             const objects: { at: string; id: string; fields: Fields }[] = [];
             for (const [array, name] of problem.inputs) {
+              if (without.has(arrayName(name))) continue;
               const length = Number(display(this.ctx, model, { sort: 'number', z: array.length }));
               const cell = (k: number) => display(this.ctx, model, array.read(this.ctx.Int.val(k)));
               // Long arrays list only the cells read on the failing path. A quantifier in the path, such as the range
@@ -847,16 +882,24 @@ export class Answering {
             });
             for (const [key, value] of q.state ?? [])
               counterexample[sourceNames(key)] = display(this.ctx, model, value);
+            const whole = fn.object?.nil && q.result ? display(this.ctx, model, q.result) : undefined;
+            const none = whole === 'null' || whole === 'undefined';
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;
-              counterexample['$result.' + field.name] = display(this.ctx, model, value);
+              // Without an object, its fields have no values.
+              if (none) return;
+              const shown = display(this.ctx, model, value);
+              // Whether there is an array. Another result has no name for it.
+              if (fn.missing) {
+                if (!/^(?:true|false)$/.test(shown)) counterexample.$result = shown;
+              } else counterexample['$result.' + field.name] = shown;
             });
             // Identities say which object a method returns.
             if (q.result && q.result.sort !== 'object') {
               let key = '$result';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
-              counterexample[key] = display(this.ctx, model, q.result);
+              counterexample[key] = !fn.object || none ? display(this.ctx, model, q.result) : '{…}';
             }
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(

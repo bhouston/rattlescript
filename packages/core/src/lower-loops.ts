@@ -4,7 +4,7 @@ import type { Expr, Scalar, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { bindPath, firstField, isObjectKeys, mapUses, recordPath } from './lower-records.js';
+import { bindPath, firstField, isObjectKeys, mapUses, recordPath, visitedPath } from './lower-records.js';
 import { unnamed } from './record-results.js';
 import { splitArray } from './lower-strings.js';
 import {
@@ -200,7 +200,7 @@ function startsAt(lowering: Lowering, node: ts.IterationStatement, name: string,
   const before: ts.Node[] = ts.isBlock(parent) ? parent.statements.slice(0, parent.statements.indexOf(node)) : [];
   if (ts.isForStatement(node) && node.initializer) before.push(node.initializer);
   const names = (n: ts.Node): boolean =>
-    (ts.isIdentifier(n) && lowering.irName(n) === name) || !!ts.forEachChild(n, names);
+    (ts.isIdentifier(n) && lowering.nameOf(n) === name) || !!ts.forEachChild(n, names);
   const last = before.findLast(names);
   const list = last && ts.isVariableStatement(last) ? last.declarationList : last;
   return (
@@ -315,7 +315,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
   };
   const head = (body: Scope) => {
     if (records) {
-      bindPath(lowering, element, { ...records, name: records.name + '[]', array: undefined, index: counter }, body);
+      bindPath(lowering, element, visitedPath(records, counter, element), body);
       return [];
     }
     body.set(item, elementSort(array));

@@ -39,7 +39,7 @@ import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
 import { outsideStores } from './outside-stores.js';
-import { memberPlace } from './patches.js';
+import { mayDerive, memberPlace, type Overrider } from './patches.js';
 import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
@@ -415,8 +415,8 @@ interface GroupResult {
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
-  /** The classes in other files that override a method and have a contract there, by its `memberPlace`. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
+  /** The classes in other files that override a member, by its `memberPlace`. */
+  overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
   /** Successful queries by function, if requested. */
@@ -902,8 +902,8 @@ function classInputs(
   apart: string[],
   /** Why these can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>,
-  /** The classes in other files that override a method, in the same way. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>,
+  /** The classes in other files that override a member, in the same way. */
+  overriders: ReadonlyMap<string, readonly Overrider[]>,
   builtinWrites: BuiltinWrite[],
 ) {
   const diagnostics: Diagnostic[] = [];
@@ -995,6 +995,12 @@ function classInputs(
   }
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
+  const inProgram = ({ name, parent }: ts.ClassLikeDeclaration) =>
+    ts.isSourceFile(parent)
+      ? program
+          .getSourceFile(written(resolve(parent.fileName)))
+          ?.statements.find((s) => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text)
+      : undefined;
   const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(program, sources, written, original, generated, others, (...field) =>
@@ -1013,6 +1019,10 @@ function classInputs(
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
       overridden: (cls, key) =>
         overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
+      mayDerive: (...classes) => {
+        const [cls, from] = classes.map(inProgram) as (ts.ClassDeclaration | undefined)[];
+        return !cls || !from || mayDerive(cls, from, checker);
+      },
       seenAs: seenAs(sources, checker),
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),

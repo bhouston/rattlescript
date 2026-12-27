@@ -16,7 +16,7 @@ import {
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
-import { valueSymbol } from './read-keys.js';
+import { valueSymbol } from './module-scope.js';
 import { parameterName, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
@@ -296,7 +296,7 @@ export function heldRecord(
   ];
 }
 
-const isObject = (type: ts.Type): boolean =>
+export const isObject = (type: ts.Type): boolean =>
   type.isUnion() ? type.types.every(isObject) : !!(type.flags & ts.TypeFlags.Object);
 
 /** `pick(a, b).name`, a field of such a result without a name for the object. */

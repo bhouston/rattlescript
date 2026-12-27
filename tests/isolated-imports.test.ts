@@ -344,17 +344,18 @@ test.each<[string, Record<string, string>, string, boolean]>([
     'base.kind()',
     true,
   ],
+  // TypeScript accepts an object of `Other` as a `Base`, because the shape is the same, so `m` can return 2.
   [
     'in a class with the same base class',
     { 'base.js': `${middle}export class Other extends Top ${kind(2)}` },
     'base.kind()',
-    true,
+    false,
   ],
   [
     'beside the base class, in a class with the same one',
     { 'top.js': `${top}export class Other extends Top ${kind(2)}` },
     'base.kind()',
-    true,
+    false,
   ],
 ])('an inherited method and an override %s', async (_, others, call, valid) => {
   const main = `import { Base } from './base.js';
@@ -366,5 +367,5 @@ export class User {
 }`;
   const { verified, diagnostics } = await check({ 'top.js': top, 'base.js': middle, ...others, 'main.js': main });
   expect(verified).toEqual(valid ? ['User.m'] : []);
-  if (!valid) expect(diagnostics[0]!.message).toMatch(/^Top\.kind is overridden in (?:Sub|a class expression)$/);
+  if (!valid) expect(diagnostics[0]!.message).toMatch(/^Top\.kind is overridden in (?:Sub|Other|a class expression)$/);
 });
