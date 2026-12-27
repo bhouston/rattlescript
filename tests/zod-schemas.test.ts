@@ -771,7 +771,7 @@ export async function loop(o: List): Promise<number> { if (!o.items) return 1; l
   expect(verified.toSorted()).toEqual(['again', 'parsed', 'wait']);
   expect(messages.toSorted()).toEqual([
     'o.items can be null or undefined',
-    'o.items can be null or undefined',
+    expect.stringMatching(/^o\.items can be null or undefined\. No inferred invariant proves it/),
     'o.tags can be undefined',
   ]);
   // Node: TypeScript keeps what it knows of the field, and the array is gone.

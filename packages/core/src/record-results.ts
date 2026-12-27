@@ -801,7 +801,8 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     if (isParse(node, lowering.checker)) {
       const name = hidden(lowering, 'parsed');
       const { path, made } = parsed(lowering, node, name, scope)!;
-      if (lowering.optionalArrays.has(name)) fail(node, unnamedParse);
+      // A read in a larger expression has no proof that there is an array.
+      if (node !== given && lowering.optionalArrays.has(name)) fail(node, unnamedParse);
       const array = path.array && firstField(path);
       before.push(...made);
       lowering.parts.set(node as ts.Expression, { name: array ? array.name : name, records: path });
