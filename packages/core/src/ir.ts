@@ -696,6 +696,8 @@ export interface Fn {
    * method, and one for each override.
    */
   relies?: string[];
+  /** The result of such a call can be any object. `class` is its class if that has invariants. */
+  someObject?: { class?: string };
   /** A proof that this method keeps the contract of one that it overrides. The report has only the method. */
   overrides?: string;
   /** Why no call can use the contract of the method, but only its body: it writes a field that no `@writes` lists. */

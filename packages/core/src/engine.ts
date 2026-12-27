@@ -162,7 +162,7 @@ import {
   values,
   type Civil,
 } from './dates.js';
-import { Heap, type FieldMap } from './heap.js';
+import { Heap, type FieldMap, type Moment } from './heap.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { watch } from './solver-limits.js';
 import {
@@ -636,8 +636,8 @@ interface Live {
   /** The class of its invariants. */
   type: string;
   nullable?: boolean;
-  /** Where it was made, if it was not there at entry. */
-  path?: Bool;
+  /** When it can come to exist, if it was not there at entry. */
+  since?: Pick<Moment, 'holds'>[];
 }
 
 /** An assumption that a formula with a quantifier cannot have. */
@@ -700,6 +700,8 @@ class Execution {
   private readonly folds = new Map<string, { name: string; known?: Bool }>();
   // Break and continue states of each enclosing loop, innermost last.
   private jumps: Jumps[] = [];
+  /** How many loops run now, with their tests and updates. */
+  private loops = 0;
   /** Absent where a throw only ends the path, because no code that is checked can see the state there. */
   private handler?: Handler;
   /** The statement that runs now. */
@@ -747,7 +749,7 @@ class Execution {
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
   /** Those that the method does not know. See `Fn.others`. */
-  private others = new Map<ObjectTerm, { shared?: string }>();
+  private others = new Map<ObjectTerm, { shared?: string; since?: Moment[] }>();
   /** What the methods that run now preserve. */
   private preserved: { object: ObjectTerm; field: string; path: string }[] = [];
   /** The path of each check of a default in the function that is checked on its own. */
@@ -803,19 +805,18 @@ class Execution {
           if (type) facts.push(predicate(this.expr(type, new Map([['value', value]]), this.ctx.Bool.val(true)), loc));
           return facts.length ? this.ctx.And(...facts) : undefined;
         },
-        // Every object that is there at entry satisfied its invariants then.
-        entered: (object, { class: type, nullable }) => {
+        entered: (object, { class: type, nullable }, since) => {
           if (!type) return;
-          this.live.push({ object, type, nullable });
-          let path = nullable ? this.heap!.isNull(object).not() : this.ctx.Bool.val(true);
-          for (const { test } of this.invariantsOf(object, type, this.heap!.entry, path)) {
-            this.queries.push({ assume: path.implies(test) });
-            path = path.and(test);
-          }
+          const live = { object, type, nullable, since };
+          this.live.push(live);
+          const holds = this.ctx.Bool.val(true);
+          for (const moment of since ?? [{ holds, fields: this.heap!.entry }])
+            this.trust(live, moment.fields, moment.holds);
         },
       },
       fields,
       params,
+      this.functions.some((fn) => fn.someObject),
     );
   }
 
@@ -831,12 +832,24 @@ class Execution {
     }
   }
 
+  /** Where the object is there, on this path. */
+  private exists({ since }: Live, path: Bool) {
+    return since ? path.and(this.ctx.Or(...since.map(({ holds }) => holds))) : path;
+  }
+
+  /** Assume that the fields satisfy the invariants of an object that is there on this path. */
+  private trust({ object, type, nullable }: Live, fields: ReadonlyMap<string, FieldMap>, path: Bool) {
+    if (nullable) path = path.and(this.heap!.isNull(object).not());
+    for (const { test, path: before } of this.invariantsOf(object, type, fields, path))
+      this.queries.push({ assume: before.implies(test) });
+  }
+
   /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
   private maintain(live: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'created' | 'exit' | 'throw') {
     const { object, type, nullable } = live;
     if (this.unfinished.some(({ z }) => object.z.eqIdentity(z))) return path;
     const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
-    // They hold at entry, and nothing that they read was written since.
+    // They hold at entry or at the return of a call that made the object, and nothing that they read was ever written.
     if (
       at !== 'created' &&
       this.invariants.every(
@@ -845,7 +858,8 @@ class Execution {
       )
     )
       return path;
-    const there = nullable ? path.and(this.heap!.isNull(object).not()) : path;
+    const exists = this.exists(live, path);
+    const there = nullable ? exists.and(this.heap!.isNull(object).not()) : exists;
     for (const { test, path: before } of this.invariantsOf(object, type, fields, there)) {
       this.queries.push({
         loc,
@@ -3936,7 +3950,9 @@ class Execution {
       const early = this.early?.get(stmt);
       if (early) [path, resume] = [early, path];
       if (stmt.kind === 'while') {
+        this.loops++;
         path = this.loop(stmt, env, path, exits);
+        this.loops--;
         continue;
       }
       if (stmt.kind === 'try') {
@@ -4244,6 +4260,12 @@ class Execution {
     // The proof of an override relies on fields that the constructor of the subclass has not set yet.
     if (this.unfinished.length)
       throw new Unsupported(loc, `A constructor cannot call ${name}, which a subclass overrides`);
+    // ponytail: at the start of an iteration nothing would say which invariants an object of an earlier one has.
+    if (fn.someObject && this.loops && this.others.size)
+      throw new Unsupported(
+        loc,
+        `A loop cannot call ${name}, which can return a new object, in a method that can break the invariant of an object that it does not know`,
+      );
     // The proof of an override takes each object that it gets for one that is not private to the module.
     for (const { name: param, sort } of fn.params)
       if (sort === 'object')
@@ -4261,14 +4283,15 @@ class Execution {
     // A block that returns leaves its fields in the exit.
     for (const { name: field } of exits.length ? this.heap!.fields : [])
       env.set('.' + field, exits[0]!.env.get('.' + field)!);
-    for (const { object, type, nullable, path: there } of this.live) {
-      let holds = there ? path.and(there) : path;
-      if (nullable) holds = holds.and(this.heap!.isNull(object).not());
-      const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
-      for (const { test } of this.invariantsOf(object, type, fields, holds))
-        this.queries.push({ assume: holds.implies(test) });
-    }
-    return { result: exits[0]?.result };
+    const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
+    // The call can make an object that the method does not know, around those that the method knows.
+    if (fn.someObject)
+      for (const { since } of this.others.values())
+        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.fresh++)), fields });
+    for (const live of this.live) this.trust(live, fields, this.exists(live, path));
+    const made =
+      fn.someObject && this.heap!.some({ ...fn.someObject, nullable: fn.nullable }, [{ holds: path, fields }], true);
+    return { result: made ?? exits[0]?.result };
   }
 
   /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
@@ -4594,7 +4617,7 @@ class Execution {
             this.maintain(
               object,
               leave.env,
-              object.path ? leave.path.and(object.path) : leave.path,
+              leave.path,
               throwing ? leave.loc : (fn.ensures.at(-1)?.expr.loc ?? loc),
               throwing ? 'throw' : 'exit',
             ),
@@ -4615,7 +4638,7 @@ class Execution {
     if (made) this.unfinished.pop();
     for (const live of passed) {
       path = this.maintain(live, caller!, path, loc, live.object === made ? 'created' : 'exit');
-      if (live.object === made) this.live.push({ ...live, path });
+      if (live.object === made) this.live.push({ ...live, since: [{ holds: path }] });
     }
     if (!call && fn.growthObligation) {
       const input = args[0];
@@ -4722,7 +4745,13 @@ class Execution {
       );
     this.invariants = fn.invariants ?? [];
     this.others = new Map(
-      (fn.others ?? []).map((other) => [this.heap!.object('another ' + other.class, other.class), other]),
+      (fn.others ?? []).map((other) => {
+        // A call can also make such an object, around one that the method made.
+        const { foreign, entry } = this.heap!;
+        if (!foreign) return [this.heap!.object('another ' + other.class, other.class), other];
+        const since: Moment[] = [{ holds: this.ctx.Bool.const('there' + this.fresh++), fields: entry }];
+        return [this.heap!.some(other, since), { ...other, since }];
+      }),
     );
     // Z3 can take millions of steps to find a value that is equal to its own binary32 rounding. There always is
     // one, so nothing says so about a float32 input that the function does not read. Look for reads here and not in

@@ -1,4 +1,4 @@
-import type { Arith, BitVec, Bool, Context, Expr } from 'z3-solver';
+import { Z3_decl_kind as Op, type Arith, type BitVec, type Bool, type Context, type Expr } from 'z3-solver';
 import { isHidden } from './ir.js';
 import type { HeapField, Sort } from './ir.js';
 import { difference, reference, type Apart, type ObjectTerm, type Place, type Term, type AnyTerm } from './terms.js';
@@ -10,6 +10,11 @@ export type FieldMap = {
   /** Where the object has no value, for {@link Heap.unset}. */
   unset: (object: ObjectTerm) => Bool | undefined;
 };
+/**
+ * When an object can come to exist: where `holds`, it is there with these fields, which satisfy its invariants. A result
+ * of a call has one such moment, and an object that the method does not know has one for the entry and for each call.
+ */
+export type Moment = { holds: Bool; fields: ReadonlyMap<string, FieldMap> };
 /** What the entry heap needs from the execution that owns it. */
 interface Host {
   ctx: Context;
@@ -20,8 +25,8 @@ interface Host {
   assume(fact: Bool): void;
   /** What the declared type of a field says about its entry value. */
   domain(field: HeapField, value: Term): Bool | undefined;
-  /** Called once for each object that is there at entry, when it is first read. */
-  entered(object: ObjectTerm, declared: Pick<HeapField, 'class' | 'nullable'>): void;
+  /** Called once for each object that is there at entry or `since` these moments, when it is first read. */
+  entered(object: ObjectTerm, declared: Pick<HeapField, 'class' | 'nullable'>, since?: Moment[]): void;
 }
 
 /** The words of the objects at entry are below this one, and those of the objects made later are not. */
@@ -41,6 +46,8 @@ export class Heap {
   readonly null: ObjectTerm;
   /** The objects that are made while the method runs. */
   private readonly made: ObjectTerm[] = [];
+  /** The objects of {@link some} and those that their fields lead to. No object made after `now` is one of them. */
+  private readonly calls = new Map<number, { value: ObjectTerm; now?: boolean; since?: Moment[] }>();
   /** The private objects of the module. No reference outside the method leads to one. */
   readonly globals: { name: string; value: ObjectTerm; fixed: boolean }[] = [];
   /** The terms of {@link objects} and of null. */
@@ -60,6 +67,8 @@ export class Heap {
     readonly fields: HeapField[],
     /** How many parameters the method has. Counterexamples number the inputs after them. */
     private readonly params: number,
+    /** Whether a call can return an object that it made. Then a reference can lead to one that no list here has. */
+    readonly foreign = false,
   ) {
     this.null = this.reference('null');
     this.there.set(this.id(this.null), this.null);
@@ -89,11 +98,35 @@ export class Heap {
     this.host.assume((z as BitVec<32>).ult(half));
   }
 
+  /**
+   * One that is there at entry, one that the method makes, or a new one of a call. A call returns it `now`, or it can be
+   * from any time.
+   */
+  some(declared: Pick<HeapField, 'class' | 'nullable'>, since: Moment[], now = false): ObjectTerm {
+    const value = this.reference('object' + ++this.count);
+    if (!declared.nullable) this.host.assume(this.isNull(value).not());
+    this.returned(value, declared, { since, now });
+    return value;
+  }
+
+  // The entry map has the fields that a new object of a call got there. An object in such a field is as old as its holder.
+  private returned(
+    value: ObjectTerm,
+    declared: Pick<HeapField, 'class' | 'nullable'>,
+    { now, since }: { now?: boolean; since?: Moment[] } = {},
+  ) {
+    this.calls.set(this.id(value), { value, now, since });
+    // No call that can run an override gets a private object, so none returns one.
+    for (const global of this.globals) this.host.assume(value.z.neq(global.value.z));
+    if (since) this.host.entered(value, declared, since);
+  }
+
   /** Make an object without any field. It is not one that is there at entry, whenever that one is first read. */
   make(): ObjectTerm {
     if (!this.made.length) for (const object of this.there.values()) this.older(object);
     const object: ObjectTerm = { sort: 'object', z: this.host.ctx.BitVec.val(half + this.made.length, 32) };
     this.made.push(object);
+    for (const { value, now } of this.calls.values()) if (now) this.host.assume(value.z.neq(object.z));
     return object;
   }
 
@@ -188,8 +221,25 @@ export class Heap {
   }
 
   /** Where a read of the field finds no value, or undefined if it always finds one. */
-  unset(map: FieldMap, object: ObjectTerm) {
-    return this.made.length && !this.there.has(this.id(object)) ? map.unset(object) : undefined;
+  unset(map: FieldMap, object: ObjectTerm): Bool | undefined {
+    const id = this.id(object);
+    // A result has its fields, like an object that is there at entry. The solver does not know that it is no object of
+    // another class, which lacks them.
+    if (!this.made.length || this.there.has(id) || this.calls.has(id)) return;
+    const { ctx } = this.host;
+    const arms = this.arms(object);
+    if (!arms) return map.unset(object);
+    const { test } = arms;
+    const [a, b] = [arms.yes, arms.no].map((arm) => this.unset(map, arm));
+    const never = ctx.Bool.val(false);
+    return a || b ? ctx.If(test, a ?? never, b ?? never) : undefined;
+  }
+
+  /** The two places that a branch chose between, if a call can return an object that no list here has. */
+  private arms(object: Place) {
+    if (!this.foreign || !this.host.ctx.isApp(object.z) || object.z.decl().kind() !== Op.Z3_OP_ITE) return;
+    const [test, yes, no] = object.z.children() as [Bool, ObjectTerm['z'], ObjectTerm['z']];
+    return { test, yes: { ...object, z: yes }, no: { ...object, z: no } };
   }
 
   private id({ z }: { z: Expr }) {
@@ -240,9 +290,17 @@ export class Heap {
   arbitrary(field: HeapField, shown?: [string, AnyTerm][], before?: FieldMap): FieldMap {
     const { host } = this;
     const seen: { object: Place; value: Term }[] = [];
-    const read = (object: Place) => {
+    const read = (object: Place): Term => {
       const known = seen.find((other) => this.same(other.object, object));
       if (known) return known.value;
+      // Each arm tells when an object in its field can come to exist. A read of null is an error of its own.
+      const arms = this.arms(object);
+      if (arms) {
+        const isNull = ({ z }: Place) => z.eqIdentity(this.null.z);
+        if (isNull(arms.yes)) return read(arms.no);
+        if (isNull(arms.no)) return read(arms.yes);
+        return host.select(arms.test, read(arms.yes), read(arms.no));
+      }
       // The name of a field that the lowering made up means nothing to the reader.
       const key = object.index && host.ctx.isIntVal(object.index) ? String(object.index.value()) : field.name;
       const owner = isHidden(key) ? undefined : this.objects.find(({ value }) => value.z.eqIdentity(object.z))?.name;
@@ -261,7 +319,9 @@ export class Heap {
       seen.push({ object, value });
       if (value.sort === 'object') {
         if (!field.nullable) host.assume(this.isNull(value).not());
-        if (!shown) this.enter(name, value, field);
+        if (!shown && this.foreign && !this.there.has(this.id(object)))
+          this.returned(value, field, this.calls.get(this.id(object)));
+        else if (!shown) this.enter(name, value, field);
       } else if (owner) {
         if (shown) shown.push([name + ' (iteration start)', value]);
         else this.inputs.push({ name, value });

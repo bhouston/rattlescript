@@ -240,6 +240,9 @@ type Access = {
 };
 /** The path of an object in its constructor, for the caller. */
 const fresh = '#new';
+/** The path of an object that a method made with `new`, with a number. Other objects can have it since. */
+const local = '#made';
+const isMade = (path = '') => path.startsWith(local) && !path.includes('.');
 /** What an assignment writes. The id names its temporaries. */
 type Place = { object: Expr; key: string; index?: Expr; declared: Declared; id: number };
 /**
@@ -1388,7 +1391,7 @@ function lowerWith(
       const unsupported = (what: string) =>
         fail(method, `${what} in the contract of ${labelOf(method)}, which a subclass overrides`);
       if (views.views.size || layout) unsupported('A Float64Array is unsupported');
-      if (arrayResult || missing || result?.nullable) unsupported('This result type is unsupported');
+      if (arrayResult || missing) unsupported('This result type is unsupported');
       const lists = { reads: permissionOf(method, 'reads'), writes: permissionOf(method, 'writes') };
       // Without a list, the overrides can read anything.
       if (!lists.reads) accesses.push({ key: 'any field', kind: 'read' });
@@ -1418,10 +1421,9 @@ function lowerWith(
           ? [{ kind: 'return', expr: expr.right, loc } as const]
           : [];
       });
-      return [
-        ...changes,
-        same[0] ?? unsupported('Without `@ensures result === this`, an object as the result is unsupported'),
-      ];
+      if (same[0]) return [...changes, same[0]];
+      fn.someObject = { class: result!.class };
+      return changes;
     }
 
     /** Run an override with the arguments of this method. */
@@ -1458,7 +1460,8 @@ function lowerWith(
         ...accessed.get(given.fn)!.map((access) => {
           const [root, ...rest] = access.root?.split('.') ?? [];
           const from = root && paths.get(root);
-          return { ...access, root: root === fresh ? access.root : from && [from, ...rest].join('.') };
+          const own = root === fresh || isMade(access.root);
+          return { ...access, root: own ? access.root : from && [from, ...rest].join('.') };
         }),
       );
       const clauses = clausesOf(target, 'requires');
@@ -2245,6 +2248,7 @@ function lowerWith(
       });
       // A callee that calls itself has this list, and the engine rejects it.
       const moved = (path?: string) => {
+        if (isMade(path)) return path;
         const [param, ...rest] = path?.split('.') ?? [];
         const from = param && paths.get(param);
         return from && [from, ...rest].join('.');
@@ -2267,7 +2271,9 @@ function lowerWith(
           name: body.name,
           args: [...(receiver ? [receiver.expr] : []), ...actuals],
         },
-        ...(body.sort === 'object' && { object: reference(result!) }),
+        ...(body.sort === 'object' && {
+          object: { ...reference(result!), ...(created && { path: local + temporaries++ }) },
+        }),
       };
     }
 
@@ -2873,7 +2879,7 @@ function lowerWith(
     );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
-  const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh);
+  const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
   const shared = used.find(
@@ -2899,7 +2905,8 @@ function lowerWith(
     // changes only together with its length.
     const visible = (key: string) => [key.replace('.kind', ''), ...(key.startsWith('#') ? ['length'] : [])];
     const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).flatMap(visible)));
-    const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
+    const fixed = (path?: string) =>
+      !path?.startsWith(local) && path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))
       fail(root, 'A write that can break the invariant of another object is unsupported in a method with a loop');
   }
@@ -2907,7 +2914,7 @@ function lowerWith(
   for (const { root: path, key, kind } of used)
     // Nobody else has the object yet. A path from it can lead to another one.
     if (path === fresh) continue;
-    else if (path && !path.startsWith(fresh)) accesses.add(path, key, kind);
+    else if (path && !path.startsWith('#')) accesses.add(path, key, kind);
     else accesses.unsupported();
   const texts = lowered.map(({ method }) => {
     let text = method.getFullText();
@@ -2963,10 +2970,10 @@ function checkAccess(method: Callable, accesses: Access[], replaced: ReadonlySet
     const allowed = permissionOf(method, `${kind}s`) ?? (override && kind === 'write' ? [] : undefined);
     if (!allowed) continue;
     for (const { root, key, kind: used, element } of accesses) {
-      // Nobody else has the object of a constructor yet.
-      if (used !== kind || root === fresh) continue;
+      // Nobody else has the object of a constructor yet, and no caller had one that the method made.
+      if (used !== kind || root === fresh || isMade(root)) continue;
       const [first, ...steps] = root?.split('.') ?? [];
-      if (!first || first === fresh || [...steps, ...(element ? [key] : [])].some((step) => replaced.has(step)))
+      if (!first || first.startsWith('#') || [...steps, ...(element ? [key] : [])].some((step) => replaced.has(step)))
         fail(method, `Cannot name the object in a ${kind} of ${key}`);
       if (override && !allowed.includes(root + '.' + key))
         fail(
