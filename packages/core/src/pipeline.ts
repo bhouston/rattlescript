@@ -33,6 +33,7 @@ import { regressionCase, replayPath } from './regression.js';
 import type { ProofGoal } from './answer.js';
 import { mayThrow, solve } from './engine.js';
 import { classInvariants, contractClass } from './methods.js';
+import { schemaNames } from './zod-schemas.js';
 import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
@@ -907,6 +908,7 @@ function classInputs(
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
+  const schemas = new Map<string, { member: ts.Node; names: string[] }[]>();
   const roots: string[] = [];
   const distrusted = new Map<string, Set<string>>();
   // The TypeScript files of the classes that the rewritten ones import.
@@ -938,6 +940,18 @@ function classInputs(
       const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
       if ('text' in rewritten) {
         generated.set(file + '.js', { ...rewritten, source });
+        const { statements } = program.getSourceFile(file)!;
+        const members = source.statements.flatMap((cls, i) =>
+          ts.isClassDeclaration(cls)
+            ? cls.members.map((member, j) => {
+                return { member, names: schemaNames((statements[i] as ts.ClassDeclaration).members[j]!, checker) };
+              })
+            : [],
+        );
+        schemas.set(
+          resolve(source.fileName),
+          members.filter(({ names }) => names.length),
+        );
         return true;
       }
       diagnostics.push({ ...location(rewritten.unsupported), file, message: rewritten.message });
@@ -991,6 +1005,7 @@ function classInputs(
     classes: {
       roots,
       generated,
+      schemas,
       globals,
       distrusted,
       wrongStore,
@@ -1005,6 +1020,9 @@ function classInputs(
     } satisfies ClassInputs,
   };
 }
+
+const schemaInClass =
+  'A schema and its type are unsupported in a class. Use them in a top-level function, and give the method the values';
 
 // Check classes with the isolated method checker and report positions in the
 // TypeScript source, not the generated JavaScript.
@@ -1025,9 +1043,23 @@ async function checkClasses(
     const position = entry.source.getLineAndCharacterOfPosition(entry.origin(offset));
     return { ...loc, file: resolve(entry.source.fileName), line: position.line + 1, column: position.character + 1 };
   };
+  // The JavaScript form of a class has no schemas, so an error there does not name them.
+  const explain = (d: ProofDiagnostic): ProofDiagnostic => {
+    const at = locate(d);
+    const source = classes.generated.get(resolve(d.file))?.source;
+    const members = source && !d.counterexample && classes.schemas.get(resolve(source.fileName));
+    if (!members) return at;
+    const offset = source.getPositionOfLineAndCharacter(at.line - 1, at.column - 1);
+    const named = members.some(
+      ({ member, names }) =>
+        (member.pos <= offset && offset < member.end) ||
+        names.some((name) => d.message.startsWith(`Cannot resolve ${name},`)),
+    );
+    return named ? { ...at, message: at.message + '. ' + schemaInClass } : at;
+  };
   return {
     ...result,
-    diagnostics: result.diagnostics.map(locate),
+    diagnostics: result.diagnostics.map(explain),
     assumptions: result.assumptions.map(locate),
     evidence: result.evidence.map((item) => ({ ...locate(item), goals: item.goals.map(locate) })),
   };

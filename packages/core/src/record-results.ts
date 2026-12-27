@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { aliased, allKinds, arrayType, nilOf, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
-import { expressions, identities, nullable, sortParts, statements } from './ir.js';
+import { expressions, identities, newObject, nullable, sortParts, statements } from './ir.js';
 import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
 import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
@@ -26,6 +26,7 @@ import {
   isObjectKeys,
   optionalPath,
   read,
+  recordArgument,
   recordPath,
   withIndex,
 } from './lower-records.js';
@@ -49,6 +50,8 @@ import { parameterType, resultType } from './signature-types.js';
 import { elementsShape, taggedShape } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
+import { parsed } from './zod-parses.js';
+import { isParse, schemaElement } from './zod-schemas.js';
 
 export const literalResult =
   'JSDoc functions cannot return a new object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
@@ -64,6 +67,8 @@ export function recordResult(
 ): RecordResult | undefined {
   const type = resultType(node, checker);
   if (!type) return inferredResult(node, result, checker, policy);
+  const ofSchema = schemaElement(type, checker, policy);
+  if (ofSchema?.array) return ofSchema;
   const elements = elementsShape(type, checker, policy);
   if (elements) return { sort: elements, array: true };
   let union: ts.TypeNode | undefined = type;
@@ -74,6 +79,8 @@ export function recordResult(
   const optional = others.length === 1 && parts.length === 2;
   let element = optional ? others[0]! : type;
   while (ts.isParenthesizedTypeNode(element)) element = element.type;
+  const given = schemaElement(element, checker, policy);
+  if (given) return { ...given, made: true, ...(optional && { optional }) };
   const shape = taggedShape(element, checker, policy) ?? recordShape(element, checker, policy);
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
 }
@@ -164,6 +171,8 @@ function created(
   if (ts.isArrayLiteralExpression(call) && (declared ?? holdsObjects(lowering, call)))
     return { path: listed(lowering, call.elements, call, name, scope, naming, made, declared), made, checked: true };
   if (!ts.isCallExpression(call)) return;
+  const parse = parsed(lowering, call, name, scope);
+  if (parse) return parse;
   const result = lowering.signatureOf(call.expression)?.fn.recordResult;
   if (result) {
     const { expr } = lowering.expression(call, scope, executable, { bind: name });
@@ -325,6 +334,15 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
   };
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionLike(node)) return;
+    if (isParse(node, lowering.checker)) {
+      const name = hidden(lowering, 'parsed');
+      const { path, made } = parsed(lowering, node, name, scope)!;
+      const array = path.array && (typeof path.sort === 'string' ? path : firstField(path));
+      before.push(...made);
+      lowering.parts.set(node as ts.Expression, { name: array ? array.name : name, records: path });
+      early.push({ node: node as ts.Expression, name, values: [...statements(made)].flatMap(expressions) });
+      return;
+    }
     if (ts.isOptionalChain(node)) return visit(node.expression);
     if (ts.isConditionalExpression(node)) return visit(node.condition);
     if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
@@ -527,6 +545,24 @@ export function returnedArms(
   return there && [{ kind: 'if', loc, test: there.expr, yes: arm(node.left), else: arm(node.right) }];
 }
 
+/** Return a new object, a parameter or the result of a parse as the only element of an array. */
+function returnedObject(lowering: Lowering, node: ts.Expression, scope: Scope, { sort }: RecordResult): Stmt[] {
+  const { checker, declaration } = lowering;
+  const loc = location(node);
+  const unread: Expr[] = [];
+  const values = recordArgument(lowering, node, sort, scope, executable, undefined, unread);
+  const wanted = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
+  checkFields(checker, node, checker.getNonNullableType(wanted));
+  const id: Expr = { kind: 'apply', name: newObject, sort: 'bigint', args: [], fresh: true, loc };
+  const fields = fieldArrays('', sort).map((field, i): Expr => {
+    return { kind: 'elements', values: [values[i] ?? id], sort: field.sort, loc };
+  });
+  return [
+    ...unread.map((expr): Stmt => ({ kind: 'const', name: '#checked', expr, loc })),
+    { kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields },
+  ];
+}
+
 /** Return an element of an array of records, or an array of them. */
 export function returnedRecords(lowering: Lowering, given: ts.Expression, scope: Scope, result: RecordResult): Stmt[] {
   const { checker } = lowering;
@@ -541,6 +577,11 @@ export function returnedRecords(lowering: Lowering, given: ts.Expression, scope:
   if (result.array && ts.isArrayLiteralExpression(node) && !node.elements.length) return [noElement(result, loc)];
   if (result.optional && ts.isIdentifier(node) && checker.isUndefinedSymbol(checker.getSymbolAtLocation(node)!))
     return [noElement(result, loc)];
+  if (result.made) {
+    const own = ts.isObjectLiteralExpression(node) ? undefined : recordPath(lowering, node, scope, executable);
+    if (ts.isObjectLiteralExpression(node) || (own && !own.index && !own.array))
+      return returnedObject(lowering, node, scope, result);
+  }
   const name = `#returned${node.pos}`;
   const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
   const element = result.array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;

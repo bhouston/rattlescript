@@ -103,6 +103,18 @@ export function elementsShape(
   return union ? elementFields(union, element!) : elementShape(type, checker, policy);
 }
 
+/** The type T in `T | null`, `T | undefined` or T alone. */
+export function onlyObject(type: ts.TypeNode, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  let given = type;
+  while (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given))
+    given = given.type;
+  const { Null, Undefined } = ts.TypeFlags;
+  const [object, ...others] = membersOf(given, checker).filter(
+    (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
+  );
+  return others.length ? undefined : object;
+}
+
 /** The fields of `T | null`, `?T` or an optional parameter of type T, for one object type T. */
 export function nullableShape(
   type: ts.TypeNode | undefined,
@@ -110,14 +122,8 @@ export function nullableShape(
   policy: Policy,
   reading?: Reading,
 ) {
-  let given = type;
-  while (given && (ts.isParenthesizedTypeNode(given) || ts.isJSDocNullableType(given) || ts.isJSDocOptionalType(given)))
-    given = given.type;
-  const { Null, Undefined } = ts.TypeFlags;
-  const [object, ...others] = (given ? membersOf(given, checker) : []).filter(
-    (member) => !(checker.getTypeFromTypeNode(member).flags & (Null | Undefined)),
-  );
-  return others.length ? undefined : recordShape(object, checker, policy, reading);
+  const object = type && onlyObject(type, checker);
+  return object && recordShape(object, checker, policy, reading);
 }
 
 // A top-level interface or type alias of an object type runs no code and is
