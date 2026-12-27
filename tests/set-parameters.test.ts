@@ -173,7 +173,7 @@ test.each([
   [
     'set: ReadonlySet<string>',
     'for (const a of set.values()) if (a) return 1; return 0;',
-    'Strings, Maps and other iterables are unsupported',
+    'Strings, local Maps and other iterables are unsupported',
   ],
   ['set: ReadonlySet<string>', 'return Array.isArray(set) ? 1 : 0;', 'supports only size, has, for...of'],
   ['set: ReadonlySet<{ a: number }>', 'return 0;', 'Object keys are unsupported'],
@@ -231,7 +231,7 @@ export function passesSet(set: ReadonlySet<number>): boolean { return some(set, 
   expect(report.verified).toEqual(['every', 'some', 'inner', 'above', 'passes']);
   expect(report.diagnostics.map((d) => d.message.split('.')[0])).toEqual([
     'A function inside a function cannot assign',
-    'A call cannot pass a function for doesMatch, because its type takes an array or returns nothing',
+    'A call cannot pass a function for doesMatch, because its type takes an array, a Set or a Map, or returns nothing',
     'Postcondition failed',
     'Postcondition failed',
   ]);

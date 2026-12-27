@@ -300,7 +300,7 @@ test.each([
   ],
   [
     'for (const x of [1, 2]) {}',
-    'for...of is only supported over a readonly array parameter, a Set parameter of a function or a const array local. Strings, Maps and other iterables are unsupported',
+    'for...of is only supported over a readonly array parameter, a Map or Set parameter of a function or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
   ],
   ['for (let x of xs) {}', 'Expected for (const x of xs) or for (const [i, x] of xs.entries())'],
   ['for (const [i] of xs.entries()) {}', 'Expected for (const [i, x] of xs.entries()) over a readonly array'],

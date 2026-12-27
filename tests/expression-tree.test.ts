@@ -73,7 +73,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
   index: { name: 'xs', index: a },
   read: { name: 'v', method: 'm', offset: a, littleEndian: b, spec: { width: 1, min: 0, max: 1 }, guard: [] },
   quantifier: { op: 'forall', name: 'i', lower: a, upper: b, body: c },
-  iterate: { method: 'map', name: 'xs', element: 'x', position: 'i', body: a, sort: 'number[]' },
+  iterate: { method: 'map', name: 'xs', element: 'x', position: 'i', body: a, key: b, sort: 'number[]' },
   reduce: { name: 'xs', acc: 's', element: 'x', position: 'i', init: a, body: b, invariants: [c], upper: a },
   store: { name: 'xs', index: a, value: b, append: true },
   has: { name: 'm', key: a },

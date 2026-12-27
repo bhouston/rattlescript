@@ -143,7 +143,7 @@ export function positives(xs) {
 }
 ```
 
-A `ReadonlyMap`, `Set` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). JavaScript code has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback. A contract can use `m.get(k)!`:
+A `Map`, `ReadonlyMap`, `Set` or `ReadonlySet` parameter supports [the Map and Set subset](rts.md#use-map-and-set). JavaScript code has no non-null assertion, so compare the value of `get` with `undefined` or give a fallback. A contract can use `m.get(k)!`:
 
 ```js
 /**
@@ -322,7 +322,7 @@ A failed check throws a `TypeError` with the file, line and column of the clause
 A clause has the same meaning as in the proof. The build stops with a message if it cannot check something exactly:
 
 - A clause with `forall`, `exists` or a helper such as `noNaN` does not run. Use `every` or `some` on an array.
-- Parameters can be numbers, strings, booleans, bigints, arrays, records and a `Set`, whose values are read as an array. `Map` and library objects are rejected.
+- Parameters can be numbers, strings, booleans, bigints, arrays, records, a `Set` and a `Map`, whose values and entries are read as an array. Library objects are rejected.
 - Classes, JSX and the extensions `.mts`, `.cts`, `.mjs` and `.cjs` are rejected.
 - A module must import other files of the project by a relative path.
 
