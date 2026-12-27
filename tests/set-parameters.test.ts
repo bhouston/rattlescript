@@ -197,6 +197,61 @@ export function f(set: ReadonlySet<number>): number { return ${read} === undefin
   expect((await check(body('set[0]'))).diagnostics[0]!.message).toContain('supports only size, has, for...of');
 });
 
+test('a function inside a function reads a Set, and a call passes one', async () => {
+  const report = await check(`
+/** @pure doesMatch
+ * @ensures result === [...set].every((v) => doesMatch(v)) */
+export function every(set: ReadonlySet<number>, doesMatch: (value: number) => boolean): boolean {
+  for (const value of set) if (!doesMatch(value)) return false;
+  return true;
+}
+/** @pure doesMatch
+ * @ensures result === [...set].some((v) => doesMatch(v, set)) */
+export function some(set: ReadonlySet<number>, doesMatch: (value: number, set: ReadonlySet<number>) => boolean): boolean {
+  for (const value of set) if (doesMatch(value, set)) return true;
+  return false;
+}
+/** @ensures result === set.has(1) */
+export function inner(set: ReadonlySet<number>): boolean { let k = 0; const has = () => set.has(k); k = 1; return has(); }
+/** @ensures result === [...set].every((v) => v > n) */
+export function above(set: ReadonlySet<number>, n: number): boolean {
+  const over = (v: number) => v > n;
+  return [...set].every(over);
+}
+/** @ensures result === set.has(1) */
+export function wrongInner(set: ReadonlySet<number>): boolean { let k = 1; const has = () => set.has(k); k = 2; return has(); }
+/** @ensures result === 0 */
+export function counts(set: ReadonlySet<number>): number { let n = 0; const add = (v: number) => (n = n + v) > 0; return [...set].some((v) => add(v)) ? n : 0; }
+/** @ensures result === [...set].every((v) => v > n) */
+export function passes(set: ReadonlySet<number>, n: number): boolean { return every(set, (v) => v > n); }
+/** @ensures result === [...set].every((v) => v > n) */
+export function wrongPasses(set: ReadonlySet<number>, n: number): boolean { return every(set, (v) => v >= n); }
+/** @ensures result === result */
+export function passesSet(set: ReadonlySet<number>): boolean { return some(set, (v) => v > 0); }`);
+  expect(report.verified).toEqual(['every', 'some', 'inner', 'above', 'passes']);
+  expect(report.diagnostics.map((d) => d.message.split('.')[0])).toEqual([
+    'A function inside a function cannot assign',
+    'A call cannot pass a function for doesMatch, because its type takes an array or returns nothing',
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
+});
+
+test('a lemma can be about a Set', async () => {
+  const lemma = (claim: string) => `/** @lemma
+ * @requires set.size > 1
+ * @ensures ${claim} */
+function lemma(set: ReadonlySet<number>): void {}
+/** @requires set.size > 1
+ * @ensures result */
+export function f(set: ReadonlySet<number>): boolean {
+  /** @lemma lemma(set) */
+  return ${claim};
+}`;
+  expect((await check(lemma('[...set][0] !== [...set][1]'))).verified).toEqual(['lemma', 'f']);
+  expect((await check(lemma('[...set][0] === [...set][1]'))).verified).toEqual([]);
+});
+
 test('refuses the methods of an array that the program declares for a Set', async () => {
   const body = (read: string) => `declare global { interface ReadonlySet<T> {
   slice(a?: number, b?: number): T[]; filter(f: (v: T) => boolean): T[]; map<U>(f: (v: T) => U): U[];

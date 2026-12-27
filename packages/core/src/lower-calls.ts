@@ -4,6 +4,7 @@ import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sort
 import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
+import { functionArgument } from './local-functions.js';
 import { instantiateSort, NullableElements, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -457,11 +458,9 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   else if (mode.inContract || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (target.fn.arrayResult && !use.array) fail(node, 'Bind an array result directly to a const or return it');
-  if (target.fn.functions)
-    fail(
-      node,
-      `Calls to functions with a ${isAsync(target.declaration) ? 'promise' : 'function'} parameter are unsupported`,
-    );
+  const functionTypes = target.fn.functions ?? {};
+  if (isAsync(target.declaration) && target.fn.functions)
+    fail(node, 'Calls to functions with a promise parameter are unsupported');
   if (target.objects.size) fail(node, 'Calls to functions with library object parameters are unsupported');
   const generic = !!target.fn.callbackContext;
   const offset = target.fn.callback ? 1 : 0;
@@ -568,8 +567,16 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
   const { types, lowered, sortOf } = instantiation(lowering, node, target.fn, inputs, offset, scope, mode);
   if (types) checkFieldConstraints(node, types, { ...target, name: declaredName(target.fn.name) }, lowering, checker);
   const unread: Expr[] = [];
+  const functions = Object.entries(functionTypes).map(([name, type]) => {
+    const at = inputs.indexOf(name);
+    if (at < 0 || unreadInputs[at] || node.arguments.some(ts.isSpreadElement))
+      return fail(node, `Cannot tell which function this call passes for ${name}`);
+    const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
+    return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
+  });
   const args = inputs.flatMap((input, i): Expr[] => {
     const passed = passedTo(i);
+    if (functionTypes[input]) return [];
     if (unreadInputs[i]) {
       if (!passed || isUndefined(lowering, passed, scope)) return [];
       const locals =
@@ -645,6 +652,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       args: [...args, ...unread],
       ...((target.fn.fields ?? target.fn.recordResult) && { bind: use.bind }),
       ...(callback && { callback }),
+      ...(functions.length && { functions: Object.fromEntries(functions) }),
     },
   };
   return overloadResult(lowering, node, target, result, use);
