@@ -12,11 +12,11 @@ import {
   numberOf,
   objectOf,
   packageOf,
-  readSchema,
   union,
+  type Read,
   type Schema,
   type Test,
-} from './zod-schemas.js';
+} from './schema-parts.js';
 
 // The source of an Effect schema, read as the same `Schema` as one of Zod. A rule becomes a fact only if each compared
 // version of Effect 3 enforces it:
@@ -81,13 +81,12 @@ const orders: { [rule: string]: [op: string, limit?: number] } = {
   negative: ['<', 0],
   nonPositive: ['<=', 0],
 };
-/** The facts of a rule without a limit. */
-function plainRule(name: string): Test[] | undefined {
-  if (name === 'int')
-    return [isInteger, compare('>=', Number.MIN_SAFE_INTEGER), compare('<=', Number.MAX_SAFE_INTEGER)];
-  if (name === 'nonNaN') return [notNaN];
-  if (name === 'finite') return [(value) => math('isFinite', value)];
-}
+/** The facts of the rules without a limit. */
+const plains = new Map<string, Test[]>([
+  ['int', [isInteger, compare('>=', Number.MIN_SAFE_INTEGER), compare('<=', Number.MAX_SAFE_INTEGER)]],
+  ['nonNaN', [notNaN]],
+  ['finite', [(value) => math('isFinite', value)]],
+]);
 const lengths = new Map([
   ['minLength', 'string'],
   ['maxLength', 'string'],
@@ -113,7 +112,7 @@ function withRule(inner: Schema, given: ts.Expression, checker: ts.TypeChecker):
     node: given,
     scalars: [{ ...only!, tests: [...only!.tests, ...tests] }],
   });
-  const plain = plainRule(name);
+  const plain = plains.get(name);
   const number = Object.hasOwn(orders, name) || plain || name === 'between';
   const kind = number ? 'float64' : lengths.get(name);
   if (!kind) fail(given, unread(name));
@@ -151,7 +150,7 @@ function withRule(inner: Schema, given: ts.Expression, checker: ts.TypeChecker):
 const kinds = { Number: 'float64', String: 'string', Boolean: 'boolean' } as const;
 
 /** The schema that an expression makes with the package effect. Undefined for an expression of something else. */
-export function readEffect(node: ts.Expression, checker: ts.TypeChecker, depth: number): Schema | undefined {
+export function readEffect(node: ts.Expression, checker: ts.TypeChecker, inner: Read): Schema | undefined {
   const call = ts.isCallExpression(node) ? node : undefined;
   const at = call ? call.expression : node;
   const symbol = effectSymbol(at, checker);
@@ -159,7 +158,6 @@ export function readEffect(node: ts.Expression, checker: ts.TypeChecker, depth: 
   packageOf(symbol, at);
   const name = exported(at, checker);
   const given = call?.arguments ?? [];
-  const inner = (one: ts.Expression) => readSchema(one, checker, depth + 1);
   if (call && (call.typeArguments || call.questionDotToken || given.some(ts.isSpreadElement)))
     fail(call, 'Expected a call without type arguments and spread arguments in a schema');
   if (!name) {
@@ -182,7 +180,7 @@ export function readEffect(node: ts.Expression, checker: ts.TypeChecker, depth: 
     case 'Struct':
       if (given.length !== 1 || !ts.isObjectLiteralExpression(first!))
         return fail(call, 'Schema.Struct is read only with one object literal of fields');
-      return objectOf(call, first, checker, depth);
+      return objectOf(call, first, inner);
     case 'Array':
       if (given.length !== 1) fail(call, 'Schema.Array is read only with one schema');
       return { ...made, element: inner(first!) };
@@ -238,7 +236,8 @@ export function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
   const made = at.parent;
   if (!ts.isCallExpression(made) || (at !== made.expression && !made.arguments.includes(at as ts.Expression))) return;
   const name = exported(made.expression, checker);
-  if (!name || !decoders.test(name)) return;
+  if (!name) return;
+  if (!decoders.test(name)) return fail(made, `Schema.${name} is read only in a schema that a top-level const names`);
   if (name !== decoder)
     fail(made, `Schema.${name} is unsupported. Only Schema.${decoder}(S)(value) gives the facts of a schema`);
   if (!ts.isCallExpression(made.parent) || made.parent.expression !== made)

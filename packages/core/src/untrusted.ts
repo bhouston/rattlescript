@@ -438,7 +438,7 @@ function usesOverload(
 }
 
 const zodFile = /[\\/]node_modules[\\/]zod[\\/]/;
-const effectFile = /[\/]node_modules[\/]effect[\/]/;
+const effectFile = /[\\/]node_modules[\\/]effect[\\/]/;
 const platformName = /^Cannot find name '(?:URL|AbortSignal|ReadableStream|QueuingStrategy)'/;
 
 /** Errors that the contract of a function in a declaration file causes. It stands in a body, which is not allowed there. */

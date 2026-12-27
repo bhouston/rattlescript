@@ -81,6 +81,7 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | `unknown` and `any`          | Partial     | [Test the value first](supported/values.md#values-of-any-type), as in `typeof x === 'number'`.                                                                        |
 | `Date`                       | Partial     | [Parameters and results](supported/dates.md) of top-level functions                                                                                                   |
 | Zod schemas                  | Partial     | [`parse`, `safeParse` and `z.infer`](contracts.md#zod-schemas)                                                                                                        |
+| Effect 3 schemas             | Partial     | [`Schema.decodeUnknownSync` and `typeof S.Type`](contracts.md#effect-schemas)                                                                                         |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, and [`as const`](supported/values.md)                                                                                          |
 | Enums                        | Unsupported | [On purpose](unsupported.md#enums). Write a union of the values, such as `0 \| 1`.                                                                                    |
 

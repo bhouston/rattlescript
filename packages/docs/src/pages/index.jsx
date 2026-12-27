@@ -79,7 +79,7 @@ const comparison = [
     [
       ['Infers loop invariants', 997, 'Partial', 'No', 'Partial', 'No', 'No', 'Yes'],
       ['Suggests contracts', null, 'Yes', 'No', 'Yes', 'No', 'No', 'No'],
-      ['Reads Zod schemas', 910, 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
+      ['Reads Zod and Effect 3 schemas', 910, 'Partial', 'No', 'Yes', 'No', 'No', 'No'],
       ['Handwritten lemmas', 993, 'Partial', 'Yes', 'No', 'No', 'Yes', 'No'],
     ],
   ],

@@ -4,14 +4,13 @@
 //   pnpm exec tsx scripts/compare-effect.ts 3.22.6 3.23  versions that start with one of these
 //
 // It downloads each version from npm and exits with 1 if a version that the checker reads gives a value against a fact,
-// or if it lacks a rule. It also exits with 1 if npm has a newer version than packages/core/src/zod-schemas.ts names.
+// or if it lacks a rule. It also exits with 1 if npm has a newer version than packages/core/src/schema-parts.ts names.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { compared } from '../packages/core/src/zod-schemas.js';
+import { compared } from '../packages/core/src/schema-parts.js';
 import { differences, forms, outputs, rules, type Library } from '../tests/effect-rules.js';
 
 const { from, to } = compared.effect!['3']!;
@@ -53,13 +52,15 @@ try {
   for (const version of versions) {
     const folder = join(root, version);
     unpack('effect', version, join(folder, 'node_modules', 'effect'));
-    const home = join(folder, 'node_modules', 'effect');
     let Schema: Library;
     try {
       ({ Schema } = createRequire(join(folder, 'use.js'))('effect') as { Schema: Library });
-    } catch {
-      // Version 3.12.8 can only be imported.
-      ({ Schema } = (await import(pathToFileURL(join(home, 'dist/esm/index.js')).href)) as { Schema: Library });
+    } catch (error) {
+      // Version 3.12.8 lacks a file, so no program can use it.
+      console.log(`effect ${version}: cannot be loaded, ${String(error).split('\n')[0]}`);
+      if (version !== '3.12.8') failed++;
+      rmSync(folder, { recursive: true, force: true });
+      continue;
     }
     const found = [
       ...differences(Schema),
