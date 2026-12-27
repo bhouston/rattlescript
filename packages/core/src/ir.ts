@@ -669,8 +669,9 @@ export interface Fn {
   // An array result that can be null or undefined. `fields` is then only the value that says whether there is an array.
   missing?: Nullable;
   // The result is one object, or can be null or undefined instead of one. `sort` is then `nil`, whose value is a boolean
-  // if there is an object, and `fields` has the scalars in the object by their paths.
-  object?: { sort: Shape; nil?: Nullable };
+  // if there is an object, and `fields` has the scalars in the object by their paths. The arrays in it are the others,
+  // each with a length of its own. `made` has the paths to those that a caller could change, which are always new.
+  object?: { sort: Shape; nil?: Nullable; made?: string[] };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;

@@ -94,7 +94,7 @@ export function presence(lowering: Lowering, node: ts.Expression): Expr | undefi
       ? input(lowering, location(node), flags.at(-1)!, flags.slice(0, -1))
       : undefined;
   }
-  if (field && objects.get(field[0])!.fields.get(field[1])!.nullable)
+  if (field && objects.get(field[0])?.fields.get(field[1])?.nullable)
     return input(lowering, location(node), field.join('.') + ' !== null', guardOf(lowering, field[0]));
 }
 

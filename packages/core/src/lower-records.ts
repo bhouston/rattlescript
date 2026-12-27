@@ -229,7 +229,7 @@ export function optionalPath(
   if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
   const tagged = parent.sort.some((f) => f.tag);
   if (parent.index && type && !tagged && checker.isArrayType(checker.getNonNullableType(type)))
-    return fail(node, innerArray);
+    return fail(node, parent.result ? resultArray : innerArray);
   const other =
     type && isObject(checker.getNonNullableType(type))
       ? 'An object in a field of a tagged union needs the same type in each member that has the field. Give the function the object as a parameter of its own'
@@ -237,6 +237,8 @@ export function optionalPath(
   return missing(node, symbol, checker, tagged ? other : undefined);
 }
 
+const resultArray =
+  'The arrays in this result cannot be read. That needs a result type that is one object, without null, undefined or a type parameter in it, and a function that gives a new object or an object parameter, and not an element of an array';
 const innerArray =
   'Of an array inside an element, only the length can be read, and only if the outer array is a parameter of a function, or a filter, slice or spread of one';
 

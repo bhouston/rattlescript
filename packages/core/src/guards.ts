@@ -467,6 +467,7 @@ export function guardExports(
     // The clauses read an element as the only one of an array.
     const read = records && !records.array ? `(${returned} === undefined ? [] : [${returned}])` : returned;
     const { object, missing } = fn;
+    if (object) scans.push(...arraysIn(name + '.result', object.sort));
     const nil = records?.optional ? nullable('boolean', { null: false, undefined: true }) : (missing ?? object?.nil);
     const whole = object?.sort ?? (missing ? undefined : fn.fields?.filter((f) => !f.payload));
     const valid = records

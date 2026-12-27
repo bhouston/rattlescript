@@ -8,6 +8,7 @@ import {
   packageElements,
   arrayInputs,
   arraysOf,
+  holdsArray,
   inputsOf,
   objectLeaves,
   whenThere,
@@ -1041,7 +1042,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
       if (s.kind === 'assign' && lowering.dates.has(s.name))
         fail(finallyBlock, 'A finally block cannot change a Date in a function that can return it');
   // The result is the array itself, so it would change with it.
-  if (last && (fn.arrayResult ?? fn.recordResult?.array))
+  if (last && (fn.arrayResult ?? fn.recordResult?.array ?? holdsArray(fn)))
     for (const s of statements(last))
       if (methods || ('name' in s && ['push', 'store'].includes(s.expr.kind)))
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
@@ -1585,7 +1586,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
           if (fn.object)
-            lowering.recordParams.set(checker.getSymbolAtLocation(param.name)!, objectNamed(result, fn.object, inner));
+            lowering.recordParams.set(
+              checker.getSymbolAtLocation(param.name)!,
+              objectNamed(lowering, result, fn.object, inner),
+            );
           else if (fn.missing) lowering.admit(result, fn.missing, inner);
           else if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
           if (fn.recordResult)

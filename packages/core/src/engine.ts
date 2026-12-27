@@ -2358,7 +2358,7 @@ class Execution {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
         fn.fields.forEach((field, i) => env.set(resultField(e.bind!, field.name), output[i]));
       }
-      if (fn.recordResult) {
+      if (fn.recordResult || fn.object) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
         resultArrays(fn).forEach(({ name }, i) => caller.set(e.bind + name, made[i]!));
       }
@@ -4449,7 +4449,17 @@ class Execution {
         this.queries.push({ source, assume: path.implies(integer.z.eq(z)) });
         result = { ...fp.floating(fp.promote(integer.z, negativeZero)), integer };
       }
-      if (parts.length && result.sort === 'number') {
+      if (fn.object) {
+        // The arrays of one field have one length.
+        const lengths = new Map<string, Arith>();
+        arrays = parts.map(({ name, sort }) => {
+          const field = arrayName(name);
+          const z = lengths.get(field) ?? this.ctx.Int.const(`${symbol}${field} length`);
+          if (!lengths.has(field)) this.queries.push({ assume: z.ge(0).and(holds.implies(z.le(maxLength))) });
+          lengths.set(field, z);
+          return freshArray(this.ctx, sort, symbol + name, z);
+        });
+      } else if (parts.length && result.sort === 'number') {
         const { z } = result;
         arrays = parts.map(({ name, sort }) => freshArray(this.ctx, sort, symbol + name, z));
         const one = fn.recordResult && !fn.recordResult.array;
@@ -4533,9 +4543,10 @@ class Execution {
       if ((exit.arrays?.length ?? 0) !== parts.length) throw new Unsupported(loc, 'Incorrect return type');
       if (exit === exits[0]) continue;
       result = select(this.ctx, exit.path, exit.result, result, loc);
-      const { z: length } = result as IntegerTerm;
+      const { z } = result as IntegerTerm;
       arrays = arrays.map((no, i) => {
         const yes = exit.arrays![i]!;
+        const length = fn.object ? this.ctx.If(exit.path, yes.length, no.length) : z;
         if (yes.sort !== no.sort) throw new Unsupported(loc, 'Incorrect return type');
         const read: ArrayValue['read'] = (index) => select(this.ctx, exit.path, yes.read(index), no.read(index), loc);
         return { length, sort: yes.sort, read };

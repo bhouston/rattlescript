@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
 import {
+  arrayName,
   arrayOf,
   elementSort,
   expressions,
@@ -36,6 +37,7 @@ import {
   checkFields,
   choiceOf,
   counted,
+  dataFields,
   existing,
   firstField,
   hasAny,
@@ -67,12 +69,14 @@ import {
 import {
   elementFields,
   fieldArrays,
+  inputsOf,
   isObject,
   leaves,
   maybeOf,
   objectLeaves,
   padding,
   presentType,
+  reading,
   recordShape,
 } from './records.js';
 import {
@@ -88,6 +92,7 @@ import {
   sortedPositions,
   type Declared,
 } from './record-storage.js';
+import { arrayKeys, givesElement } from './read-keys.js';
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape } from './tagged-unions.js';
@@ -127,9 +132,18 @@ export function recordResult(
 
 type ObjectResult = NonNullable<Fn['object']>;
 
+/** The paths to the arrays in an object whose types let a caller change them. */
+const changeable = (checker: ts.TypeChecker, type: ts.Type, shape: Shape, path = ''): string[] =>
+  shape.flatMap(({ name, sort, array }) => {
+    if (!array && typeof sort === 'string') return [];
+    const own = checker.getNonNullableType(checker.getTypeOfSymbol(type.getProperty(name)!));
+    if (!array) return changeable(checker, own, sort as Shape, `${path}.${name}`);
+    return own.symbol.name === 'ReadonlyArray' ? [] : [`${path}.${name}`];
+  });
+
 /**
- * The type of a result that is one object, for a type that admits null. Other results are elements of an array, which
- * keep their identity. See `recordResult`.
+ * The type of a result that is one object, for a type that admits null and for one with an array in a field. Other
+ * results are elements of an array, which keep their identity. See `recordResult`.
  */
 export function objectResult(
   node: ts.SignatureDeclaration,
@@ -138,24 +152,40 @@ export function objectResult(
 ): ObjectResult | undefined {
   const type = node.type ?? ts.getJSDocReturnType(node);
   if (!type) return;
-  const nil = nilOf(checker.getTypeFromTypeNode(type));
-  const missing = nil.null || nil.undefined;
-  const own = missing ? presentType(type, checker) : type;
-  if (!own || !nil.null) return;
-  const sort = recordShape(own, checker, policy);
-  return sort && { sort, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
+  const whole = checker.getTypeFromTypeNode(type);
+  const nil = nilOf(whole);
+  const own = nil.null || nil.undefined ? presentType(type, checker) : type;
+  if (!own) return;
+  if (nil.null) {
+    const sort = recordShape(own, checker, policy);
+    return sort && { sort, nil: nullable('boolean', nil) as Nullable };
+  }
+  if (nil.undefined || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
+  const sort = recordShape(type, checker, policy, { ...reading(), arrays: true });
+  if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;
+  return { sort, made: changeable(checker, whole, sort) };
 }
 
 /** The scalars of such a result, by the paths to them. */
 export const resultFields = (object: ObjectResult): NonNullable<Fn['fields']> =>
   objectLeaves('', object)
-    .filter(({ name }) => name)
+    .filter(({ name, sort }) => name && !isArray(sort))
     .map(({ name, sort }) => ({ name: name.slice(1), sort }));
 
 /** The way to the fields of an object that has a name of its own. */
-export function objectNamed(name: string, object: ObjectResult, scope: Scope): RecordPath {
-  for (const field of objectLeaves(name, object)) scope.set(field.name, field.sort);
-  return { name, ...object };
+export function objectNamed(
+  lowering: Lowering,
+  name: string,
+  { sort, nil, made }: ObjectResult,
+  scope: Scope,
+): RecordPath {
+  for (const field of objectLeaves(name, { sort, ...(nil && { nil }) })) {
+    scope.set(field.name, field.sort);
+    const array = arrayName(field.name);
+    if (made?.includes(array.slice(name.length))) lowering.newArrays.add(field.name);
+    if (field.when?.tag === presenceOf(array)) lowering.admit(array, field.when.sort as Nullable, scope);
+  }
+  return { name, sort, ...(nil && { nil }) };
 }
 
 /** A name for the object that a call gives in `f(x) ?? y` or `f(x) && y`, which run the call first. */
@@ -225,7 +255,7 @@ export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   checkFields(checker, d.initializer!, checker.getTypeFromTypeNode(type));
   const loc = location(d);
   const name = lowering.introduce(d.name, scope);
-  lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, objectNamed(name, object, scope));
+  lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, objectNamed(lowering, name, object, scope));
   return [
     ...made,
     ...objectLeaves(name, object).map((field, i): Stmt => ({ kind: 'const', name: field.name, expr: values[i]!, loc })),
@@ -240,14 +270,105 @@ export function returnedObject(lowering: Lowering, given: ts.Expression, scope: 
   const arms = returnedArms(lowering, given, scope, lower);
   if (arms) return [...before, ...arms];
   const loc = location(given);
+  const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!);
+  const arrays: Early[] = [];
+  const named = namedArrays(lowering, given, object, scope, type, arrays);
   const { made, values } = objectValues(lowering, given, object, scope);
-  checkFields(
-    checker,
-    given,
-    checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!),
-  );
-  const expr: Expr = object.nil ? values.shift()! : { kind: 'literal', value: true, loc };
-  return [...before, ...made, { kind: 'return', loc, expr, fields: values }];
+  checkFields(checker, given, type);
+  const fields = objectLeaves('', object).map(({ name, sort }, i): Expr => {
+    const value = values[i]!;
+    if (!isArray(sort)) return value;
+    const array = asArray(value);
+    if (object.made?.includes(arrayName(name)) && !isNewArray(lowering, array))
+      fail(given, sharedField(arrayName(name).slice(1)));
+    return array;
+  });
+  const expr: Expr = object.nil ? fields.shift()! : { kind: 'literal', value: true, loc };
+  const after: Stmt[] = [...made, { kind: 'return', loc, expr, fields }];
+  checkEarly(arrays, given.parent, [...statements(after)].flatMap(expressions));
+  return [...before, ...named, ...after];
+}
+
+/** The array that an argument names, or a choice of two. */
+const asArray = (e: Expr): Expr =>
+  e.kind === 'var'
+    ? { ...e, kind: 'array' }
+    : e.kind === 'conditional'
+      ? { ...e, yes: asArray(e.yes), else: asArray(e.else) }
+      : e;
+
+const sharedField = (name: string) =>
+  `A caller can change the array in ${name}, but this function may not have made it. Return a copy, as in ${name}: xs.slice(), or declare the field as a readonly array`;
+
+/** Names for the arrays that a returned literal holds, such as `rows.slice(0, size)` or `[]`. */
+function namedArrays(
+  lowering: Lowering,
+  given: ts.Expression,
+  { sort: shape, made: own }: ObjectResult,
+  scope: Scope,
+  type: ts.Type,
+  early: Early[],
+  path = '',
+): Stmt[] {
+  const { checker } = lowering;
+  const literal = strip(given);
+  if (!ts.isObjectLiteralExpression(literal)) return [];
+  return dataFields(literal).flatMap(([key, value]) => {
+    const field = shape.find(({ name }) => name === key);
+    if (!field || (!field.array && typeof field.sort === 'string') || lowering.parts.has(value)) return [];
+    const at = `${path}.${key}`;
+    const wanted = checker.getNonNullableType(checker.getTypeOfSymbol(type.getProperty(key)!));
+    if (!field.array)
+      return namedArrays(lowering, value, { sort: field.sort as Shape, made: own }, scope, wanted, early, at);
+    const node = strip(value);
+    const isNew = own?.includes(at);
+    const name = hidden(lowering, 'part');
+    const made: Stmt[] = [];
+    const naming = chained(lowering, scope, made);
+    const { sort, nil } = field;
+    const of: Elements =
+      typeof sort === 'string'
+        ? { scalar: arrayOf(sort as Exclude<typeof sort, 'unknown' | 'object'>) }
+        : { shape: sort };
+    let records: RecordPath | undefined;
+    if (nil) {
+      if (node.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, node, scope)) return [];
+      if (isNew) fail(value, `Declare ${key} as a readonly array, because it can be missing`);
+      made.push(...missingArray(lowering, value, name, of, nil, scope, true));
+      lowering.admit(name, nil, scope);
+      if (typeof sort !== 'string') records = { name, sort, array: true };
+    } else if ('scalar' in of) {
+      const array = arrayValue(lowering, value, scope, executable, of.scalar, true, naming);
+      if (!array) return [];
+      // A copy that only the checker makes is no new array. See `arrayValue`.
+      if (isNew && array.expr.kind === 'iterate' && !ts.isCallExpression(node)) fail(value, sharedField(key));
+      scope.set(name, array.sort);
+      made.push({ kind: 'const', name, expr: array.expr, loc: location(value) });
+    } else {
+      const element = checker.getIndexTypeOfType(wanted, ts.IndexKind.Number);
+      const source = created(lowering, value, name, scope, { sort: of.shape, ...(element && { type: element }) });
+      made.push(...(source?.made ?? []));
+      records = source?.path ?? recordPath(lowering, value, scope, executable);
+      if (!records?.array) return [];
+      if (!source) {
+        const from = records;
+        records = { ...from, name };
+        for (const part of fieldArrays(name, from.sort as Shape)) {
+          scope.set(part.name, part.sort);
+          const array: Expr = { kind: 'array', name: from.name + part.name.slice(name.length), loc: location(value) };
+          made.push({ kind: 'const', name: part.name, expr: array, loc: location(value) });
+        }
+      }
+    }
+    noteArrays(lowering, made);
+    lowering.parts.set(value, { name: records ? firstField(records).name : name, ...(records && { records }) });
+    early.push({
+      node: value,
+      name: records?.name ?? name,
+      values: [...statements(made)].flatMap(expressions),
+    });
+    return made;
+  });
 }
 
 /** `return` without a value, or the end of the function, for a result that can be undefined. */
@@ -527,7 +648,7 @@ function inferredResult(
 export function resultPath(name: string, { sort, array }: RecordResult, node: ts.Node, scope: Scope): RecordPath {
   for (const field of fieldArrays(name, sort)) scope.set(field.name, field.sort);
   if (array) return { name, sort, array };
-  return { name: name + '[]', sort, index: { kind: 'literal', value: 0, loc: location(node) } };
+  return { name: name + '[]', sort, index: { kind: 'literal', value: 0, loc: location(node) }, result: true };
 }
 
 /** Give the elements of an array at some of its positions a name. */
@@ -595,7 +716,7 @@ function created(
   if (result || one) {
     const { expr } = lowering.expression(call, scope, executable, { bind: name });
     made.push({ kind: 'const', name, expr, loc: location(call) });
-    return { path: result ? resultPath(name, result, call, scope) : objectNamed(name, one!, scope), made };
+    return { path: result ? resultPath(name, result, call, scope) : objectNamed(lowering, name, one!, scope), made };
   }
   if (!ts.isPropertyAccessExpression(call.expression)) return;
   const { expression, name: method } = call.expression;
@@ -779,7 +900,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
  */
 export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, lower?: () => Stmt[]): Stmt[] {
   const before: Stmt[] = [];
-  const early: { node: ts.Expression; name: string; values: Expr[] }[] = [];
+  const early: Early[] = [];
   const name = (node: ts.Expression): boolean => {
     const made: Stmt[] = [];
     const part = chained(lowering, scope, made)(node);
@@ -815,14 +936,25 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
   }
   if (!whole && !lowering.methods) visit(given);
   const after = lower();
-  const result = [...statements(after)].flatMap(expressions);
+  checkEarly(early, given.parent, [...statements(after)].flatMap(expressions));
+  return [...before, ...after];
+}
+
+/** An array that gets a name before the statement that reads it, with the expressions that give it. */
+interface Early {
+  node: ts.Expression;
+  name: string;
+  values: Expr[];
+}
+
+/** Refuse an array with a name that JavaScript makes after something else. `result` is what the statement becomes. */
+function checkEarly(early: Early[], whole: ts.Node, result: Expr[]) {
   for (const { node, ...part } of early)
-    if (!canRunFirst(node, given.parent, { ...part, result }))
+    if (!canRunFirst(node, whole, { ...part, result }))
       fail(
         node,
         `JavaScript evaluates what is to the left of ${node.getText()} first. Give this array a name, as in const kept = xs.filter(...)`,
       );
-  return [...before, ...after];
 }
 
 /** A const for a new array of records or for the result of a call. */

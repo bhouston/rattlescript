@@ -746,7 +746,7 @@ function recordField(
       propType,
       'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
         (checker.isArrayType(type) || checker.isTupleType(type)
-          ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes. Give the function the array as a parameter of its own'
+          ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes, or in an object that a function always returns. Give the function the array as a parameter of its own'
           : ''),
     );
   }
@@ -1201,5 +1201,14 @@ export const fieldArrays = (name: string, shape: Shape): { name: string; sort: A
 ];
 
 /** The arrays that a result consists of, with what follows the name of the result in the name of each. */
-export const resultArrays = ({ arrayResult, recordResult }: Fn): { name: string; sort: ArraySort }[] =>
-  recordResult ? fieldArrays('', recordResult.sort) : arrayResult ? [{ name: '', sort: arrayResult }] : [];
+export const resultArrays = ({ arrayResult, recordResult, object }: Fn): { name: string; sort: ArraySort }[] =>
+  recordResult
+    ? fieldArrays('', recordResult.sort)
+    : arrayResult
+      ? [{ name: '', sort: arrayResult }]
+      : object
+        ? inputsOf('', object.sort).flatMap(({ name, sort }) => (isArray(sort) ? [{ name, sort }] : []))
+        : [];
+
+/** Whether the result is one object that holds an array. */
+export const holdsArray = (fn: Fn) => !!fn.object && resultArrays(fn).length > 0;

@@ -6,7 +6,7 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { harmless } from './harmless.js';
 import { functionArgument } from './local-functions.js';
-import { inputsOf } from './records.js';
+import { holdsArray, inputsOf } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -619,7 +619,7 @@ export function functionCall(
   const refuseShared = (arg: ts.Expression, values: Expr[]) => {
     const changes = (e: Expr): boolean =>
       e.kind === 'var' ? e.name.includes('[]') && mutable.has(arrayName(e.name)) : children(e).some(changes);
-    if (target.fn.recordResult?.array && values.some(changes))
+    if ((target.fn.recordResult?.array ?? holdsArray(target.fn)) && values.some(changes))
       fail(
         arg,
         'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
@@ -645,7 +645,7 @@ export function functionCall(
           : `Expected the name of a ${sort} array`,
       );
     // The callee reads the current state. Only an array result could keep a reference to it.
-    if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
+    if (mutable.has(lowering.irName(arg)) && (target.fn.arrayResult ?? holdsArray(target.fn)))
       fail(
         arg,
         'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with map',

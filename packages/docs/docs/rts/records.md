@@ -32,7 +32,7 @@ export function largerHalf(n: bigint): bigint
 
 Use a fresh object literal with inline `readonly` fields of type `bigint`, `boolean`, `number`, `int`, `float64` or `float32`. TypeScript can also use types such as [`uint8`](../numbers.md), whose range is checked when the record is returned. A tagged result can have the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Return literal tags and guard payload reads, for example with `!result.ok || result.value >= 0n`.
 
-Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. A function that returns `null` beside an object follows [other rules](../supported/values.md#arrays-and-objects-that-can-be-missing), and so does [one with a named type](collections.md#read-an-array-of-records). Both allow nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
+Bind a call directly to an inferred `const` and read fields by name. The verified subset excludes whole-record aliasing, writes, spreads, getters and nested records. A function that returns `null` beside an object follows [other rules](../supported/values.md#arrays-and-objects-that-can-be-missing), and so do [one with a named type](collections.md#read-an-array-of-records) and [one that holds an array](#return-an-object-with-an-array). All of them allow nested records. The emitted declarations retain `readonly`. JavaScript callers receive ordinary objects and can invalidate the guarantees by mutating them. Scalar replacement review skips record results.
 
 ## Pass a record
 
@@ -172,7 +172,45 @@ export function above(order: Order, limit: number): boolean {
 - Two fields can hold the same array, and an object can be in several arrays, as for [elements of arrays](collections.md#read-an-array-of-records). Two arrays cannot be compared with `===`.
 - The function cannot change the array or its elements, and a function that [changes a record](#change-a-record) cannot read an array in a field.
 - A local array that `push` can still change cannot be passed in a literal if its elements are scalars or if the called function returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
-- These are rejected: an array in a record that can be missing or in a tagged union, a tuple, an array of arrays, and a result with an array in a field. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+- These are rejected: an array in a record that can be missing or in a tagged union, a tuple and an array of arrays. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
+
+### Return an object with an array
+
+A function can return a new object that holds arrays of scalars or of records:
+
+```ts
+interface Item {
+  readonly id: number;
+}
+interface Page<T> {
+  readonly rows: readonly T[];
+  readonly total: number;
+}
+
+/**
+ * @requires Number.isSafeInteger(size) && size >= 0
+ * @ensures result.rows.length <= size && result.total === rows.length
+ * @ensures forall(0, result.rows.length, (i) => Object.is(result.rows[i].id, rows[i].id))
+ */
+export function page(rows: readonly Item[], size: number): Page<Item> {
+  return { rows: rows.slice(0, size), total: rows.length };
+}
+
+/** @ensures result <= 10 */
+export function shown(rows: readonly Item[]): number {
+  const first = page(rows, 10);
+  return first.rows.length;
+}
+```
+
+- The result type is written in place, an interface or an alias, also with type arguments, as in `Page<Item>`. In JavaScript, `@returns {{ rows: Item[], total: number }}` and a `@typedef` work.
+- Each `return` gives an object literal, an object parameter, a constant with the result of such a function, or a call of one. In a literal, an array can be a name, `[]` or another array literal, `map`, `filter`, `slice`, a spread, a choice such as `test ? xs : []`, or a local array built with `push`.
+- The caller binds the call to a `const` or to a pattern, as in `const { rows, total } = page(xs, 10)`, or returns it. `p.rows` then works like [an array in a field of a parameter](#read-an-array-in-a-field), and `p` can be passed to a function that takes such an object.
+- An array in a field with a type such as `readonly Item[]` can be a parameter or an array in one. With `Item[]`, the caller can change the array, so it needs a new one, as for [an array result](collections.md#return-an-array). Checked code can only read it.
+- A field can be `null` or `undefined` instead of an array, as in `{ readonly rows?: readonly Item[] }`. Test it before a read.
+- A local array that `push` can still change cannot be passed to a function with such a result, because the result could hold it.
+- These are rejected: such a result beside `null` or `undefined`, as in `Page<Item> | null`, a constant with an object literal that holds an array, and such a result of an `async` function, a function with `@trusted` or a [class method](../classes.md). `Page<T>` in a function with the type parameter `T` is rejected too.
+- A function that can return an element of an array, as in `return pages[i]`, cannot give the arrays in it.
 
 ### Change a record
 
