@@ -7,6 +7,7 @@ import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
 import { classesOf, classStandIns } from './class-types.js';
 import { classPlace, misfitOf } from './methods.js';
+import type { MethodSources } from './method-source.js';
 import { changes, outsideStores } from './outside-stores.js';
 import { mayDerive } from './patches.js';
 import { typeErrors } from './undone-checks.js';
@@ -54,8 +55,8 @@ function lineOf(source: ts.SourceFile, offset: number, original: (loc: Location)
 const wordsOf = (node: ts.Node) => node.getFullText().match(/[\w$]+/g) ?? [];
 
 /**
- * Finds the stores of a value of another type in a field, in any code of the files. With `contractsOnly` it also finds
- * each store outside the classes with contracts that can break an invariant or the range of a numeric type.
+ * Finds the stores of a value of another type in a field, in any code of the files, and each store outside the classes
+ * with contracts that can break an invariant or the range of a numeric type.
  */
 export function wrongStores(
   program: ts.Program,
@@ -64,7 +65,7 @@ export function wrongStores(
   written: (path: string) => string,
   /** The place in the file that the user wrote. */
   original: (loc: Location) => Location,
-  contractsOnly = false,
+  generated: NonNullable<MethodSources['generated']>,
 ): WrongStore {
   const checker = program.getTypeChecker();
   const placeOf = (source: ts.SourceFile, offset: number) => lineOf(source, offset, original);
@@ -88,7 +89,7 @@ export function wrongStores(
     return !!value && ts.isExpression(store.node) && hidesNil(value, checker.getTypeAtLocation(store.node), checker);
   };
   let wrong: ReturnType<typeof find> | undefined;
-  const outside = contractsOnly ? outsideStores(files, checker) : undefined;
+  const outside = outsideStores(files, checker, generated);
   const at = (node: ts.Node) => {
     const place = placeOf(node.getSourceFile(), node.getStart());
     return `in line ${place.line} of ${basename(place.file)} by code that is not checked`;
@@ -110,7 +111,7 @@ export function wrongStores(
       ?.statements.find((s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === given.name?.text);
     if (!cls) return;
     if (key === undefined) {
-      const broken = outside?.breaks(cls);
+      const broken = outside.breaks(cls);
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
       return `Cannot use the invariant of ${cls.name?.text}, because ${what} is changed ${at(broken.node)}. ${move}`;
@@ -125,7 +126,7 @@ export function wrongStores(
         const place = placeOf(source, store.node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${misfit.message}`;
       }
-    const store = outside && numeric(cls, key) && outside.storeFrom(cls, key, small);
+    const store = numeric(cls, key) && outside.storeFrom(cls, key, small);
     if (store) return `Field ${key} is changed ${at(store)}, which can break the range of its type. ${move}`;
   };
 }

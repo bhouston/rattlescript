@@ -599,7 +599,7 @@ const identity = 'Objects in an array are compared by identity';
 test.each([
   ['return (xs[0] as unknown) === xs ? 1 : 2;', identity],
   ['const ys = xs; return ys[0].a;', identity],
-  ['let p = xs[0]; p = xs[1]; return p.a;', 'A name for an object in an array must be const'],
+  ['const ys = xs.slice(1); let p = xs[0]; p = ys[0]; return p.a;', 'p can only get another object of the array'],
   ['return same(xs[0]).a;', 'Unsupported expression'],
   ['return xs.filter((x) => x.a > 0)[0].a;', 'Array index out of bounds'],
   ['return xs[0].a > 0 && xs.slice(1).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
@@ -608,9 +608,9 @@ test.each([
   ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1)).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
   ['return xs.every((x) => !xs.slice(1).some((y) => y.a > x.a)) ? 1 : 2;', 'in a contract or a callback'],
   ['requires(xs.slice(1).some((x) => x.a > 0)); return 1;', 'in a contract or a callback'],
-  ['return xs.indexOf(xs[0]);', 'Array method indexOf is unsupported on an array of objects'],
+  ['return xs.indexOf({ a: 1, b: 2 });', 'Expected an object of an array here'],
+  ['return xs.lastIndexOf(xs[0]);', 'Array method lastIndexOf is unsupported on an array of objects'],
   ['return [...xs].length;', 'Unsupported expression'],
-  ['let p = xs.find((x) => x.a > 0); return p ? 1 : 2;', 'A name for an object in an array must be const'],
   ['let ys = xs.slice(1); return ys.length;', 'Array locals must be const'],
   ['const ys = xs.slice(1); ys.push(xs[0]); return ys.length;', 'push is supported only on a local array'],
   ['const ys = xs.slice(1); ys.pop(); return ys.length;', 'Array method pop is unsupported on an array of objects'],
@@ -650,7 +650,7 @@ test.each([
   ['xs: Item[]', 'return xs[0]?.pos === undefined ? 1 : 2;', 'Only a scalar field can be read with ?.'],
   ['xs: Item[]', 'return (xs[0]?.pos)!.x;', 'Only a scalar field can be read with ?.'],
   ['xs: readonly S[]', 'return xs === xs ? 1 : 2;', identity],
-  ['xs: (S | Item)[]', 'return xs.length;', 'A union of object types is supported only'],
+  ['xs: (S | Item)[]', 'return xs.length;', 'A union of object types needs a tag'],
   ['xs: S[][]', 'return xs.length;', elements],
   ['xs: [S, S]', 'return xs[0].a;', 'Expected bigint, number, boolean or string'],
   ['xs: { ys: S[] }[]', 'return xs[0].ys[0].a;', 'Record fields must be'],
@@ -1160,7 +1160,7 @@ export function f(xs: readonly S[], ys: readonly int[]): int {
   expect(result.diagnostics.length).toBeGreaterThan(0);
 });
 
-test('a function of a package cannot take one', async () => {
+test('a function of a package can take one', async () => {
   const root = join(dir, 'project');
   mkdirSync(join(root, 'node_modules/acme'), { recursive: true });
   writeFileSync(join(root, 'node_modules/acme/package.json'), '{ "name": "acme", "types": "index.d.ts" }');
@@ -1176,10 +1176,8 @@ test('a function of a package cannot take one', async () => {
 export function f(xs: readonly { readonly v: bigint }[]): bigint { return sum(xs); }`,
   );
   const report = await verify([file]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join()).toContain(
-    'it takes an array of objects, which only a checked function can take',
-  );
+  expect(report.verified).toEqual(['f']);
+  expect(report.diagnostics).toEqual([]);
 });
 
 test('a field can be a condition', async () => {

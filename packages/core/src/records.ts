@@ -689,7 +689,10 @@ function recordField(
       );
     return unsupported(
       propType,
-      'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record',
+      'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
+        (checker.isArrayType(type) || checker.isTupleType(type)
+          ? '. An array in a field is unsupported. Give the function the array as a parameter of its own'
+          : ''),
     );
   }
   if (base === 'number') refuseHidden();
@@ -775,6 +778,34 @@ export function packageRecord(
   if (!written) return shape;
   const path = ts.isIdentifier(param.name) ? `${param.name.text}.${written}` : written;
   unsupported(param, `it can change the field ${path}. Only readonly fields are supported`);
+}
+
+/**
+ * The fields of the elements of an array that a package function takes. As for `packageRecord`, it can read each field
+ * of each element, and only `readonly` says that it writes to none. `checkTrusted` has refused an array that can change.
+ */
+export function packageElements(
+  param: ts.ParameterDeclaration,
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): Shape | undefined {
+  let element = arrayType(type, checker)?.element;
+  while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
+  const found = element && members(element, checker);
+  // Any other array has scalars, or elements that `elementShape` refuses, such as a union.
+  if (!element || !found) return elementShape(type, checker, policy);
+  const shape = shapeOf(found, element, checker, policy, { open: [], budget: { left: 1000 }, all: true })!;
+  const written = writableField(() => found, checker);
+  if (written)
+    unsupported(
+      param,
+      `it can change the field ${written} of an object in ${param.name.getText()}. Only readonly fields are supported`,
+    );
+  const fields = elementFields(shape, element);
+  // The function could rely on a field that has no input.
+  if (leaves('', fields).length !== leaves('', shape).length) unsupported(param, mixedElement);
+  return fields;
 }
 
 /** The path of a field that a function which gets the record could write to. */

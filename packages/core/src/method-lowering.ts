@@ -643,6 +643,12 @@ function lowerWith(
     if (problem) fail(node, problem);
   }
 
+  /** The type of an object with type arguments, of which only the size or the class is known. */
+  function container({ owner, key }: { owner?: ClassRef; key: string }) {
+    const type = owner && methods.field(owner, key);
+    return typeof type === 'object' ? type : undefined;
+  }
+
   /** `stated` is what a contract says that the field holds. */
   function data(object: Typed, key: string, node: ts.Node, stated?: Stated): Declared {
     const { type: cls, array, view, map, field: from } = object.object ?? {};
@@ -668,10 +674,14 @@ function lowerWith(
     };
     if (from) {
       methods.through(from.owner, from.key, key);
-      // Only the size of a declared container is known.
-      const container = from.owner && methods.field(from.owner, from.key);
-      methods.accessor(typeof container === 'object' ? container : undefined, key);
+      const known = container(from);
+      if (methods.accessor(known, key))
+        fail(node, `Accessor ${known!.name}.${key} cannot be read from the field ${from.key}`);
+      if (known) methods.checkStores(known, key);
       if (key === 'length' && from.owner && methods.arrayField(from.owner, from.key)) return lengthField;
+      const inner = stated === 'owner' && known && methods.field(known, key);
+      if (typeof inner === 'object' && methods.classDeclaration(inner))
+        return { sort: 'object', field: { owner: known, key } };
       return (stated && layouts[stated]) ?? number;
     }
     if (!cls) return fail(node, 'Expected an object');
@@ -994,7 +1004,8 @@ function lowerWith(
           ? mode.post && setsField(declaration.body, key)
           : setsField(declaration.body, key, node));
       if (kind === 'read' && !stored)
-        for (const cls of object?.union ?? [object?.type]) if (cls) needsValue(cls, key, node);
+        for (const cls of object?.union ?? [object?.type ?? (object?.field && container(object.field))])
+          if (cls) needsValue(cls, key, node);
       if (!mode.inContract || inLoop(node)) accesses.push({ root: object?.path, key, kind, type: object?.type });
     }
 

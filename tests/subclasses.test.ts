@@ -270,7 +270,8 @@ describe('the invariant of a base class', () => {
     const report = await check(source);
     expect(report.verified).toEqual([]);
     expect(report.messages.join('\n')).toMatch(
-      /Cannot use the invariant of Base, because (a class expression|the class Local) may extend Base and is not declared at the top level/,
+      // The store in such a class is found first.
+      /Cannot use the invariant of Base, because field x is changed in line \d+ of main\.ts by code that is not checked/,
     );
     const object = new (run(source, 'Derived').Derived)();
     object.poke();
@@ -282,6 +283,23 @@ describe('the invariant of a base class', () => {
       messages: [],
     });
     expect((await check(declared('-5'))).messages).toHaveLength(1);
+  });
+
+  // The comment makes Derived a class with contracts, but nothing checks a member of a class whose base is not found.
+  test.each([
+    ['a constant', 'const Alias = Base;\n', 'Alias'],
+    ['parentheses', '', '(Base)'],
+  ])('cannot be used if a subclass names it through %s and stores in its field', async (_, before, name) => {
+    const source = (stored: string) =>
+      `${base}${before}// Keeps the @invariant of Base.\nexport class Derived extends ${name} {\n  poke(): void { this.x = ${stored}; }\n}\n`;
+    const report = await check(source('-5'));
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join('\n')).toMatch(
+      /Cannot use the invariant of Base, because field x is changed in line 1[12] of main\.ts by code that is not checked/,
+    );
+    const object = new (run(source('-5'), 'Derived').Derived)(0);
+    object.poke();
+    expect(object.get()).toBe(-5);
   });
 
   test('can be used beside a class expression that extends another class or has no members', async () => {
@@ -306,7 +324,9 @@ export const Derived = class extends Base {
 `;
     const report = await check(source, 'js');
     expect(report.verified).not.toContain('Base.get');
-    expect(report.messages.join('\n')).toMatch(/a class expression may extend Base/);
+    expect(report.messages.join('\n')).toMatch(
+      /Cannot use the invariant of Base, because field x is changed in line 12/,
+    );
     const object = new (run(source, 'Derived').Derived)();
     object.poke();
     expect(object.get()).toBe(-5);
