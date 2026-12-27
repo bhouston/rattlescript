@@ -1164,6 +1164,26 @@ test.each([
     `${S} const f = ({ b = (s.x = 1) }) => b; f({ b: 2 }); this.y = s.x; this.x = a;`,
     '',
   ],
+  [
+    'a variable that a function gives a parameter',
+    `/** @type {any} */ let t; const f = (/** @type {{ x: number }} */ o) => { t = o; }; const l = [f]; f(this); l[0]({ x: 1 }); t.x = a; this.y = this.x; this.x = a;`,
+    '',
+  ],
+  [
+    'a function that a parameter gives a variable',
+    `/** @type {any} */ let g; const f = (/** @type {() => void} */ h, /** @type {number} */ n) => { g = h; if (n > 0) f(() => {}, n - 1); }; f(() => { this.x = 1; }, 1); g(); this.y = this.x; this.x = a;`,
+    '',
+  ],
+  [
+    'a function that is made in another call',
+    `/** @type {any} */ let g; const f = (/** @type {{ x: number }} */ o, /** @type {number} */ n) => { if (n === 1) g = () => { o.x = 1; }; }; f({ x: 1 }, 1); f(this, 0); g(); this.y = this.x; this.x = a;`,
+    '',
+  ],
+  [
+    'a function with a constant of another call',
+    `/** @type {any} */ let g; const f = (/** @type {{ x: number }} */ o, /** @type {number} */ n) => { const t = o; if (n === 1) g = () => { t.x = 1; }; }; f({ x: 1 }, 1); f(this, 0); g(); this.y = this.x; this.x = a;`,
+    '',
+  ],
 ])('does not count a store in %s', async (_, body, before) => {
   const report = await check(js(body, '/** @type {number} */\nx;\n/** @type {number} */\ny;', before));
   expect(report.verified).toEqual([]);
@@ -1224,6 +1244,12 @@ export class Early extends Root {
 test.each<[name: string, body: string, members?: string]>([
   ['a constant for the object', 'const self = this; self.x = a; this.y = this.x;'],
   ['a variable that is null first', 'let t = null; t = this; t.x = a; this.y = this.x;'],
+  [
+    'a function that is written later',
+    '/** @type {any} */ let f; f = () => { this.x = a; }; f(); this.y = this.x;',
+    '/** @type {number} */\nx;\n/** @type {number} */\ny;',
+  ],
+  ['a function with a constant for the object', 'const t = this; const f = () => { t.x = a; }; f(); this.y = this.x;'],
   ['two writes of the object', 'let t; if (a > 5) t = this; else t = this; t.x = a; this.y = this.x;'],
   [
     'a method that gets two objects',
@@ -1238,6 +1264,22 @@ test.each<[name: string, body: string, members?: string]>([
 ])('accepts a store through %s', async (_, body, members) => {
   const { verified, diagnostics } = await check(js(body, members), { isolated: true });
   expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
+});
+
+test('counts what a tag stores only if it certainly gets the object', async () => {
+  const source = (code: string) => `type D = { x: number; tag(s: TemplateStringsArray): void };
+const other = (): D => ({ x: 0, tag(s) { this.x = s.length; } });
+export class C {
+  x: number;
+  y: number;
+  constructor(a: number) { let t: D = this; ${code} t.tag\`k\`; const q = this; this.y = q.x; this.x = a; }
+  tag(s: TemplateStringsArray): void { this.x = s.length; }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return this.y; }
+}`;
+  expect((await check(source(''), { ext: 'ts' })).verified).toContain('C.read');
+  const report = await check(source('const l = [() => { t = other(); }]; l[0]!();'), { ext: 'ts' });
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
 });
 
 test('methods that call each other with new functions take no exponential time', async () => {

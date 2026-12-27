@@ -242,7 +242,8 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
 
 /**
  * Whether a variable has the same value wherever its declaration ran: nothing writes to it again, or each write gives
- * it `this`. A parameter has the value of its call.
+ * it `this`, or one write gives it a function. Another value can differ from call to call, as `o` in
+ * `(o) => { t = o; }`. A parameter has the value of its call.
  */
 function isFixed(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
   const named = symbol.declarations?.filter(
@@ -256,8 +257,29 @@ function isFixed(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
   // Another object can have written to a variable of the module.
   if (writes.some(({ value, at }) => !value || thisOf(at) !== thisOf(d))) return false;
   const values = [d.initializer, ...writes.map(({ value }) => value)].filter((value) => value && !isNil(value));
-  return values.length < 2 || values.every((value) => givesThis(value!, checker));
+  if (values.length < 2 && (!values[0] || values[0] === d.initializer || isFunctionValue(values[0]))) return true;
+  return values.every((value) => givesThis(value!, checker));
 }
+
+/** Whether a variable is a parameter or got its value from one, so that a function made in another call has another. */
+function isOfCall(symbol: ts.Symbol | undefined, checker: ts.TypeChecker): boolean {
+  const d = symbol?.valueDeclaration;
+  if (!d || !ts.isVariableDeclaration(d)) return true;
+  const from = (given: ts.Expression): boolean => {
+    const node = unwrap(given);
+    if (ts.isBinaryExpression(node)) return from(node.right);
+    if (ts.isCallExpression(node) && isAccess(node.expression)) return from(node.expression.expression);
+    if (!ts.isIdentifier(node)) return node.kind !== ts.SyntaxKind.ThisKeyword;
+    const other = resolveSymbol(node, checker);
+    // Only an earlier variable, so that this ends.
+    return !other?.valueDeclaration || other.valueDeclaration.pos >= d.pos || isOfCall(other, checker);
+  };
+  const writes = writesOf(d.getSourceFile(), checker).get(symbol) ?? [];
+  return [d.initializer, ...writes.map(({ value }) => value)].some((value) => value && !isNil(value) && from(value));
+}
+
+/** The function or class element around a node. */
+const codeOf = (node: ts.Node) => ts.findAncestor(node.parent, (at) => ts.isFunctionLike(at) || ts.isClassElement(at));
 
 /** `this`, or a constant for it. */
 function givesThis(given: ts.Expression, checker: ts.TypeChecker): boolean {
@@ -767,7 +789,8 @@ function walk(
     if (node.kind === ts.SyntaxKind.ThisKeyword) return self;
     if (ts.isIdentifier(node)) {
       const symbol = symbolOf(node);
-      return !!symbol && names.get(symbol) === 'object' && isFixed(symbol, checker);
+      if (!symbol || names.get(symbol) !== 'object' || !isFixed(symbol, checker)) return false;
+      return codeOf(node) === codeOf(symbol.valueDeclaration!) || !isOfCall(symbol, checker);
     }
     if (ts.isBinaryExpression(node))
       return (
@@ -1458,7 +1481,11 @@ function walk(
         : [];
       for (const value of values) look(value, self);
       const tag = known(node.tag, self);
-      if (typeof tag === 'object') run(tag, [undefined, ...values.map((value) => valueOf(value, self))]);
+      if (typeof tag !== 'object') return;
+      const code = () => run(tag, [undefined, ...values.map((value) => valueOf(value, self))]);
+      const callee = unwrap(node.tag);
+      if (isAccess(callee) && known(callee.expression, self) === 'object') through(callee.expression, self, code);
+      else code();
     } else if (ts.isLabeledStatement(node)) loop(() => next(node.statement), true);
     else if (ts.isDeleteExpression(node)) {
       const target = unwrap(node.expression);
