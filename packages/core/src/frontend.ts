@@ -76,6 +76,7 @@ import {
   neverMissing,
   postcondition,
   parameterName,
+  plainName,
   type Environment,
   type Mode,
   type Signature,
@@ -463,20 +464,26 @@ function optionalArray(
     lowering.updates.delete(array);
     return test;
   }
-  if (!ts.isOptionalChain(node)) return;
-  let link: ts.Expression = node;
+  const nullish = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
+  const whole = nullish ? plainName(node.left) : node;
+  if (!ts.isOptionalChain(whole)) return;
+  let link: ts.Expression = whole;
   while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
   const name = isAccess(link) && lowering.skips(link) && lowering.missing(link.expression);
   if (!name) return;
-  const rest = lowering.chain(name, link, () => lowering.expression(node, scope, mode));
-  const { base, ...nil } = sortParts(rest.sort);
-  const sort = nullable(base, { ...nil, undefined: true });
-  const none: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+  const rest = lowering.chain(name, link, () => lowering.expression(whole, scope, mode));
   const test = isThere(lowering, name, loc);
-  return {
+  const choice = (sort: Sort, other: Typed, at: ts.Expression): Typed => ({
     sort,
-    expr: { kind: 'conditional', test, yes: convert(rest, sort, node), else: convert(none, sort, node), loc },
-  };
+    expr: { kind: 'conditional', test, yes: convert(rest, sort, whole), else: convert(other, sort, at), loc },
+  });
+  const other = nullish && lowering.expression(node.right, scope, mode);
+  // The value of the chain is plain where the array is there.
+  if (other && !isMixed(rest.sort)) return choice(either(rest.sort, other.sort, node, fail), other, node.right);
+  const { base, ...nil } = sortParts(rest.sort);
+  const none: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+  const value = choice(nullable(base, { ...nil, undefined: true }), none, whole);
+  return other ? coalesce(node, value, other) : value;
 }
 
 const isThere = (lowering: Lowering, name: string, loc: Location): Expr => {

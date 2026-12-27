@@ -287,6 +287,11 @@ export interface Numbers {
   folds: boolean;
 }
 
+/** An expression without the parentheses and the `!` around it, which do not change its value. */
+export function plainName(node: ts.Expression): ts.Expression {
+  return ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? plainName(node.expression) : node;
+}
+
 /**
  * The state of lowering one function. The `lower-*` modules each handle one feature and receive it
  * as their first argument. They lower a nested expression or statement through it.
@@ -505,7 +510,7 @@ export class Lowering {
 
   /** Whether an expression has an IR name: an identifier, or an array that got one. */
   isName(node: ts.Expression) {
-    return ts.isIdentifier(node) || this.parts.has(node);
+    return ts.isIdentifier(plainName(node)) || this.parts.has(node);
   }
 
   /** The IR name of a name that the code reads. */
@@ -514,9 +519,10 @@ export class Lowering {
   }
 
   /** The same for a look at what the name stands for, which reads nothing. */
-  nameOf(id: ts.Expression) {
-    const part = this.parts.get(id);
+  nameOf(node: ts.Expression) {
+    const part = this.parts.get(node);
     if (part) return part.name;
+    const id = plainName(node);
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
       : this.checker.getSymbolAtLocation(id);
@@ -526,8 +532,7 @@ export class Lowering {
   /** The name of an array parameter that can be null or undefined, if an expression names one. This does not read it. */
   missing(node: ts.Expression): string | undefined {
     if (!this.optionalArrays.size) return;
-    const id = ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? node.expression : node;
-    if (id !== node) return this.missing(id);
+    const id = plainName(node);
     const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
     const name = symbol && this.names.get(symbol);
     return name && this.optionalArrays.has(name) ? name : undefined;

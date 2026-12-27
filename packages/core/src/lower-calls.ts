@@ -581,7 +581,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     // An array of records for a type parameter. See `givenRecords`.
     const given = lowered.get(arg);
     if (given && `${given.sort}[]` === sort) return given.expr;
-    if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
+    if (!lowering.isName(arg) || scope.get(lowering.irName(arg)) !== sort)
       return fail(arg, `Expected the name of a ${sort} array`);
     // The callee reads the current state. Only an array result could keep a reference to it.
     if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)

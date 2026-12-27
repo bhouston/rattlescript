@@ -494,7 +494,7 @@ export function written(order: Order): number { const copy: Order = { total: 1, 
   expect(messages.toSorted()).toEqual([
     'Expected bigint, number, boolean or string',
     expect.stringContaining('Expected bigint, number, boolean or string, found an array'),
-    'Only a bigint, number, boolean, string or plain object parameter can be optional',
+    'Only a bigint, number, boolean, string, array or plain object parameter can be optional',
     expect.stringContaining('Order is a module constant whose value is unknown here'),
     'Store the result of Schema.parse in a const with one name',
     'Store the result of Schema.parse in a const with one name',
