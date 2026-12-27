@@ -608,7 +608,9 @@ function created(
   const object = strip(expression);
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
-  const records = source?.path ?? (ts.isIdentifier(object) && recordPath(lowering, object, scope, executable));
+  // The entries of a map, as in `[...map]`, are new objects at each place.
+  const named = lowering.isName(object) && !ts.isArrayLiteralExpression(object);
+  const records = source?.path ?? (named && recordPath(lowering, object, scope, executable));
   if (!records || !records.array) return;
   if (lowering.chains(call)) fail(call, 'Optional chaining is unsupported');
   const own = records.sort as Shape;

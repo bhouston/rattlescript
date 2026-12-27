@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { interfaceForm } from './class-fields.js';
 import { hasDate, nilOf } from './declared-sorts.js';
 import {
   byPlace,
@@ -138,7 +139,11 @@ function stored(
   place: Expr[] = [],
 ): Expr[] {
   const kind = type && lowering.checker.getNonNullableType(type);
-  if (kind?.isClass() && ts.isObjectLiteralExpression(node))
+  if (
+    kind?.isClass() &&
+    ts.isObjectLiteralExpression(node) &&
+    !interfaceForm(kind.symbol.valueDeclaration, lowering.checker)
+  )
     fail(
       node,
       `${kind.symbol.name} is a class, and an object literal is no instance of it. Give the value an object type`,

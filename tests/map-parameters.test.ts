@@ -172,6 +172,11 @@ test.each([
   [map, 'map.forEach((v) => v); return 0;', 'supports only size, has, get'],
   [map, 'for (const e of map) if (e[1] === 1) return 1; return 0;', '[key, value]'],
   [map, 'return [...map].filter(([, v]) => v > 5).map(([, v]) => v).length;', 'filter is unsupported'],
+  [
+    map,
+    'const a = [...map].slice(); const b = [...map].slice(); return Number(a[0] === b[0]);',
+    'slice is unsupported',
+  ],
   ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
   ['map: ReadonlyMap<string, { a: number }>', 'return 0;', 'must be bigint, number, boolean or string'],
   ['map: ReadonlyMap<string | null, number>', 'return 0;', 'Map and Set keys cannot be null'],
