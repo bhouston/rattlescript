@@ -6,13 +6,23 @@ import type { ArraySort, Expr, Sort, Stmt } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { aliasing, arrayValue, mutableLocal, noteArrays } from './lower-arrays.js';
-import { checkLocal, fulfilled, immutable, isAsync, promiseAll, refuseStarted, unwrap } from './lower-await.js';
+import {
+  checkLocal,
+  fulfilled,
+  givesPromise,
+  immutable,
+  promiseAll,
+  reachesTrusted,
+  refuseShared,
+  refuseStarted,
+  unwrap,
+} from './lower-await.js';
 import { newCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { heldRecord } from './generic-fields.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
-import { chained, createdLocal, moveLocal, unnamed } from './record-results.js';
+import { chained, createdLocal, missingLocal, moveLocal, objectLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
@@ -32,7 +42,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const record =
       !ghost &&
       d.initializer &&
-      (parsedLocal(lowering, d, scope) ?? createdLocal(lowering, d, scope) ?? recordLocal(lowering, d, scope));
+      (parsedLocal(lowering, d, scope) ??
+        missingLocal(lowering, d, scope) ??
+        objectLocal(lowering, d, scope) ??
+        createdLocal(lowering, d, scope) ??
+        recordLocal(lowering, d, scope));
     if (record) return record;
     const kept = !ghost && typeofLocal(lowering, d, scope);
     if (kept) return kept;
@@ -310,8 +324,9 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
 
 /**
  * Lower `const [a, b] = await Promise.all([f(x), g(y), p])`, or this `await` as a statement. JavaScript evaluates the
- * elements in order, where each call runs up to its first `await`. An async function changes no object of its caller, so
- * each call finds the objects as they were before the first. It has to be right without the guarantees of the others,
+ * elements in order, where each call runs up to its first `await`. A checked function changes no object of its caller, so
+ * each call finds the objects as they were before the first. No later element can read them once a call can run a
+ * trusted function, see `reachesTrusted`. Each call has to be right without the guarantees of the others,
  * which come only when they are done.
  */
 export function startedTogether(lowering: Lowering, all: ts.Expression, scope: Scope, d?: ts.VariableDeclaration) {
@@ -340,11 +355,13 @@ export function startedTogether(lowering: Lowering, all: ts.Expression, scope: S
       return fail(name, 'Only a name can stand for a value of Promise.all here');
     return name.name;
   });
+  let starts: string | undefined;
   const elements = all.elements.map((element, i) => {
     const value = unwrap(element);
     const type = checker.getTypeAtLocation(value);
     const callee = ts.isCallExpression(value) ? lowering.signatureOf(value.expression) : undefined;
-    const waited = callee && isAsync(callee.declaration);
+    const waited = callee && givesPromise(callee.declaration);
+    if (starts) refuseShared(lowering, element, starts);
     if (waited || (ts.isIdentifier(value) && fulfilled(type, checker)))
       lowering.started.set(value, { array: true, statement: !ids[i] });
     else if (ts.isSpreadElement(value) || ts.isOmittedExpression(value) || !immutable(type)) refuseStarted(value);
@@ -354,6 +371,12 @@ export function startedTogether(lowering: Lowering, all: ts.Expression, scope: S
         value,
         'An argument of a call in Promise.all cannot choose between objects or read an element of an array of objects. Store the fields that it needs in constants, or await the call on its own',
       );
+    if (waited && callee.fn.trusted && callee.fn.arrayResult)
+      fail(
+        value,
+        `Other code can change the array that ${callee.fn.name} gives while Promise.all waits for the rest. Await this call on its own`,
+      );
+    if (waited) starts ??= reachesTrusted(lowering, callee);
     return { sort: (waited && callee.fn.arrayResult) || sort, expr };
   });
   return [

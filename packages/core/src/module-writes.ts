@@ -478,7 +478,7 @@ function importNames(node: ts.ImportDeclaration) {
   return bindings ? (ts.isNamedImports(bindings) ? bindings.elements.map((e) => e.name) : [bindings.name]) : [];
 }
 
-// An array or object literal on the left of an assignment or of `for ... of`.
+// An array or object literal on the left of an assignment or of `for ... of`, or what it assigns, as `n` in `({ n } = q)`.
 export function isPattern(node: ts.Node): boolean {
   const parent = node.parent;
   if (ts.isBinaryExpression(parent) && parent.left === node)
@@ -487,7 +487,9 @@ export function isPattern(node: ts.Node): boolean {
   return (
     (ts.isArrayLiteralExpression(parent) ||
       ts.isObjectLiteralExpression(parent) ||
-      ts.isPropertyAssignment(parent) ||
+      // The key in `{ n: m }` and the default in `{ m = n }` are no targets.
+      (ts.isPropertyAssignment(parent) && parent.initializer === node) ||
+      (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
       ts.isSpreadAssignment(parent) ||
       ts.isSpreadElement(parent)) &&
     isPattern(parent)

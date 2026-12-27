@@ -107,6 +107,7 @@ import {
   sortParts,
   sourceNames,
   statements,
+  resultField,
 } from './ir.js';
 import type {
   ArraySort,
@@ -1900,7 +1901,11 @@ class Execution {
     }
     const { length, at, facts } = same;
     this.queries.push({ assume: facts });
-    return { length, sort: array.sort, read: (i) => array.read(at(i)) };
+    const read = (i: Arith) => array.read(at(i));
+    const sort = elementSort(e.sort!);
+    if (!isNullable(array.sort) || isNullable(sort)) return { length, sort: array.sort, read };
+    // The callback has the obligation to keep no null and no undefined.
+    return { length, sort, read: (i) => (read(i) as NullableTerm).value! };
   }
 
   /**
@@ -2264,15 +2269,14 @@ class Execution {
       }
       if (!param || !isArray(param.sort)) return evaluate(x);
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
+      // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
+      const none = x.kind === 'elements' || x.kind === 'iterate' ? this.arrayValue(x, env, path) : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
           : x.kind === 'var'
             ? this.array(x.name, env)
-            : // The arguments for a rest parameter.
-              x.kind === 'elements'
-              ? this.arrayValue(x, env, path)
-              : undefined;
+            : none;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -2315,7 +2319,7 @@ class Execution {
       const { result, output, arrays: made } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
-        fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
+        fn.fields.forEach((field, i) => env.set(resultField(e.bind!, field.name), output[i]));
       }
       if (fn.recordResult) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
@@ -3792,9 +3796,16 @@ class Execution {
    * with what is known about the values.
    */
   private forget(names: Iterable<string>, env: Env, path: Bool, body: Stmt[]): Bool {
+    const changed = new Set(names);
+    // The facts about what an object has go by its identity. Only a value that is an object has one.
+    for (const name of [...statements(body)].flatMap((s) => (s.kind === 'wait' ? s.kept : []))) {
+      const old = env.get(name);
+      if (changed.has(name) || old?.sort !== 'unknown' || !old.identity) continue;
+      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.fresh++ + 'identity') });
+    }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
-    for (const name of names) {
+    for (const name of changed) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
@@ -3975,6 +3986,7 @@ class Execution {
           path,
           result: { sort: 'number', z: array.length },
           arrays: this.returned([array], path, stmt.loc),
+          fields: 'fields' in stmt ? stmt.fields?.map((x) => this.anyExpr(x, env, path)) : undefined,
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -3997,16 +4009,18 @@ class Execution {
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
-        const records = stmt.fields?.every((x) => this.isArrayExpr(x));
+        const [arrays, fields] = [true, false].map((array) =>
+          stmt.fields?.filter((x) => this.isArrayExpr(x) === array),
+        );
         exits.push({
           path,
           result: value,
           arrays: this.returned(
-            records ? stmt.fields!.map((x) => this.arrayValue(x, env, path)) : undefined,
+            arrays?.map((x) => this.arrayValue(x, env, path)),
             path,
             stmt.loc,
           ),
-          fields: records ? undefined : stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
+          fields: fields && this.inOrder(fields, (x) => this.anyExpr(x, env, path)),
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -4200,6 +4214,18 @@ class Execution {
     return { result: exits[0]?.result };
   }
 
+  /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
+  private satisfiable(fn: Fn, facts: Bool[], path: Bool, loc: Location) {
+    if (!facts.length) return;
+    this.queries.push({
+      loc,
+      message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
+      formula: this.ctx.And(path, ...facts),
+      expectSat: true,
+      library: path,
+    });
+  }
+
   private invoke(
     fn: Fn,
     args: (AnyTerm | Coll)[],
@@ -4218,7 +4244,7 @@ class Execution {
     const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
       arrays.forEach((array, i) => this.arrays.set(name + parts[i]!.name, array));
-      fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
+      fn.fields?.forEach((field, i) => scope.set(resultField(name, field.name), output[i]));
       return scope;
     };
     // Even when a summary is available, each internal edge must descend
@@ -4297,11 +4323,12 @@ class Execution {
       const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.fresh++, this.ctx.Int.val(0));
       Object.assign(starting, { name: fn.name, made });
       const result = made.read(index);
-      if (previous || summary)
+      if (previous || summary || refined)
         for (const post of fn.ensures)
           starting.facts.push(
             predicate(this.clause(post.expr, postScope(post.result, result), this.ctx.Bool.val(false)), post.expr.loc),
           );
+      if (fn.trusted) this.satisfiable(fn, starting.facts, path, loc);
       return { result, output, arrays, path };
     }
     // A proven callee, or a smaller legal recursive call by induction,
@@ -4314,7 +4341,7 @@ class Execution {
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);
       for (const field of fn.fields ?? []) {
-        if (isNullable(field.sort)) {
+        if (isMixed(field.sort)) {
           const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
           this.queries.push({ assume: holds.implies(domain) });
           output.push(term);
@@ -4364,15 +4391,7 @@ class Execution {
         const scope = postScope(post.result, result);
         return predicate(this.clause(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
       });
-      // No proof stands behind these facts. Facts that no result satisfies would prove anything.
-      if (fn.trusted && facts.length)
-        this.queries.push({
-          loc,
-          message: 'No result can satisfy the contract of ' + fn.name + ' for this call',
-          formula: this.ctx.And(path, ...facts),
-          expectSat: true,
-          library: path,
-        });
+      if (fn.trusted) this.satisfiable(fn, facts, path, loc);
       for (const test of facts)
         this.queries.push({
           source,
@@ -4499,7 +4518,7 @@ class Execution {
             (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
-          result: fn.fields || fn.recordResult || fn.void ? undefined : exit.result,
+          result: (fn.fields && !fn.object) || fn.recordResult || fn.void ? undefined : exit.result,
           fields: fn.fields && output,
         });
       }
