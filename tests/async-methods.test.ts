@@ -393,6 +393,84 @@ export class Cart {
   expect(await result).toBe(2);
 });
 
+test.each([
+  ['m', 'Map<string, bigint>', 'new Map()', 'size === 1'],
+  ['s', 'Set<bigint>', 'new Set()', 'size === 1'],
+  ['xs', 'number[]', '[]', 'length === 1'],
+  ['items', 'Item[]', '[]', 'length === 1'],
+  ['shape', 'Shape', "{ kind: 'a', r: 1 }", ''],
+  ['item', 'Item', '{ price: 1 }', ''],
+  ['text', 'string', "'a'", ''],
+  ['next', 'Box', 'new Box()', ''],
+])('an await forgets whether the field %s of the type %s is null', async (key, type, value, use) => {
+  const text = (body: string) => `export interface Item { price: number }
+export type Shape = { kind: 'a'; r: number } | { kind: 'b'; w: number };
+export class Box {
+  n: bigint = 0n;
+  ${key}: ${type} | null = null;
+  /** @ensures result */
+  async f(): Promise<boolean> { ${body} }
+}`;
+  const run = (body: string) =>
+    evaluate(ts.transpile(text(body), { target: ts.ScriptTarget.ES2022 }), 'Box').Box as new () => {
+      [key: string]: unknown;
+      f: () => Promise<boolean>;
+    };
+  const field = 'this.' + key;
+  // Whether other code finds null in the field, and the claim before and after the wait.
+  for (const [empty, before, after] of [
+    [true, `if (${field} !== null) return true;`, `return ${field} === null;`],
+    [false, `if (${field} === null) return true;`, `return ${field} !== null;`],
+    [true, `${field} = null;`, `return ${field} === null;`],
+  ] as const) {
+    const wrong = `${before} await null; ${after}`;
+    expect(await check(text(wrong)), wrong).toMatchObject({ verified: [], messages: [failed] });
+    const right = `await null; ${before} ${after}`;
+    expect(await check(text(right)), right).toMatchObject({ verified: ['Box.f'], messages: [] });
+    // Node: the other code stores what the claim excludes.
+    const Box = run(wrong);
+    const box = new Box();
+    const other = new Function('Box', `return ${value}`)(Box) as unknown;
+    box[key] = empty ? null : other;
+    const result = box.f();
+    box[key] = empty ? other : null;
+    expect(await result).toBe(false);
+  }
+  if (!use) return;
+  const { verified, messages } = await check(text(`await null; return ${field} === null || ${field}.${use};`));
+  expect(verified).toEqual([]);
+  expect(messages.join('\n')).toContain('An array, a Map or a Set in a field');
+});
+
+// `Holder.r` can be any R, also one that other code stores there during the wait. `make` can return a new object.
+test('a write after an await cannot break the invariant of an object that the method does not know', async () => {
+  const text = (body: string) => `/** @invariant this.r.v <= 5n */
+export class Holder { r: R; constructor() { this.r = new R(); } }
+export class R {
+  v: bigint;
+  constructor() { this.v = 0n; }
+  /** @ensures true */
+  make(): R { return new R(); }
+  /** @ensures true */
+  async f(k: bigint): Promise<void> { ${body} }
+}
+export class S extends R {
+  /** @ensures true */
+  make(): R { return this; }
+}`;
+  for (const body of ['await null;', 'const r = this.make(); await null;', 'await null; const r = this.make();']) {
+    const wrong = await check(text(body + ' this.v = 9n;'));
+    expect(wrong.verified, body).not.toContain('R.f');
+    expect(wrong.messages.join('\n')).toContain('This can break the invariant of another Holder');
+    const right = await check(text(body + ' this.v = 1n;'));
+    expect(right.verified, body).toContain('R.f');
+    expect(right.messages).toEqual([]);
+  }
+  const loop = await check(text('for (let i = 0n; i < k; i++) { await null; this.make(); this.v = 1n; }'));
+  expect(loop.verified).not.toContain('R.f');
+  expect(loop.messages.join('\n')).toContain('that it does not know');
+});
+
 test('private fields and objects of the same class can change during an await', async () => {
   const text = `/** @invariant this.#low <= this.#high */
 export class Node {

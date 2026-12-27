@@ -462,7 +462,7 @@ Two calls can both pass the test before one of them adds its amount. Write `this
 - **Parameters and results** are numbers, bigints, booleans and strings. A parameter can also be a promise of one, if no checked method calls the method.
 - **`await this.load(x)` runs the body of `load`,** like any call of a method. Without `await` or `return` the call is rejected, and so is a call from a method that is not `async`, a constructor or a getter.
 - **Fields** hold numbers, bigints, booleans, strings or objects of a class. A method that uses an array, a `Map` or a `Set` in a field is rejected if it is `async`.
-- **A write to a field that an invariant uses** has to go through `this` or an object that the method makes.
+- **A write to a field that an invariant uses** has to be a write to `this`, as in `this.count = 1`.
 - **In a loop with an `await`,** repeat the class invariant in the `@invariant` of the loop, unless the loop runs a fixed number of times.
 - **These are rejected too:** `Promise.all`, a method that a subclass overrides or that overrides another one, and an async function with `@trusted`.
 
