@@ -302,21 +302,25 @@ test('commands without files use the nearest tsconfig.json', () => {
     'one.js': source('1n'),
     'two.rts': native('1n').replace('one', 'two'),
     'plain.ts': 'export const plain = 1;',
+    'plain.test.ts': 'export const plain = 2;',
   });
   const run = (...args: string[]) => {
     const { stdout, stderr, status } = spawnSync(process.execPath, [...cli, ...args], { cwd, encoding: 'utf8' });
     return { stdout, stderr, status };
   };
   const checked = run('check');
-  expect(checked.stdout).toMatch(/2 verified, 0 diagnostics\nNot checked: 1 other project file\n$/);
+  expect(checked.stdout).toMatch(
+    /2 verified, 0 diagnostics\nNot checked: 2 other project files, of which 1 test file assumed not to run with the program\n$/,
+  );
   expect(checked.status).toBe(0);
   expect(JSON.parse(run('check', '-p', 'tsconfig.json', '--isolated', '--json').stdout)).toMatchObject({
     verified: ['one'],
-    skippedFiles: [expect.stringMatching(/plain\.ts$/), expect.stringMatching(/two\.rts$/)],
+    skippedFiles: [/plain\.ts$/, /two\.rts$/, /plain\.test\.ts$/].map((name) => expect.stringMatching(name)),
+    testFiles: [expect.stringMatching(/plain\.test\.ts$/)],
   });
   const built = run('build', '--project', '.');
   expect(built.stdout).toMatch(
-    /Wrote build[\\/]two\.js[^]*1 verified, 0 diagnostics\nNot checked: 2 other project files\n$/,
+    /Wrote build[\\/]two\.js[^]*1 verified, 0 diagnostics\nNot checked: 3 other project files, of which 1 test file assumed not to run with the program\n$/,
   );
   expect(existsSync(join(cwd, 'build/two.js'))).toBe(true);
   expect(run('check', 'one.js').stdout).toMatch(/1 verified, 0 diagnostics\n$/);

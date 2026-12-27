@@ -91,6 +91,7 @@ Write the code as a function. In code that is not checked, they also stop checks
 
 - `eval` rejects every function of the file, and of the files that it is connected to by imports.
 - `Function` does the same with `--isolated`, and if one of the files can run as a script, because it has no `import` or `export`. The functions of a script are global names. In other modules, it rejects only class methods in the same file and functions that use a built-in object.
+- In a project file without a contract that no import connects with a checked file, both reject only the functions of scripts. RattleScript [assumes](verification.md#changes-to-built-ins-prototypes-and-methods) that the text changes no built-in.
 
 Comparisons such as `f instanceof Function`, and `Function` as a type, are no problem.
 

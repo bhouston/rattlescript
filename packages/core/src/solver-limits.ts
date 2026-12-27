@@ -16,7 +16,9 @@ export const resourceLimits = {
   isolated: 12_000_000,
   /** A guess about an array that a loop fills. One that holds rarely takes more than some ten thousand steps. */
   filled: 1_000_000,
-  /** The last retry, which can still prove the goal. */
+  /** The last retry without a float64 argument, and each one that sets a float64 aside. */
+  fresh: 250_000,
+  /** The last retry with a float64 argument, which can still prove the goal. */
   retry: 5_000_000,
   /** A retry that can only find a counterexample. */
   restricted: 1_000_000,
