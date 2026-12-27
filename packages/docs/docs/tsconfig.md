@@ -21,10 +21,21 @@ In these files, RattleScript checks the functions, methods, lemmas and specifica
 ```text
 2 verified, 0 diagnostics
 279 functions have no contract and were not checked (--all checks them too)
-Not checked: 14 other project files
+Not checked: 14 other project files, of which 4 test files assumed not to run with the program
 ```
 
-Only files with contracts of their own are read. A file that only calls functions with contracts is left out too, unless you name it. If no file in the project has a contract, the command fails with exit code 2. With `--json`, `withoutContract` is the number of functions and `skippedFiles` lists the files. What is not checked is never reported as verified.
+Only files with contracts of their own are checked. A file that only calls functions with contracts is left out too, unless you name it. If no file in the project has a contract, the command fails with exit code 2. With `--json`, `withoutContract` is the number of functions and `skippedFiles` lists the files, with the tests among them in `testFiles`. What is not checked is never reported as verified.
+
+The other project files still count where their code can make a proof wrong, also if no import connects them with a checked file. A proof is an error if one of them:
+
+- changes a built-in, or replaces a method or getter that the proof uses,
+- has a subclass that overrides a member that the proof uses,
+- writes a field that an `@invariant` reads or that has a type such as `uint8`, or gives a field a value of another type. In a file that no import connects, an object counts by its type at that place, and one of type `any` or `object` only if the file names the class. An object that [has another type there](verification.md#hidden-writes-to-a-field) is not found,
+- has a syntax error, because the file could then hold any such code.
+
+Nothing else in these files is reported. This covers each source file of the project and the source files that it imports, but no declaration files, JSON files, packages in `node_modules` or files that `tsconfig.json` leaves out.
+
+**Tests** are assumed not to run together with the program, so they do not count. A test is a file without a contract that has `.test.` or `.spec.` before its extension, or that is in a folder `test`, `tests`, `__tests__` or `__mocks__` of the project. If a file that is not a test imports it, it counts like any other.
 
 A problem that belongs to no single function, such as an import that cannot be found, stops the check of all files that imports connect to it. Each function with a contract in those files then gets an error that names the problem and its place.
 

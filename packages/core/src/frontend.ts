@@ -23,10 +23,29 @@ import { calledParameter, functionType } from './function-parameters.js';
 import { genericField } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { contractClass, inert, uncheckedPart } from './methods.js';
+import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
-import { changes, foreignWrites, freshTag, replacesDeclarations, type ModuleWrites } from './module-writes.js';
-import { assignments, builtinUse, mayReplace, usedClasses, derivedClasses, mayDerive, overrides } from './patches.js';
+import {
+  changes,
+  foreignWrites,
+  freshTag,
+  memberKey,
+  namedWrites,
+  replacesDeclarations,
+  unwrap,
+  type ModuleWrites,
+} from './module-writes.js';
+import {
+  assignments,
+  builtinUse,
+  derivedClasses,
+  mayDerive,
+  mayReplace,
+  memberPlace,
+  overrides,
+  readable,
+  usedClasses,
+} from './patches.js';
 import {
   either,
   opaque,
@@ -204,7 +223,7 @@ import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './l
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
-import { hasContractTag, readParts, trustedBody, unreadCode } from './contract-expression.js';
+import { hasContractTag, readParts, trustedBodies, trustedBody, unreadCode } from './contract-expression.js';
 import type { TrustedDeclaration } from './assumptions.js';
 
 /** Whether code has a clause of a contract. */
@@ -1409,6 +1428,12 @@ export function lower(
   statementsOnly = false,
   // Files outside the check that run when it does, because an import that only names types loads them.
   loaded: readonly ts.SourceFile[] = [],
+  // The other files of the program, which no import of these leads to: those of other groups and those without a contract.
+  elsewhere: ReadonlySet<ts.SourceFile> = new Set(),
+  // The bodies with `@trusted` in those of them that this run checks.
+  trustedElsewhere: readonly ts.Node[] = [],
+  // Whether an expression in those files can have an object of a class as its value.
+  mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => boolean = () => true,
   // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
   contractsOnly = false,
 ): {
@@ -1426,6 +1451,8 @@ export function lower(
   skipped: number;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
+  /** Why a file that no import connects can replace a method, by its `memberPlace`. */
+  replacedMembers: ReadonlyMap<string, string>;
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
   /** Where code that was left out names a function or method with a precondition. */
@@ -2160,10 +2187,12 @@ export function lower(
     if (unsupported.has(name) && sources.includes(declaration.getSourceFile())) unread.add(declaration.getSourceFile());
   for (const node of components) unread.add(node.getSourceFile());
   const checkedClasses = sources.flatMap((file) => file.statements.filter(contractClass));
-  const all = new Set([...sources, ...loaded]);
+  // An object that one of these names has a type that their imports lead to.
+  const near = new Set([...sources, ...loaded]);
+  const all = new Set([...near, ...elsewhere]);
   // Each class that a check depends on, with the checked class and the place that needs it.
   const needed = (projected ? [] : checkedClasses).flatMap((user) => {
-    const { found, members } = usedClasses(user, checker, all);
+    const { found, members } = usedClasses(user, checker, near);
     return [
       { cls: user, user, use: undefined, members },
       ...[...found].map(([cls, use]) => ({ cls, user, use, members: [] })),
@@ -2171,20 +2200,24 @@ export function lower(
   });
   const replaced = new Set<string>();
   let unknown: Unsupported | undefined;
+  // Code of another module that runs text. The text sees only the names of a script.
+  let text: Unsupported | undefined;
   const assigned = new Map<string, ts.Node>();
   const written = new Map<ts.SourceFile, Unsupported | ModuleWrites>();
   const script = sources.some((file) => !isModule(file, checker));
   // The bodies that a report lists as trusted. A function that was rejected is code like any other.
-  const trustedBodies = new Set<ts.Node>(
-    statementsOnly
-      ? sources.flatMap((file) => file.statements.flatMap((node) => trustedBody(node) ?? []))
+  const trustedCode = new Set<ts.Node>([
+    ...trustedElsewhere,
+    ...(statementsOnly
+      ? sources.flatMap(trustedBodies)
       : [...signatures.values()].flatMap(({ fn, declaration }) =>
           assumed.has(fn.name) && !unsupported.has(fn.name) ? declaration.body! : [],
-        ),
-  );
+        )),
+  ]);
   // The names of the functions are only looked at if a file was rejected, so any of them can have such code.
-  for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded]))
+  for (const file of projected ? [] : new Set([...(statementsOnly ? sources : unread), ...loaded, ...elsewhere]))
     try {
+      if (elsewhere.has(file)) readable(file);
       assignments(file, (id) => {
         const declaration = ts.isFunctionDeclaration(id.parent)
           ? file.statements.filter(ts.isFunctionDeclaration).find((d) => d.name?.text === id.text)
@@ -2192,15 +2225,16 @@ export function lower(
         const name = declaration && names.get(declaration);
         if (name) assigned.set(name, id);
       });
-      const found = replacesDeclarations(file, script, trustedBodies);
-      if (found) attempt(() => fail(found, replacesNames(found)));
-      const writes = foreignWrites(file);
+      const found = replacesDeclarations(file, script, trustedCode);
+      if (found && elsewhere.has(file)) text ??= new Unsupported(found, replacesNames(found));
+      else if (found) attempt(() => fail(found, replacesNames(found)));
+      const writes = elsewhere.has(file) ? namedWrites(file) : foreignWrites(file);
       // A name that an import gives is never a global, also not in a file that may run as a script.
       const global =
         !isModule(file, checker) && writes.shadowing.find(({ node }) => !ts.findAncestor(node, ts.isImportDeclaration));
       if (global) throw global;
       for (const name of writes.properties) replaced.add(name);
-      for (const [body, problem] of writes.refused) if (!trustedBodies.has(body)) unknown ??= problem;
+      for (const [body, problem] of writes.refused) if (!trustedCode.has(body)) unknown ??= problem;
       written.set(file, writes);
     } catch (e) {
       if (!(e instanceof Unsupported)) throw e;
@@ -2208,22 +2242,50 @@ export function lower(
       written.set(file, e);
     }
   const foreignNames = new Set(
-    [...written.values()].flatMap((writes) => (writes instanceof Unsupported ? [] : [...writes.foreign])),
+    [...written.values()].flatMap((writes) => (writes instanceof Unsupported ? [] : [...writes.foreign.keys()])),
   );
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
+  const replacedMembers = new Map<string, string>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
-  const standIns = needed.length ? [...all].flatMap((file) => classStandIns(file, checker)) : [];
-  // Whether what a file writes can replace a member of a class, or of one derived from it.
+  const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
+  // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
+  // that the code adds.
+  const mayGive = (source: ts.Expression, key: string) => {
+    const constantOf = (node: ts.Expression): ts.VariableDeclaration | undefined => {
+      const declared = resolveSymbol(unwrap(node), checker)?.valueDeclaration;
+      const constant = declared && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
+      if (!constant || !ts.isVariableDeclaration(declared)) return;
+      // Another name of the same object, as in `const other = methods`.
+      return (declared.initializer && constantOf(declared.initializer)) ?? declared;
+    };
+    const constant = constantOf(source);
+    const object = unwrap(constant?.initializer ?? source);
+    return (
+      !ts.isObjectLiteralExpression(object) ||
+      object.properties.some((p) => !p.name || (memberKey(p.name) ?? key) === key) ||
+      [...written.values()].some(
+        (writes) =>
+          'added' in writes &&
+          [...(writes.added.get(key) ?? []), ...(writes.foreign.get(key) ?? [])].some(
+            (to) => constantOf(to) === constant,
+          ),
+      )
+    );
+  };
+  // Whether what a file writes can replace a member of a class, or of one derived from it. In a file that no import
+  // leads to, that takes an object which can be one of the class.
   const replaces = (
+    file: ts.SourceFile,
     writes: ModuleWrites,
     cls: ts.ClassDeclaration,
     key: string,
     kind: 'foreign' | 'redefined' | 'accessors',
   ) =>
-    writes[kind].has(key) ||
+    (writes[kind].has(key) && (!elsewhere.has(file) || writes[kind].get(key)!.some((object) => mayBe(object, cls)))) ||
     writes.classes.some((change) => {
       if (!changes(change, key, kind)) return false;
+      if (change.source && elsewhere.has(file) && !mayGive(change.source, key)) return false;
       const named = resolveSymbol(change.name, checker)?.valueDeclaration;
       if (!named) return change.name.text === cls.name?.text;
       return named === cls || (ts.isClassLike(named) && mayDerive(named, cls, checker));
@@ -2260,16 +2322,20 @@ export function lower(
       }
       for (const [file, writes] of written) {
         if (file === own || file === cls.getSourceFile() || writes instanceof Unsupported) continue;
-        const member = cls.members.find(
+        const by = `may be replaced by code in ${basename(file.fileName)}`;
+        const changed = cls.members.filter(
           (m) =>
             m.name &&
             !ts.isPropertyDeclaration(m) &&
-            replaces(writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign'),
+            replaces(file, writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign'),
         );
-        if (member)
-          reject(member, `The method ${member.name!.getText()} may be replaced by code in ${basename(file.fileName)}`);
+        // Without an invariant, the change matters only to the methods that use the member.
+        if (elsewhere.has(file) && !classInvariants(cls).length)
+          for (const { name } of changed)
+            replacedMembers.set(memberPlace(cls.getSourceFile().fileName, cls, name!.getText()), by);
+        else if (changed[0]) reject(changed[0], `The method ${changed[0].name!.getText()} ${by}`);
         const field = members.find(
-          (m) => m.data && file !== m.cls.getSourceFile() && replaces(writes, m.cls, m.key, 'accessors'),
+          (m) => m.data && file !== m.cls.getSourceFile() && replaces(file, writes, m.cls, m.key, 'accessors'),
         );
         if (field)
           reject(
@@ -2297,6 +2363,8 @@ export function lower(
           `This gives the function ${name.getText()} another value. Remove or rename it to check the function`,
         );
       }
+      if (text && !isModule(declaration.getSourceFile(), checker))
+        fail(declaration, `${declaredName(fn.name)} ${mayReplace(text)}`);
       const parts = readParts(declaration);
       const find = (names?: ReadonlySet<string>) => {
         for (const part of parts) {
@@ -2380,6 +2448,7 @@ export function lower(
     fatal,
     skipped: contractsOnly ? 0 : components.length + skipped,
     patchedClasses,
+    replacedMembers,
     ...rest,
   };
 }

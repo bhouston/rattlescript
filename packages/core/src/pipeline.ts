@@ -1,6 +1,6 @@
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
-import { hasContractTag } from './contract-expression.js';
+import { hasContractTag, trustedBodies } from './contract-expression.js';
 import { declarationIndex, collectAssumptions, numericAssumptions, type Assumptions } from './assumptions.js';
 import type { ProofTape } from './certificates.js';
 import type { ProofPass } from './incremental.js';
@@ -34,6 +34,8 @@ import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
+import { outsideStores } from './outside-stores.js';
+import { memberPlace } from './patches.js';
 import { seenAs, wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
@@ -74,7 +76,7 @@ function connectedFiles(
   files: string[],
   aliased: (target: ts.SourceFile) => boolean,
   { verbatimModuleSyntax: verbatim = false, allowImportingTsExtensions: direct = false }: ts.CompilerOptions,
-): { groups: string[][]; types: string[]; loaded: (group: string[]) => string[] } {
+): { groups: string[][]; types: string[]; loaded: (group: string[], later?: boolean) => string[] } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
@@ -127,10 +129,22 @@ function connectedFiles(
     }
     components.push([...component]);
   }
-  // The files that run with a group and are not part of it.
-  function loaded(group: string[]) {
+  /** The files that `import('./b.js')` can load. */
+  const dynamicImports = (file: string) =>
+    ((program.getSourceFile(file) as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? []).flatMap(
+      (name) => {
+        const target =
+          ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
+        return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
+      },
+    );
+  // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
+  function loaded(group: string[], later = false) {
     const all = new Set(group);
-    for (const file of all) for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
+    for (const file of all) {
+      for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
+      for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
+    }
     return [...all].filter((file) => !group.includes(file));
   }
   return { groups: components, types: [...types], loaded };
@@ -358,6 +372,8 @@ interface GroupResult {
   unmodeled: Set<string>;
   /** Files with classes whose methods other code may replace. */
   patchedClasses: string[];
+  /** Why a file that no import connects can replace a method, by its `memberPlace`. */
+  replacedMembers: ReadonlyMap<string, string>;
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -402,6 +418,10 @@ function stoppedFunctions(
 async function checkGroup(
   files: string[],
   others: ts.SourceFile[],
+  /** The files of other groups and those that are not checked. */
+  elsewhere: ReadonlySet<ts.SourceFile>,
+  /** The bodies with `@trusted` in them that another group lists. */
+  trustedElsewhere: ts.Node[],
   loaded: LoadedProgram,
   names: ReturnType<typeof functionNames>,
   library: LibraryImports,
@@ -412,6 +432,7 @@ async function checkGroup(
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
   const untrusted: Untrusted = new Map([...loaded.untrusted, ...types.untrusted]);
   let patchedClasses: string[] = [];
+  let replacedMembers: GroupResult['replacedMembers'] = new Map();
   const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
     diagnostics:
@@ -432,7 +453,9 @@ async function checkGroup(
     throws: new Set(),
     unmodeled,
     patchedClasses,
+    replacedMembers,
   });
+  let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
     lower(
       all,
@@ -446,6 +469,10 @@ async function checkGroup(
       untrusted,
       statementsOnly,
       others,
+      elsewhere,
+      trustedElsewhere,
+      (object, cls) =>
+        (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls),
       config.contractsOnly && !config.projected,
     );
   if (sources.length !== files.length) {
@@ -454,7 +481,7 @@ async function checkGroup(
       const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
       const found = lowerAll(all, true);
       diagnostics.push(...found.diagnostics);
-      ({ patchedClasses } = found);
+      ({ patchedClasses, replacedMembers } = found);
     }
     return rejected(diagnostics[0] ?? loaded.diagnostics.find((d) => files.includes(d.file)));
   }
@@ -466,7 +493,7 @@ async function checkGroup(
     }),
   );
   const { unsupported } = lowered;
-  ({ patchedClasses } = lowered);
+  ({ patchedClasses, replacedMembers } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
@@ -538,6 +565,7 @@ async function checkGroup(
     trusted: functions.filter(({ name }) => ownTrusted(signatures.get(name))).map(({ name }) => name),
     throws: mayThrow(functions),
     patchedClasses,
+    replacedMembers,
     unmodeled,
     goals,
   };
@@ -647,6 +675,8 @@ interface Checked {
     types: string[];
     /** Files that load with a group and are not part of it. */
     running: string[];
+    /** The other files that run. No import connects them with a group. */
+    apart: string[];
   };
 }
 
@@ -719,12 +749,29 @@ async function checkProgram(
     verbatim,
   );
   const groups: GroupResult[] = [];
-  const running: string[] = [];
+  const checked = connected.flat();
+  const running = connected.flatMap((files) => runs(files));
+  const near = new Set([...checked, ...running]);
+  const apart = [...loaded.others, ...runs([...near, ...loaded.others], true)].filter((file) => !near.has(file));
+  const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => program.getSourceFile(file) ?? []);
+  const trustedCode = sourcesOf(checked).map((file) => [file, trustedBodies(file)] as const);
+  const all = sourcesOf([...near, ...apart]);
   for (const files of connected) {
-    const extra = runs(files);
-    running.push(...extra);
-    const others = extra.flatMap((file) => program.getSourceFile(file) ?? []);
-    const group = await checkGroup(files, others, loaded, names, library, config, collectors);
+    const others = sourcesOf(runs(files));
+    const own = new Set([...sourcesOf(files), ...others]);
+    const elsewhere = new Set(all.filter((file) => !own.has(file)));
+    const trustedElsewhere = trustedCode.flatMap(([file, bodies]) => (elsewhere.has(file) ? bodies : []));
+    const group = await checkGroup(
+      files,
+      others,
+      elsewhere,
+      trustedElsewhere,
+      loaded,
+      names,
+      library,
+      config,
+      collectors,
+    );
     groups.push(group);
     const shown = (names: string[]) => names.map((name) => displayName(name, config));
     result.verified.push(...shown(group.verified));
@@ -758,7 +805,7 @@ async function checkProgram(
       replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, config.projected),
     );
   if (!kinds) for (const d of original) delete d.kind;
-  return { ...result, diagnostics: original, checked: { loaded, groups, names, types, running } };
+  return { ...result, diagnostics: original, checked: { loaded, groups, names, types, running, apart } };
 }
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
@@ -768,6 +815,10 @@ function classInputs(
   files: ReadonlySet<string>,
   /** Every file that runs. */
   running: ReadonlySet<string>,
+  /** The other files that run, which no import connects with these. */
+  apart: string[],
+  /** Why these can replace a method, by its `memberPlace`. */
+  replacedMembers: ReadonlyMap<string, string>,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -842,6 +893,7 @@ function classInputs(
     written,
     (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
     generated,
+    apart.flatMap((file) => program.getSourceFile(file) ?? []),
   );
   return {
     diagnostics,
@@ -851,6 +903,8 @@ function classInputs(
       globals,
       distrusted,
       wrongStore,
+      replaced: (cls, key) =>
+        replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
       seenAs: seenAs(sources, checker),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       running: [...running, ...generated.keys()],
@@ -1107,6 +1161,8 @@ export async function analyze(
     loaded,
     new Set(files.filter((file) => !patched.has(file))),
     new Set([...files, ...checked.running]),
+    checked.apart,
+    new Map(checked.groups.flatMap((group) => [...group.replacedMembers])),
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
