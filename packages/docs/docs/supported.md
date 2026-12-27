@@ -124,7 +124,7 @@ Other code in the file follows the rules of the mode. Imports such as `import Re
 | Unions of object types       | Partial     | [Parameters with a tag](rts.md#pass-a-tagged-union) such as `kind`, of functions. Results, elements of arrays and fields with such a type are rejected.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Literal unions               | Partial     | [Parameters and results](#literal-types) of functions, fields of record parameters and elements of array parameters have one of the listed values.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `string \| number`           | Partial     | [Parameters, results, locals and record fields](#unions-of-scalar-types) of functions, also with literals, `null` and `undefined`. Arrays, `Map`, `Set` and the methods of a class cannot use one.                                                                                                                                                                                                                                                                                                                                                          |
-| Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`, and read the scalar fields that its constraint declares. [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                                                                                                                  |
+| Generic functions            | Partial     | A function can pass on, return and compare values of a type parameter `T`, and read the scalar fields that its constraint declares. A call gives `T` a scalar or an [object with scalar fields](#objects-for-a-type-parameter). [The rules](#type-parameters) say what else it can do.                                                                                                                                                                                                                                                                      |
 | `unknown` and `any`          | Partial     | [Parameters, results and locals](#values-of-any-type) of functions, and keys of an [index signature](rts.md#read-a-key-of-an-index-signature). Test the value first, as in `typeof x === 'number'`.                                                                                                                                                                                                                                                                                                                                                         |
 | Zod schemas                  | Partial     | [`Schema.parse(x)` and parameters of type `z.infer<typeof Schema>`](contracts.md#zod-schemas) give the rules of the schema to the proof, for objects of numbers, strings, booleans, `bigint`s and literals. Other parts of a schema are rejected by name.                                                                                                                                                                                                                                                                                                   |
 | `as` casts                   | Partial     | On a value of type `unknown` or `any`, as in `x as number`. The checker must prove it. On a literal, `as const`.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -209,13 +209,39 @@ export function toCount(value: any): number {
 - Compare with `===`, `!==`, `Object.is`, `== null` or `??`. `Number.isNaN`, `isInteger`, `isFinite` and `isSafeInteger` are `false` for a value that is not a number.
 - `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`. `instanceof` with a class of your own is unsupported.
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
-- `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true. The text of a value, as in `` `${x}` ``, `String(x)` and `'a' + x`, is an obligation: the value must be a scalar, `null` or `undefined`, and a number must be a [safe integer](strings.md#convert-integers-to-strings).
+- `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true.
+- `Number(x)`, `+x`, `String(x)`, `` `${x}` `` and `x + 'a'` [convert](#convert-a-value-of-any-type) the value.
 - `x.length` works if `x` is neither `null` nor `undefined`. The result is a value of any type again, because an object such as `{ length: -5 }` or `{ length: 'a' }` can have any value there. For a string it is the length, and for a number, a bigint, a boolean and a symbol it is `undefined`. After a test such as `Number.isSafeInteger(x.length)`, write `x.length as number` in a contract, or keep the length in a `const` and test that. `x?.length` is unsupported.
-- Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `+x`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
+- Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
 - TypeScript accepts a value of type `any` for every other type, such as the parameter `x: 0 | 1` of a package function. RattleScript does not, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
 - Fields of an object with an unknown type, and objects other than a [`Date`](#dates) as a result, are unsupported. So are `unknown` and `any` in records, arrays, `Map`, `Set` and class members, as an argument for a type parameter, in functions of packages, and with a default value. Use a scalar type there, such as `number | null`.
 - The claim of a predicate about an object, such as `x is Date`, is not checked, and no proof uses it.
+
+#### Convert a value of any type
+
+```ts
+/** @ensures implies(typeof value === 'number', Object.is(result, value))
+ * @ensures implies(value === null, result === 0) */
+export function toNumber(value: unknown): number {
+  return Number(value);
+}
+```
+
+The proof knows the result for these values:
+
+| Value                   | `Number(x)`, `+x` | `String(x)`, `` `${x}` ``, `x + ''` |
+| ----------------------- | ----------------- | ----------------------------------- |
+| A number                | The same number   | Its digits, if it is a safe integer |
+| A string                | Any number        | The same string                     |
+| A `bigint`              | Any number        | Its digits                          |
+| `true`, `false`, `null` | 1, 0 and 0        | `'true'`, `'false'` and `'null'`    |
+| `undefined`             | `NaN`             | `'undefined'`                       |
+| An object or a function | Any number        | Any string                          |
+
+- **An object runs its own code,** such as its `valueOf`. Two conversions of one object can give different results, and a conversion can throw, as it does for most symbols. So the function counts as one that can throw.
+- **That code can change arrays, objects and variables of a module.** Where the function uses one of them, reads `x.length` or asks `x instanceof Date`, or a function that it calls does, the value must not be an object. Otherwise the check reports `x can be an object, whose own code runs in this conversion`. Test the value first, as in `typeof x !== 'object' && typeof x !== 'function'`, or write the test as a `@requires`. The same holds for an argument of a function that converts it, and for a value that is not a parameter.
+- **In contracts and array callbacks,** the value must be one whose result the table gives.
 
 The proof assumes that no code changes prototypes or `Symbol.hasInstance` of the platform classes, and it leaves out two rare values: `document.all`, whose `typeof` is `'undefined'`, and a revoked `Proxy`, for which `Array.isArray` and `instanceof` throw.
 
@@ -368,7 +394,7 @@ export function firstPositive(xs: readonly number[]): number {
 - A value of type `T` can be anything, including `NaN`, `null` and `undefined`. So `result === x` is false for `NaN`. Write `Object.is(result, x)` to say that a function returns the same value.
 - Values of the same type parameter can be compared with `===`, `!==` and `Object.is`, with `null` and `undefined`, and with `??`. In arrays, `xs[i]`, `length`, `includes`, `indexOf`, `slice`, spread, `push` and callbacks work as for other elements. `xs.find(...)` returns `T | undefined`, and if `T` can be `undefined`, an `undefined` result does not show whether there was a match.
 - Operators, conditions, templates, `typeof` and methods of a `T` are unsupported, because their result depends on the type. A constraint that is one scalar type, as in `T extends number` or `T extends 'a' | 'b'`, allows what that scalar allows. Other constraints say which of `null`, `undefined` and numbers are impossible, and which [fields](#fields-of-a-type-parameter) a function can read. This holds in class methods too, also for a type parameter with the name of a class.
-- In a call, each `T` must be one scalar type, a nullable scalar type or a type parameter of the caller. A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
+- In a call, each `T` must be one scalar type, a nullable scalar type, a type parameter of the caller or an [object with scalar fields](#objects-for-a-type-parameter). A contract says nothing about `uint8` or `int` through `T`: a result has such a type only when the postcondition proves it.
 - `T` in a record, `Map` or `Set`, arrays such as `(T | null)[]`, comparisons of a `T` in class methods, a default value for a `T`, `keyof` and generic functions of packages are unsupported. `.rts` has one [generic callback](rts.md#verify-a-callback-once-for-all-valid-implementations) form.
 
 #### Fields of a type parameter
@@ -387,8 +413,36 @@ export function indexByKey<T extends { readonly key: string }>(items: readonly T
 - The field is a required property of type `number`, `int`, `float64`, `bigint`, `boolean`, `string` or the type parameter itself, in an object type or an interface. Read it by name, as in `x.key` or `items[i].key`, in code and in contracts. The value must not be `null` or `undefined` there.
 - All that a proof knows of the field is its type, and that the same value has the same field. Two objects with equal fields are still two values, and a field of type `number` can be `NaN`. A literal type such as `'a' | 'b'` is not assumed: test the value before you rely on it.
 - The proof assumes that the field is an own data property of the declared type that does not change during the call, as for a [record parameter](rts.md#pass-a-record). The field does not have to be `readonly`. A function with a type parameter cannot [change an object](rts.md#change-a-record) or call a function that does, and a function parameter with [`@pure`](#function-parameters) changes nothing.
-- A caller passes a value of a type parameter of its own. If the called function declares a field as `int`, the constraint of the caller must do so too. Declare a field with the same type in both, because a proof does not connect an `int` field with a `number` field of the same name.
-- Unsupported are optional fields, fields with an object, an array, another type parameter or a type such as `uint8`, methods, accessors, members of a class, `x['key']`, patterns such as `const { key } = x`, a constraint that is a union, reading a field in a class method, a call that gives the type parameter a record or a string, and `--checked-exports` for a function whose proof can use such a field. Declare the parameter with the [record type](rts.md#pass-a-record) itself for these.
+- A caller passes a value of a type parameter of its own, or [an object](#objects-for-a-type-parameter). If the called function declares a field as `int`, the constraint of the caller must do so too. Declare a field with the same type in both, because a proof does not connect an `int` field with a `number` field of the same name.
+- Unsupported are optional fields, fields with an object, an array, another type parameter or a type such as `uint8`, methods, accessors, members of a class, `x['key']`, patterns such as `const { key } = x`, a constraint that is a union, reading a field in a class method, a call that gives the type parameter a string, and `--checked-exports` for a function whose proof can use such a field. Declare the parameter with the [record type](rts.md#pass-a-record) itself for these.
+
+#### Objects for a type parameter
+
+A call can give a type parameter an object. The caller knows of the result what the contract says, and can read its other fields:
+
+```ts
+interface Item {
+  readonly id: int;
+  readonly name: string;
+}
+
+/** @ensures (result === a || result === b) && result.id <= a.id && result.id <= b.id */
+export function least<T extends { readonly id: int }>(a: T, b: T): T {
+  return a.id <= b.id ? a : b;
+}
+
+/** @ensures result === a.name || result === b.name */
+export function nameOfLeast(a: Item, b: Item): string {
+  return least(a, b).name;
+}
+```
+
+- The object is a parameter with a [record type](rts.md#pass-a-record), or the result of such a call in a `const`. Each of its fields is required and has the type `number`, `int`, `float64`, `bigint`, `boolean` or `string`. For an array of `T`, pass a parameter that is an array of such objects, as in `indexByKey(items, key)` with `items: readonly Entry[]`.
+- An object keeps its identity. `result === a` says that the result is the object `a`, so it has the fields of `a`. Two objects with equal fields are not known to be one object, and two parameters are not known to be two objects.
+- Read a field of a result that is always one object directly, as in `least(a, b).name`, or give the result a name with `const`. The caller knows the type of the field, and its value where the contract says which object the result is.
+- All objects for one type parameter have one type, or types with the same fields of the same types. A field that the constraint declares has the same type in the object: `int` in both or `number` in both.
+- A function that gives a type parameter an object cannot [change an object](rts.md#change-a-record) or call a function that does.
+- Unsupported are a new object, as in `identity({ x: 1 })`, an element such as `xs[0]`, an array that the function made, an object that can be `null` or `undefined`, an optional field, a field with an object, an array, a literal type or a type such as `uint8`, a union with a tag, a result that can be `null` or `undefined` with a name or a field read, a result that is an array, a result that the caller returns or compares with `===`, class methods and `--checked-exports`.
 
 ### Literal types
 

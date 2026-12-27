@@ -600,7 +600,7 @@ test.each([
   ['return (xs[0] as unknown) === xs ? 1 : 2;', identity],
   ['const ys = xs; return ys[0].a;', identity],
   ['const ys = xs.slice(1); let p = xs[0]; p = ys[0]; return p.a;', 'p can only get another object of the array'],
-  ['return same(xs[0]).a;', 'Unsupported expression'],
+  ['return same(xs[0]).a;', 'xs[0] cannot be a value of the type parameter T of same'],
   ['return xs.filter((x) => x.a > 0)[0].a;', 'Array index out of bounds'],
   ['return xs[0].a > 0 && xs.slice(1).some((x) => x.a > 0) ? 1 : 2;', 'Give this array a name'],
   ['const b = xs[0].a > 0; return (b ? xs : xs.slice(1)).length;', 'Give this array a name'],

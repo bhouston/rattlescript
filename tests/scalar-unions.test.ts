@@ -269,7 +269,6 @@ export function f(x: string | ${type}): string { return \`<\${x}>\`; }`;
 });
 
 const number = 'Number to string conversion requires a safe integer';
-const text = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
 test.each([
   // The result has to have one of the types.
   ['u: unknown', 'string | number', 'return u as string | number;', 'Return type invariant failed: number|string'],
@@ -286,9 +285,6 @@ test.each([
   ['x: string | number', 'number', 'return positive(x);', 'Precondition failed calling positive'],
   ['x: string | number', 'string', 'return `${x}`;', number],
   ['x: string | number', 'string', "return x + 'px';", number],
-  ['u: unknown', 'string', 'return `${u}`;', text],
-  ['u: unknown', 'string', 'return String(u);', text],
-  ['u: any', 'number', 'if (u !== 1) throw new Error(`no ${u}`); return 1;', text],
   ['x: string | number | undefined', 'string | number', 'return x!;', 'x can be null or undefined'],
   // Text of a declared type needs a test first, and a wrong type of the text is refuted.
   [
@@ -323,7 +319,6 @@ test.each([
   ['x: string | number', 'boolean', 'return x < 1;', 'TS2365'],
   ['x: string | number, y: string', 'boolean', 'return x < y;', test1('<')],
   ['x: string | number', 'string', 'return x.toString();', test1('toString()')],
-  ['x: string | number', 'number', 'return Number(x);', test1('Number(x)')],
   ['x: string | int', 'number', 'return 0;', 'Use a numeric annotation directly, without aliases or unions'],
   ['p: { a: uint8 | string }', 'number', "return p.a === '' ? 0 : 1;", 'Use a numeric annotation directly'],
   ['x: string | symbol', 'number', 'return 0;', 'Expected bigint, number, boolean or string'],

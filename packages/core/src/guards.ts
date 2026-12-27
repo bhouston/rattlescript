@@ -96,6 +96,10 @@ function predicate(e: Expr): string | undefined {
     }
     case 'convert':
       return predicate(e.operand);
+    case 'coerce': {
+      const value = predicate(e.operand);
+      return value && `globalThis.${e.to === 'string' ? 'String' : 'Number'}(${value})`;
+    }
     case 'test': {
       if (!e.operand) return `(typeof ${e.of} !== "undefined")`;
       const value = predicate(e.operand);
