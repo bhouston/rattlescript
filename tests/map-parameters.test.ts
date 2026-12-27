@@ -194,6 +194,54 @@ export function f(map: ReadonlyMap<string, number>): number { return map.size > 
   }
 });
 
+test('a function inside a function reads a Map, and a call passes one', async () => {
+  const report = await check(`
+/** @pure doesMatch
+ * @ensures result === [...map].every(([, v]) => doesMatch(v)) */
+export function every(map: ReadonlyMap<string, number>, doesMatch: (value: number) => boolean): boolean {
+  for (const [, value] of map) if (!doesMatch(value)) return false;
+  return true;
+}
+/** @pure doesMatch
+ * @ensures result === [...map].some(([k, v]) => doesMatch(v, k, map)) */
+export function some<K, V>(map: Map<K, V>, doesMatch: (value: V, key: K, map: Map<K, V>) => boolean): boolean {
+  for (const [key, value] of map) if (doesMatch(value, key, map)) return true;
+  return false;
+}
+/** @ensures result === map.has('b') */
+export function inner(map: ReadonlyMap<string, number>): boolean { let k = 'a'; const has = () => map.has(k); k = 'b'; return has(); }
+/** @ensures result === [...map].every(([, v]) => v > n) */
+export function passes(map: ReadonlyMap<string, number>, n: number): boolean { return every(map, (v) => v > n); }
+/** @ensures result === map.has('b') */
+export function wrongInner(map: ReadonlyMap<string, number>): boolean { const has = (k: string) => map.has(k); return has('a'); }
+/** @ensures result === [...map].every(([, v]) => v > n) */
+export function wrongPasses(map: ReadonlyMap<string, number>, n: number): boolean { return every(map, (v) => v >= n); }
+/** @pure doesMatch
+ * @ensures result === result */
+export function passesOn<K, V>(map: Map<K, V>, doesMatch: (value: V, key: K, map: Map<K, V>) => boolean): boolean { return some(map, doesMatch); }`);
+  expect(report.verified).toEqual(['every', 'some', 'inner', 'passes']);
+  expect(report.diagnostics.map((d) => d.message.split('.')[0])).toEqual([
+    'A call cannot pass a function for doesMatch, because its type takes an array, a Set or a Map, or returns nothing',
+    'Postcondition failed',
+    'Postcondition failed',
+  ]);
+});
+
+test('a lemma can be about a Map', async () => {
+  const lemma = (claim: string) => `/** @lemma
+ * @requires map.size > 1
+ * @ensures ${claim} */
+function lemma(map: ReadonlyMap<string, number>): void {}
+/** @requires map.size > 1
+ * @ensures result */
+export function f(map: ReadonlyMap<string, number>): boolean {
+  /** @lemma lemma(map) */
+  return ${claim};
+}`;
+  expect((await check(lemma('[...map][0]![0] !== [...map][1]![0]'))).verified).toEqual(['lemma', 'f']);
+  expect((await check(lemma('[...map][0]![1] !== [...map][1]![1]'))).verified).toEqual([]);
+});
+
 test('refuses the methods of an array that the program declares for a Map', async () => {
   const body = (read: string) => `declare global { interface ReadonlyMap<K, V> {
   slice(a?: number, b?: number): [K, V][]; filter(f: (e: [K, V]) => boolean): [K, V][]; map<U>(f: (e: [K, V]) => U): U[];

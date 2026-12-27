@@ -231,7 +231,7 @@ export function passesSet(set: ReadonlySet<number>): boolean { return some(set, 
   expect(report.verified).toEqual(['every', 'some', 'inner', 'above', 'passes']);
   expect(report.diagnostics.map((d) => d.message.split('.')[0])).toEqual([
     'A function inside a function cannot assign',
-    'A call cannot pass a function for doesMatch, because its type takes an array or returns nothing',
+    'A call cannot pass a function for doesMatch, because its type takes an array, a Set or a Map, or returns nothing',
     'Postcondition failed',
     'Postcondition failed',
   ]);
