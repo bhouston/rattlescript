@@ -6,6 +6,7 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { harmless } from './harmless.js';
 import { functionArgument } from './local-functions.js';
+import { inputsOf } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -767,9 +768,12 @@ export function functionCall(
     if (shape) {
       const { name } = parameters[i]!;
       const given = arg ?? defaults[i]!;
+      const check = () => checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      // An argument without a field for an array can have a getter there, which says more than the missing field.
+      if (inputsOf('', shape.sort as Shape).some(({ sort }) => isArray(sort))) check();
       const values = recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
       refuseShared(given, values);
-      checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      check();
       return values;
     }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);

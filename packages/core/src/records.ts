@@ -686,7 +686,7 @@ function recordField(
     return { name, sort: nested, nil, ...mark };
   }
   if (nested) return { name, sort: nested };
-  if (reading?.arrays && !isClassField(prop) && arrayType(propType, checker)) {
+  if (reading?.arrays && arrayType(propType, checker)) {
     if (names) unsupported(propType, `An array in a field that can be ${names} is unsupported`);
     return { name, ...arrayField(written, propType, checker, policy), array: true };
   }

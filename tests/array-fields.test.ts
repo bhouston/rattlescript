@@ -249,6 +249,15 @@ export function f(${params}): number { ${body} }`);
   expect(found).toContain(message);
 });
 
+test('a function reads an array in a field of an instance', async () => {
+  const source = (own: string) => `export class View { ${own} }
+/** @ensures result === view.xs.length */
+export function f(view: View): number { return view.xs.length; }`;
+  expect(await verify([save(source('xs: number[] = [1];'))])).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect(await messages(source('accessor xs: number[] = [1];'))).toContain('xs is an accessor');
+  expect(await messages(source('xs!: number[];'))).toContain('Nothing checks that View sets xs');
+});
+
 test('a class method cannot read an element of such an array', async () => {
   const report = await verify([
     save(`${types}

@@ -223,7 +223,7 @@ export function above(order: Order, limit: number): boolean {
 - Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array. If the function reads the field, `items: []` and other array literals are rejected there. Give the array a name first.
 - Two fields can hold the same array, and an object can be in several arrays, as for [elements of arrays](#read-an-array-of-records). Two arrays cannot be compared with `===`.
 - The function cannot change the array or its elements, and a function that [changes a record](#change-a-record) cannot read an array in a field.
-- A local array that `push` can still change cannot be passed in a literal to a function that returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
+- A local array that `push` can still change cannot be passed in a literal if its elements are scalars or if the called function returns an array. Pass a copy with a name, as in `const copy = xs.slice()`.
 - These are rejected: an array field that can be `null` or `undefined`, one in a record that can be missing, in an element of an array or in a tagged union, one whose type is a type argument, a tuple, an array of arrays, and a result with an array in a field. A [class method](classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
 ### Change a record
