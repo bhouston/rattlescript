@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createVerificationSession, type ContractSummary, type Options, type Project } from '@rattlescript/core';
-import { nullChecks, printReport } from './cli-shared.js';
+import { leftOut, nullChecks, printReport } from './cli-shared.js';
 
 const missing = 'missing';
 const extensions = ['.ts', '.mts', '.cts', '.d.ts', '.d.mts', '.d.cts', '.js', '.mjs', '.cjs', '.tsx', '.jsx'];
@@ -54,7 +54,8 @@ export async function watch(
   let project: Project | undefined;
   let error: unknown;
   function reload() {
-    const before = project && [...project.files, ...project.skipped, ...project.configFiles].join('\n');
+    const before =
+      project && [...project.files, ...project.skipped, ...project.tests, ...project.configFiles].join('\n');
     try {
       project = load();
       error = undefined;
@@ -64,13 +65,19 @@ export async function watch(
       error = e;
       return !repeated;
     }
-    return before !== [...project.files, ...project.skipped, ...project.configFiles].join('\n');
+    return before !== [...project.files, ...project.skipped, ...project.tests, ...project.configFiles].join('\n');
   }
   reload();
   if (error) throw error;
   // The declaration files of packages, as found by the last run.
   let declarations: string[] = [];
-  const roots = () => [...project!.files, ...project!.skipped, ...project!.configFiles, ...declarations];
+  const roots = () => [
+    ...project!.files,
+    ...project!.skipped,
+    ...project!.tests,
+    ...project!.configFiles,
+    ...declarations,
+  ];
   for (let first = true; ; first = false) {
     let stamps = inputs(roots());
     summaries.length = 0;
@@ -78,8 +85,8 @@ export async function watch(
     try {
       if (error) throw error;
       const { files, compilerOptions, skipped } = project!;
-      const report = await session.verify(files, { ...options, compilerOptions });
-      printReport({ ...report, summaries, skippedFiles: skipped, ...nullChecks(compilerOptions) });
+      const report = await session.verify(files, { ...options, compilerOptions, otherFiles: skipped });
+      printReport({ ...report, summaries, ...leftOut(project!), ...nullChecks(compilerOptions) });
       // ponytail: an edit to a new declaration file during its first run is missed until the next edit.
       declarations = report.declarations;
       stamps = new Map([...inputs(declarations), ...stamps]);

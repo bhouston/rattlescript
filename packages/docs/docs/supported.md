@@ -48,7 +48,7 @@ A contract on such code is always an error. To let checked functions call an uns
 
 These problems reject every function of the file, and of the files that it is connected to by imports: TypeScript errors, contract tags with a mistake, unsupported imports, [CommonJS](unsupported.md#commonjs), [`eval`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with). One run lists them together with the other unsupported statements, and the report counts the functions that were not checked.
 
-Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in the files that imports connect to it:
+Code that is not checked can still change what a proof relies on. RattleScript looks for statements that name what they change, in this code and in every other file of the check. A project check also reads [the project files without a contract](tsconfig.md#which-files-are-checked):
 
 - If it changes a built-in object, as `Math.max = f` and `Object.assign(Math, mine)` do, functions that use a built-in object are errors.
 - If a script, a file without imports and exports, declares a name such as `Math`, functions that use a built-in object are errors. The names that a module declares or imports, such as its own `isNaN`, change nothing in other files, and neither does an assignment to a local variable.

@@ -30,6 +30,7 @@ The [parser](https://github.com/bhouston/rattlescript/blob/main/packages/core/sr
 - **Length of strings.** A string is assumed to have [fewer than 2^32 characters](strings.md#the-longest-string). Real engines stop below 2^31 and throw a `RangeError` where a string would be longer.
 - **Dates.** A value that passes `x instanceof Date` is assumed to be an object that `Date` or a subclass made, and not one such as `Object.create(Date.prototype)`, for which `getTime` throws. The subclass must not override `getTime`, `valueOf` or `Symbol.toPrimitive`. Its other getters can use another time zone, but must stay in the ranges of the ES pack and return `NaN` exactly for an invalid date. While the checked function runs, no other code may change the `Date`, and the time zone stays the same. In Node.js, setting `process.env.TZ` changes the time zone. A [local setter](supported.md#change-a-date) is assumed to use offsets from UTC of at most 26 hours and a whole number of seconds, which holds for every time zone of the IANA database. The setters of a `Date` that a function with [`@fresh`](supported.md#return-a-new-date) returns, and its getters in UTC, are assumed to work like those of `Date`, also for a subclass.
 - **The `length` of a value of type `unknown` or `any`.** It is assumed to be a data property whose value does not change during the call, and not a getter that gives another value each time or throws.
+- **Tests.** A project check assumes that [test files without a contract](tsconfig.md#which-files-are-checked) do not run together with the program, so it does not look for changes in them.
 - **Contracts that are not there.** A contract tag with one wrong letter, or one in an ordinary `//` or `/* */` comment, fails the check. A tag from another tool, such as `@postcondition`, is ignored. Look for the number of postconditions printed under each name, or pass `--require-postconditions`.
 - **Execution.** For native builds, the JavaScript emitter must preserve the behavior of the checked source and write its contracts with the same meaning. The runtime must implement the modeled operations, and external callers must meet the input assumptions. The [helper proofs](#how-rattlescript-checks-its-own-arithmetic) cover selected production functions. They leave the overall verifier and compiler in the trusted code.
 
@@ -43,7 +44,7 @@ A proof relies on what `Math.abs`, `xs.every` or a method of a class does. Chang
 
 - **A write to a built-in object, a class or its prototype,** as in `Math.max = f`, `Array.prototype.at = f`, `Counter.prototype.next = f` and `delete Counter.prototype.next`. A literal key in brackets and `window.Math = f` count too, and so does a class under the name that an import or an export gives it, as in `m.Counter.prototype`. In a script that is no module, `window.f = g` counts as a change of the function `f`. Below a member with the name of a built-in, as in `g.Math.abs = f`, a write counts for any object `g`, except for a `const` with an object literal of plain data that the file only uses as `settings.member`, as in `const settings = { Date: { format: 'iso' } }; settings.Date.format = 'x'`: a settings object that is exported, passed on or has methods is refused.
 - **`Object.assign`, `Object.defineProperty`, `Object.defineProperties` and `Object.setPrototypeOf`,** and the same functions of `Reflect`, also under the name of a constant as in `const { assign } = Object`, if the first argument names a built-in object, an object of the platform such as `performance`, a class or its prototype, as in `Object.assign(Counter.prototype, methods)`.
-- **A write to a method of an object,** as in `this.next = f`, `counter.next = f` and `Object.assign(counter, { next: f })`. This goes by the name `next`, on any object.
+- **A write to a method of an object,** as in `this.next = f`, `counter.next = f` and `Object.assign(counter, { next: f })`. This goes by the name `next`, on any object. In a project file that no import connects with a checked file, some objects do not count, because they cannot be a built-in one: the prototype of a function or class of the project that extends nothing, and a `const` with an object literal.
 - **A definition of a getter,** as in `Object.defineProperty(counter, 'total', { value: 3 })`, if the class has a getter or a field `total`. For a field only an accessor counts.
 - **A declaration with the name of a built-in,** such as `const Math = {}`, and [`eval`, `Function`](unsupported.md#eval-and-function) and [`with`](unsupported.md#with).
 
@@ -53,12 +54,12 @@ A new name on a prototype changes no method, so `Vector.prototype.isVector = tru
 
 - **A change through another name,** as in `const m = Math; m.max = f` and `export const Other = Counter`, also one for the global object.
 - **A calculated key,** as in `Counter.prototype[key] = f` and `target[key] = f`, or an object whose keys are not written there, as in `Object.assign(counter, methods)`.
-- **A value passed to code that changes it,** as in `mixin(Array, methods)`, and code in a text, as in `x.constructor(text)`.
+- **A value passed to code that changes it,** as in `mixin(Array, methods)`, and code in a text, as in `x.constructor(text)`. In a project file without a contract that no import connects with a checked file, this includes `eval(text)` and `new Function(text)`.
 - **An object of a class with other methods,** as in `Object.create(Counter.prototype, { next: { value: f } })`, or with another prototype, as in `Object.setPrototypeOf(this, other)` and `counter.__proto__ = other`.
 - **A prototype or a constructor that a value leads to,** as in `({}).__proto__.b = 7`, `Object.getPrototypeOf(value)[key] = f` and `xs.constructor = { [Symbol.species]: Other }`.
-- **A change in code that is not read,** such as a package or a file that is not loaded. `--isolated` reads only the file and the classes that it names. By default, files that no import connects are checked apart, so a change in one is not seen in the other.
+- **A change in code that is not read,** such as a package or a file that is not loaded. A check of named files reads only these and the files that they import, and a project check reads [all source files of the project](tsconfig.md#which-files-are-checked). `--isolated` reads only the file and the classes that it names.
 
-The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. Name the file of a subclass together with that of the class. `--isolated` does not compare the files that you name.
+The same goes for a subclass that overrides a method in a file that is not read, and for a subclass of an array that is passed as a `readonly number[]`. If you name files, name the file of a subclass together with that of the class. `--isolated` does not compare the files that you name.
 
 ### Hidden writes to a field
 
@@ -71,7 +72,8 @@ An `@invariant` and a field with a type such as `uint8` hold only if no other co
 - **A source with members that its type does not list,** as in `Object.assign(counter, size)` with `const size: { width: number } = { width: 1, ...more }`.
 - **A function such as `Object.assign` whose type does not tell what it is,** as in `const f: any = Object.assign`, `Object.assign.bind(null, counter)`, `Reflect.apply(Object.assign, null, args)` and `run(Object.assign)`. A constant with a name of its own is found, as in `const { assign } = Object`, `const put = Object.assign` and `const R = Reflect`, but not a name in two steps, a `let`, a condition or a property of another object.
 - **An object that gets another type through `any`, `unknown`, `object` or `{}`,** as in `const other: Other = JSON.parse(text, () => counter)`, and a method of another class that runs on it, as in `Other.prototype.reset.call(counter)`.
-- **A write in code that is not read,** such as a project file without contracts that no file with a contract imports.
+- **A write in code that is not read,** such as a file that imports a file that you name.
+- **An object with another type in a project file that no import connects with a checked file,** as in `(counter as unknown as Other).count = -1`, `const xs = counter.items; xs.push(-1)` in a file that does not name the class, and a value of type `any` there.
 
 ## How RattleScript checks its own arithmetic
 
