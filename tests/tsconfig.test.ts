@@ -803,6 +803,9 @@ test('a method that a file without a contract replaces counts for the methods th
     verified: ['R.free'],
     messages: ['R.a may be replaced by code in d.ts', 'R.a may be replaced by code in d.ts'],
   });
+  expect((await run(': { a?: () => number } = {};\nconst other = mixin;\nother.a = () => -1')).verified).toEqual([
+    'R.free',
+  ]);
   expect(await run(' = { b: () => -1 }')).toEqual({ verified: ['R.a', 'R.free', 'R.usesA'], messages: [] });
   expect((await run(": object = JSON.parse('{}')")).verified).toEqual([]);
 });

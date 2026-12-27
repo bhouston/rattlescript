@@ -34,6 +34,7 @@ import { classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes
 import { leaveCallers } from './isolated.js';
 import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Untrusted } from './untrusted.js';
 import { checkSettings, type Settings } from './settings.js';
+import { outsideStores } from './outside-stores.js';
 import { memberPlace } from './patches.js';
 import { seenAs, wrongStores } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
@@ -454,6 +455,7 @@ async function checkGroup(
     patchedClasses,
     replacedMembers,
   });
+  let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
     lower(
       all,
@@ -469,6 +471,8 @@ async function checkGroup(
       others,
       elsewhere,
       trustedElsewhere,
+      (object, cls) =>
+        (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls),
       config.contractsOnly && !config.projected,
     );
   if (sources.length !== files.length) {

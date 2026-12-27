@@ -196,7 +196,9 @@ function context(
     if (ts.isClassDeclaration(c) && c.name && kept.has(c.name.text)) classes.set(c.name.text, c);
   const writes = [
     ...[...accessors.keys()].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', exports.key)'),
-    ...[...redefined.keys()].map((name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', { value: 0 })'),
+    ...[...redefined.keys()].map(
+      (name) => 'Object.defineProperty(exports, ' + JSON.stringify(name) + ', { value: 0 })',
+    ),
     ...[...properties].map((name) => 'exports[' + JSON.stringify(name) + '] = 0'),
     ...moduleWrites(program).classes.flatMap(({ name, key, accessors }) => {
       const cls = resolveSymbol(name, checker)?.valueDeclaration;

@@ -25,7 +25,6 @@ import { genericField } from './generic-fields.js';
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
-import { outsideStores } from './outside-stores.js';
 import {
   changes,
   foreignWrites,
@@ -1433,6 +1432,8 @@ export function lower(
   elsewhere: ReadonlySet<ts.SourceFile> = new Set(),
   // The bodies with `@trusted` in those of them that this run checks.
   trustedElsewhere: readonly ts.Node[] = [],
+  // Whether an expression in those files can have an object of a class as its value.
+  mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => boolean = () => true,
   // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
   contractsOnly = false,
 ): {
@@ -2248,14 +2249,15 @@ export function lower(
   const replacedMembers = new Map<string, string>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
-  let stores: ReturnType<typeof outsideStores> | undefined;
   // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
   // that the code adds.
   const mayGive = (source: ts.Expression, key: string) => {
-    const constantOf = (node: ts.Expression) => {
+    const constantOf = (node: ts.Expression): ts.VariableDeclaration | undefined => {
       const declared = resolveSymbol(unwrap(node), checker)?.valueDeclaration;
       const constant = declared && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
-      return constant && ts.isVariableDeclaration(declared) ? declared : undefined;
+      if (!constant || !ts.isVariableDeclaration(declared)) return;
+      // Another name of the same object, as in `const other = methods`.
+      return (declared.initializer && constantOf(declared.initializer)) ?? declared;
     };
     const constant = constantOf(source);
     const object = unwrap(constant?.initializer ?? source);
@@ -2263,7 +2265,11 @@ export function lower(
       !ts.isObjectLiteralExpression(object) ||
       object.properties.some((p) => !p.name || (memberKey(p.name) ?? key) === key) ||
       [...written.values()].some(
-        (writes) => 'added' in writes && writes.added.get(key)?.some((to) => constantOf(to) === constant),
+        (writes) =>
+          'added' in writes &&
+          [...(writes.added.get(key) ?? []), ...(writes.foreign.get(key) ?? [])].some(
+            (to) => constantOf(to) === constant,
+          ),
       )
     );
   };
@@ -2276,13 +2282,7 @@ export function lower(
     key: string,
     kind: 'foreign' | 'redefined' | 'accessors',
   ) =>
-    (writes[kind].has(key) &&
-      (!elsewhere.has(file) ||
-        writes[kind]
-          .get(key)!
-          .some((object) =>
-            (stores ??= outsideStores([...near], checker, new Map(), [...elsewhere])).holds(object, cls),
-          ))) ||
+    (writes[kind].has(key) && (!elsewhere.has(file) || writes[kind].get(key)!.some((object) => mayBe(object, cls)))) ||
     writes.classes.some((change) => {
       if (!changes(change, key, kind)) return false;
       if (change.source && elsewhere.has(file) && !mayGive(change.source, key)) return false;
