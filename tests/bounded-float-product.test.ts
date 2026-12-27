@@ -198,3 +198,46 @@ export function chain(xs: readonly int[], y: int): number {
   expect((await check(code('result <= 1'))).verified).toEqual(['chain']);
   expect((await check(code('result <= 0'))).verified).toEqual([]);
 }, 60_000);
+
+test('the floor of a factor below 1 and a length is an index', async () => {
+  const item = (index: string, requires = 'xs.length > 0') => `/** @requires ${requires}
+ * @ensures true */
+export function item(xs: readonly number[], t: number): number { return xs[${index}]; }`;
+  const good = [
+    item('Math.floor(Math.random() * xs.length)'),
+    item('Math.floor(xs.length * Math.random())'),
+    item('Math.floor(Math.random() * xs.length)', 'xs.length === 1'),
+    item('Math.floor(t * xs.length)', 'xs.length > 0 && t >= 0 && t < 1'),
+  ];
+  for (const source of good) {
+    const { verified, diagnostics } = await check(source);
+    expect(diagnostics).toEqual([]);
+    expect(verified).toEqual(['item']);
+  }
+  for (const [index, requires] of [
+    ['Math.floor(t * xs.length)', 'xs.length === 0 && t === 0.5'],
+    ['Math.floor(t * xs.length)', 'xs.length === 3 && t === 1'],
+    ['Math.floor(t * xs.length)', 'xs.length === 3 && t === -0.5'],
+    ['Math.floor(t * xs.length) + 1', 'xs.length === 4 && t === 0.75'],
+    ['Math.floor(t * (xs.length + 1))', 'xs.length === 3 && t === 0.75'],
+    ['Math.ceil(t * xs.length)', 'xs.length === 4 && t === 0.875'],
+  ] as const) {
+    const { verified, diagnostics } = await check(item(index, requires));
+    expect(verified).toEqual([]);
+    expect(diagnostics.map((d) => d.message).join()).toContain('Array index out of bounds');
+  }
+}, 120_000);
+
+test('the bound below n holds at the ends of the range', async () => {
+  const below = (t: string, claim: string) =>
+    check(`/** @requires n >= 1 && ${t}
+ * @ensures ${claim} */
+export function below(t: number, n: int): int { return Math.floor(t * n); }`);
+  expect((await below('t >= 0 && t < 1', 'result >= 0 && result < n')).verified).toEqual(['below']);
+  expect((await below('t === 1 && n === 10', 'result < n')).verified).toEqual([]);
+  expect((await below('t === 0.75 && n === 4', 'result < n - 1')).verified).toEqual([]);
+  const largest = 1 - 2 ** -53;
+  for (let k = 0; k <= 53; k++)
+    for (const n of [2 ** k - 1, 2 ** k, 2 ** k + 1])
+      if (n >= 1 && Number.isSafeInteger(n)) expect(Math.floor(largest * n)).toBeLessThan(n);
+}, 120_000);
