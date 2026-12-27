@@ -139,4 +139,4 @@ pnpm install --frozen-lockfile --ignore-scripts
 npx --package @rattlescript/cli@0.0.14 rts check --json --project pkgs/core/tsconfig.json
 ```
 
-`verified` in the output has the 120 functions and `trusted` the two others.
+`verified` in the output has the 120 functions, `trusted` has the two others and `diagnostics` is empty.

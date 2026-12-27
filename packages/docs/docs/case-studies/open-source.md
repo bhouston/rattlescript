@@ -10,7 +10,7 @@ We added contracts to forks of five TypeScript projects that were not written fo
 
 | Project                           | Functions | Verified, original code | Verified after a change | Time of the check |
 | --------------------------------- | --------: | ----------------------: | ----------------------: | ----------------: |
-| [date-fns](#date-fns) v4.4.0      |       360 |                     120 |                       0 |             460 s |
+| [date-fns](#date-fns) v4.4.0      |       360 |                     120 |                       0 |             444 s |
 | [es-toolkit](#es-toolkit) v1.54.0 |       643 |                     138 |                      16 |             107 s |
 | [PixiJS](#pixijs) v8.24.0         |     2,763 |                       0 |                      94 |              97 s |
 | [Hono](#hono) v5.0.5              |       567 |                      28 |                       0 |              15 s |
