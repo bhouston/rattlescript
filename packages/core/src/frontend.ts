@@ -1311,10 +1311,42 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // In a method, it can name the parameters before it.
   const before = (i: number): Scope =>
     new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
+  // The parameters whose default has such a clause at the end of the requirements.
+  const floating: number[] = [];
+  /** The last parameter that a clause names, or all of them if a name is not plain. */
+  const lastNamed = (node: ts.Node): number => {
+    if (ts.isShorthandPropertyAssignment(node)) return Infinity;
+    const declared = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+    const own = declared ? declaration.parameters.indexOf(ts.findAncestor(declared, ts.isParameter)!) : -1;
+    return Math.max(own, ...node.getChildren().map(lastNamed));
+  };
   for (const [i, parameter] of declaration.parameters.entries())
     if (isDestructured(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameter.name.getText())!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
+    }
+    // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
+    // that a requirement could restrict. So the checks of the default are a clause of their own, which comes before
+    // each requirement that names its parameter or a later one. Here the requirements are only the types.
+    else if (parameter.initializer && !methods && !closed(parameter.initializer, checker, lowering.constants, true)) {
+      const name = '#default:' + i;
+      const loc = location(parameter.initializer);
+      const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;
+      const check = lowering.obligation(
+        parameter.type ?? ts.getJSDocType(parameter),
+        name,
+        parameter.initializer,
+        sort,
+      );
+      fn.requires.push({
+        kind: 'binding',
+        loc,
+        name,
+        value: lowering.expected(parameter.initializer, params, executable, sort),
+        body: { kind: 'literal', value: true, loc },
+        ...(check && { check }),
+      });
+      floating.push(i);
     }
     // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one.
     else if (
@@ -1373,7 +1405,13 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
         const arg = call.arguments[0]!;
         if (kind === 'requires') {
           signature.preconditions++;
-          fn.requires.push(lowering.expected(arg, params, contract, 'boolean'));
+          const named = floating.length ? lastNamed(arg) : -1;
+          while (floating.length && floating[0]! <= named) floating.shift();
+          fn.requires.splice(
+            fn.requires.length - floating.length,
+            0,
+            lowering.expected(arg, params, contract, 'boolean'),
+          );
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
           fn.decreases = measure(lowering, arg, params);
@@ -1998,10 +2036,11 @@ export function lower(
           }
           if (param.initializer) {
             firstOrder(param, 'Defaults');
-            if (!closed(param.initializer, checker, constants, true))
+            const earlier = node.parameters.slice(0, node.parameters.indexOf(param));
+            if (!closed(param.initializer, checker, constants, true, earlier))
               fail(
                 param.initializer,
-                'Parameter defaults must be closed constant expressions without parameters or calls',
+                'Parameter defaults must be closed constant expressions without calls. They can read the parameters before them',
               );
           }
           if (taken.has(id)) fail(param, 'Duplicate parameter');
