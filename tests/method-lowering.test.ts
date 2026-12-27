@@ -1734,7 +1734,7 @@ ${pair(same + '\n' + tags, body)}`;
     [
       'a field of a new object that leads to another',
       '@writes none',
-      'const s = new Slot(other); s.link.scale = 1;',
+      'const s = new Slot(other); s.held.scale = 1;',
       'Cannot name',
     ],
     ['a constructor', '@writes this.scale', 'const s = new Slot(other);', 'Cannot name the object in a write of scale'],

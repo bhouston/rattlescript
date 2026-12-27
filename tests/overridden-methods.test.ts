@@ -331,6 +331,7 @@ describe('an object as the result', () => {
   const p = 'export class P {\n  x: number = 0;\n  n: P | null = null;\n  constructor() {}\n}\n';
   const made = '/** @ensures true */\n  m(p: P): P { return new P(); }';
   const given = (code: string) => `/** @ensures true */\n  m(p: P): P { ${code} }`;
+  const zero = (code: string) => `/** @requires p.x === 0\n   * @ensures result.x === 0 */\n  m(p: P): P { ${code} }`;
   const both = (code: string, sure: string, ...more: string[]) =>
     `/** @ensures <<${sure}|||${[sure, ...more].join(' || ')}>> */\n  f(): number { const p = new P(); ${code} }`;
   const at: Holds = ({ h }) => h.f() === 0;
@@ -375,8 +376,8 @@ export class V {
     [
       'can be the same one again',
       classes(
-        made,
-        given('return p;'),
+        zero('return new P();'),
+        zero('return p;'),
         both('const r = this.b.m(p); const s = this.b.m(p); r.x = 1; return s.x;', 'result === 0', 'result === 1'),
         p,
       ),
@@ -508,11 +509,11 @@ describe('a call that cannot rely on the contract is rejected', () => {
       'A subclass overrides B.m and can have another default. Write every argument',
     ],
     [
-      'if the result can be undefined',
+      'if the result is a number or null',
       classes(
-        '/** @ensures true */\n  m(): B | undefined { return this; }',
-        '/** @ensures true */\n  m(): B | undefined { return undefined; }',
-        '/** @ensures true */\n  f(): boolean { return this.b.m() === undefined; }',
+        'y: number | null = null;\n  /** @ensures true */\n  m(): number | null { return this.y; }',
+        '/** @ensures true */\n  m(): number | null { return this.y; }',
+        '/** @ensures true */\n  f(): boolean { return this.b.m() === null; }',
       ),
       'This result type is unsupported in the contract of B.m, which a subclass overrides',
     ],

@@ -218,7 +218,7 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 - The base method or an override can throw.
 - The call leaves out an argument, because the default of an override can differ.
 - The call is in a constructor, or can lead back to the method that contains it, as in a tree whose nodes call the method of their children.
-- The result is an array or can be `undefined`.
+- The result is a `readonly` array or can be `undefined`, or is a number, string or boolean that can be `null`.
 - `@writes` lists a field that holds an object or an array.
 
 The same rules hold for a getter. A read such as `this.shape.area` then knows only the `@ensures` of the getter in the class of `this.shape`. These are the differences:
