@@ -644,7 +644,8 @@ export function arrayValue(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   const loc = location(node);
   let result: { sort: ArraySort; expr: Expr } | undefined;
-  const callee = ts.isCallExpression(node) ? lowering.signatureOf(node.expression) : undefined;
+  const call = ts.isAwaitExpression(node) ? node.expression : node;
+  const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
   if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;

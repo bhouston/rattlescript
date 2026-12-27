@@ -455,6 +455,12 @@ export class Lowering {
 
   // Assume the numeric type of each input.
   refine(inputs: Param[]) {
+    this.fn.requires.push(...this.requirements(inputs));
+  }
+
+  /** What the types of these inputs say about their values. */
+  requirements(inputs: Param[]): Expr[] {
+    const found: Expr[] = [];
     for (const input of inputs) {
       if (input.range) continue;
       const { refinement, name, sort, when: own } = input;
@@ -464,10 +470,11 @@ export class Lowering {
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
         // In an array of records, each element has its own tag.
         if (requirement && when && requirement.kind === 'quantifier' && isArray(sort))
-          this.fn.requires.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
-        else if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+          found.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
+        else if (requirement) found.push(when ? ifPresent(when, requirement) : requirement);
       }
     }
+    return found;
   }
 
   proofContext(mode: Mode) {

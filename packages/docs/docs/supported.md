@@ -542,7 +542,7 @@ export function escapeChar(char: string): string {
 | Calls between checked functions     | Supported   | The caller knows only what the callee's contract promises. A call can be a [statement of its own](#calls-as-statements).                                                                                          |
 | `throw`                             | Supported   | `throw new RangeError(message)`, with any [standard error class](#functions-that-throw).                                                                                                                          |
 | `try`, `catch`, `finally`           | Supported   | The [caught value is unknown](#try-catch-and-finally). It can only be thrown again.                                                                                                                               |
-| `async` and `await`                 | Partial     | [Async functions](#async-functions) that hold numbers, bigints, booleans and strings, and take promises of them.                                                                                                  |
+| `async` and `await`                 | Partial     | [Async functions](#async-functions) that hold numbers, bigints, booleans and strings, take promises of them, and read objects and arrays.                                                                         |
 | Generators                          | Unsupported | Checked functions return one value.                                                                                                                                                                               |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                              |
 | Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result and none on `f` itself. Also [inside a function](#functions-inside-functions).                                     |
@@ -813,9 +813,38 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 - **`await f(x)` is a call.** The caller must meet the `@requires` of the async function `f` and learns its `@ensures` about the value. If `f` can throw, so can the `await`.
 - **`return p` and `return f(x)` behave like `return await`.** The caller gets the value of the promise. In a `try` statement they are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - **`await x` of a number, a bigint, a boolean, a string, `null` or `undefined` gives `x`.**
-- **Other code runs while the function waits.** So an async function can hold nothing that other code can change. Each parameter and local is a number, a bigint, a boolean or a string, which can be `null` or `undefined`, and a parameter can also be a `Promise` of one of the four. Objects, arrays, `Map`, `Set`, `Date`, function parameters, type parameters and values of type `unknown` are rejected. A module variable declared with `let` is rejected in every checked function.
+- **A new array can be the result.** `Promise<bigint[]>` is a result type if the function makes the array itself, and `const ys = await f(n)` gives the caller an array that nothing else can change. An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
 - **A promise is a parameter, and a call is awaited where it is written.** `const p = f(x)`, a call without `await`, `p.then(...)`, `Promise.all`, `Promise.race`, `new Promise`, thenables, a promise that can be `null`, and a call of a function that takes a promise are rejected. So is `await` in a loop condition.
 - **Loops need a measure as in any function.** RattleScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
+
+#### What other code can change
+
+Other code runs while a function waits, and it can have the same objects. So after each `await`, also `await 1`, the check knows nothing about the fields and elements of the objects that the function got from its caller. This holds for a branch, a loop, a `catch` and a `finally` too.
+
+```ts
+/** @ensures result >= 0n */
+async function load(x: bigint): Promise<bigint> {
+  return x < 0n ? 0n : x;
+}
+
+/** @ensures result === old(o.balance) */
+export async function before(o: { balance: bigint }): Promise<bigint> {
+  const balance = o.balance;
+  await load(1n);
+  return balance; // o.balance can have another value here
+}
+```
+
+- **Parameters.** A parameter can be a number, a bigint, a boolean or a string, a promise of one, an object with fields, an array, a `Map` or a `Set`. All but a promise can be `null` or `undefined`. Instances of a class, a `Date`, typed arrays, functions, type parameters and values of type `unknown` are rejected.
+- **Only reads.** An async function cannot change an object, an array, a `Map` or a `Set` that it got ([#1017](https://github.com/bhouston/rattlescript/issues/1017)).
+- **Read what you need into constants.** A check such as `if (o.x === null) return 0n;` or `if (s.kind === 'circle')` says nothing about `o.x` or `s.kind` after an `await`. Read the field into a `const` first, or repeat the check.
+- **Arrays that the function makes stay as they are.** So do a `Map` and a `Set`. Their elements must be numbers, bigints, booleans or strings. To loop over an array of the caller with an `await` in the body, copy it first, as in `const ys = [...xs]`.
+- **No second name for an object.** A local such as `const item = items[i]` or `const { x } = o` is rejected if an `await` follows in its scope. Write `const x = items[i].x`.
+- **`await` is a statement of its own.** In a function that gets an object, write `await f(x);`, `const v = await f(x);`, `v = await f(x);` or `return await f(x);`. In another place of an expression, it is rejected.
+- **Numeric types.** After an `await`, a field or element of a type such as `int` or `uint8` cannot be read, because TypeScript lets other code store any number there. Read it into a `const` before the first `await`.
+- **`@ensures` needs `old`.** More code can run before the caller goes on. So a postcondition reads an object in `old(...)`, as in `old(o.balance)`, which gives the values at the call.
+
+A module variable declared with `let` is rejected in every checked function.
 
 These are not checked: async arrow functions, async methods, async generators, `for await`, `await` at the top level of a module, async functions in `.rts` files and with `@trusted`, overloads of an async function, and functions of a package that return a promise. [`--checked-exports`](jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
 
