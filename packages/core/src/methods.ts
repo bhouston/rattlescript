@@ -399,8 +399,12 @@ function containerOf(node: ts.Expression): string | undefined {
   return param ? containerType(ts.getJSDocType(param)) : undefined;
 }
 
+/** Whether a type is `X[]` or `readonly X[]`. */
+const arrayNode = (type: ts.TypeNode) =>
+  ts.isArrayTypeNode(ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword ? type.type : type);
+
 function containerType(type: ts.TypeNode | undefined) {
-  if (type && ts.isArrayTypeNode(type)) return 'Array';
+  if (type && arrayNode(type)) return 'Array';
   const ref = namedType(type);
   return ref && container.test(ref.name) ? globalName(ref)?.replace('Readonly', '') : undefined;
 }
@@ -1942,7 +1946,7 @@ export class Methods {
   arrayField(type: ClassRef, key: string) {
     const declared = this.fieldTypeNode(type, key);
     const ref = namedType(declared);
-    if (declared) return ts.isArrayTypeNode(declared) || (!!ref && globalName(ref) === 'Array');
+    if (declared) return arrayNode(declared) || (!!ref && globalName(ref) === 'Array');
     const cls = this.classDeclaration(type);
     const value = cls && this.fieldDeclaration(cls, key)?.value;
     return !!value && ts.isArrayLiteralExpression(value);

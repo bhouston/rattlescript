@@ -1040,7 +1040,7 @@ export function rest(xs: readonly S[], n: int): boolean {
   expect(() => rest([x, x, x], 1)).toThrow('precondition failed');
 });
 
-test('JSDoc contracts work in both modes, and class methods reject the type', async () => {
+test('JSDoc contracts work in both modes, and in class methods', async () => {
   const js = `/** @typedef {{ readonly a: int }} S */
 /**
  * @param {readonly S[]} xs
@@ -1082,10 +1082,7 @@ export class C {
   size(xs) { return xs.length; }
 }`;
   const report = await verify([save(method, 'js')], { isolated: true });
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message)).toContainEqual(
-    expect.stringContaining('Arrays of S are unsupported here'),
-  );
+  expect(report).toMatchObject({ verified: ['C.size'], diagnostics: [] });
 });
 
 test('checked exports check every element and field', async () => {

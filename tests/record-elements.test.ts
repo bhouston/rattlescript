@@ -723,25 +723,3 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message).join('\n')).toContain(message);
 });
-
-test('a method of a class takes no array of objects', async () => {
-  const report = await verify([
-    save(
-      `/** @typedef {{ readonly id: number, readonly price: number }} Item */
-export class Cart {
-  /**
-   * @param {readonly Item[]} items
-   * @returns {number}
-   * @requires items.length > 0
-   * @ensures result === items[0].id
-   */
-  first(items) {
-    return items[0].id;
-  }
-}`,
-      'js',
-    ),
-  ]);
-  expect(report.verified).toEqual([]);
-  expect(report.diagnostics.map((d) => d.message).join('\n')).toContain('Arrays of Item are unsupported here');
-});

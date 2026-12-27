@@ -181,7 +181,7 @@ function created(
   const object = strip(expression);
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
-  const records = source?.path ?? (ts.isIdentifier(object) && recordPath(lowering, object, scope, executable));
+  const records = source?.path ?? (lowering.isName(object) && recordPath(lowering, object, scope, executable));
   if (!records || !records.array) return;
   if (ts.isOptionalChain(call)) fail(call, 'Optional chaining is unsupported');
   const chosenOnes = picked(records, name, call, scope, lowering, (all) =>

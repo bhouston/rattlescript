@@ -1306,8 +1306,15 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // A default runs only when the argument is omitted. Evaluate it once at
   // entry so its checks hold even when no verified caller omits it.
   // In a method, it can name the parameters before it.
-  const before = (i: number): Scope =>
-    new Map(fn.params.slice(0, fn.params.length - declaration.parameters.length + i).map((p) => [p.name, p.sort]));
+  const before = ({ name }: ts.ParameterDeclaration): Scope =>
+    new Map(
+      fn.params
+        .slice(
+          0,
+          fn.params.findIndex((p) => p.name === name.getText()),
+        )
+        .map((p) => [p.name, p.sort]),
+    );
   // The parameters whose default has such a clause at the end of the requirements.
   const floating: number[] = [];
   /** The last parameter that a clause names, or all of them if a name is not plain. */
@@ -1352,7 +1359,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             loc: location(parameter.initializer),
             kind: 'const',
             name: '#default:' + i,
-            expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
+            expr: lowering.expected(parameter.initializer, methods ? before(parameter) : new Map(), contract, sort),
           },
           parameterType(parameter, checker),
           '#default:' + i,
