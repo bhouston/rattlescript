@@ -2286,7 +2286,6 @@ export function lower(
       const global =
         !isModule(file, checker) && writes.shadowing.find(({ node }) => !ts.findAncestor(node, ts.isImportDeclaration));
       if (global) throw global;
-      if (!elsewhere.has(file)) for (const name of writes.properties) replaced.add(name);
       for (const [body, problem] of writes.refused) if (!trustedCode.has(body)) unknown ??= problem;
       written.set(file, writes);
     } catch (e) {
@@ -2305,13 +2304,27 @@ export function lower(
     if (file.isDeclarationFile || writes instanceof Unsupported || (name && writes?.bindings.has(name))) return;
     const constant = ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
     const code = constant && declared.initializer ? unwrap(declared.initializer) : declared;
+    // A decorator can give the name another class.
+    if (ts.canHaveDecorators(code) && ts.getDecorators(code)?.length) return;
     // Not a getter, which can give any value, nor a method, which code can replace.
     return ts.isFunctionDeclaration(code) || ts.isFunctionExpression(code) || ts.isClassLike(code) ? code : undefined;
   };
+  // What code gives another prototype, also under a key that is not known or with `Object.assign`.
   const prototypes = [...written.values()]
-    .flatMap((writes) => ('foreign' in writes ? (writes.foreign.get('prototype') ?? []) : []))
+    .flatMap((writes) =>
+      'foreign' in writes
+        ? [
+            ...(writes.foreign.get('prototype') ?? []),
+            // An array gets most of these values.
+            ...writes.computed.filter((object) => ('text' in object && object.text === 'prototype') || codeOf(object)),
+            ...writes.classes.flatMap(({ name, key }) =>
+              (key === undefined || key === 'prototype') && ts.isIdentifier(name) ? name : [],
+            ),
+          ]
+        : [],
+    )
     .map(codeOf);
-  // Whether a write to a member in a file that no import leads to can replace that of a built-in. It cannot replace it on
+  // Whether a write to a member can replace that of a built-in. It cannot replace it on
   // the prototype of a function or a class of the project, unless code gives that one another prototype, nor on a
   // constant with an object literal. For any other object, neither its type nor `new` is a proof: TypeScript accepts a
   // Set for a class with only some of its members, and a constructor can return one.
@@ -2330,13 +2343,16 @@ export function lower(
     );
   };
   const foreignNames = new Set(
-    [...written].flatMap(([file, writes]) => {
-      if (writes instanceof Unsupported) return [];
-      const names = [...writes.foreign];
-      return (elsewhere.has(file) ? names.filter(([, to]) => to.some(mayBeBuiltin)) : names).map(([key]) => key);
-    }),
+    [...written.values()].flatMap((writes) =>
+      writes instanceof Unsupported
+        ? []
+        : [...writes.foreign].filter(([, to]) => to.some(mayBeBuiltin)).map(([key]) => key),
+    ),
   );
   for (const name of foreignNames) replaced.add(name);
+  // A method can run with another object as `this`.
+  for (const [file, writes] of written)
+    if ('own' in writes && !elsewhere.has(file)) for (const name of writes.own) replaced.add(name);
   const builtinWrites = [...written.values()].flatMap((writes) =>
     writes instanceof Unsupported
       ? []
