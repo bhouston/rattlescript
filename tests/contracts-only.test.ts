@@ -821,6 +821,25 @@ test.each([
   60000,
 );
 
+test('a copy from one subclass is no proof of a copy from the base class', async () => {
+  const code = (value: string) => `${small}export class A extends Small {}
+export class B extends Small {}
+export class Top {
+  m: uint8 = 0;
+  /** @ensures result <= 255 */
+  get(): number { return this.m; }
+  fromA(a: A): void { this.m = a.n; }
+  from(s: Small): void { this.m = s.n; }
+}
+export function set(b: B, x: number): void { ${value} }
+`;
+  expect((await check({ 'a.ts': code('void b.n;') })).verified).toContain('Top.get');
+  expect(await check({ 'a.ts': code('b.n = x;') })).toMatchObject({
+    verified: [],
+    problems: [contains('Field n is changed in line 16'), contains('Field m is changed in line 14')],
+  });
+}, 60000);
+
 test('an integer field can get the length of an array, but no sum with any number', async () => {
   // As the pool of PixiJS.
   const pool = (add: string) => `import type { NonNegativeInteger } from '@rattlescript/core';

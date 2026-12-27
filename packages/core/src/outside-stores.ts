@@ -711,8 +711,9 @@ export function outsideStores(
   /** The numeric type that a declaration names directly. */
   const numericType = (d: ts.Declaration | undefined) => d && numericAnnotationName(typeNodeOf(d), checker);
 
-  const wrong = new Set<ts.Declaration>();
-  const assumed = new Set<ts.Declaration>();
+  // By the type of the object too: a store in one subclass breaks a field of the base class, but not one of another subclass.
+  const wrong: Read[] = [];
+  const assumed: Read[] = [];
   /**
    * Whether a value is certainly one of a numeric type. TypeScript only knows that it is a number. The type of a
    * parameter is an assumption about each call. The one of another field holds only if no store can break it.
@@ -753,12 +754,14 @@ export function outsideStores(
     const cls = ts.findAncestor(declaration, ts.isClassLike);
     if (!isAccess(value) || ts.isAccessor(declaration) || !cls) return false;
     // Fields that get their values only from each other are fine. One wrong field ends what was assumed about others.
-    if (wrong.has(declaration) || assumed.has(declaration)) return !wrong.has(declaration);
-    assumed.add(declaration);
     const read = { owner: typeOf(value.expression), key: keyOf(value)! };
+    const same = ({ owner, key }: Read) => owner === read.owner && key === read.key;
+    if (wrong.some(same)) return false;
+    if (assumed.some(same)) return true;
+    assumed.push(read);
     if (!rangeStore(read, cls, own) && !elsewhere?.rangeStore(read, cls, own)) return true;
-    wrong.add(declaration);
-    assumed.clear();
+    wrong.push(read);
+    assumed.length = 0;
     return false;
   }
   function reassigned(parameter: ts.ParameterDeclaration) {

@@ -105,13 +105,13 @@ function modelOf(solver: Solver): Model | undefined {
   }
 }
 
-/** The float64 constants of a formula that no term defines. */
-function unknownFloats(formula: Z3Expr): FP[] {
-  const { ctx } = formula;
+/** The float64 constants of some formulas that no term defines. */
+function unknownFloats(...formulas: Z3Expr[]): FP[] {
   const found = new Map<number, FP>();
   const seen = new Set<number>();
-  const rest = [formula];
+  const rest = [...formulas];
   for (let term = rest.pop(); term; term = rest.pop()) {
+    const { ctx } = term;
     if (seen.has(term.id()) || !ctx.isApp(term)) continue;
     seen.add(term.id());
     if (
@@ -544,8 +544,9 @@ export class Answering {
           // it. So try without the facts about those that the goal does not name. Only unsat proves something there. For
           // a violation, all facts have to hold, and NaN is the simplest value for a fact about a cut to a whole number.
           const fresh = Math.min(budget, resourceLimits.fresh);
+          // A new term here, such as a conjunction, can change which way Z3 goes in the last retry.
           const named = unknownFloats(q.formula);
-          const others = unknownFloats(this.ctx.And(...all)).filter((z) => !named.some((x) => x.eqIdentity(z)));
+          const others = unknownFloats(...all).filter((z) => !named.some((x) => x.eqIdentity(z)));
           if (status === 'unknown' && others.length) {
             const about = (fact: Bool) => !unknownFloats(fact).some((z) => others.some((x) => x.eqIdentity(z)));
             const few = all.filter(about);
