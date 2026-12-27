@@ -2475,7 +2475,8 @@ function lowerWith(
       : [copy];
     for (const node of read) standardCalls(node, written, own);
   }
-  const others = unknownObjects(accessed.get(checked)!, root);
+  const used = accessed.get(checked)!;
+  const others = unknownObjects(used, root);
   if (others.length) checked.others = others;
   const bodies = lowered.filter(({ copy }) => copy.name?.getText() !== invariantMethod);
   const usesObjects = bodies.some(
@@ -2496,9 +2497,18 @@ function lowerWith(
     delete checked.globals;
     delete checked.preserves;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
-  } else if ((storesCell || resizes) && bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort))))
+  } else if (
+    (storesCell ||
+      resizes ||
+      // An object that is not one of a class can be an array.
+      used.some(
+        ({ key, kind, type }) =>
+          kind === 'write' && key === 'length' && typeof (type && methods.kindOfName(type)) !== 'object',
+      )) &&
+    bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort)))
+  )
     // A readonly array can be the array of a field.
-    fail((storesCell ?? resizes)!, 'A write to an array is unsupported in a method with a readonly array');
+    fail(storesCell ?? resizes ?? root, 'A write to an array is unsupported in a method with a readonly array');
   if (sized && changesMap)
     fail(
       sized,
@@ -2512,7 +2522,6 @@ function lowerWith(
     );
   if (resizes && readsCell)
     fail(resizes, 'Array elements in a method that changes the length of an array are unsupported');
-  const used = accessed.get(checked)!;
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh);
   const getter = ts.isGetAccessorDeclaration(root);
   if (change && !base && (getter || ts.isMethodDeclaration(root)) && !permissionOf(root, 'writes'))
@@ -2522,9 +2531,10 @@ function lowerWith(
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
     // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those.
     const stored = new Set(used.flatMap(({ key, kind }) => (kind === 'write' ? key : [])));
-    // A hidden field of an array changes only together with its length, and `n.kind` says whether `n` is null.
-    const visible = (key: string) => (key.startsWith('#') ? 'length' : key.replace('.kind', ''));
-    const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).map(visible)));
+    // `n.kind` says whether `n` is null. A name with a `#` is a private field, or a hidden field of an array, which
+    // changes only together with its length.
+    const visible = (key: string) => [key.replace('.kind', ''), ...(key.startsWith('#') ? ['length'] : [])];
+    const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).flatMap(visible)));
     const fixed = (path?: string) => path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))
       fail(root, 'A write that can break the invariant of another object is unsupported in a method with a loop');

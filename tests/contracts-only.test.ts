@@ -781,6 +781,17 @@ test.each([
   ['a static method of another class', other('static set(s: Small, k: number): void { s.n = k; }')],
   ['an increment', smallWith('up(): void { this.n++; }')],
   ['a parameter with another value', smallWith('set(k: uint8): void { k = k * 2; this.n = k; }')],
+  ...[
+    '({ k } = q);',
+    '({ k = 999 } = q);',
+    '({ a: { k } } = { a: q });',
+    '[{ k }] = [q];',
+    'for ({ k } of [q]) {}',
+    'const f = () => { ({ k } = q); }; f();',
+  ].map((change): [string, string] => [
+    `a constructor with ${change}`,
+    smallWith(`constructor(k: uint8, q: { k: number }) { ${change} this.n = k; }`),
+  ]),
   ['a parameter with a wrong default', smallWith('set(k: uint8 = 300): void { this.n = k; }')],
   ['a wider type', smallWith('set(k: int): void { this.n = k; }').replace('uint8 }', 'uint8, int }')],
   [
@@ -809,6 +820,10 @@ test.each([
 test.each([
   ['a constant', 'set(): void { this.n = 255; }'],
   ['a parameter of the type', 'set(k: uint8, b: boolean): void { this.n = b ? k : 9; }'],
+  [
+    'a parameter that a pattern only names or reads',
+    'set(k: uint8, m: number, q: { k?: number; m?: number }): void { ({ k: m } = q as { k: number }); ({ m = k } = q); this.n = k; }',
+  ],
   ['the field of another object', 'copy(s: Small): void { const n = this.n; this.n = s.n; s.n = n; }'],
   ['a constant variable', 'copy(s: Small): void { const k = s.n || 5; this.n = k; }'],
   ['fields that depend on each other', 'm: uint8 = 0;\n  swap(s: Small): void { this.m = s.n; this.n = this.m; }'],
