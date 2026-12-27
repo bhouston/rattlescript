@@ -326,6 +326,69 @@ describe('the wrong twin is rejected', () => {
   ])('%s', differs);
 });
 
+// The proof of an override knows nothing about a private object of the module, so it takes its parameters for other objects.
+describe.each(['{P} p', '{P | null} p', '{P} [p]'])('a private object of the module as the argument %s', (param) => {
+  const doc = `/** @ensures result === 1\n   * @param ${param}\n   * @returns {number} */`;
+  const source = (body: string, more = '', outside = '') => `class P {
+  constructor() {
+    /** @type {number} */
+    this.x = 0;
+  }
+}
+/** @scratch */
+const s = new P();
+class B {
+  ${doc}
+  m(p) { return 1; }
+}
+class D extends B {
+  ${doc.replace(param, '{P} p')}
+  own(p) { return p === s ? 2 : 1; }
+  ${doc}
+  m(p) { return ${param === '{P} p' ? 'p === s ? 2 : 1' : 'p ? this.own(p) : 1'}; }
+}
+${outside}class H {
+  constructor() {
+    /** @type {B} */
+    this.b = new B();
+  }
+  ${more}
+  /** @ensures result === 1
+   * @returns {number} */
+  f() { const p = new P(); ${body} }
+}
+`;
+  // A function takes no object of a class that can be missing.
+  const through = `/** @ensures result === 1
+ * @param {B} b
+ * @param {P} p
+ * @returns {number} */
+function through(b, p) { return b.m(p); }
+`;
+  const go = `${doc}\n  go(p) { return this.b.m(p); }`;
+  test.each<[string, string]>([
+    ['in the call itself', source('return this.b.m(<<s|||p>>);')],
+    ['under another name', source('const q = <<s|||p>>; return this.b.m(q);')],
+    ['through a method', source('return this.go(<<s|||p>>);', go)],
+    ...(param === '{P} p'
+      ? [['through a function', source('return through(this.b, <<s|||p>>);', '', through)] as [string, string]]
+      : []),
+  ])('%s', async (_, code) => {
+    const [wrong, right] = twins(code);
+    const result = (text: string) => {
+      const { H, D } = run(text, 'H', 'D');
+      return Object.assign(new H(), { b: new D() }).f();
+    };
+    expect([result(wrong), result(right)]).toEqual([2, 1]);
+    const bad = await check({ 'a.js': wrong });
+    expect(bad.verified).not.toContain('H.f');
+    expect(bad.messages.join('\n')).toMatch(
+      /Cannot pass a @scratch or @fixed object to B\.m, which a subclass overrides/,
+    );
+    expect((await check({ 'a.js': right })).verified).toContain('H.f');
+  });
+});
+
 describe('a call that cannot rely on the contract is rejected', () => {
   test.each([
     [

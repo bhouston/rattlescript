@@ -63,6 +63,8 @@ export interface ObjectType {
   field?: { owner?: ClassRef; key: string };
   /** Set for a result that is null, undefined or an unknown value. Its value is the kind of a `Nullish`. */
   missing?: NullableDomain;
+  /** The null object stands for this value of a parameter. Any use but a test has to prove that there is an object. */
+  nil?: 'null' | 'undefined';
   /** How the object is reached from a parameter at entry, such as `this.center`. */
   path?: string;
 }

@@ -111,14 +111,22 @@ export function external(
   access: ts.Expression = call.expression,
 ): ExternalCall | undefined {
   const { checker, libs, fn, objects, mixed, float64, fieldsRead } = lowering;
-  if (call.questionDotToken || !ts.isPropertyAccessExpression(access) || access.questionDotToken) return;
-  const path = objectPath(lowering, access.expression);
+  // The global parseFloat and parseInt are the functions of Number with these names.
+  const parse =
+    ts.isIdentifier(access) &&
+    (access.text === 'parseFloat' || access.text === 'parseInt') &&
+    builtIn(checker.getSymbolAtLocation(access)?.valueDeclaration);
+  if (call.questionDotToken) return;
+  if (!parse && (!ts.isPropertyAccessExpression(access) || access.questionDotToken)) return;
+  const owner = ts.isPropertyAccessExpression(access) ? access.expression : undefined;
+  const path = owner && objectPath(lowering, owner);
   const object = path ? objects.get(path) : undefined;
-  const receiver = path ?? access.expression.getText();
+  const receiver = path ?? owner?.getText() ?? 'Number';
   const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
-  const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(access.name.text);
+  const method = ts.isPropertyAccessExpression(access) ? access.name.text : access.getText();
+  const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(method);
   if (!spec) return;
-  if (!object && !builtIn(checker.getSymbolAtLocation(access.expression)?.valueDeclaration))
+  if (owner && !object && !builtIn(checker.getSymbolAtLocation(owner)?.valueDeclaration))
     fail(call, 'Expected the global ' + receiver + ' object');
   if (!mixed && spec.float64 !== float64)
     fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');

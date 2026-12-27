@@ -114,8 +114,8 @@ test('checked exports apply defaults before the argument guards', async () => {
 
 test.each([
   [
-    'export function f(a: number, b?: ReadonlyMap<string, number>): number { return a; }',
-    'Only a bigint, number, boolean, string, array or plain object parameter can be optional',
+    'export function f(a: number, b?: Uint8Array): number { return a; }',
+    'Only a bigint, number, boolean, string, array, Map, Set or plain object parameter can be optional',
   ],
   ['export function f(a: string, b = a.length): number { return b; }', 'Parameter defaults must be closed constant'],
   [

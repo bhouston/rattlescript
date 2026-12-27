@@ -190,7 +190,7 @@ The count of a shift must be a literal or a module constant from `0n` to `1024n`
 
 JavaScript rounds `Number(x)` for a large `x`, and RattleScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call. For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`. Proofs are fastest for an `int` and after `Number.isSafeInteger(x)`. Those that need the size of a larger number can reach the solver limit.
 
-`Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`. `Number(x)` of a string or boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string in the code that calls the checked function.
+`Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`. `Number(x)` of a string gives [a number that the proof does not know](https://github.com/bhouston/rattlescript/blob/main/packages/core/contracts/es/README.md#numbers-from-text), like `parseFloat(x)`. `Number(x)` of a boolean and `BigInt(x)` of a string or boolean are unsupported. Write `b ? 1 : 0` or `b ? 1n : 0n` for a boolean, and convert a string to a `bigint` in the code that calls the checked function.
 
 ### Select a default for each function
 
