@@ -25,7 +25,7 @@ RattleScript is the version in this repository. The other revisions are [LemmaSc
 | Storing the objects of an array                                   | LemmaScript, RefScript, and Theorem, formver-ts and esverify in part | [#598](https://github.com/bhouston/rattlescript/issues/598) |
 | Calls that give a type parameter a record                         | LemmaScript, Theorem, formver-ts, RefScript                          | [#392](https://github.com/bhouston/rattlescript/issues/392) |
 | Closures and function parameters                                  | LemmaScript, esverify, RefScript. Theorem verifies returned closures | [#491](https://github.com/bhouston/rattlescript/issues/491) |
-| Overridden getters, abstract methods, static methods              | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811) |
+| Abstract methods, static methods                                  | RefScript checks subclasses                                          | [#811](https://github.com/bhouston/rattlescript/issues/811) |
 | Objects and arrays in async functions, `Promise.all`              | Theorem accepts them, and treats `await x` as `x`                    | [#894](https://github.com/bhouston/rattlescript/issues/894) |
 | `join` on strings, as in `path.split('/').slice(0, -1).join('')`  | LemmaScript                                                          | [#637](https://github.com/bhouston/rattlescript/issues/637) |
 | Iterating a local `Map` or `Set`                                  | LemmaScript                                                          | [#497](https://github.com/bhouston/rattlescript/issues/497) |
