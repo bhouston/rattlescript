@@ -200,11 +200,13 @@ The rules for an override:
 
 - **`@requires`.** It must hold wherever that of the base method does. The parameters must accept every value that those of the base method accept.
 - **`@ensures`.** Each clause of the base method must hold for the code of the override. The contract of the override can say more or less.
-- **`@writes` and `@reads`.** The override may change only the fields in the `@writes` of the base method, and without that tag none. It may read only the fields in the `@reads` of the base method, if there is one. List every field that an override changes, by its path, as in `@writes this.x, this.min.x`. If the base method itself changes a field that it does not list, the calls are rejected.
+- **`@writes` and `@reads`.** The override may change only the fields in the `@writes` of the base method, and without that tag none. It may read only the fields in the `@reads` of the base method, if there is one. List every field that an override changes, by its path, as in `@writes this.x, this.min.x`. A field of an object that the override makes itself, as in `const box = new Box(); box.x = 1;`, needs no tag. If the base method itself changes a field that it does not list, the calls are rejected.
 
 If no checked method calls `area` on a `Shape`, the two contracts can differ. For example, one can state `@ensures result === 1` and the other `@ensures result === 2`. `Shape.area` alone is verified for the objects that run it, and that says nothing about a `Square`.
 
 After a call, a field in `@writes` has an unknown value that fits the `@ensures`, where `old(this.x)` is the value before the call. The other fields keep theirs.
+
+If the result is an object, the call knows only what the `@ensures` says about it. It can be a new object, but also `this`, an argument or any other object, so after `const r = this.shape.copy()`, the store `r.x = 1` can change `this.shape.x`. `@ensures result === this` says which object it is.
 
 A call that runs one body for certain does not need this. Examples are `super.area()` and a call of a method that no subclass overrides. It [runs the code of the method](#follow-calls-between-methods).
 
@@ -217,7 +219,8 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 - The base method or an override can throw.
 - The call leaves out an argument, because the default of an override can differ.
 - The call is in a constructor, or can lead back to the method that contains it, as in a tree whose nodes call the method of their children.
-- The result is an object, unless the contract has the clause `@ensures result === this` or names a parameter in this way, or the result is an array or can be `null` or `undefined`.
+- The call is in a loop and can return a new object, in a method that can break the invariant of an object that it does not know.
+- The result is a `readonly` array or can be `undefined`, or is a number, string or boolean that can be `null`.
 - `@writes` lists a field that holds an object or an array.
 - An argument, or the object of the call, is a private constant with `@scratch` or `@fixed`, directly or through another method or function. The proof of the override takes it for another object.
 

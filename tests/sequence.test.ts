@@ -227,7 +227,7 @@ test.each([
     'a new array that had nothing at entry',
     [...room, '@ensures appended(this.xs, {v:1})'],
     'this.xs = []; this.xs.push({v:1});',
-    'The field #contents can have no value at entry',
+    'The field #array contents can have no value at entry',
   ],
   ['holes in a new array', [...room, '@ensures true'], 'this.xs = []; this.xs.length = 1; this.add();', called],
   ['an array that is not declared', ['@ensures true'], 'this.xs.push({v:1});', 'Expected an object with a known class'],
