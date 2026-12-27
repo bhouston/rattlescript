@@ -355,7 +355,7 @@ export function guardExports(
       return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name} ${message}${label}`)});`;
     };
     // The guards run at once and would read the promise, not the value that the contract describes.
-    if (ts.getCombinedModifierFlags(body.parent as ts.Declaration) & ts.ModifierFlags.Async) {
+    if (fn.promise) {
       diagnostics.push(
         error(fn.loc, 'Checked exports do not support async functions. Check it without --checked-exports'),
       );

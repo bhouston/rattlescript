@@ -113,7 +113,8 @@ export function publish(root: string, paths: string[], proofs: Proof[], diagnost
     .trim()
     .split(/\r?\n/);
   // Tagged declarations the checker currently rejects are listed with a prefix,
-  // so a newly rejected one still fails the check.
+  // so a newly rejected one still fails the check. NodeMaterialInstance.customProgramCacheKey is one because it reads the
+  // version of a NodeMaterial. NodeMaterialInstance, another subclass of Material, makes that field an accessor.
   const rejected = rows
     .filter((r) => !['VERIFIED', 'EXCLUDED', 'MISSING_CONTRACT'].includes(r.status))
     .map((r) => rejectedPrefix + r.id)

@@ -493,8 +493,9 @@ export type Stmt = {
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
   // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
   | { kind: 'switch'; body: Stmt[] }
-  // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
-  | { kind: 'wait'; names: string[]; facts: Expr[] }
+  // Other code ran, so these inputs can have any value of their type, of which only the facts are known. Those in
+  // `kept` are parameters of the type unknown: each is the same value, but an object can have changed.
+  | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[] }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
@@ -651,6 +652,8 @@ export interface Fn {
   arrayResult?: ArraySort;
   // The result type is `T[]`, so code that is not checked can change the array. Every return gives a new one.
   newArray?: true;
+  /** A call gives a promise, and the contract describes its value. */
+  promise?: true;
   // The result is an element of an array of records, which can be missing if it is `optional`, or an array of them. Each
   // leaf field is an array of its own. `sort` is then 'number' and stands for their length, which is at most 1 for an
   // element. The result is any object, also a new one, if it is `made`, which only the type of a schema gives.

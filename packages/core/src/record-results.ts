@@ -91,13 +91,10 @@ import {
 import { numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape } from './tagged-unions.js';
-import { fail, location } from './unsupported.js';
+import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
 import { parsed } from './zod-parses.js';
 import { isParse, schemaElement } from './zod-schemas.js';
-
-export const literalResult =
-  'JSDoc functions cannot return a new object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
 
 type RecordResult = NonNullable<Fn['recordResult']>;
 

@@ -38,7 +38,7 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { usedClasses } from './patches.js';
+import { usedClasses, type Overrider } from './patches.js';
 import { location } from './unsupported.js';
 import type { Diagnostic, Location } from './ir.js';
 import type { Settings } from './settings.js';
@@ -59,8 +59,10 @@ export interface ClassInputs {
   wrongStore: WrongStore;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
-  /** The classes in other files that override a method of a class and have a contract there. */
-  overridden: (cls: ts.ClassDeclaration, key: string) => readonly { file: string; name: string }[];
+  /** The classes in other files that override a member of a class. */
+  overridden: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
+  /** Whether one class may derive from another one, as the names in the program say. */
+  mayDerive: (cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration) => boolean;
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
   /** What the code of that run can store in place of a built-in collection. */
@@ -316,6 +318,7 @@ function rewriteProgram(
     classes?.otherMap,
     classes?.replaced,
     classes?.overridden,
+    classes?.mayDerive,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

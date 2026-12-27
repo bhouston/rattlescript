@@ -47,6 +47,7 @@ import {
   mayReplace,
   memberPlace,
   comparable,
+  type Overrider,
   overrides,
   readable,
   usedClasses,
@@ -130,7 +131,6 @@ import { changedArgument, callsInner, innerDeclaration, localFunction, unreadCom
 import { assign, startedTogether, variables } from './lower-locals.js';
 import {
   chained,
-  literalResult,
   makesArray,
   noArray,
   noElement,
@@ -169,7 +169,7 @@ import {
   taggedShape,
   takesNever,
 } from './tagged-unions.js';
-import { fail, findJsx, jsxUnsupported, location, replacesNames, Unsupported } from './unsupported.js';
+import { fail, findJsx, jsxUnsupported, literalResult, location, replacesNames, Unsupported } from './unsupported.js';
 import { addsToPrototype, oldClassUnsupported, unsupportedStyle } from './unsupported-styles.js';
 import { tableOf } from './constant-tables.js';
 import {
@@ -191,6 +191,7 @@ import {
   namedConstant,
   resolveSymbol,
   typeImport,
+  valueSymbol,
   type CheckedFunction,
   type Constants,
   moduleSpecifier,
@@ -263,6 +264,7 @@ import {
   checkNarrow,
   checkPostcondition,
   fulfilled,
+  givesPromise,
   isAsync,
   promiseAll,
   promiseType,
@@ -1009,7 +1011,7 @@ function mention(
   checker: ts.TypeChecker,
   test: (id: ts.Identifier) => boolean = () => true,
 ): ts.Identifier | undefined {
-  if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === checker.getSymbolAtLocation(name) && test(node))
+  if (ts.isIdentifier(node) && valueSymbol(node, checker) === checker.getSymbolAtLocation(name) && test(node))
     return node;
   return ts.forEachChild(node, (child) => mention(child, name, checker, test));
 }
@@ -1739,8 +1741,8 @@ export function lower(
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
-  /** The classes in other files that override a method, by its `memberPlace`. Their check compares the contracts. */
-  overriders: ReadonlyMap<string, readonly { file: string; name: string }[]>;
+  /** The classes in other files that override a member, by its `memberPlace`. The check of the classes uses them. */
+  overriders: ReadonlyMap<string, readonly Overrider[]>;
   /** The writes to a member of an object that can be a built-in one. */
   builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
@@ -2113,10 +2115,7 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (isAsync(node)) {
-          if (trusts) fail(node, '@trusted is unsupported on an async function');
-          checkAsync(node, checker);
-        }
+        if (givesPromise(node)) checkAsync(node, checker, trusts || !!external);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -2373,7 +2372,7 @@ export function lower(
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
         const declared = returnType(node, checker);
-        const result = (isAsync(node) && checker.getAwaitedType(declared)) || declared;
+        const result = (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (lemma && trusted) fail(node, 'A lemma cannot have @trusted. Only its proof makes it true');
@@ -2403,7 +2402,7 @@ export function lower(
             ? resultFields(object)
             : missing
               ? [{ name: presenceOf(''), sort: missing }]
-              : recordFields(inline, checker, numericPolicy.defaultSort, fail);
+              : recordFields(inline && written, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
@@ -2457,6 +2456,7 @@ export function lower(
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
             ...(trusted && { trusted: true }),
+            ...(givesPromise(node) && { promise: true as const }),
             ...(fresh && { fresh: true as const }),
             spec: proofOnly(node) && !lemma,
             loc: location(node),
@@ -2672,7 +2672,7 @@ export function lower(
   // The check of a class reads its own file, so look for the writes of the others here.
   const patchedClasses: string[] = [];
   const replacedMembers = new Map<string, string>();
-  const overriders = new Map<string, { file: string; name: string }[]>();
+  const overriders = new Map<string, Overrider[]>();
   const subclasses = needed.length ? [...all].flatMap(derivedClasses) : [];
   const standIns = needed.length ? [...near].flatMap((file) => classStandIns(file, checker)) : [];
   // Whether `Object.assign` can copy a member. A constant with an object literal has only the names in it, and those
@@ -2733,26 +2733,27 @@ export function lower(
         fail(at ?? node, message);
       };
       for (const member of members) {
-        const others = subclasses.filter(
+        const overriding = subclasses.filter(
           (c) =>
-            ![own, member.cls.getSourceFile()].includes(c.getSourceFile()) &&
+            c.getSourceFile() !== member.cls.getSourceFile() &&
             overrides(c, member) &&
             mayDerive(c, member.cls, checker),
         );
-        // The check of the classes compares the two contracts.
+        // The check of the classes compares the two contracts, or refuses the code that uses the member.
         const compared = (c: ts.ClassLikeDeclaration) =>
           !member.data && sources.includes(c.getSourceFile()) && comparable(c, member);
-        const other = others.find((c) => !compared(c));
-        if (!other && others.length)
+        // Every class that uses the member reads this list, so it cannot leave out the classes in the file of `user`.
+        if (overriding.length)
           overriders.set(
             memberPlace(member.cls.getSourceFile().fileName, member.cls, member.key),
-            others.map((c) => ({ file: resolve(c.getSourceFile().fileName), name: c.name!.text })),
-          );
-        if (other)
-          reject(
-            cls,
-            `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${other.name?.text ?? 'a class expression'}, at ${basename(other.getSourceFile().fileName)}:${location(other).line}`,
-            member.at,
+            overriding.map((c) => {
+              const { fileName } = c.getSourceFile();
+              const name = c.name?.text ?? 'a class expression';
+              const problem = `${member.cls.name?.text ?? 'class'}.${member.key} is overridden in ${name}, at ${basename(fileName)}:${location(c).line}`;
+              // Another class at the top level can have the name of a class inside a function.
+              const top = ts.isClassDeclaration(c) && ts.isSourceFile(c.parent);
+              return { file: resolve(fileName), name: top ? name : '', ...(!compared(c) && { problem }) };
+            }),
           );
       }
       for (const [file, writes] of written) {

@@ -142,7 +142,7 @@ function mapped(path: string) {
  */
 export function assetFile(from: string, name: string): string | undefined {
   const [given] = name.split('?') as [string];
-  if (!relativePath(name) || /[%#\\]/.test(name) || !assetExtension.test(given)) return;
+  if (!relativePath(name) || /[%#!\\]/.test(name) || !assetExtension.test(given)) return;
   const path = resolve(dirname(from), given);
   const exists = (file: string) => ts.sys.fileExists(file);
   const scripts = [...sourceCandidates(path), path + '.es6', path + '.es'];
