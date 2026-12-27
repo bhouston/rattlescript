@@ -372,6 +372,55 @@ test.each([
   );
 });
 
+// TypeScript does not compare the body of a function with its overloads, or a result of type any with the declared one.
+const overloads = 'function v(a: number): number;\nfunction v(a: string): undefined;\n';
+test.each([
+  [overloads + 'function v(a: any): number | undefined { if (a > 5) return 1; }', 'this.f = v(1)', false],
+  [overloads + 'function v(a: any): any { if (a > 5) return 1; }', 'this.f = v(1)', false],
+  [overloads + "function v(a: any): any { return 'a'; }", 'this.f = v(1)', false],
+  [overloads + 'function v(a: any): any { return 1; }', 'this.f = v(1)', true],
+  [
+    overloads + "function v(a: any): number | undefined { if (a > 5) return 1; throw new Error('a'); }",
+    'this.f = v(1)',
+    true,
+  ],
+  [
+    overloads +
+      'function v(a: any): number | undefined { if (a > 5) return 1; }\nfunction w(): number { return v(1); }',
+    'this.f = w()',
+    false,
+  ],
+  [
+    'class V { v(a: number): number; v(a: string): undefined; v(a: any): number | undefined { if (a > 5) return 1; } }',
+    'this.f = new V().v(1)',
+    false,
+  ],
+  ['const v: (a: number) => number = (a): any => {};', 'this.f = v(1)', false],
+  ["const v: (a: number) => number = (a): any => 'a';", 'this.f = v(1)', false],
+  ['const v: (a: number) => number = (a): any => 1;', 'this.f = v(1)', true],
+  ['function v<T>(a: T): T;\nfunction v(a: any): any { return a; }', 'this.f = v(1)', true],
+])(
+  'compares the result of a function with the overload or the type that the call uses: %s %s',
+  async (head, body, valid) => {
+    const file = join(dir, `overload${++index}.ts`);
+    writeFileSync(
+      file,
+      `${head}
+export class Lamp {
+  f: number = 1;
+  fill(): void { ${body}; }
+  /** @ensures Object.is(result, this.f) */
+  read(): number { return this.f; }
+}
+`,
+    );
+    const { verified, diagnostics } = await verify([file]);
+    expect(verified.includes('Lamp.read')).toBe(valid);
+    const wrongValue = diagnostics.some((d) => d.message.includes('but the function can return a value of type'));
+    expect(wrongValue).toBe(!valid);
+  },
+);
+
 test('compares the result of a function from another file', async () => {
   const code = `import { v } from './v.js';\n${lamp('number', 'store() { this.f = v(); }')}`;
   const file = (value: string) => ({ 'v.js': `/** @returns {number} */\nexport function v() { return ${value}; }\n` });
