@@ -3,8 +3,12 @@ import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
+  assetDeclaration,
+  assetExtension,
+  assetFile,
   builtIn,
   compilesTo,
+  extensionOf,
   implementationFile,
   javascriptFile,
   pathCandidates,
@@ -518,6 +522,13 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
   return !clause.name && !!namedBindings && ts.isNamedImports(namedBindings) && all(namedBindings.elements);
 }
 
+/** Whether declarations give the type of a file that is not code: `declare module '*.frag'`, or `a.d.frag.ts` for `a.frag`. */
+function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+  const asset = declared.length && assetFile(source.fileName, path);
+  const own = asset && asset.replace(/(\.[^.]+)$/, '.d$1.ts');
+  return !!asset && declared.every((d) => !ts.isSourceFile(d) || (d.isDeclarationFile && resolve(d.fileName) === own));
+}
+
 /** Check that an import or re-export can only mean the module that TypeScript reads. */
 export function checkModule(
   node: ts.ImportDeclaration | ts.ExportDeclaration,
@@ -535,7 +546,8 @@ export function checkModule(
   const named = !clause?.name && bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined;
   if ((contracts || isNative(source)) && !named)
     fail(node, 'Only named value imports are supported from @rattlescript/core and in .rts files');
-  const target = checker.getSymbolAtLocation(module)?.declarations?.find(ts.isSourceFile);
+  const declared = checker.getSymbolAtLocation(module)?.declarations;
+  const target = declared?.find(ts.isSourceFile);
   const relative = relativePath(path);
   // Its target is one of the sources only after `aliasProblem` accepted it.
   const alias =
@@ -555,8 +567,15 @@ export function checkModule(
     if (isNative(source)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
-    } else {
-      if (target && isNative(target)) fail(node, 'Ambiguous relative import. Use the exact implementation path');
+    } else if (!describesAsset(source, path, declared)) {
+      const extension = extensionOf(path.replace(/\?.*$/s, ''));
+      if (declared && !target && extension && !implementationFile(extension) && !assetExtension.test(extension))
+        fail(
+          node,
+          `A bundler can load a ${extension} file as code. Of the files that are not code, only shaders, styles, images, fonts, audio, video and text can be imported`,
+        );
+      if (target && (isNative(target) || assetDeclaration(target.fileName)))
+        fail(node, 'Ambiguous relative import. Use the exact implementation path');
       const candidates = implementationFile(path) ? undefined : pathCandidates(requested);
       const exact = candidates ? !!resolved && candidates.means(resolved) : tsBuild || resolved === requested;
       const rival = exact
