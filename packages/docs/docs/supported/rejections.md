@@ -57,7 +57,7 @@ export function shareText(cents, people) {
 }
 ```
 
-`rts check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code that is [outside the subset](async.md#async-functions): await the data in one function and compute in another.
+`rts check --isolated share.js` verifies `share` and leaves `shareText` unchecked. The same split works for `async` code that is [outside the subset](async.md): await the data in one function and compute in another.
 
 ## `Expected bigint, number, boolean or string`
 
