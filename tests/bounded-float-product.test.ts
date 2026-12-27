@@ -7,13 +7,13 @@ import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'rattle-float-product-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
-async function check(body: string) {
+async function check(body: string, queryResourceLimit?: number) {
   const file = join(dir, `input${count++}.ts`);
   writeFileSync(
     file,
     `import { ensures, requires, invariant, type int, type float64 } from '@rattlescript/core';\n${body}`,
   );
-  return verify([file], { numericMode: 'mixed' });
+  return verify([file], { numericMode: 'mixed', ...(queryResourceLimit && { queryResourceLimit }) });
 }
 
 test('floor of a normalized floating product stays in the integer range', async () => {
@@ -288,6 +288,35 @@ export function takeRight(xs: readonly number[], n?: int): readonly number[] {
     // The difference can pass 2^53, and then it is rounded.
     expect((await report('', value)).verified).toEqual([]);
     expect((await report(small.replace('991', '992'), value)).verified).toEqual([]);
+  }
+}, 60_000);
+
+test('a call that returns a length gives that integer', async () => {
+  const verified = async (type: string, length: string, claim: string, value = 'len(v)') =>
+    (
+      await check(
+        `/** @ensures result === ${length} */
+function len(v: ${type}): number { return ${length}; }
+/** @ensures ${claim} */
+export function count(v: ${type}, w: ${type}): number { return ${value}; }`,
+        50_000,
+      )
+    ).verified;
+  for (const [type, length] of [
+    ['string', 'v.length'],
+    ['readonly number[]', 'v.length'],
+    ['ReadonlySet<string>', 'v.size'],
+  ] as const) {
+    expect(await verified(type, length, `result >= 0 && result === ${length}`)).toEqual(['len', 'count']);
+    expect(await verified(type, length, 'result > 0')).toEqual(['len']);
+    expect(await verified(type, length, `result === ${length.replace('v', 'w')}`)).toEqual(['len']);
+    // The contract leaves the sign of a zero open.
+    expect(await verified(type, length, '!Object.is(result, -0)')).toEqual(['len']);
+  }
+  const sum = 'len(v) + len(w)';
+  for (const type of ['string', 'readonly number[]']) {
+    expect(await verified(type, 'v.length', 'result === v.length + w.length', sum)).toEqual(['len', 'count']);
+    expect(await verified(type, 'v.length', 'result === v.length', sum)).toEqual(['len']);
   }
 }, 60_000);
 
