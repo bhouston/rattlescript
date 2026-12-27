@@ -2407,7 +2407,7 @@ class Execution {
 
   /** Whether an expression can throw although its checks hold. Methods record their own throws. */
   private risky(e: Expr, env: Env): boolean {
-    if (e.kind === 'coerce') return true;
+    if (e.kind === 'coerce' && !e.text) return true;
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
     if (this.handler?.guarded) {

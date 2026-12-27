@@ -63,11 +63,16 @@ test.each([
   });
 });
 
-test('a call keeps the requirement of the member, and each call of Math.random is a new one', async () => {
+test('a call keeps the requirement of the member, and Math.random and Number.parseFloat give any value of theirs', async () => {
   const { diagnostics } = await check('const sqrt = Math.sqrt;\n' + f('return sqrt(a);'));
   expect(diagnostics).toMatchObject([{ message: 'Precondition failed calling Math.sqrt' }]);
   const random = await check('const random = Math.random;\n' + f('return random() - random();', 'result === 0'));
   expect(random).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
+  // The text decides the number, and 'x' gives NaN.
+  const parse = 'const parse = Number.parseFloat;\n';
+  expect(await check(parse + f('return parse(a);', 'true', 'string'))).toEqual({ verified: ['f'], diagnostics: [] });
+  const number = await check(parse + f('return parse(a);', 'result === result', 'string'));
+  expect(number).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
 });
 
 test('methods and other files can call such a constant', async () => {
@@ -92,11 +97,6 @@ export class A {
 const max = 'const m = Math.max;\n';
 const typed = 'm is a module constant whose value is unknown here';
 test.each([
-  [
-    'a member without a model',
-    'const m = Number.parseFloat;\n' + f("return m('1');"),
-    'Unsupported library method Number.parseFloat, which m names',
-  ],
   [
     'a contract',
     max + f('return Math.max(a, 1);', 'Object.is(result, m(a, 1))'),

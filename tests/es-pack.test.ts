@@ -121,6 +121,22 @@ for (const [method, max] of [
     'result === result',
   ]);
 
+// A text gives any number: NaN for '' or 'x', an infinity for 'Infinity', a negative zero for '-0', and digits past the
+// safe integers.
+const anyNumber = 'Number.isNaN(result) || (-Infinity <= result && result <= Infinity)';
+const parsed: Row[] = [
+  ['s: string', '', 'float64', 'parseFloat(s)', anyNumber, 'Number.isNaN(result) || Number.isFinite(result)'],
+  ['s: string', '', 'float64', 'Number.parseFloat(s)', anyNumber, 'result === result'],
+  ['s: string', '', 'float64', 'parseInt(s)', anyNumber, 'result === result'],
+  ['s: string', '', 'float64', 'parseInt(s, 10)', anyNumber, 'Number.isNaN(result) || Number.isSafeInteger(result)'],
+  ['s: string', '', 'float64', 'Number.parseInt(s, 16)', anyNumber, 'Number.isNaN(result) || result >= 0'],
+  ['s: string', '', 'float64', 'parseFloat(s) - parseFloat(s)', 'true', 'result === 0'],
+  ['s: string', 's === "1"', 'float64', 'parseFloat(s)', anyNumber, 'result === 1'],
+  ['s: string', '', 'float64', 'Number(s)', anyNumber, 'result !== 0'],
+  ['s: string', '', 'float64', 'Number(s)', anyNumber, 'Number.isNaN(result) || Number.isInteger(result)'],
+  ['s: string', '', 'boolean', 'Number(s) === Number(s)', 'result || !result', 'result'],
+];
+
 function declare(name: string, [params, requires, sort, call]: Row, ensures: string) {
   return `function ${name}(${params}): ${sort}\n${requires && `  requires ${requires};\n`}  ensures ${ensures};\n{ return ${call}; }\n`;
 }
@@ -129,6 +145,7 @@ test.each([
   ['Math', math],
   ['buffers and searches', buffers],
   ['Date', dates],
+  ['parseFloat, parseInt and Number of a string', parsed],
 ])('%s contracts prove what they say and no more', async (_area, rows) => {
   const file = join(dir, 'rows.rts');
   writeFileSync(
@@ -164,6 +181,59 @@ test('rejects calls outside the domain, past the end or without a byte order', a
 
   writeFileSync(file, 'function big(v: DataView): float64\n  requires v.byteLength >= 8;\n{ return v.getFloat64(0); }');
   expect((await verify([file])).diagnostics[0]?.message).toBe('Invalid argument count for DataView.getFloat64');
+});
+
+test('reads a string as a number only in code, from a string, with the global functions', async () => {
+  const file = join(dir, 'parsed.ts');
+  const check = async (source: string) => {
+    writeFileSync(file, source);
+    const report = await verify([file]);
+    return { ...report, messages: report.diagnostics.map((d) => d.message) };
+  };
+  const body = (contract: string, code: string, params = 's: string') =>
+    `/** ${contract} */\nexport function f(${params}): number {\n  ${code}\n}\n`;
+
+  const plain = await check(
+    body('@ensures result >= 0', 'const n = Number(s);\n  return n >= 0 ? parseInt(s, 10) >= 0 ? n : 0 : 0;'),
+  );
+  expect(plain.messages).toEqual([]);
+  expect(plain.verified).toEqual(['f']);
+  // A string runs no code in a conversion, so nothing throws.
+  expect(plain.mayThrow ?? []).toEqual([]);
+
+  // A contract has no name for the number that a text gives.
+  for (const call of ['parseFloat(s)', 'parseInt(s, 10)', 'Number.parseFloat(s)', 'Number(s)']) {
+    const report = await check(body(`@ensures result === ${call} || result !== result`, `return ${call};`));
+    expect(report.verified, call).toEqual([]);
+    expect(report.messages, call).toHaveLength(1);
+  }
+
+  // Anything but a string has its own text first, and an object runs code for it.
+  for (const [params, code] of [
+    ['s: unknown', 'return parseFloat(s as string);'],
+    ['s: string | undefined', 'return parseFloat(s as string);'],
+    ['s: string | null', 'return Number(s);'],
+    ['s: string, r: string', 'return parseInt(s, r as unknown as number);'],
+  ] as const) {
+    const report = await check(body('@ensures true', code, params));
+    expect(report.verified, code).toEqual([]);
+    expect(report.messages, code).not.toEqual([]);
+  }
+
+  // Another function of the same name is that function, with its own result.
+  const local = 'const parseInt = (x: string): number => (x === "" ? 1 : 1);\n  return parseInt(s);';
+  expect((await check(body('@ensures result === 1', local))).verified).toEqual(['f']);
+  const alias = await check(
+    'const parseFloat = Math.max;\n' + body('@ensures result === 2', 'return parseFloat(1, 2);', ''),
+  );
+  expect(alias.verified).toEqual(['f']);
+
+  // Code that replaces the global function leaves no meaning for the call.
+  for (const patch of ['globalThis.parseFloat = () => 1;', 'Number.parseFloat = () => 1;']) {
+    const report = await check(patch + '\n' + body('@ensures true', 'return parseFloat(s);'));
+    expect(report.verified, patch).toEqual([]);
+    expect(report.messages.join(' '), patch).toMatch(/may be replaced/);
+  }
 });
 
 test('never assumes that two reads of a changing value agree', async () => {
@@ -249,6 +319,10 @@ test('contracts hold for the host on boundary and random inputs', () => {
   ];
   const sample = (type: string): unknown => {
     if (type === 'boolean') return random() < 0.5;
+    if (type === 'string')
+      return ['', 'x', '-0', 'Infinity', '0x1f', ' 12px', '1e400', '9007199254740993', '-.5e-3'][
+        Math.floor(random() * 9)
+      ];
     if (type === 'bigint')
       return [0n, -1n, 2n ** 63n, 2n ** 64n, 2n ** 64n - 1n, -(2n ** 63n), 5n][Math.floor(random() * 7)];
     const pool = /^(int|uint|NonNeg)/.test(type) ? integers : reals;
