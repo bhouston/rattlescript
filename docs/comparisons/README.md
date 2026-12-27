@@ -42,7 +42,7 @@ The home page also links [#932](https://github.com/bhouston/rattlescript/issues/
 
 | Study                       | Done | Partial | Open |
 | --------------------------- | ---: | ------: | ---: |
-| [Rattle](rattle.md)         |    7 |       2 |    1 |
+| [Rattle](rattle.md)         |    7 |       3 |    0 |
 | [TheoremTS](theoremts.md)   |    3 |       0 |    0 |
 | [formver-ts](formver-ts.md) |    3 |       0 |    0 |
 | [RefScript](refscript.md)   |    1 |       1 |    1 |
@@ -50,7 +50,7 @@ The home page also links [#932](https://github.com/bhouston/rattlescript/issues/
 | [JaVerT](javert.md)         |    3 |       0 |    0 |
 | [Dafny](dafny.md)           |    3 |       0 |    0 |
 | [Verus](verus.md)           |    3 |       0 |    0 |
-| **Total**                   |   26 |       3 |    2 |
+| **Total**                   |   26 |       4 |    1 |
 
 The latest changes cover [record results, proof imports and bounded queues](rattle.md), [generic callbacks with readonly context](esverify.md) and [per-goal evidence](../../tests/evidence.test.ts). These milestones cover the specific examples in each action. The [Rattle capability tables](rattle.md) describe where support is still narrower.
 

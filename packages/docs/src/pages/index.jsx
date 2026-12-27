@@ -267,8 +267,8 @@ export default function Home() {
               safety rules such as array bounds. A weak contract can pass on wrong code.
             </li>
             <li>
-              <strong>It does not cover all of JavaScript.</strong> An <code>async</code> function can hold only
-              numbers, strings and booleans, and a class method cannot be async.{' '}
+              <strong>It does not cover all of JavaScript.</strong> An <code>async</code> function can only read the
+              objects it gets, and a class method cannot be async.{' '}
               <Link to="/docs/supported">See what is supported</Link>
             </li>
             <li>

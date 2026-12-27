@@ -482,7 +482,7 @@ const rejected: [name: string, body: string, message: string][] = [
   [
     'old without a write',
     '/** @ensures result === old(x) */\nexport function f(x: bigint): bigint { return x; }',
-    'old() is available only in @ensures of class methods and of functions that change an object parameter',
+    'old() is available only in @ensures of class methods, of async functions and of functions that change an object parameter',
   ],
   [
     'a contract that the code calls',

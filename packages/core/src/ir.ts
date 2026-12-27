@@ -468,6 +468,8 @@ export type Stmt = { loc: Location; calls?: boolean } & (
   | { kind: 'try'; body: Stmt[]; catch?: Stmt[]; finally?: Stmt[] }
   // The clauses of a `switch`, each behind its test. A `break` in them leaves it.
   | { kind: 'switch'; body: Stmt[] }
+  // Other code ran, so these inputs can have any value of their type, of which only the facts are known.
+  | { kind: 'wait'; names: string[]; facts: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -496,6 +498,8 @@ export function expressions(s: Stmt): Expr[] {
       return [s.object, s.index, s.value].filter((e) => e !== undefined);
     case 'throw':
       return s.values;
+    case 'wait':
+      return s.facts;
     case 'external':
       return [s];
     case 'return':
