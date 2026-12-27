@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
+import { unwrap } from './constant-tables.js';
 import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
 import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
 import { resultAnnotation } from './lower-await.js';
@@ -41,41 +42,55 @@ export function changedArgument(
   param: ts.ParameterDeclaration,
   checker: ts.TypeChecker,
 ): ts.Expression | undefined {
-  let found: ts.Expression | undefined;
-  let replaced = false;
-  const isParam = (node: ts.Expression): boolean =>
-    ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration === param;
-  const root = (node: ts.Expression): ts.Expression =>
-    ts.isPropertyAccessExpression(node) ||
-    ts.isElementAccessExpression(node) ||
-    ts.isParenthesizedExpression(node) ||
-    ts.isAssertionExpression(node) ||
-    ts.isSatisfiesExpression(node) ||
-    ts.isNonNullExpression(node)
-      ? root(node.expression)
-      : node;
+  const found: [ts.Symbol | undefined, ts.Expression][] = [];
+  const replaced = new Set<ts.Symbol | undefined>();
+  const symbol = (node: ts.Node) =>
+    ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+  const inParameter = (of: ts.Symbol | undefined) => {
+    const declaration = of?.valueDeclaration;
+    return !!declaration && ts.findAncestor(declaration, (at) => at === param || ts.isBlock(at)) === param;
+  };
+  const root = (node: ts.Expression): ts.Expression => {
+    const at = unwrap(node);
+    return ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) ? root(at.expression) : at;
+  };
   /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */
   const targets = (node: ts.Expression): ts.Expression[] => {
-    const at = strip(node);
+    const at = unwrap(node);
     if (ts.isArrayLiteralExpression(at)) return at.elements.flatMap(targets);
     if (ts.isObjectLiteralExpression(at))
-      return at.properties.flatMap((p) =>
-        ts.isPropertyAssignment(p) ? targets(p.initializer) : ts.isSpreadAssignment(p) ? targets(p.expression) : [],
-      );
+      return at.properties.flatMap((p) => {
+        if (ts.isPropertyAssignment(p)) return targets(p.initializer);
+        if (ts.isSpreadAssignment(p)) return targets(p.expression);
+        return ts.isShorthandPropertyAssignment(p) ? [p.name] : [];
+      });
     if (ts.isSpreadElement(at)) return targets(at.expression);
-    return ts.isBinaryExpression(at) ? targets(at.left) : [at];
+    // A default, as in `[m.id = 1] = ids`.
+    return ts.isBinaryExpression(at) && assigns(at.operatorToken) ? targets(at.left) : [at];
   };
   const visit = (node: ts.Node): void => {
+    // `var m = { ...m }` gives the parameter `m` another value.
+    if (ts.isVariableDeclaration(node) || ts.isBindingElement(node)) {
+      const list = node.parent;
+      const loop = ts.isForOfStatement(list.parent) || ts.isForInStatement(list.parent);
+      const given = ts.isBindingElement(node) || node.initializer || loop;
+      if (given && ts.isIdentifier(node.name)) replaced.add(symbol(node.name));
+    }
     const target = written(node);
     for (const to of target ? targets(target) : []) {
-      if (isParam(to)) replaced = true;
-      else if (isParam(root(to))) found ??= to;
+      if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to]);
+      // `m ??= {}` keeps an object that is there.
+      else if (!ts.isBinaryExpression(node) || !keeps.has(node.operatorToken.kind)) replaced.add(symbol(to));
     }
     ts.forEachChild(node, visit);
   };
   visit(body);
-  return replaced ? undefined : found;
+  return found.find(([of]) => inParameter(of) && !replaced.has(of))?.[1];
 }
+
+const keeps = new Set([ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken]);
 
 /** Reject what no function inside a function can have, whatever its body is. */
 function checkHead(fn: Inner) {

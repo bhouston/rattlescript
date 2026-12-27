@@ -1475,6 +1475,12 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
+    const change = changedArgument(node.body!, p, checker);
+    if (change)
+      fail(
+        change,
+        `it changes ${change.getText().replace(/\s+/g, ' ')}, and a trusted function cannot change an argument`,
+      );
   }
   const written = (at: ts.Node): ts.Node | undefined =>
     ts.isCallExpression(at) && marker(checker, at) ? at : ts.forEachChild(at, written);
@@ -2015,9 +2021,6 @@ export function lower(
             continue;
           }
           if (!external && unreadParameter(param, checker)) {
-            const change = trusted && node.body && changedArgument(node.body, param, checker);
-            if (change)
-              fail(change, `it changes ${change.getText()}, and a trusted function cannot change an argument`);
             firstOrder(param, 'Function parameters');
             continue;
           }
