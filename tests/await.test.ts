@@ -1695,6 +1695,18 @@ test.each([
   ['a loop', 'if (x !== null) return true; for (let i = 0; i < 2; i++) { await null; } return x === null;'],
 ])('an unknown value keeps what no other code can change after an await: %s', async (_, body) => {
   expect(await check(unknown(body))).toMatchObject({ verified: ['f'], messages: [] });
+
+  test('an unknown value gets no more after an await than was known before it', async () => {
+    const text = (least: number) =>
+      unknown(
+        `if (typeof x !== 'number' || !(x > 3)) return true; await null; return typeof x === 'number' && x > ${least};`,
+      );
+    expect(await check(text(3))).toMatchObject({ verified: ['f'], messages: [] });
+    const { verified, messages } = await check(text(4));
+    expect(verified).toEqual([]);
+    expect(messages).toContain('Postcondition failed');
+    expect(await run(text(4), 'f').f(3.5)).toBe(false);
+  });
 });
 
 test.each([
