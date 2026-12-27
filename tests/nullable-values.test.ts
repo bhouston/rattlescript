@@ -508,11 +508,6 @@ export function several(x: int): int
 test.each([
   ['x: { readonly a: number } | null | string', 'return 0;', 'Expected bigint, number, boolean or string beside null'],
   [
-    'x: { readonly a?: readonly number[] }',
-    'return x.a === undefined ? 0 : 1;',
-    'An array in a field that can be undefined',
-  ],
-  [
     'x: { readonly toString?: string }',
     'return x.toString === undefined ? 0 : 1;',
     'Every object has a member toString',

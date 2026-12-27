@@ -1,8 +1,27 @@
 # Strings
 
-RattleScript checks a subset of `string` code with exact JavaScript semantics. A string is a sequence of UTF-16 code units, as in JavaScript. An emoji such as `"😀"` has length 2, and lone surrogates are ordinary values. Comparisons with `<`, `<=`, `>` and `>=` order code units lexicographically, so `"a" < "B"` is false.
+`url.split('?')[1]` has the type `string` in TypeScript, but it is `undefined` for a URL without a `?`. RattleScript checks a subset of `string` code with exact JavaScript semantics, so it knows that the part can be missing.
+
+## Guard a part that can be missing
+
+Save this as `params.ts` and run `rts check params.ts`. The `if` is the guard: the code adds the part only where there is one.
+
+```ts
+/** @ensures sourceUrl.includes('?') || result === targetUrl */
+export function copySearchParams(targetUrl: string, sourceUrl: string): string {
+  const searchParams = sourceUrl.split('?')[1];
+  if (searchParams) targetUrl += `?${searchParams}`;
+  return targetUrl;
+}
+```
+
+Code can test for the missing part with a condition, `!`, `===` or `??`. Where the code uses the part as a string, you must prove that it exists, with such a test or with `s.includes('?')`. Otherwise the checker reports `s.split('?')[1] can be undefined`. A local without a type annotation can hold the missing part if later code tests the local. A class method has no `undefined` values, so there the part must always exist. [Parts of a split](#parts-of-a-split) lists what is known of each part.
+
+[Common functions](common-functions.md) has more string examples, such as masking a card number.
 
 ## Check a truncation
+
+The `length` of a string counts UTF-16 code units, as in JavaScript. An emoji such as `"😀"` has length 2, and each half of it, a lone surrogate, is an ordinary value. So a limit on `length` is a limit on code units, not on the characters that a reader sees.
 
 Save this as `truncate.js`. A long label is cut and marked with an ellipsis. Replace `width - 1` with `width` and the checker reports a label such as `"\uffff\ufffe"` whose result is one code unit too long.
 
@@ -30,35 +49,37 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 
 ## Supported operations
 
-| Operation                                        | What RattleScript checks                                                                                       |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `===`, `!==`, `<`, `<=`, `>`, `>=`               | Equality and code-unit order. `==` and `!=` between two strings mean `===` and `!==`.                          |
-| `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.             |
-| `String(x)`, `x.toString()`                      | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings). |
-| `s.length`                                       | The number of code units.                                                                                      |
-| `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise. |
-| `s.charAt(i)`                                    | The code unit at `i`, or `""` out of range.                                                                    |
-| `s.charCodeAt(i)`                                | A code unit in `0..65535`. You must prove `i` in range, since JavaScript returns `NaN` otherwise.              |
-| `s.indexOf(t)`, `s.indexOf(t, from)`             | The first match at or after `from`, clamped to `0..s.length`. `"abc".indexOf("", 10)` is `3`.                  |
-| `s.lastIndexOf(t)`, `s.lastIndexOf(t, from)`     | The last match at or before `from`, clamped to `0..s.length`. An empty `t` gives `from`, or `s.length`.        |
-| `s.at(i)`                                        | The code unit at `i`, counted from the end if `i` is negative. `undefined` outside the string.                 |
-| `s.repeat(n)`, `"text".repeat(n)`                | A literal count from 0 to 100, or any count for a string literal. You must prove `n >= 0`.                     |
-| `s.includes(t, from?)`, `s.startsWith(t, from?)` | Matches at the clamped position.                                                                               |
-| `s.endsWith(t, end?)`                            | A match ending at the clamped position.                                                                        |
-| `s.slice(start, end?)`                           | Negative positions count from the end. Positions clamp, and `start >= end` gives `""`.                         |
-| `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                       |
-| `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                  |
-| `s.replaceAll("text", "literal")`                | Replaces every occurrence, from left to right.                                                                 |
-| `s.replace(t, v)`, `s.replaceAll(t, v)`          | Less is known of a [computed replacement](#computed-replacements).                                             |
-| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [reads of a split](#parts-of-a-split).                        |
-| `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.   |
-| `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).            |
-| `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                   |
-| `/pattern/.test(s)`                              | Membership in a regular language. See [regular expressions](#regular-expressions).                             |
-| `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                              |
-| `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                    |
+| Operation                                        | What RattleScript checks                                                                                                             |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `===`, `!==`, `<`, `<=`, `>`, `>=`               | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                       |
+| `a + b`, `s += t`, `` `x${s}` ``                 | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                   |
+| `String(x)`, `x.toString()`                      | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                       |
+| `s.length`                                       | The number of UTF-16 code units. `"😀".length` is 2.                                                                                 |
+| `s[i]`                                           | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                       |
+| `s.charAt(i)`                                    | The code unit at `i`, or `""` out of range.                                                                                          |
+| `s.charCodeAt(i)`                                | A code unit in `0..65535`. You must prove `i` in range, since JavaScript returns `NaN` otherwise.                                    |
+| `s.indexOf(t)`, `s.indexOf(t, from)`             | The first match at or after `from`, clamped to `0..s.length`. `"abc".indexOf("", 10)` is `3`.                                        |
+| `s.lastIndexOf(t)`, `s.lastIndexOf(t, from)`     | The last match at or before `from`, clamped to `0..s.length`. An empty `t` gives `from`, or `s.length`.                              |
+| `s.at(i)`                                        | The code unit at `i`, counted from the end if `i` is negative. `undefined` outside the string.                                       |
+| `s.repeat(n)`, `"text".repeat(n)`                | A literal count from 0 to 100, or any count for a string literal. You must prove `n >= 0`.                                           |
+| `s.includes(t, from?)`, `s.startsWith(t, from?)` | Matches at the clamped position.                                                                                                     |
+| `s.endsWith(t, end?)`                            | A match ending at the clamped position.                                                                                              |
+| `s.slice(start, end?)`                           | Negative positions count from the end. Positions clamp, and `start >= end` gives `""`.                                               |
+| `s.substring(start, end?)`                       | Positions clamp to `0..s.length` and swap when reversed.                                                                             |
+| `s.replace(pattern, "literal")`                  | Replaces the first occurrence of a string pattern. An empty pattern prepends the replacement.                                        |
+| `s.replaceAll("text", "literal")`                | Replaces every occurrence, from left to right.                                                                                       |
+| `s.replace(t, v)`, `s.replaceAll(t, v)`          | Less is known of a [computed replacement](#computed-replacements).                                                                   |
+| `s.split("text")[k]`                             | The part at a literal index `k` from 0 to 8. See [reads of a split](#parts-of-a-split).                                              |
+| `s.trim()`, `s.trimStart()`, `s.trimEnd()`       | Removes all JavaScript white space and line terminators, including non-ASCII ones such as U+00A0 and U+FEFF.                         |
+| `s.toLowerCase()`, `s.toUpperCase()`             | Known facts for all strings, and more for ASCII. See [upper and lower case](#upper-and-lower-case).                                  |
+| `s.padStart(n, "c")`, `s.padEnd(n, "c")`         | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                                         |
+| `/pattern/.test(s)`                              | Membership in a regular language. No `g` or `y` flag. See [regular expressions](#regular-expressions).                               |
+| `s.replace(/pattern/, "literal")`                | The first match changes. No groups, `\|` or lazy quantifiers. See [replace and split](#replace-and-split-with-a-regular-expression). |
+| `s.split(/pattern/)[k]`                          | Read like a split with a string. The same patterns as `replace`, without `^` or `$`.                                                 |
+| `s.search(/pattern/)`                            | The index of the first match, or `-1`. See [search and match](#search-and-match).                                                    |
+| `s.match(/pattern/) !== null`                    | The same as `/pattern/.test(s)`. See [search and match](#search-and-match).                                                          |
 
-Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `matchAll`. `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
+Numeric arguments must be safe integers. Other string methods report `String method X is unsupported`. These include `codePointAt`, `concat`, `normalize`, `localeCompare` and `matchAll`. `toString(radix)` and `x?.toString()` are rejected too. Iterate with an index `while` loop or a [counted `for` loop](rts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](rts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` and spreading a string are unsupported.
 
 Some arguments must be literals, because the solver cannot decide the general form:
 
@@ -80,7 +101,7 @@ export function yellow(text: string): string {
 }
 ```
 
-`+`, templates, `repeat`, `padStart`, `padEnd`, `replace` and `replaceAll` throw a `RangeError` where the result would be longer. As after a [`throw`](supported.md#functions-that-throw), the code that follows does not run, and postconditions hold whenever the function returns:
+`+`, templates, `repeat`, `padStart`, `padEnd`, `replace` and `replaceAll` throw a `RangeError` where the result would be longer. As after a [`throw`](supported/statements.md#functions-that-throw), the code that follows does not run, and postconditions hold whenever the function returns:
 
 - The report does not say `May throw` for this, because nearly every function that makes a string would be named.
 - After code that reads `(s + s).length`, a proof can use that `s` has fewer than 2^31 characters. The limit is used only for strings whose length the code or a contract reads, and only if the proof fails without it.
@@ -143,7 +164,7 @@ An empty separator gives the code units, so `''.split('')` has no parts.
 
 `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
 
-The whole array works like any other [array of strings](rts.md#check-array-callbacks): in `for...of`, with an index that is a variable, in `every`, `some`, `find`, `filter`, `map`, `slice`, `includes` and `indexOf`, as an argument and as a result. Give it a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`:
+The whole array works like any other [array of strings](rts/collections.md#check-array-callbacks): in `for...of`, with an index that is a variable, in `every`, `some`, `find`, `filter`, `map`, `slice`, `includes` and `indexOf`, as an argument and as a result. Give it a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`:
 
 ```ts
 /** @ensures result.every((part) => !part.includes(',')) && result.length >= 1 */
@@ -179,20 +200,9 @@ export function dirname(path: string): string {
 
 Leave out the test for `'/'`, as in `result === path.slice(0, path.lastIndexOf('/'))`, and the checker reports a path without one.
 
-This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap. With another separator, after `map` or `filter`, or for a split with a regular expression, only the facts about [`join` of any array](rts.md#search-copy-and-join-arrays) are known.
+This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap. With another separator, after `map` or `filter`, or for a split with a regular expression, only the facts about [`join` of any array](rts/collections.md#search-copy-and-join-arrays) are known.
 
-`s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. Code can test for that with a condition, `!`, `===` or `??`:
-
-```ts
-/** @ensures sourceUrl.includes('?') || result === targetUrl */
-export function copySearchParams(targetUrl: string, sourceUrl: string): string {
-  const searchParams = sourceUrl.split('?')[1];
-  if (searchParams) targetUrl += `?${searchParams}`;
-  return targetUrl;
-}
-```
-
-Where the code uses the part as a string, you must prove that it exists, with such a test or with `s.includes('?')`. Otherwise the checker reports `s.split('?')[1] can be undefined`. A local without a type annotation can hold the missing part if later code tests the local. A class method has no `undefined` values, so there the part must always exist.
+`s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. See [guard a part that can be missing](#guard-a-part-that-can-be-missing).
 
 ### Upper and lower case
 
@@ -227,6 +237,20 @@ export function joinSlug(a: string, b: string): string {
 
 Import `requires` and `ensures` from `@rattlescript/core` to check this function. Join with `'--'` instead and the checker reports `a = "0", b = "0"`.
 
+Each operation takes a different set of patterns:
+
+| Operation                 | Patterns                                                                                            | Flags                                                   |
+| ------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `/pattern/.test(s)`       | Every supported pattern, as listed below.                                                           | `i`, `m` and `s`. `g` and `y` are rejected.             |
+| `s.match(/pattern/)`      | The same as `test`.                                                                                 | As for `test`, and `g` is ignored.                      |
+| `s.search(/pattern/)`     | Every supported pattern. The index is exact only for the patterns that `replace` takes.             | `g` is ignored.                                         |
+| `s.replace(/pattern/, t)` | Characters and classes, each with a greedy quantifier or none. No groups, `\|` or lazy quantifiers. | `i` and `s` work as in `test`. `g` changes every match. |
+| `s.split(/pattern/)`      | The same as `replace`, without `^` or `$`.                                                          | `i` and `s` work as in `test`. `g` is ignored.          |
+
+The sections [search and match](#search-and-match) and [replace and split](#replace-and-split-with-a-regular-expression) give the exact rules.
+
+JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.rts` contracts accept any supported pattern.
+
 Patterns may use literal characters, the escapes `\t \n \v \f \r \0 \xHH \uHHHH`, escaped syntax characters, `\d \D \w \W \s \S`, `.`, character classes with ranges and negation, groups `(...)` and `(?:...)`, alternation, and the greedy or lazy quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}` with counts up to 1000. `.` excludes `\n`, `\r`, U+2028 and U+2029, and a negated class such as `[^a]` matches any other code unit, including a lone surrogate. `^` may only start and `$` may only end a top-level alternative, as in `/^a|b$/`.
 
 The supported flags are:
@@ -237,7 +261,7 @@ The supported flags are:
 
 Everything else is rejected with `Unsupported regular expression`: the `g` and `y` flags, which make `test` depend on `lastIndex` (the other methods take `g`), the `u`, `v` and `d` flags, backreferences, lookahead and lookbehind, named groups, modifiers, `\b` and `\B`, `\p{...}`, `\cX`, octal escapes, anchors inside groups, and Annex B forms such as a literal `{` or `]`. A regular expression stored in a local variable, `exec`, `matchAll` and the properties of a regular expression, such as `source`, are unsupported.
 
-Mixing membership with other string operations can exceed the solver budget, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`. The checker then reports an inconclusive result. JSDoc contracts accept only patterns without backslashes, braces, quotes, `@` or unbalanced brackets. TypeScript and `.rts` contracts accept any supported pattern.
+Mixing membership with other string operations can exceed the solver budget, for example deriving `s.endsWith(".com")` from `/^[a-z]+@[a-z]+\.com$/.test(s)`. The checker then reports an inconclusive result.
 
 ### Name a regular expression
 

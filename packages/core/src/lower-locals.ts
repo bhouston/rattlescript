@@ -66,7 +66,19 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     // This names the problem with an `await` that is unsupported.
     if (!ts.isIdentifier(d.name) && d.initializer && ts.isAwaitExpression(d.initializer))
       lowering.expression(d.initializer, scope, executable);
-    if (!ts.isIdentifier(d.name)) return fail(d, 'Expected local with initializer');
+    if (!ts.isIdentifier(d.name)) {
+      const value = d.initializer && unwrap(d.initializer);
+      const chosen =
+        value &&
+        (ts.isConditionalExpression(value) ||
+          (ts.isBinaryExpression(value) && /^(?:\?\?|\|\|)$/.test(value.operatorToken.getText())));
+      return fail(
+        d,
+        chosen
+          ? 'A pattern cannot take one of two values. Choose for each name of its own, as in const a = p ? p[0] : 1'
+          : 'Expected local with initializer',
+      );
+    }
     if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
     // A const can name a library object. Reads through it use the same inputs.
     if (!ghost && flags === ts.NodeFlags.Const) {
