@@ -249,6 +249,151 @@ const twins: [name: string, body: string, members?: string, before?: string][] =
     'a property of a pattern with another name',
     'let t = { x: 1 }; ({ s: t } = { s: this }); this.y = t.x; this.x = a;',
   ],
+  [
+    'a method after an array pattern',
+    'let t = { m: () => 1 }; [t] = [this]; this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+  ],
+  [
+    'a method after a pattern',
+    'let t = { m: () => 1 }; ({ t } = { t: this }); this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+  ],
+  [
+    'a method after a pattern in a pattern',
+    'let t = { m: () => 1 }; [{ t }] = [{ t: this }]; this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+  ],
+  [
+    'a store after a pattern that swaps',
+    'let t = { x: 1 }, u = { x: 1 }; [u, t] = [this, u]; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a pattern that changes a name after it reads it',
+    'let s, t; s = { x: 1 }; [t] = [s, (s = this)]; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a pattern that changes a name in a nested literal',
+    'let s, t; s = { x: 1 }; ({ t } = { t: s, u: (s = this) }); t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value from a pattern in if',
+    'let t; t = { x: 1 }; if (a > 5) [t] = [this]; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  ['a second value in if', 'let t; t = { x: 1 }; if (a > 5) t = this; t.x = a; this.y = this.x; this.x = a;'],
+  [
+    'a value in if and another in else',
+    'let t; if (a > 5) t = { x: 1 }; else t = this; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  ['a second value after &&', 'let t; t = { x: 1 }; a > 5 && ([t] = [this]); t.x = a; this.y = this.x; this.x = a;'],
+  [
+    'a second value in try',
+    'let t; t = { x: 1 }; try { if (a > 5) throw 1; [t] = [this]; } catch {} t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value in a loop',
+    'let t; t = { x: 1 }; for (const i of a > 5 ? [1] : []) [t] = [this]; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value in switch',
+    'let t; t = { x: 1 }; switch (a) { case 10: [t] = [this]; } t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a second value in a function',
+    'let t; t = { x: 1 }; const f = () => { [t] = [this]; }; if (a > 5) f(); t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a method that runs twice',
+    'if (a > 5) this.fill(this); this.fill({ x: 1 }); this.y = this.x; this.x = a;',
+    'fill(/** @type {{ x: number }} */ o) { let t = o; t.x = 1; }',
+  ],
+  [
+    'a parameter that gets another value',
+    'this.fill({ x: 1 }, a); this.y = this.x; this.x = a;',
+    'fill(/** @type {{ x: number }} */ o, /** @type {number} */ n) { if (n > 5) o = this; o.x = 1; }',
+  ],
+  [
+    'a variable of the module that gets another value',
+    'if (a > 5) t = this; t.x = a; this.y = this.x; this.x = a;',
+    '',
+    '/** @type {any} */ let t; const put = (/** @type {any} */ o) => { t = o; };\nput({ x: 1 });',
+  ],
+  [
+    'a field that gets another value',
+    'if (a > 5) this.s = this; this.s.x = a; this.y = this.x; this.x = a;',
+    '/** @type {any} */ s = { x: 1 };',
+  ],
+  ['a value from ||=', 'let t = null; t ||= this; this.y = t.x; this.x = a;'],
+  ['a value from &&=', 'let t = { x: 1 }; t &&= this; this.y = t.x; this.x = a;'],
+  [
+    'a function of an earlier call',
+    'const make = (/** @type {{ x: number }} */ o) => () => o.x; const f = make(this); make({ x: 1 }); this.y = f(); this.x = a;',
+  ],
+  [
+    'a method of an object that is made elsewhere',
+    'let t = make(); [t] = [this]; this.y = t.m(); this.x = a;',
+    'm() { return this.x; }',
+    'const make = () => ({ m() { return 1; } });',
+  ],
+  [
+    'a parameter that is the object or a function',
+    'this.go(this); this.y = this.go(() => this.x); this.x = a;',
+    "/** @returns {number} */ go(/** @type {any} */ o) { const t = o; return typeof t === 'function' ? t() : 0; }",
+  ],
+  [
+    'a write in a function that a list holds',
+    'let t = this; const f = () => { t = { x: 1 }; }; for (const g of [[f]]) g[0](); t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a write in a getter',
+    'let t = this; const o = { get p() { t = { x: 1 }; return 1; } }; o.p; t.x = a; this.y = this.x; this.x = a;',
+  ],
+  [
+    'a write in a class that is made elsewhere',
+    'let t = this; class D { constructor() { t = { x: 1 }; } } Reflect.construct(D, []); t.x = a; this.y = this.x; this.x = a;',
+  ],
+  ['two declarations with var', 'var t = this; for (var t of [{ x: 1 }]) {} t.x = a; this.y = this.x; this.x = a;'],
+  [
+    'var with the name of a parameter',
+    'this.fill(this); this.y = this.x; this.x = a;',
+    'fill(/** @type {{ x: number }} */ o) { for (var o of [{ x: 1 }]) {} o.x = 1; }',
+  ],
+  [
+    'a write before throw in a recursion',
+    'let t = this; const f = (/** @type {number} */ n) => { if (n > 0) { try { f(0); } catch {} t.x = a; } else { t = { x: 1 }; throw 1; } }; f(1); this.y = this.x; this.x = a;',
+  ],
+  ['a write in the target of a store', 'let t = this; (t = { x: 1 }, t).x = a; this.y = this.x; this.x = a;'],
+  [
+    'a field that is replaced under a calculated key',
+    "this.s = this; for (const k of ['s']) this[k] = { x: 1 }; this.s.x = a; this.y = this.x; this.x = a;",
+    '/** @type {any} */ s;',
+  ],
+  [
+    'a field that a method replaces',
+    'this.s = this; this.g; this.s.x = a; this.y = this.x; this.x = a;',
+    '/** @type {any} */ s; get g() { this.s = { x: 1 }; return 1; }',
+  ],
+  [
+    'a private field',
+    'if (a > 5) this.#s = this; this.#s.x = a; this.y = this.x; this.x = a;',
+    '/** @type {any} */ #s = { x: 1 };',
+  ],
+  [
+    'a function in a field, replaced only sometimes',
+    'if (a > 5) this.f = () => { this.x = 1; }; this.f(); this.y = this.x; this.x = a;',
+    'f = () => {};',
+  ],
+  [
+    'a function in a field, replaced through another name',
+    'this.f = () => { this.x = 1; }; for (const c of [this]) c.f = () => {}; this.f(); this.y = this.x; this.x = a;',
+    'f = () => {};',
+  ],
+  [
+    'a method of an object that is possibly another one',
+    'this.s = this; if (a < 100) this.s = { put() {} }; this.s.put(); this.y = this.x; this.x = a;',
+    '/** @type {any} */ s; put() { this.x = 1; }',
+  ],
+  ['a read before a comma', 'let k = 0; const t = ((k = this.x), this); this.y = k; t.x = 1; this.x = a;'],
   ['a default in a pattern', 'let t = { x: 1 }; [t = { x: 2 }] = [this]; this.y = t.x; this.x = a;'],
   ['a pattern in a pattern', 'let t = { x: 1 }; [{ t }] = [{ t: this }]; this.y = t.x; this.x = a;'],
   ['the rest of a pattern', 'let t = [{ x: 1 }]; [...t] = [this]; this.y = t[0].x; this.x = a;'],
@@ -1019,6 +1164,26 @@ test.each([
     `${S} const f = ({ b = (s.x = 1) }) => b; f({ b: 2 }); this.y = s.x; this.x = a;`,
     '',
   ],
+  [
+    'a variable that a function gives a parameter',
+    `/** @type {any} */ let t; const f = (/** @type {{ x: number }} */ o) => { t = o; }; const l = [f]; f(this); l[0]({ x: 1 }); t.x = a; this.y = this.x; this.x = a;`,
+    '',
+  ],
+  [
+    'a function that a parameter gives a variable',
+    `/** @type {any} */ let g; const f = (/** @type {() => void} */ h, /** @type {number} */ n) => { g = h; if (n > 0) f(() => {}, n - 1); }; f(() => { this.x = 1; }, 1); g(); this.y = this.x; this.x = a;`,
+    '',
+  ],
+  [
+    'a function that is made in another call',
+    `/** @type {any} */ let g; const f = (/** @type {{ x: number }} */ o, /** @type {number} */ n) => { if (n === 1) g = () => { o.x = 1; }; }; f({ x: 1 }, 1); f(this, 0); g(); this.y = this.x; this.x = a;`,
+    '',
+  ],
+  [
+    'a function with a constant of another call',
+    `/** @type {any} */ let g; const f = (/** @type {{ x: number }} */ o, /** @type {number} */ n) => { const t = o; if (n === 1) g = () => { t.x = 1; }; }; f({ x: 1 }, 1); f(this, 0); g(); this.y = this.x; this.x = a;`,
+    '',
+  ],
 ])('does not count a store in %s', async (_, body, before) => {
   const report = await check(js(body, '/** @type {number} */\nx;\n/** @type {number} */\ny;', before));
   expect(report.verified).toEqual([]);
@@ -1075,3 +1240,54 @@ export class Early extends Root {
     expect(diagnostics.filter((d) => early.test(d.message))).toMatchObject([{ file: files[1], line: 26 }]);
   }
 });
+
+test.each<[name: string, body: string, members?: string]>([
+  ['a constant for the object', 'const self = this; self.x = a; this.y = this.x;'],
+  ['a variable that is null first', 'let t = null; t = this; t.x = a; this.y = this.x;'],
+  [
+    'a function that is written later',
+    '/** @type {any} */ let f; f = () => { this.x = a; }; f(); this.y = this.x;',
+    '/** @type {number} */\nx;\n/** @type {number} */\ny;',
+  ],
+  ['a function with a constant for the object', 'const t = this; const f = () => { t.x = a; }; f(); this.y = this.x;'],
+  ['two writes of the object', 'let t; if (a > 5) t = this; else t = this; t.x = a; this.y = this.x;'],
+  [
+    'a method that gets two objects',
+    'this.fill(this); this.fill({ x: 1 }); this.y = this.x;',
+    'fill(/** @type {{ x: number }} */ o) { const t = o; t.x = 1; }',
+  ],
+  [
+    'a function in a field',
+    'this.f = () => { this.x = 1; }; this.f(); this.y = this.x;',
+    'f = () => {};\n/** @type {number} */\nx;\n/** @type {number} */\ny;',
+  ],
+])('accepts a store through %s', async (_, body, members) => {
+  const { verified, diagnostics } = await check(js(body, members), { isolated: true });
+  expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
+});
+
+test('counts what a tag stores only if it certainly gets the object', async () => {
+  const source = (code: string) => `type D = { x: number; tag(s: TemplateStringsArray): void };
+const other = (): D => ({ x: 0, tag(s) { this.x = s.length; } });
+export class C {
+  x: number;
+  y: number;
+  constructor(a: number) { let t: D = this; ${code} t.tag\`k\`; const q = this; this.y = q.x; this.x = a; }
+  tag(s: TemplateStringsArray): void { this.x = s.length; }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return this.y; }
+}`;
+  expect((await check(source(''), { ext: 'ts' })).verified).toContain('C.read');
+  const report = await check(source('const l = [() => { t = other(); }]; l[0]!();'), { ext: 'ts' });
+  expect(report.diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+});
+
+test('methods that call each other with new functions take no exponential time', async () => {
+  const members = Array.from(
+    { length: 12 },
+    (_, i) =>
+      `m${i}(/** @type {() => void} */ f) { if (this.k > ${i}) { this.m${(i + 1) % 12}(() => { this.k = ${i}; f(); }); this.m${(i + 2) % 12}(f); } f(); }`,
+  );
+  const body = 'this.m0(() => { this.x = 1; }); this.x = a; this.y = this.x;';
+  expect((await check(js(body, 'k = 0; ' + members.join('\n')))).verified).toContain('C.read');
+}, 60_000);

@@ -174,7 +174,7 @@ export function tail<T>(xs: readonly T[]): T[] {
 }
 ```
 
-Only the array is new. Objects in it are the same objects as in the array that they come from. Checked code can only read the result of a call, so `const r = tail(xs); r.push(1)` is rejected. A function with `@trusted` and a function that a class method calls need `readonly number[]`.
+Only the array is new. Objects in it are the same objects as in the array that they come from. Checked code can only read the result of a call, so `const r = tail(xs); r.push(1)` is rejected. A function with `@trusted` and a function that a class method calls need `readonly number[]`. A result can also be [an object that holds arrays](records.md#return-an-object-with-an-array).
 
 ## Use Map and Set
 

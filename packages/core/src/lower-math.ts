@@ -101,6 +101,9 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
     ? namedConstant(node.expression, checker, constants)?.initializer
     : undefined;
   while (member && ts.isParenthesizedExpression(member)) member = member.expression;
+  // `const parse = parseFloat` names the same function as `const parse = Number.parseFloat`.
+  const named = member && ts.isIdentifier(member) && external(lowering, node, scope, mode, member);
+  if (named) return { sort: named.spec.sort as Sort, expr: named };
   if (!member || !ts.isPropertyAccessExpression(member)) return;
   // The name is one of the program, like that of a function.
   if ((mode.inContract && !mode.loopTest) || fn.spec || fn.lemma) fail(node, 'Calls inside contracts are unsupported');

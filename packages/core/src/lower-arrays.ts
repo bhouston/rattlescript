@@ -51,6 +51,7 @@ import {
   firstField,
   objectKeys,
   recordPath,
+  refuseUnclaimed,
   there,
   unsupportedCall,
   visitedPath,
@@ -655,6 +656,7 @@ function joined(
       : visited
         ? { sort: scope.get(visited) as ArraySort, expr: { kind: 'array', name: visited, loc: location(e) } as const }
         : arrayValue(lowering, e.expression, scope, mode, sort, true);
+    if (!array) refuseUnclaimed(lowering, e.expression, scope, mode);
     if (!array)
       return fail(e, 'Expected to spread an array binding, literal, map, filter, slice or array-returning call');
     ({ sort } = array);

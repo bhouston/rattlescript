@@ -2,6 +2,8 @@ import ts from 'typescript';
 import { arrayWrites } from './array-reads.js';
 import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
+import { builtIn } from './extensions.js';
+import { platformFile } from './library.js';
 import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
 import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
 import { resultAnnotation } from './lower-await.js';
@@ -37,68 +39,48 @@ function written(node: ts.Node): ts.Expression | undefined {
   return;
 }
 
-/** Whether only this file can hold the value of a module variable: each use reads or writes a member of it. */
-// ponytail: `return list.sort()` gives the array itself. List the methods that do if that is used.
-function isPrivate(variable: ts.Symbol, checker: ts.TypeChecker) {
-  const at = variable.valueDeclaration;
-  if (!at || !ts.isVariableDeclaration(at) || !at.initializer) return false;
-  const made = unwrap(at.initializer);
-  if (!ts.isObjectLiteralExpression(made) && !ts.isArrayLiteralExpression(made) && !ts.isNewExpression(made))
-    return false;
-  const alone = (node: ts.Node): boolean =>
-    ts.isIdentifier(node) &&
-    node !== at.name &&
-    node.text === variable.name &&
-    checker.getSymbolAtLocation(node) === variable
-      ? (ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) &&
-        node.parent.expression === node
-      : !ts.forEachChild(node, (child) => !alone(child));
-  // `export { stash }` has a symbol of its own.
-  return (
-    !(ts.getCombinedModifierFlags(at) & ts.ModifierFlags.Export) &&
-    !exportsName(at, variable.name) &&
-    alone(at.getSourceFile())
-  );
+/** Whether only the file of a constant can reach its list, record or collection, by its name. */
+function keepsObject(at: ts.VariableDeclaration, checker: ts.TypeChecker): boolean {
+  const { initializer, name } = at;
+  const made = initializer && unwrap(initializer);
+  const fresh = made && (ts.isObjectLiteralExpression(made) || ts.isArrayLiteralExpression(made) || collects(made));
+  if (!fresh || !ts.isIdentifier(name) || !(at.parent.flags & ts.NodeFlags.Const)) return false;
+  if (ts.getCombinedModifierFlags(at) & ts.ModifierFlags.Export) return false;
+  const own = checker.getSymbolAtLocation(name);
+  const type = checker.getTypeAtLocation(name);
+  const leaves = (node: ts.Node): boolean => {
+    // A method of the object can return the object.
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return !!ts.findAncestor(node, (up) => up === made);
+    if (!ts.isIdentifier(node) || node.text !== name.text || node === name) return !!ts.forEachChild(node, leaves);
+    let { parent } = node;
+    if (ts.isShorthandPropertyAssignment(parent) || ts.isExportSpecifier(parent)) return true;
+    if (checker.getSymbolAtLocation(node) !== own || ts.isTypeQueryNode(parent)) return false;
+    while (unwrap(parent as ts.Expression) === node) ({ parent } = parent);
+    if (!ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent)) return true;
+    // `list.sort()` and `map.set(k, v)` return the object itself.
+    const call = parent.parent;
+    return ts.isCallExpression(call) && call.expression === parent && !ts.isExpressionStatement(call.parent)
+      ? checker.getTypeAtLocation(call) === type
+      : false;
+  };
+  return !leaves(at.getSourceFile());
 }
 
-const exportsName = (at: ts.Node, name: string) =>
-  at
-    .getSourceFile()
-    .statements.some(
-      (statement) =>
-        ts.isExportDeclaration(statement) &&
-        !!statement.exportClause &&
-        ts.isNamedExports(statement.exportClause) &&
-        statement.exportClause.elements.some((e) => (e.propertyName ?? e.name).text === name),
-    );
+const collectionWrites = new Set(['set', 'add', 'delete', 'clear']);
 
-/** What a function writes to in the argument for a parameter, unless the parameter itself gets another value. */
-export function changedArgument(
-  body: ts.Node,
-  param: ts.ParameterDeclaration,
+const collects = (node: ts.Expression) =>
+  ts.isNewExpression(node) && ts.isIdentifier(node.expression) && /^(Weak)?(Map|Set)$/.test(node.expression.text);
+
+/**
+ * What a function writes to in an argument, unless the parameter itself gets another value, or in an object of the
+ * module that a caller can have too.
+ */
+export function changedObject(
+  fn: CheckedFunction,
   checker: ts.TypeChecker,
-): ts.Expression | undefined {
-  const { found, replaced, inParameter } = memberWrites(body, param, checker);
-  return found.find(([of]) => inParameter(of) && !replaced.has(of))?.[1];
-}
-
-/** What a function writes to through a variable outside of it, if checked code can hold the same object or array. */
-export function changedOutside(fn: ts.Node, body: ts.Node, checker: ts.TypeChecker): ts.Expression | undefined {
-  return memberWrites(body, undefined, checker).found.find(([given, , object]) => {
-    const of = given && given.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(given) : given;
-    const at = of?.valueDeclaration;
-    if (!of || !at || at.getSourceFile().isDeclarationFile || ts.findAncestor(at, (node) => node === fn)) return false;
-    const type = checker.getNonNullableType(checker.getTypeAtLocation(object));
-    const platform = type.getSymbol()?.valueDeclaration?.getSourceFile().isDeclarationFile;
-    // Checked code cannot read an object such as `document`.
-    if (platform && !checker.isArrayType(type) && !checker.isTupleType(type)) return false;
-    return !(ts.isIdentifier(unwrap(object)) && isPrivate(of, checker));
-  })?.[1];
-}
-
-/** The writes to members in a body: the variable where each starts, what it writes to, and the object that has it. */
-function memberWrites(body: ts.Node, param: ts.ParameterDeclaration | undefined, checker: ts.TypeChecker) {
-  const found: [ts.Symbol | undefined, ts.Expression, ts.Expression][] = [];
+): { target: ts.Expression; argument: boolean } | undefined {
+  const { body, parameters } = fn;
+  const found: [of: ts.Symbol | undefined, target: ts.Expression, whole: boolean][] = [];
   const replaced = new Set<ts.Symbol | undefined>();
   const symbol = (node: ts.Node) =>
     ts.isShorthandPropertyAssignment(node.parent)
@@ -106,11 +88,33 @@ function memberWrites(body: ts.Node, param: ts.ParameterDeclaration | undefined,
       : checker.getSymbolAtLocation(node);
   const inParameter = (of: ts.Symbol | undefined) => {
     const declaration = of?.valueDeclaration;
-    return !!declaration && ts.findAncestor(declaration, (at) => at === param || ts.isBlock(at)) === param;
+    const holder = declaration && ts.findAncestor(declaration, (at) => ts.isParameter(at) || ts.isBlock(at));
+    return !!holder && ts.isParameter(holder) && parameters.includes(holder);
+  };
+  /** Whether a write to `target`, which starts at a name outside of the function, changes an object that a caller can have. */
+  const shared = (of: ts.Symbol | undefined, target: ts.Expression, whole: boolean): boolean => {
+    const from = of && of.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(of) : of;
+    const at = from?.valueDeclaration;
+    if (!at || at.getSourceFile().isDeclarationFile || ts.findAncestor(at, (node) => node === fn)) return false;
+    const place = unwrap(target);
+    const direct = unwrap(whole ? place : (place as ts.PropertyAccessExpression).expression);
+    const type = checker.getNonNullableType(checker.getTypeAtLocation(direct));
+    const platform = type.getSymbol()?.valueDeclaration;
+    // Checked code cannot read an object such as `document`.
+    if (!whole && platform && platformFile(platform.getSourceFile()) && !type.getNumberIndexType()) return false;
+    return from !== of || !ts.isIdentifier(direct) || !ts.isVariableDeclaration(at) || !keepsObject(at, checker);
   };
   const root = (node: ts.Expression): ts.Expression => {
     const at = unwrap(node);
-    return ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) ? root(at.expression) : at;
+    if (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)) return root(at.expression);
+    const method = ts.isCallExpression(at) && unwrap(at.expression);
+    // `map.get(k).id = 9`
+    return method &&
+      ts.isPropertyAccessExpression(method) &&
+      /^(get|at|find|findLast|pop|shift)$/.test(method.name.text) &&
+      builtIn(checker.getSymbolAtLocation(method.name)?.valueDeclaration)
+      ? root(method.expression)
+      : at;
   };
   /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */
   const targets = (node: ts.Expression): ts.Expression[] => {
@@ -146,23 +150,30 @@ function memberWrites(body: ts.Node, param: ts.ParameterDeclaration | undefined,
     }
     const target = written(node);
     for (const to of target ? targets(target) : []) {
-      if (ts.isPropertyAccessExpression(to) || ts.isElementAccessExpression(to))
-        found.push([symbol(root(to)), to, to.expression]);
-      else if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to, to]);
+      if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to, false]);
       // `m ??= {}` and `m = m ?? {}` keep an object that is there.
       else if (!ts.isBinaryExpression(node) || !(keeps.has(node.operatorToken.kind) || orParameter(node.right)))
         replaced.add(symbol(to));
     }
     const called = ts.isCallExpression(node) && unwrap(node.expression);
-    if (called && ts.isPropertyAccessExpression(called) && arrayWrites.has(called.name.text)) {
+    if (called && ts.isPropertyAccessExpression(called)) {
+      const { text } = called.name;
       const { expression: array } = called;
       const type = checker.getNonNullableType(checker.getTypeAtLocation(array));
-      if (checker.isArrayType(type) || checker.isTupleType(type)) found.push([symbol(root(array)), array, array]);
+      const list = checker.isArrayType(type) || checker.isTupleType(type);
+      const changes = list
+        ? arrayWrites.has(text)
+        : /^(Map|Set)$/.test(type.symbol?.name) && collectionWrites.has(text);
+      if (changes) found.push([symbol(root(array)), array, true]);
     }
     ts.forEachChild(node, visit);
   };
-  visit(body);
-  return { found, replaced, inParameter };
+  if (body) visit(body);
+  for (const [of, target, whole] of found) {
+    const argument = inParameter(of);
+    if (argument ? !replaced.has(of) : shared(of, target, whole)) return { target, argument };
+  }
+  return;
 }
 
 const keeps = new Set([ts.SyntaxKind.QuestionQuestionEqualsToken, ts.SyntaxKind.BarBarEqualsToken]);

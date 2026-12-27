@@ -768,7 +768,7 @@ function scalarField(
         ? `An element of an array with a fixed length must be a number, a bigint, a boolean, a string, null or undefined, not ${propType.getText()}`
         : 'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
             (checker.isArrayType(type) || checker.isTupleType(type)
-              ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes. Give the function the array as a parameter of its own'
+              ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes, or in an object that a function always returns and whose arrays its contract reads. Give the function the array as a parameter of its own'
               : ''),
     );
   }
@@ -1118,12 +1118,18 @@ export const mixedElement =
 export function elementFields(shape: Shape, element: ts.Node): Shape {
   const known = (fields: Shape): Shape =>
     fields.flatMap((field) => {
+      if (field.array) return [];
       if (typeof field.sort === 'string') return field.sort === 'unknown' ? [] : [field];
       const sort = known(field.sort);
       return sort.length || field.nil ? [{ ...field, sort }] : [];
     });
   const left = known(shape);
-  return left.length ? left : unsupported(element, mixedElement);
+  return left.length
+    ? left
+    : unsupported(
+        element,
+        shape.some((field) => field.array) ? 'An array cannot hold objects whose fields are all arrays' : mixedElement,
+      );
 }
 
 /** Whether each value of a type is an object other than an array. */
@@ -1260,5 +1266,14 @@ export const fieldArrays = (name: string, shape: Shape): { name: string; sort: A
 ];
 
 /** The arrays that a result consists of, with what follows the name of the result in the name of each. */
-export const resultArrays = ({ arrayResult, recordResult }: Fn): { name: string; sort: ArraySort }[] =>
-  recordResult ? fieldArrays('', recordResult.sort) : arrayResult ? [{ name: '', sort: arrayResult }] : [];
+export const resultArrays = ({ arrayResult, recordResult, object }: Fn): { name: string; sort: ArraySort }[] =>
+  recordResult
+    ? fieldArrays('', recordResult.sort)
+    : arrayResult
+      ? [{ name: '', sort: arrayResult }]
+      : object
+        ? inputsOf('', object.sort).flatMap(({ name, sort }) => (isArray(sort) ? [{ name, sort }] : []))
+        : [];
+
+/** Whether the result is one object that holds an array. */
+export const holdsArray = (fn: Fn) => !!fn.object && resultArrays(fn).length > 0;
