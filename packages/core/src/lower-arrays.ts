@@ -4,6 +4,7 @@ import { callbackArgument } from './inner-functions.js';
 import {
   arraySort,
   declared,
+  nilOf,
   nullableElements,
   primitive,
   refuseAny,
@@ -34,6 +35,7 @@ import {
   executable,
   generated,
   marker,
+  narrowTo,
   once,
   parameterName,
   type Lowering,
@@ -41,9 +43,20 @@ import {
   localLists,
   type RecordPath,
 } from './lowering.js';
-import { bindPath, counted, firstField, objectKeys, recordPath, unsupportedCall } from './lower-records.js';
+import {
+  bindPath,
+  counted,
+  elementPath,
+  firstField,
+  objectKeys,
+  recordPath,
+  there,
+  unsupportedCall,
+  visitedPath,
+} from './lower-records.js';
 import { splitArray } from './lower-strings.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
+import { canBe, checked } from './tagged-unions.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
 
 export function aliasing(operation: string) {
@@ -309,7 +322,7 @@ function visited(
     const inner = new Map(scope);
     if (typed) return inner.set(element, typed.sort);
     const at: Expr = { kind: 'var', name: position!, loc: location(item!) };
-    bindPath(lowering, name, { ...records!, name: records!.name + '[]', array: undefined, index: at }, inner);
+    bindPath(lowering, name, visitedPath(records!, at, name), inner);
     return inner;
   };
   const check = (body: Typed) => {
@@ -325,7 +338,7 @@ export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: S
   if (!ts.isPropertyAccessExpression(callee) || !lowering.isName(callee.expression)) return;
   const records = recordPath(lowering, callee.expression, scope, mode);
   if (!records?.array) return;
-  if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
+  if (node.questionDotToken || lowering.skips(callee)) fail(node, 'Optional chaining is unsupported');
   const method = callee.name.text;
   const { name, sort } = firstField(records);
   if (method === 'map') fail(node, 'Bind a map result directly to a const or return it');
@@ -339,6 +352,15 @@ export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: S
 // Lower an inline pure arrow over a readonly dense array. The body is a
 // single expression evaluated for every index, so its obligations are
 // checked for all elements, including ones after a short-circuit.
+const keepsMissing = (sort: Sort) => `${canBe('An element', sort)} where this filter keeps it`;
+
+/** Whether TypeScript takes the elements of `xs.filter(...)` for values that are neither null nor undefined. */
+export function dropsMissing({ checker }: Lowering, node: ts.CallExpression): boolean {
+  const element = checker.getIndexTypeOfType(checker.getTypeAtLocation(node), ts.IndexKind.Number);
+  const nil = element && nilOf(element);
+  return !!nil && !nil.null && !nil.undefined;
+}
+
 export function iterate(
   lowering: Lowering,
   node: ts.CallExpression,
@@ -407,13 +429,44 @@ export function iterate(
   // The array of the results is a constant, so nothing writes other values to it. The same holds for new objects.
   const { sort: made } = value;
   const constant = (!!make || lowering.started.has(body)) && made !== 'object' && made !== 'unknown';
-  const result = constant
+  let result = constant
     ? arrayOf(made)
     : method === 'map'
       ? newArrayOf(made, body)
       : method === 'filter'
         ? sort
         : undefined;
+  if (method === 'filter' && !(target && isNullable(target)) && dropsMissing(lowering, node)) {
+    // The callback has to keep only elements that are there.
+    let kept: Expr | undefined;
+    if (records) {
+      const own = elementPath(records, { kind: 'var', name: position!, loc });
+      if (own.nil)
+        kept = checked(
+          lowering.freshCallbackBinding(),
+          { kind: 'literal', value: true, loc },
+          there(lowering, own, loc),
+          keepsMissing(own.nil),
+          loc,
+        );
+    } else if (isNullable(elementSort(sort))) {
+      const { base } = sortParts(elementSort(sort));
+      result = arrayOf(base as Scalar);
+      const present = narrowTo(
+        { sort: elementSort(sort), expr: { kind: 'var', name: element, loc } },
+        base!,
+        keepsMissing(elementSort(sort)),
+      );
+      kept = {
+        kind: 'binding',
+        name: lowering.freshCallbackBinding(),
+        value: present.expr,
+        body: { kind: 'literal', value: true, loc },
+        loc,
+      };
+    }
+    if (kept) value = { sort: 'boolean', expr: { kind: 'binary', op: '&&', left: value.expr, right: kept, loc } };
+  }
   const expr: Expr = {
     kind: 'iterate',
     loc,
@@ -687,6 +740,14 @@ export function receiver(
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
 
+export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: ts.Identifier });
+/** Whether an expression chooses between arrays by a test or, as `xs ?? ys`, by whether a parameter is there. */
+export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choice =>
+  ts.isConditionalExpression(node) ||
+  (ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    !!lowering.missing(node.left));
+
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
@@ -758,20 +819,10 @@ export function arrayValue(
     if (records && method !== 'map') fail(node, unsupportedCall(method));
     if (method === 'slice') result = { sort, expr: sliced(lowering, node, name, scope, mode) };
     else {
-      const mapped = iterate(
-        lowering,
-        node,
-        scope,
-        mode,
-        name,
-        sort,
-        method,
-        method === 'map' && target ? elementSort(target) : undefined,
-        records,
-      );
+      const mapped = iterate(lowering, node, scope, mode, name, sort, method, target && elementSort(target), records);
       result = { sort: mapped.sort!, expr: mapped.expr };
     }
-  } else if (naming && ts.isConditionalExpression(node)) {
+  } else if (naming && isChoice(lowering, node)) {
     const source = naming(node, target);
     if (!source) return;
     result = { sort: scope.get(source.name) as ArraySort, expr: { kind: 'array', name: source.name, loc } };
@@ -780,8 +831,30 @@ export function arrayValue(
     if (!result) return;
   }
   if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
-  if (target && result.sort !== target) fail(original, `Expected readonly ${target}, got ${result.sort}`);
-  return result;
+  if (!target || result.sort === target) return result;
+  const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
+  if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);
+  // The caller gets the array itself, not the copy that the checker makes.
+  if (returning && !isNewArray(lowering, result.expr)) refuseSharedArray(lowering, node);
+  return { sort: target, expr: wide };
+}
+
+/** The elements of an array under a name for a place where they can also be null or undefined, or no value. */
+export function widened(
+  lowering: Lowering,
+  node: ts.Expression,
+  name: string,
+  given: ArraySort,
+  wanted: ArraySort,
+): Expr | undefined {
+  const [own, other] = [sortParts(elementSort(given)), sortParts(elementSort(wanted))];
+  if (own.base !== other.base || (own.null && !other.null) || (own.undefined && !other.undefined)) return;
+  if (lowering.isSet(node)) return;
+  const loc = location(node);
+  const element = lowering.freshCallbackBinding();
+  const value: Typed = { sort: elementSort(given), expr: { kind: 'var', name: element, loc } };
+  const body = convert(value, elementSort(wanted), node);
+  return { kind: 'iterate', method: 'map', name, element, body, sort: wanted, loc };
 }
 
 /** Whether the function made the array that an expression gives, so that nothing else holds it. */

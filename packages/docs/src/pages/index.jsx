@@ -96,7 +96,7 @@ const comparison = [
   [
     'Code it accepts',
     [
-      ['null and undefined', 525, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
+      ['null and undefined', 1025, 'Partial', 'Yes', 'Yes', 'No', 'Yes', 'Yes'],
       ['throw', null, 'Yes', 'Partial', 'No', 'No', 'No', 'Yes'],
       ['try, catch and finally', null, 'Yes', 'No', 'Partial', 'No', 'No', 'No'],
       ['Arrays of objects', 598, 'Partial', 'Yes', 'Partial', 'Partial', 'Partial', 'Yes'],

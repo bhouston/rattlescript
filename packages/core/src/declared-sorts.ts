@@ -445,14 +445,15 @@ export const generic = (type: ts.Type): boolean =>
 export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
   const { Null, Undefined } = ts.TypeFlags;
   const unproved = 'The checker cannot prove that the value has this type';
-  // `x is T` claims no more than that x is not null or undefined if x has the type T beside them.
+  // `x is T` claims no more than that x is not null or undefined if x has the type T beside them. Each place that needs
+  // the value proves that. The other types can say more than the solver knows.
   const same = (claimed: ts.Type, given: ts.Type | undefined) => {
     const members = (type: ts.Type | undefined) =>
       (type?.isUnion() ? type.types : [type]).filter((t) => t && !(t.flags & (Null | Undefined)));
-    const [own, ...others] = members(claimed);
-    const values = members(given);
+    const [own, values] = [members(claimed), members(given)];
     return (
-      !others.length && !!(own && own.flags & ts.TypeFlags.TypeParameter) && values.length === 1 && values[0] === own
+      own.length === values.length &&
+      own.every((t) => values.includes(t) && t!.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Object))
     );
   };
   const visit = (child: ts.Node) => {
@@ -869,7 +870,8 @@ export function arraySort(
     const type = checker.getNonNullableType(checker.getTypeFromTypeNode(element));
     if (plain !== 'local' && !policy.method && literalValues(type))
       return of(declared(primitive(type, element), value, checker, policy) as Scalar);
-    if (missing)
+    // `elementShape` takes objects.
+    if (missing && (!(type.flags & ts.TypeFlags.Object) || checker.isArrayLikeType(type)))
       fail(
         element,
         plain === 'local'

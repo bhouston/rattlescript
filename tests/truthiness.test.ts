@@ -310,8 +310,6 @@ test('an array guard in a class method', async () => {
 test.each([
   ['x: { readonly a: int }', 'return !x;', 'Pass a record directly'],
   ['x: { readonly a: int }', 'return x == null;', 'Pass a record directly'],
-  ['x?: readonly int[]', 'return x == null;', 'parameter can be optional'],
-  ['x: readonly int[] | null', 'return x == null;', 'beside null, found an array'],
   ['x: readonly int[]', 'return x.slice(1) == null;', 'Bind a slice result'],
   ['x: readonly int[], y: readonly int[]', 'return x == y;', 'Arrays support only'],
   ['x: readonly int[], undefined: readonly int[]', 'return x == undefined;', 'Arrays support only'],
