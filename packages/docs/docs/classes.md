@@ -278,6 +278,8 @@ function total(cart: Cart, priced: Priced) {
 }
 ```
 
+The code has to show the class that a subclass extends, because the type of `Base` in `const Base: typeof Rate = Other` can be wrong. An object of `class Fast extends Base` is then no `Rate`, and neither is one of a class that extends `registry.Rate` or `make()`. An object of a class with a class decorator does not count as one of its base class, because the decorator can replace the class.
+
 If you know that the value is an object of the class, test it with `priced instanceof Rate` or write `priced as Rate`. RattleScript trusts such a cast.
 
 A literal or another value is accepted if no checked method relies on the class, or if the checked methods only read fields that it gives a plain value and the class has no `@invariant`. This is common in tests, as in `box.contains({ x: 1, y: 2 })`. `Partial<Rate>` and a `Pick` that leaves out a member do not fit where a `Rate` is expected, so they accept plain objects. A checked method cannot take a parameter of such a type. A default check looks at every file of the check, and a project check also at [the other project files](tsconfig.md#which-files-are-checked), and `--isolated` only at the checked file.
