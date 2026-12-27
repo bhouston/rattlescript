@@ -69,7 +69,8 @@ describe('tests and reads', () => {
     [R, 'number', 'const ys = xs ?? []; return ys.length;', 'result === (xs?.length ?? 0)'],
   ])('f(%s): %s { %s }', async (param, result, body, post) => {
     expect(await one(param, result, body, post)).toEqual({ ok: true, messages: [] });
-    expect(await one(param, result, body, `!(${post})`)).toEqual({ ok: false, messages: ['Postcondition failed'] });
+    const wrong = await one(param, result, body, `!(${post})`);
+    expect(wrong).toEqual({ ok: false, messages: [expect.stringMatching(/^Postcondition failed/)] });
   });
 
   const missing = 'xs can be null or undefined';
@@ -114,9 +115,9 @@ describe('tests and reads', () => {
 describe('calls', () => {
   test.each([
     ['', 'number', 'return size() + size(null) + size(undefined);', 'result === -3'],
-    [B, 'number', 'return size(xs);', 'result === (xs?.length ?? -1)'],
+    [B, 'number', 'return size(xs);', 'xs == null ? result === -1 : result === xs.length'],
     ['xs: readonly bigint[]', 'number', 'return size(xs);', 'result === xs.length'],
-    [R, 'number', 'return sizeI(xs);', 'result === (xs?.length ?? -1)'],
+    [R, 'number', 'return sizeI(xs);', 'xs == null ? result === -1 : result === xs.length'],
     [B, 'bigint', 'return xs && xs.length > 0 ? first(xs) : 0n;', 'xs != null || result === 0n'],
   ])('f(%s): %s { %s }', async (param, result, body, post) => {
     expect(await one(param, result, body, post)).toEqual({ ok: true, messages: [] });

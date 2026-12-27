@@ -473,7 +473,7 @@ export class Lowering {
   }
 
   // Assume the numeric type of each input.
-  refine(inputs: Param[]) {
+  refine(inputs: Param[], add = (expr: Expr, _type: string): unknown => this.fn.requires.push(expr)) {
     for (const input of inputs) {
       if (input.range) continue;
       const { refinement, name, sort, when: own } = input;
@@ -483,8 +483,8 @@ export class Lowering {
           : numericRefinement(type, name, this.fn.loc, false, sort as Sort);
         // In an array of records, each element has its own tag.
         if (requirement && when?.tag.includes('[]') && requirement.kind === 'quantifier')
-          this.fn.requires.push({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) });
-        else if (requirement) this.fn.requires.push(when ? ifPresent(when, requirement) : requirement);
+          add({ ...requirement, body: ifPresent(when, requirement.body, requirement.name) }, type);
+        else if (requirement) add(when ? ifPresent(when, requirement) : requirement, type);
       }
     }
   }
@@ -510,7 +510,44 @@ export class Lowering {
 
   /** Whether an expression has an IR name: an identifier, or an array that got one. */
   isName(node: ts.Expression) {
-    return ts.isIdentifier(plainName(node)) || this.parts.has(node);
+    return ts.isIdentifier(plainName(node)) || this.parts.has(node) || !!this.spreadSet(node);
+  }
+
+  /** Whether an expression is the name of a parameter that is a Set. */
+  isSet(node: ts.Expression) {
+    return ts.isIdentifier(node) && this.fn.params.some((p) => p.set && p.name === this.nameOf(node));
+  }
+
+  /** The entries of a parameter that is a Map. */
+  mapOf(node: ts.Expression) {
+    const name = plainName(node);
+    const path = ts.isIdentifier(name) && this.recordParams.get(this.checker.getSymbolAtLocation(name)!);
+    return path && path.array && this.isMap(path) ? path : undefined;
+  }
+
+  /** Whether a path leads to the entries of a Map, or into one of them. */
+  isMap({ name }: RecordPath) {
+    const root = name.split('[]')[0];
+    return !!this.fn.records?.some((r) => r.map && r.name === root);
+  }
+
+  /** The entries that `map` or `[...map]` gives. */
+  entriesOf(node: ts.Expression) {
+    return this.mapOf(this.spreadSet(node) ?? node);
+  }
+
+  /**
+   * The Set or Map parameter whose content `[...set]` has. Nothing changes it, so this copy is the array that stands for
+   * it.
+   */
+  private spreadSet(node: ts.Expression) {
+    const [part, ...more] = ts.isArrayLiteralExpression(node) ? node.elements : [];
+    return part &&
+      !more.length &&
+      ts.isSpreadElement(part) &&
+      (this.isSet(part.expression) || this.mapOf(part.expression))
+      ? part.expression
+      : undefined;
   }
 
   /** The IR name of a name that the code reads. */
@@ -519,9 +556,11 @@ export class Lowering {
   }
 
   /** The same for a look at what the name stands for, which reads nothing. */
-  nameOf(node: ts.Expression) {
+  nameOf(node: ts.Expression): string {
     const part = this.parts.get(node);
     if (part) return part.name;
+    const set = this.spreadSet(node);
+    if (set) return this.nameOf(set);
     const id = plainName(node);
     const binding = ts.isShorthandPropertyAssignment(id.parent)
       ? this.checker.getShorthandAssignmentValueSymbol(id.parent)
@@ -536,6 +575,12 @@ export class Lowering {
     const symbol = ts.isIdentifier(id) && this.checker.getSymbolAtLocation(id);
     const name = symbol && this.names.get(symbol);
     return name && this.optionalArrays.has(name) ? name : undefined;
+  }
+
+  /** Let a name stand for an array that can be null or undefined. */
+  admit(name: string, nil: Nullable, scope: Scope) {
+    this.optionalArrays.set(name, nil);
+    scope.set(presenceOf(name), nil);
   }
 
   /** The value that says whether there is such an array. */

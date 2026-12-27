@@ -1,6 +1,16 @@
 import ts from 'typescript';
 import { aliased, arrayType, type Policy } from './declared-sorts.js';
-import { isGeneric, isNullable, sortParts, sourceNames, type Expr, type Location, type Shape, type Sort, type When } from './ir.js';
+import {
+  isGeneric,
+  isNullable,
+  sortParts,
+  sourceNames,
+  type Expr,
+  type Location,
+  type Shape,
+  type Sort,
+  type When,
+} from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
 import { elementFields, elementShape, members, recordShape, type Reading } from './records.js';
 import { numeric } from './scalar.js';
@@ -232,7 +242,8 @@ export const shows = ({ sort, values }: When, tag: string) =>
 /** The message for a read of a value that can be missing. */
 export const canBe = (name: string, sort: Sort) => {
   const nil = sortParts(sort);
-  return `${sourceNames(name)} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
+  // The checker gives a name to a value without one.
+  return `${name.startsWith('#') ? 'This value' : sourceNames(name)} can be ${[nil.null && 'null', nil.undefined && 'undefined'].filter(Boolean).join(' or ')}`;
 };
 
 export function checked(name: string, value: Expr, test: Expr, message: string, loc: Location): Expr {

@@ -189,8 +189,8 @@ test('evaluates both operands and keeps numeric refinements', async () => {
 const optional = 'Only a bigint, number, boolean, string, array or plain object parameter can be optional';
 const first = 'Compare it with null or undefined first';
 test.each([
-  ['x: number[] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
-  ['x?: readonly number[]', 'number', 'return 0;', optional],
+  ['x: number[][] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
+  ['x?: ReadonlyMap<string, number>', 'number', 'return 0;', optional],
   ['x: number | null', 'readonly number[] | null', 'return null;', 'string beside null'],
   ['x: number | null', 'string', 'return `${x}`;', first],
   ['x: number | null', 'number', 'requires((x ?? f(x)) > 0); return 0;', 'Calls inside contracts are unsupported'],
@@ -204,7 +204,7 @@ test.each([
 });
 
 test('points at the type that admits a missing value', async () => {
-  const { diagnostics } = await check('export function f(x: number, y: number[] | null): number { return x; }');
+  const { diagnostics } = await check('export function f(x: number, y: number[][] | null): number { return x; }');
   expect(diagnostics).toMatchObject([{ line: 3, column: 33 }]);
 });
 

@@ -1,12 +1,23 @@
 import ts from 'typescript';
-import { aliased, allKinds, arrayType, nilOf, type Policy } from './declared-sorts.js';
+import { aliased, allKinds, arraySort, arrayType, nilOf, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
-import { elementSort, expressions, identities, nullable, sortParts, statements } from './ir.js';
-import type { ArraySort, Expr, Fn, Shape, Stmt } from './ir.js';
+import {
+  elementSort,
+  expressions,
+  identities,
+  isArray,
+  isGeneric,
+  nullable,
+  presenceOf,
+  sortParts,
+  statements,
+} from './ir.js';
+import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import {
   arrayValue,
   isChoice,
+  isNewArray,
   iterate,
   noteArrays,
   refuseSharedArray,
@@ -24,15 +35,27 @@ import {
   hasElement,
   inside,
   isElement,
+  nullableArgument,
   optionalPath,
+  reached,
   read,
+  recordArgument,
   recordPath,
   withIndex,
 } from './lower-records.js';
-import { convert, executable, type Lowering, type Mode, type RecordPath } from './lowering.js';
-import { elementFields, fieldArrays, leaves, recordShape } from './records.js';
+import {
+  convert,
+  executable,
+  isUndefined,
+  narrowTo,
+  plainName,
+  type Lowering,
+  type Mode,
+  type RecordPath,
+} from './lowering.js';
+import { elementFields, fieldArrays, leaves, objectLeaves, padding, recordShape } from './records.js';
 import { numeric, type Typed } from './scalar.js';
-import { elementsShape, taggedShape } from './tagged-unions.js';
+import { canBe, elementsShape, presentType, taggedShape } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 
 export const literalResult =
@@ -61,6 +84,384 @@ export function recordResult(
   while (ts.isParenthesizedTypeNode(element)) element = element.type;
   const shape = taggedShape(element, checker, policy) ?? recordShape(element, checker, policy);
   return shape && { sort: elementFields(shape, element), ...(optional && { optional }) };
+}
+
+type ObjectResult = NonNullable<Fn['object']>;
+
+/**
+ * The type of a result that is one object, for a type that admits null, or where a return makes a new object. Other
+ * results are elements of an array, which keep their identity. See `recordResult`.
+ */
+export function objectResult(
+  node: ts.SignatureDeclaration,
+  checker: ts.TypeChecker,
+  policy: Policy,
+): ObjectResult | undefined {
+  const type = node.type ?? ts.getJSDocReturnType(node);
+  if (!type) return;
+  const nil = nilOf(checker.getTypeFromTypeNode(type));
+  const missing = nil.null || nil.undefined;
+  const own = missing ? presentType(type, checker) : type;
+  if (
+    !own ||
+    (!missing && ts.isTypeLiteralNode(own)) ||
+    !(nil.null || makesObject((node as ts.FunctionDeclaration).body))
+  )
+    return;
+  const sort = recordShape(own, checker, policy);
+  return sort && { sort, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
+}
+
+/** Whether a return of a function gives an object literal. */
+function makesObject(body: ts.Node | undefined): boolean {
+  const value = (node: ts.Expression): boolean => {
+    const inner = strip(node);
+    if (ts.isConditionalExpression(inner)) return value(inner.whenTrue) || value(inner.whenFalse);
+    if (ts.isBinaryExpression(inner)) return value(inner.right);
+    return ts.isObjectLiteralExpression(inner);
+  };
+  const visit = (node: ts.Node): boolean =>
+    ts.isReturnStatement(node)
+      ? !!node.expression && value(node.expression)
+      : !ts.isFunctionLike(node) && !!ts.forEachChild(node, visit);
+  return !!body && (ts.isBlock(body) ? visit(body) : value(body as ts.Expression));
+}
+
+/** The scalars of such a result, by the paths to them. */
+export const resultFields = (object: ObjectResult): NonNullable<Fn['fields']> =>
+  objectLeaves('', object)
+    .filter(({ name }) => name)
+    .map(({ name, sort }) => ({ name: name.slice(1), sort }));
+
+/** The way to the fields of an object that has a name of its own. */
+export function objectNamed(name: string, object: ObjectResult, scope: Scope): RecordPath {
+  for (const field of objectLeaves(name, object)) scope.set(field.name, field.sort);
+  return { name, ...object };
+}
+
+/** The values of an object, or of null or undefined: whether there is one, if it can be missing, and its fields. */
+function objectValues(
+  lowering: Lowering,
+  given: ts.Expression,
+  object: ObjectResult,
+  scope: Scope,
+): { made: Stmt[]; values: Expr[] } {
+  const { checker } = lowering;
+  const node = strip(given);
+  const loc = location(node);
+  const made: Stmt[] = [];
+  const unread: Expr[] = [];
+  const called = ts.isCallExpression(node) ? created(lowering, node, hidden(lowering, 'part'), scope) : undefined;
+  if (called) made.push(...called.made);
+  const { nil } = object;
+  const values = nil
+    ? nullableArgument(
+        lowering,
+        node,
+        { name: '', sort: object.sort, nil },
+        scope,
+        executable,
+        unread,
+        loc,
+        called?.path,
+      )
+    : recordArgument(lowering, node, object.sort, scope, executable, undefined, unread, called?.path);
+  if (!nil && called?.path.nil) fail(node, canBe(node.getText(), called.path.nil));
+  return { made: [...made, ...unread.map((expr): Stmt => ({ kind: 'const', name: '#checked', expr, loc }))], values };
+}
+
+/**
+ * `const p: P | null = test ? { x } : null`, or a const for one object literal. Undefined for a value without an object
+ * literal and null, which the other rules for locals lower.
+ */
+export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const { checker, policy } = lowering;
+  const type = d.type ?? ts.getJSDocType(d);
+  const makes = (given: ts.Expression): boolean => {
+    const node = strip(given);
+    if (ts.isConditionalExpression(node)) return makes(node.whenTrue) || makes(node.whenFalse);
+    return ts.isObjectLiteralExpression(node) || node.kind === ts.SyntaxKind.NullKeyword;
+  };
+  if (!type || !ts.isIdentifier(d.name) || !makes(d.initializer!)) return;
+  const own = nilOf(checker.getTypeFromTypeNode(type));
+  const missing = own.null || own.undefined;
+  const sort = recordShape(missing ? presentType(type, checker) : type, checker, policy);
+  if (!sort) return;
+  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) fail(d, 'A name for an object must be const');
+  const object: ObjectResult = { sort, ...(missing && { nil: nullable('boolean', own) as Nullable }) };
+  const { made, values } = objectValues(lowering, d.initializer!, object, scope);
+  checkFields(checker, d.initializer!, checker.getTypeFromTypeNode(type));
+  const loc = location(d);
+  const name = lowering.introduce(d.name, scope);
+  lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, objectNamed(name, object, scope));
+  return [
+    ...made,
+    ...objectLeaves(name, object).map((field, i): Stmt => ({ kind: 'const', name: field.name, expr: values[i]!, loc })),
+  ];
+}
+
+/** Return an object, or null or undefined. */
+export function returnedObject(lowering: Lowering, given: ts.Expression, scope: Scope, object: ObjectResult): Stmt[] {
+  const { checker } = lowering;
+  const lower = (value: ts.Expression, inner: Scope) => returnedObject(lowering, value, inner, object);
+  const arms = returnedArms(lowering, given, scope, lower);
+  if (arms) return arms;
+  const loc = location(given);
+  const { made, values } = objectValues(lowering, given, object, scope);
+  checkFields(
+    checker,
+    given,
+    checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(lowering.declaration)!),
+  );
+  const expr: Expr = object.nil ? values.shift()! : { kind: 'literal', value: true, loc };
+  return [...made, { kind: 'return', loc, expr, fields: values }];
+}
+
+/** `return` without a value, or the end of the function, for a result that can be undefined. */
+export const noObject = ({ sort, nil }: ObjectResult, loc: Stmt['loc']): Stmt => ({
+  kind: 'return',
+  loc,
+  expr: convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, nil!, undefined!),
+  fields: leaves('', sort).map((field) => padding(field.sort, loc)),
+});
+
+/** What the elements of an array are: scalars, or objects with these fields. */
+type Elements = { scalar: ArraySort } | { shape: Shape };
+
+const arraysOf = (name: string, of: Elements) =>
+  'shape' in of ? fieldArrays(name, of.shape) : [{ name, sort: of.scalar }];
+
+/** The elements of an array that an expression names, makes by a call, or chooses. */
+function elementsOf(lowering: Lowering, given: ts.Expression, scope: Scope): Elements | undefined {
+  const node = plainName(given);
+  const [yes, no] = ts.isConditionalExpression(node)
+    ? [node.whenTrue, node.whenFalse]
+    : ts.isBinaryExpression(node)
+      ? [node.left, node.right]
+      : [];
+  if (yes && no) return elementsOf(lowering, yes, scope) ?? elementsOf(lowering, no, scope);
+  const made = ts.isCallExpression(node) ? lowering.signatureOf(node.expression)?.fn : undefined;
+  if (made?.recordResult?.array) return { shape: made.recordResult.sort };
+  if (made?.arrayResult && !isGeneric(sortParts(elementSort(made.arrayResult)).base))
+    return { scalar: made.arrayResult };
+  if (!ts.isIdentifier(node)) return;
+  const symbol = lowering.checker.getSymbolAtLocation(node);
+  const path = symbol && lowering.recordParams.get(symbol);
+  if (path?.array) return { shape: path.sort as Shape };
+  const sort = scope.get(lowering.nameOf(node));
+  return isArray(sort) ? { scalar: sort } : undefined;
+}
+
+/**
+ * Statements that give a name to an array that can be null or undefined: its elements, and whether there is one. The
+ * elements of an array that is missing say nothing.
+ */
+function missingArray(
+  lowering: Lowering,
+  given: ts.Expression,
+  name: string,
+  of: Elements,
+  nil: Nullable,
+  scope: Scope,
+  returning = false,
+): Stmt[] {
+  const { checker } = lowering;
+  const node = strip(given);
+  const loc = location(node);
+  const parts = arraysOf(name, of);
+  for (const part of parts) scope.set(part.name, part.sort);
+  const hold = (own: string, expr: Expr): Stmt => ({ kind: 'const', name: own, expr, loc });
+  const whether = (value: Typed, at: ts.Node) => hold(presenceOf(name), convert(value, nil, at));
+  const none = node.kind === ts.SyntaxKind.NullKeyword;
+  if (none || isUndefined(lowering, node, scope)) return [...noElements(parts, loc), whether(nothing(none, loc), node)];
+  const choice = choiceOf(lowering, node);
+  if (choice) {
+    const test: Expr = { kind: 'var', name: hidden(lowering, 'test'), loc };
+    const first = hold(test.name, lowering.condition(choice.test, scope, executable));
+    scope.set(test.name, 'boolean');
+    const [yes, no] = [choice.yes, choice.no].map((value) => {
+      const own = hidden(lowering, 'part');
+      const inner = new Map(scope);
+      const start: Stmt = {
+        kind: 'let',
+        name: presenceOf(own),
+        expr: convert(nothing(sortParts(nil).null, loc), nil, node),
+        loc,
+      };
+      const made = lowering.proved(value, () =>
+        missingArray(lowering, value, own, of, nil, inner, returning && value !== choice.none),
+      );
+      // The value is read after the arm.
+      return {
+        own,
+        start,
+        made: made.map((s) => (s.kind === 'const' && s.name === start.name ? { ...s, kind: 'assign' } : s)),
+      };
+    }) as [Arm, Arm];
+    const pick = (a: Expr, b: Expr): Expr => ({ kind: 'conditional', test, yes: a, else: b, loc });
+    const [a, b] = [arraysOf(yes.own, of), arraysOf(no.own, of)];
+    const array = (own: string): Expr => ({ kind: 'array', name: own, loc });
+    const there = (own: string): Expr => ({ kind: 'var', name: presenceOf(own), loc });
+    return [
+      first,
+      yes.start,
+      no.start,
+      { kind: 'if', test, yes: yes.made, else: no.made, loc },
+      ...parts.map((part, i) => hold(part.name, pick(array(a[i]!.name), array(b[i]!.name)))),
+      hold(presenceOf(name), pick(there(yes.own), there(no.own))),
+    ];
+  }
+  const made: Stmt[] = [];
+  let from = lowering.missing(node);
+  const nilOfCall = ts.isCallExpression(node) ? lowering.signatureOf(node.expression)?.fn.missing : undefined;
+  if (nilOfCall) {
+    from = hidden(lowering, 'made');
+    const { expr } = lowering.expression(node, scope, executable, { bind: from, array: true });
+    made.push(hold(from, expr));
+    for (const part of arraysOf(from, of)) scope.set(part.name, part.sort);
+    lowering.admit(from, nilOfCall, scope);
+  }
+  const before: Stmt[] = [];
+  const copied = (): Expr[] => {
+    if (from) return arraysOf(from, of).map((part) => ({ kind: 'array', name: part.name, loc }));
+    if ('scalar' in of) {
+      const array = arrayValue(
+        lowering,
+        node,
+        scope,
+        executable,
+        of.scalar,
+        returning,
+        chained(lowering, scope, before),
+      );
+      return array
+        ? [array.expr]
+        : fail(node, 'Expected an array binding, a dense literal, map, filter, slice or an array-returning call');
+    }
+    if (ts.isArrayLiteralExpression(node) && !node.elements.length)
+      return parts.map(({ sort }) => ({ kind: 'elements', values: [], sort, loc }));
+    const own = created(lowering, node, hidden(lowering, 'part'), scope);
+    before.push(...(own?.made ?? []));
+    const path = own?.path ?? recordPath(lowering, node, scope, executable);
+    if (!path?.array)
+      return fail(node, 'Expected an array of objects by name, filter or slice on one, a call that returns one, or []');
+    const have = fieldArrays(path.name, path.sort as Shape);
+    checkFields(checker, node, checker.getContextualType(node) ?? checker.getTypeAtLocation(node), true);
+    return parts.map((part) => {
+      const field = have.find((f) => f.name === path.name + part.name.slice(name.length));
+      if (field?.sort !== part.sort) return fail(node, 'Expected two arrays of the same objects');
+      return { kind: 'array', name: field.name, loc };
+    });
+  };
+  const values = from ? lowering.where(from, copied) : copied();
+  if (from && nilOfCall === undefined) {
+    const own = elementsOf(lowering, node, scope);
+    if (!own || JSON.stringify(own) !== JSON.stringify(of))
+      fail(node, 'Expected two arrays with elements of the same type');
+  }
+  if (returning) {
+    noteArrays(lowering, [...made, ...before]);
+    if (!values.every((expr) => isNewArray(lowering, expr))) refuseSharedArray(lowering, node);
+  }
+  const there: Typed = from
+    ? lowering.presence(from, loc)
+    : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
+  const { expr } = narrowTo(there, nil, `${node.getText()} can be null or undefined`);
+  return [...made, ...before, ...parts.map((part, i) => hold(part.name, values[i]!)), hold(presenceOf(name), expr)];
+}
+
+type Arm = { own: string; start: Stmt; made: Stmt[] };
+
+/** `a ? b : c`, or a choice by whether an array is there: `a && b` and `a ?? b`. */
+function choiceOf(
+  lowering: Lowering,
+  node: ts.Expression,
+): { test: ts.Expression; yes: ts.Expression; no: ts.Expression; none?: ts.Expression } | undefined {
+  if (ts.isConditionalExpression(node)) return { test: node.condition, yes: node.whenTrue, no: node.whenFalse };
+  if (!ts.isBinaryExpression(node) || !lowering.missing(node.left)) return;
+  const { left, right } = node;
+  const and = node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+  if (!and && !isChoice(lowering, node)) return;
+  // Where `a` is missing, it is the value of `a && b`.
+  return { test: left, yes: and ? right : left, no: and ? left : right, ...(and && { none: left }) };
+}
+
+const nothing = (none: boolean, loc: Stmt['loc']): Typed => ({
+  sort: none ? 'null' : 'undefined',
+  expr: { kind: 'literal', value: none ? null : undefined, loc },
+});
+const noElements = (parts: { name: string; sort: ArraySort }[], loc: Stmt['loc']): Stmt[] =>
+  parts.map(({ name, sort }) => ({ kind: 'const', name, expr: { kind: 'elements', values: [], sort, loc }, loc }));
+
+const resultElements = ({ arrayResult, recordResult }: Fn): Elements =>
+  recordResult ? { shape: recordResult.sort } : { scalar: arrayResult! };
+
+/** The return of an array under this name, and of whether there is one. */
+const returnedArray = (fn: Fn, name: string, loc: Stmt['loc']): Stmt => {
+  const arrays = arraysOf(name, resultElements(fn)).map((part): Expr => ({ kind: 'array', name: part.name, loc }));
+  const there: Expr = { kind: 'var', name: presenceOf(name), loc };
+  return fn.arrayResult
+    ? { kind: 'return', expr: arrays[0]!, fields: [there], loc }
+    : {
+        kind: 'return',
+        expr: { kind: 'length', name: (arrays[0] as { name: string }).name, loc },
+        fields: [...arrays, there],
+        loc,
+      };
+};
+
+/** Return an array, or null or undefined. */
+export function returnedMissing(lowering: Lowering, given: ts.Expression, scope: Scope): Stmt[] {
+  const { fn } = lowering;
+  const name = hidden(lowering, 'returned');
+  return [
+    ...missingArray(lowering, given, name, resultElements(fn), fn.missing!, scope, true),
+    returnedArray(fn, name, location(given)),
+  ];
+}
+
+/** `return` without a value, or the end of the function, for an array result that can be undefined. */
+export function noArray(fn: Fn, loc: Stmt['loc']): Stmt {
+  const none = arraysOf('', resultElements(fn)).map(({ sort }): Expr => ({ kind: 'elements', values: [], sort, loc }));
+  const missing = convert(nothing(false, loc), fn.missing!, undefined!);
+  return fn.arrayResult
+    ? { kind: 'return', expr: none[0]!, fields: [missing], loc }
+    : { kind: 'return', expr: { kind: 'literal', value: 0, loc }, fields: [...none, missing], loc };
+}
+
+/** A const for an array that can be null or undefined. Undefined for any other value. */
+export function missingLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const { checker, policy } = lowering;
+  if (!lowering.nullable || !ts.isIdentifier(d.name)) return;
+  const note = d.type ?? ts.getJSDocType(d);
+  const type = note ? checker.getTypeFromTypeNode(note) : checker.getTypeAtLocation(d.initializer!);
+  const nil = nilOf(type);
+  if (!(nil.null || nil.undefined) || !checker.isArrayType(checker.getNonNullableType(type))) return;
+  const present = presentType(note, checker);
+  const shape = elementsShape(present, checker, policy);
+  const scalar = shape ? undefined : arraySort(present, checker, policy, 'parameter');
+  const of = shape ? { shape } : scalar ? { scalar } : elementsOf(lowering, d.initializer!, scope);
+  if (!of) return fail(d, 'Declare the type of this local, as in const xs: readonly number[] | null = …');
+  if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) fail(d, 'Array locals must be const');
+  const name = '#local' + d.pos;
+  const sort = nullable('boolean', nil) as Nullable;
+  const made = missingArray(lowering, d.initializer!, name, of, sort, scope);
+  const own = lowering.introduce(d.name, scope, true);
+  const loc = location(d);
+  const [from, to] = [arraysOf(name, of), arraysOf(own, of)];
+  to.forEach((part, i) => {
+    scope.set(part.name, part.sort);
+    made.push({ kind: 'const', name: part.name, expr: { kind: 'array', name: from[i]!.name, loc }, loc });
+  });
+  made.push({ kind: 'const', name: presenceOf(own), expr: { kind: 'var', name: presenceOf(name), loc }, loc });
+  lowering.admit(own, sort, scope);
+  if ('shape' in of)
+    lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, {
+      name: own,
+      sort: of.shape,
+      array: true,
+    });
+  return made;
 }
 
 /** The result type that TypeScript infers, where the elements of an array parameter have it. */
@@ -142,11 +543,11 @@ function created(
   // A read of a field still has to prove that there is an element.
   if (ts.isNonNullExpression(call)) return created(lowering, call.expression, name, scope);
   if (!ts.isCallExpression(call)) return;
-  const result = lowering.signatureOf(call.expression)?.fn.recordResult;
-  if (result) {
+  const { recordResult: result, object: one } = lowering.signatureOf(call.expression)?.fn ?? {};
+  if (result || one) {
     const { expr } = lowering.expression(call, scope, executable, { bind: name });
     const made: Stmt[] = [{ kind: 'const', name, expr, loc: location(call) }];
-    return { path: resultPath(name, result, call, scope), made };
+    return { path: result ? resultPath(name, result, call, scope) : objectNamed(name, one!, scope), made };
   }
   if (!ts.isPropertyAccessExpression(call.expression)) return;
   const { expression, name: method } = call.expression;
@@ -331,11 +732,29 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
 /** A const for a new array of records or for the result of a call. */
 export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
   const pattern = ts.isObjectBindingPattern(d.name);
-  const value = created(lowering, d.initializer!, `#made${d.pos}`, scope);
+  const { checker } = lowering;
+  const call = plainName(d.initializer!);
+  // Messages about an object that has no other name use the name of the local.
+  const named =
+    ts.isIdentifier(d.name) && ts.isCallExpression(call) && !!lowering.signatureOf(call.expression)?.fn.object;
+  const name = named ? lowering.introduce(d.name as ts.Identifier, scope) : `#made${d.pos}`;
+  const value = created(lowering, d.initializer!, name, scope);
   if (!value) return;
   if ((d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
     fail(d, value.path.array ? 'Array locals must be const' : 'A name for an object in an array must be const');
-  bindPath(lowering, d.name, value.path, scope);
+  if (named) lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, value.path);
+  else bindPath(lowering, d.name, value.path, scope);
+  const loc = location(d);
+  if (!value.path.index && !value.path.array)
+    return [
+      ...value.made,
+      ...reached(lowering, value.path, loc, !pattern).map((expr): Stmt => ({
+        kind: 'const',
+        name: '#checked',
+        expr,
+        loc,
+      })),
+    ];
   if (!pattern) return value.made;
   return [
     ...value.made,
@@ -467,6 +886,8 @@ export function sameElement(
 /** As `sameElement`, for the paths of two elements. `node` is one of the two expressions. */
 export function samePaths(lowering: Lowering, a: RecordPath, b: RecordPath, node: ts.Expression): Typed {
   const left = node;
+  if (lowering.isMap(a) || lowering.isMap(b))
+    fail(node.parent, 'Each read of an entry of a Map gives a new array. Compare the keys or the values');
   const loc = location(left.parent);
   const join = (op: '&&' | '===' | 'is', x: Expr, y: Expr): Expr => ({ kind: 'binary', op, left: x, right: y, loc });
   return withIndex(lowering, a, (i) =>

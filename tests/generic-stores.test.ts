@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import { afterAll, describe, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
 // Stores of a value with another type that the place of the type error, or the lack of one, hides.
@@ -116,4 +116,111 @@ test.each([
   const result = await check({ 'box.ts': code });
   expect(result.verified.filter((name) => name.startsWith('User.'))).toEqual([...verified, 'User.one'].sort());
   expect(result.messages).toContain(message);
+});
+
+describe.each([
+  ['with type arguments', '<T>', '<number>'],
+  ['without type arguments', '', ''],
+])('an object of a class %s', (_, parameter, argument) => {
+  const files = (inner: string, read = 'this.box.inner.size', store = '(b: In) => { b.size = 2; }', box = '') => ({
+    'box.ts': `export class Leaf { size: number = 1; }
+export class In { size: number = 1; leaf: Leaf = new Leaf(); maybe: Leaf | null = null; }
+export interface Sized { size: number; }
+export interface Other { size: string; }
+type Alias = In;
+export class Box${parameter} { size: number = 1; n: number; ${inner} constructor(n: number) { this.n = n; } }
+export class User {
+  box: ${box || `Box${argument}`} = new Box${argument}(1);
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return ${read}; }
+}
+// @ts-ignore
+export const set = ${store};
+`,
+  });
+  const bad = "(b: In) => { b.size = 'a'; }";
+  const verified = async (code: Record<string, string>) => (await check(code)).verified.includes('User.read');
+
+  test.each([
+    'inner: In = new In();',
+    'inner: Sized = new In();',
+    'inner = new In();',
+    'inner: In & { t?: number } = new In();',
+    'inner: In | Leaf = new In();',
+    'inner: Readonly<In> = new In();',
+    'inner: Alias = new In();',
+  ])('is refused if other code breaks the field behind %s', async (inner) => {
+    expect(await verified(files(inner, undefined, bad))).toBe(false);
+  });
+  test.each(['inner: In = new In();', 'inner: Sized = new In();', 'inner = new In();'])(
+    'keeps the field behind %s with correct stores',
+    async (inner) => {
+      expect(await verified(files(inner))).toBe(true);
+      expect(await verified(files(inner, undefined, "(b: Other) => { b.size = 'a'; }"))).toBe(true);
+    },
+  );
+  test('finds a store in a field behind two objects', async () => {
+    const leaf = "(b: Leaf) => { b.size = 'a'; }";
+    for (const inner of ['inner: In = new In();', 'inner = new In();'])
+      expect(await verified(files(inner, 'this.box.inner.leaf.size', leaf))).toBe(false);
+  });
+  test.each([
+    ['the function returns', '(b: In) => () => { b.size = %; }'],
+    ['the function calls', `(b: Box${argument}) => { const put = () => { b.inner.size = %; }; put(); }`],
+    [
+      'gets the value and has the inner object in a variable',
+      `(b: Box${argument}) => { const { inner } = b; const put = (v: typeof value) => { inner.size = v; }; const value = %; put(value); }`,
+    ],
+  ])('finds a store in a closure that %s', async (_, store) => {
+    for (const inner of ['inner: In = new In();', 'inner = new In();']) {
+      expect(await verified(files(inner, undefined, store.replace('%', "'a'")))).toBe(false);
+      expect(await verified(files(inner, undefined, store.replace('%', '2')))).toBe(true);
+    }
+  });
+  test('finds a store in an object that has the type of an interface', async () => {
+    const store = `(b: Box${argument}) => { b.size = 'a'; }`;
+    expect(await verified(files('', 'this.box.size', store, 'Sized'))).toBe(false);
+    expect(await verified(files('', 'this.box.size', undefined, 'Sized'))).toBe(true);
+  });
+  test.each([
+    ['Object.assign', 'export const set = (b: Box%) => Object.assign(b, { inner: new Acc() });'],
+    ['a derived class', 'export class Sub extends Box% { inner = new Acc(); }'],
+  ])('is refused if %s in another file gives a field without a type an accessor', async (_, code) => {
+    const other = `import { Acc, Box } from './box';
+${code.replace('%', argument)}
+`;
+    const accessor = 'export class Acc { get size(): number { return 1; } }\n';
+    for (const read of ['this.box.inner.size', 'this.box.inner.leaf.size']) {
+      const box = files('inner = new In();', read)['box.ts'];
+      expect(await verified({ 'box.ts': accessor + box, 'other.ts': other })).toBe(false);
+    }
+  });
+  test('can hold null', async () => {
+    expect(await verified(files('inner: In = new In();', 'this.box.inner.maybe!.size'))).toBe(false);
+  });
+});
+
+test.each([
+  ['boolean', 'true', 'this.box.inner.on.size', false],
+  ['float64', '1', 'this.box.inner.on.size', false],
+  ['boolean', 'true', 'this.box.on.size', false],
+  ['Leaf', 'new Leaf()', 'this.box.inner.on.size', true],
+])('with --isolated, a field of a %s that holds %s has a number in %s: %s', async (type, value, read, expected) => {
+  const on = `/** @type {${type}} */
+    this.on = ${value};`;
+  const code = `export class Leaf { constructor() {
+    /** @type {number} */
+    this.size = 1; } }
+export class In { constructor() {
+    ${on} } }
+export class Box { constructor() { this.inner = new In();
+    ${on} } }
+export class User {
+  constructor() { this.box = new Box(); }
+  /** @returns {number}
+   * @ensures Number.isNaN(result) || result <= 0 || result > 0 */
+  read() { return ${read}; }
+}
+`;
+  expect((await check({ 'box.js': code }, true)).verified.includes('User.read')).toBe(expected);
 });

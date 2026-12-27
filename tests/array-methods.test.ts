@@ -185,7 +185,6 @@ test.each([
   ['[...s]', 'readonly string[]', 'Expected to spread an array'],
   ['[...xs, , 1]', 'readonly number[]', 'TS2322'],
   ['[...xs, ...is]', 'readonly number[]', 'Expected readonly float64[]'],
-  ['[...set]', 'readonly number[]', 'Expected to spread an array'],
   ['Math.max(...xs)', 'number', ''],
   ['xs.find((x) => x > 1, 0) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
   ['xs.find(Number.isNaN) ?? 0', 'number', 'Expected find((x) => e) or find((x, i) => e)'],
@@ -193,7 +192,7 @@ test.each([
   ['xs.find((x) => x > 1) + 1', 'number', "TS2532 Object is possibly 'undefined'"],
   ['xs.some((x) => is.find((i) => i === x) !== undefined)', 'boolean', 'Impure array callback'],
 ])('leaves %s unsupported', async (body, sort, message) => {
-  const params = 'xs: readonly number[], is: readonly int[], s: string, set: ReadonlySet<number>';
+  const params = 'xs: readonly number[], is: readonly int[], s: string';
   const report = await check(`export function f(${params}): ${sort} { return ${body}; }`);
   expect(report.verified).toEqual([]);
   expect(report.messages.join('\n')).toContain(message);

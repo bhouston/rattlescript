@@ -65,7 +65,19 @@ import {
   type Cells,
   type Nils,
 } from './arrays.js';
-import { emptied, freshCollection, has, inserted, keyOf, removed, valueAt, type Coll } from './collections.js';
+import {
+  distinct,
+  emptied,
+  freshCollection,
+  has,
+  inserted,
+  keyOf,
+  ordered,
+  positionOf,
+  removed,
+  valueAt,
+  type Coll,
+} from './collections.js';
 import { resultArrays } from './records.js';
 import { conversions, converts } from './conversions.js';
 import { numberOnly, testFirst, textOnly } from './scalar.js';
@@ -74,6 +86,7 @@ import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
 import {
   arrayName,
+  arrayOf,
   byPlace,
   children,
   collectionParts,
@@ -93,6 +106,7 @@ import {
   sortParts,
   sourceNames,
   statements,
+  resultField,
 } from './ir.js';
 import type {
   Expr,
@@ -105,6 +119,7 @@ import type {
   Nullable,
   ProofDiagnostic,
   ProofReport,
+  Scalar,
   Sort,
   Stmt,
 } from './ir.js';
@@ -593,6 +608,9 @@ interface Live {
   path?: Bool;
 }
 
+/** An assumption that a formula with a quantifier cannot have. */
+const impure = (q: Query | Assumption) => 'assume' in q && !q.total;
+
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
@@ -602,6 +620,8 @@ class Execution {
   private inputs = new Map<ArrayValue, string>();
   private prefixes = new Map<ArrayValue, Map<string, ArrayValue>>();
   private kept: ({ n: Arith; key: Bool } & ReturnType<typeof filtered>)[] = [];
+  /** The name of the function that gives the position of a key. */
+  private positions = new Map<ArrayValue, string>();
   private reads: { array: ArrayValue; index: Arith; path: Bool }[] = [];
   // One immutable sequence per receiver. Range projection stays inside
   // quantifiers and keeps two reads at equal offsets consistent.
@@ -623,6 +643,8 @@ class Execution {
   private hasExpensiveMath = false;
   /** The array parameters that something reads. */
   private readonly touched = new Set<string>();
+  /** The content of each local Map or Set that a function got, in some order. */
+  private readonly sequences = new Map<Coll, { name: string; arrays: Record<string, ArrayValue> }>();
   /** The results of toLowerCase and toUpperCase, by the number of the term. */
   private readonly cased = new Map<number, Cased>();
   /** Whether to compare the bits of two integers where both have 32. Integer arithmetic says little about bits. */
@@ -652,6 +674,8 @@ class Execution {
   private guessed = { quantifiers: 0, nodes: 0 };
   private callDepth = 0;
   private quantifierDepth = 0;
+  /** The variables of the quantifiers and callbacks around the expression. */
+  private bounds: Arith[] = [];
   private quantifiers = 0;
   /** Whether a clause is evaluated. JavaScript never makes its strings, so they can have any length. */
   private inClause = false;
@@ -784,10 +808,15 @@ class Execution {
     return path;
   }
 
-  /** The object of a field access, or the element of a view, which must be inside it. */
-  private place({ object, index }: { object: Expr; index?: Expr }, env: Env, path: Bool): Place {
+  /** The object of a field access, the entry of a map or the element of a view, which must be inside it. */
+  private place(access: { object: Expr; field: string; index?: Expr }, env: Env, path: Bool): Place {
+    const { object, index } = access;
     const value = this.object(object, env, path);
     if (!index) return value;
+    if (this.heap!.fields.find(({ name }) => name === access.field)?.keys) {
+      const key = this.expr(index, env, path);
+      return { ...value, key: { sort: key.sort, z: keyOf(this.ctx, key) } as Term };
+    }
     const at = this.expr(index, env, path).z as Arith;
     this.queries.push({
       loc: index.loc,
@@ -1700,10 +1729,13 @@ class Execution {
     this.readsLength ||= read;
     const text = this.limited && !this.imagined && read ? stringIn(element) : undefined;
     const inside = path.and(range);
+    this.bounds.push(index);
     const body = this.anyExpr(e.body, scope, text ? inside.and(engineBound(text.z)) : inside);
+    this.bounds.pop();
     this.quantifierDepth--;
     for (let i = first; i < this.queries.length; i++) {
-      if ('assume' in this.queries[i]!) throw new Unsupported(e.loc, 'Impure array callback');
+      if (impure(this.queries[i]!))
+        throw new Unsupported(e.loc, 'Impure array callback. Call find, filter and reduce outside of it');
     }
     return { array, index, range, body };
   }
@@ -1723,6 +1755,31 @@ class Execution {
     const { length, at, facts } = same;
     this.queries.push({ assume: facts });
     return { length, sort: array.sort, read: (i) => array.read(at(i)) };
+  }
+
+  /**
+   * The position of a key of a Map parameter, or -1. It is a function of the key, so equal keys have one position, also
+   * in a callback. The keys of a Map differ from each other.
+   */
+  private keyPosition({ name }: Extract<Expr, { kind: 'iterate' }>, key: Expr, env: Env, path: Bool) {
+    const { ctx } = this;
+    const array = this.array(name, env)!;
+    const wanted = this.anyExpr(key, env, path);
+    const keyAt = (i: Arith) => keyOf(ctx, array.read(i) as Term) as Arith;
+    if (wanted.sort !== array.read(ctx.Int.val(0)).sort) return;
+    const k = keyOf(ctx, wanted as Term) as Arith;
+    // A Set parameter gives its own name, and none starts with `#`.
+    const known = this.inputs.get(array) ?? this.positions.get(array) ?? '#at' + this.fresh++;
+    this.positions.set(array, known);
+    const found = positionOf(ctx, known, k);
+    const inside = found.ge(0).and(found.lt(array.length)).and(keyAt(found).eq(k));
+    const either = found.eq(-1).or(inside);
+    const { bounds } = this;
+    this.queries.push({
+      assume: distinct(ctx, array, known).and(bounds.length ? (ctx.ForAll(bounds as [Arith], either) as Bool) : either),
+      total: true,
+    });
+    return found;
   }
 
   // Prove the invariants by induction over the visited prefix: the initial
@@ -1766,7 +1823,7 @@ class Execution {
     establish(state(next, index.add(1)), step, 'Reduce invariant not preserved');
     this.quantifierDepth--;
     for (let i = first; i < this.queries.length; i++) {
-      if ('assume' in this.queries[i]!) throw new Unsupported(e.loc, 'Impure reduce callback');
+      if (impure(this.queries[i]!)) throw new Unsupported(e.loc, 'Impure reduce callback');
     }
     const final = 'reduced' + this.fresh++;
     const result = this.symbol(initial.sort, final);
@@ -2023,7 +2080,13 @@ class Execution {
       // Nothing reads the elements of an array that is missing.
       const none = x.kind === 'elements' ? this.arrayValue(x, env, path) : undefined;
       const value =
-        local?.sort === 'cells' ? view(this.ctx, local) : x.kind === 'var' ? caller.get(x.name) : none;
+        local?.sort === 'cells'
+          ? view(this.ctx, local)
+          : local?.sort === 'collection'
+            ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
+            : x.kind === 'var'
+              ? caller.get(x.name)
+              : none;
       if (!value || value.sort !== elementSort(param.sort)) throw new Unsupported(x.loc, 'Incorrect array argument');
       arrays.set(param.name, value);
       return { sort: 'number', z: value.length };
@@ -2065,7 +2128,7 @@ class Execution {
       const { result, output, arrays: made } = this.run(fn, args, path, e, env);
       if (fn.fields) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
-        fn.fields.forEach((field, i) => env.set(e.bind + '.' + field.name, output[i]));
+        fn.fields.forEach((field, i) => env.set(resultField(e.bind!, field.name), output[i]));
       }
       if (fn.recordResult) {
         if (!e.bind) throw new Unsupported(loc, 'Expected record binding');
@@ -2077,6 +2140,26 @@ class Execution {
       this.arrays = caller;
       this.given = given;
     }
+  }
+
+  /** The keys of a Map or Set in some order, which stays the same until it changes, and the values in this order. */
+  private contentOf(coll: Coll, path: Bool): Record<string, ArrayValue> {
+    const known = this.sequences.get(coll);
+    const name = known?.name ?? 'order' + this.fresh++;
+    const { key, value } = collectionParts(coll.type);
+    const keys = known?.arrays['.key'] ?? freshArray(this.ctx, arrayOf(key as Scalar), name, coll.z);
+    const read = (i: Arith) => valueAt(this.ctx, coll, keyOf(this.ctx, keys.read(i) as Term));
+    const arrays = known?.arrays ?? {
+      '.key': keys,
+      ...(value && {
+        '.value': { sort: value as Sort, length: coll.z, read },
+        '#id': freshArray(this.ctx, 'bigint[]', name + 'id', coll.z),
+      }),
+    };
+    this.sequences.set(coll, { name, arrays });
+    // An assumption in a quantifier could depend on its variable.
+    if (!this.quantifierDepth) this.queries.push({ assume: path.implies(ordered(this.ctx, coll, keys, name)) });
+    return arrays;
   }
 
   /** Call a function, and record where it throws in the state of the caller. */
@@ -2540,10 +2623,12 @@ class Execution {
         });
         // Definedness queries use an arbitrary free index, even for exists.
         // Bind it only in the predicate, never in the enclosing path.
+        this.bounds.push(index);
         const body = predicate(this.expr(e.body, scope, path.and(range)), e.body.loc);
+        this.bounds.pop();
         this.quantifierDepth--;
         for (let i = first; i < this.queries.length; i++) {
-          if ('assume' in this.queries[i]!) throw new Unsupported(loc, 'Impure quantified expression');
+          if (impure(this.queries[i]!)) throw new Unsupported(loc, 'Impure quantified expression');
         }
         return bool(
           e.op === 'forall' ? this.ctx.ForAll([index], range.implies(body)) : this.ctx.Exists([index], range.and(body)),
@@ -3237,6 +3322,8 @@ class Execution {
       case 'iterate': {
         if (e.method === 'map' || e.method === 'filter')
           throw new Unsupported(loc, 'Bind an array result directly to a const or return it');
+        const at = e.key && this.keyPosition(e, e.key, env, path);
+        if (at) return e.method === 'some' ? bool(at.ge(0)) : { sort: 'number', z: at };
         const { array, index, range, body } = this.callback(e, env, path);
         const test = predicate(body, e.body.loc);
         if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
@@ -3294,7 +3381,8 @@ class Execution {
     // spend their own quantifier and inlining budget, never the user's.
     const guessing = (inv: Expr, run: () => void) => {
       const start = this.queries.length;
-      const { quantifiers, quantifierDepth, remaining } = this;
+      const { quantifiers, quantifierDepth, remaining, bounds } = this;
+      this.bounds = [...bounds];
       try {
         run();
         this.guessed.quantifiers += this.quantifiers - quantifiers;
@@ -3312,6 +3400,7 @@ class Execution {
         this.refuted.set(inv, stmt);
         candidates = candidates.filter((c) => c !== inv);
       } finally {
+        this.bounds = bounds;
         this.quantifiers = quantifiers;
         this.remaining = remaining;
       }
@@ -3531,17 +3620,21 @@ class Execution {
         continue;
       }
       if (stmt.kind === 'write') {
+        const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
+        // The entries of a map with another type, which nothing reads.
+        if (!field && stmt.field.startsWith('#')) continue;
         const object = this.place(stmt, env, path);
         const key = '.' + stmt.field;
-        const field = this.heap!.fields.find(({ name }) => name === stmt.field)!;
         const value = stmt.value ? this.expr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
         this.refuse(this.heap!.isGlobal(object, true), 'Cannot mutate a @fixed object', stmt.loc, path);
-        if (value.sort === 'object') {
-          this.refuse(this.heap!.isGlobal(value), 'Cannot store a scratch object in a field', stmt.value!.loc, path);
-          const leaks = this.heap!.among(value, this.unfinished);
+        // A map holds its keys too. Without a value, nothing is stored.
+        for (const held of stmt.value ? [value, object.key] : []) {
+          if (held?.sort !== 'object') continue;
+          this.refuse(this.heap!.isGlobal(held), 'Cannot store a scratch object in a field', stmt.value!.loc, path);
+          const leaks = this.heap!.among(held, this.unfinished);
           if (leaks) this.leaks.push({ path: path.and(leaks), loc: stmt.loc });
         }
         for (const { object: kept, field: name, path: at } of this.preserved)
@@ -3579,6 +3672,7 @@ class Execution {
           path,
           result: { sort: 'number', z: array.length },
           arrays: [array],
+          fields: 'fields' in stmt ? stmt.fields?.map((x) => this.anyExpr(x, env, path)) : undefined,
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -3601,12 +3695,14 @@ class Execution {
       path = this.step.returned ?? path;
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'return') {
-        const records = stmt.fields?.every((x) => this.isArrayExpr(x));
+        const [arrays, fields] = [true, false].map((array) =>
+          stmt.fields?.filter((x) => this.isArrayExpr(x) === array),
+        );
         exits.push({
           path,
           result: value,
-          arrays: records ? stmt.fields!.map((x) => this.arrayValue(x, env, path)) : undefined,
-          fields: records ? undefined : stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path)),
+          arrays: arrays?.map((x) => this.arrayValue(x, env, path)),
+          fields: fields && this.inOrder(fields, (x) => this.anyExpr(x, env, path)),
           env,
           loc: stmt.loc,
           apart: this.heap?.known,
@@ -3765,7 +3861,7 @@ class Execution {
     const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
       arrays.forEach((array, i) => this.arrays.set(name + parts[i]!.name, array));
-      fn.fields?.forEach((field, i) => scope.set(name + '.' + field.name, output[i]));
+      fn.fields?.forEach((field, i) => scope.set(resultField(name, field.name), output[i]));
       return scope;
     };
     // Even when a summary is available, each internal edge must descend
@@ -3841,7 +3937,7 @@ class Execution {
     // only after the precondition and termination obligations above.
     if (previous || summary) {
       for (const field of fn.fields ?? []) {
-        if (isNullable(field.sort)) {
+        if (isMixed(field.sort)) {
           const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
           this.queries.push({ assume: path.implies(domain) });
           output.push(term);
@@ -4010,7 +4106,7 @@ class Execution {
             (post.refinement ? 'Return type invariant failed: ' + post.refinement : failed.postcondition),
           formula: exit.path.and((this.heap ? given(exit.path, test) : test).not()),
           clause: { test, equalities: this.equalities.slice(known) },
-          result: fn.fields || fn.recordResult || fn.void ? undefined : exit.result,
+          result: (fn.fields && !fn.object) || fn.recordResult || fn.void ? undefined : exit.result,
           fields: fn.fields && output,
         });
       }
@@ -4176,7 +4272,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
-    const args = fn.params.map(({ name, sort, range, class: type }, i): AnyTerm | Coll => {
+    const args = fn.params.map(({ name, sort, range, class: type, set }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol);
@@ -4232,13 +4328,19 @@ class Execution {
         };
         this.arrays.set(name, array);
         this.inputs.set(array, name);
-        path = path.and(length.ge(0)).and(length.le(0xffffffff));
+        path = path.and(length.ge(0)).and(length.le(set ? Number.MAX_SAFE_INTEGER : 0xffffffff));
         return { sort: 'number', z: length };
       }
       const term = this.symbol(sort, symbol);
       if (term.sort === 'string') narrow(lengthBound(term));
       return term;
     });
+    const keys = fn.records?.flatMap(({ name, map }) => (map ? [name + '[].key'] : [])) ?? [];
+    const sets = [...fn.params.flatMap(({ name, set }) => (set ? [name] : [])), ...keys].map((name) =>
+      distinct(this.ctx, this.arrays.get(name)!, name),
+    );
+    // The function has read nothing yet.
+    this.touched.clear();
     // The new object is proved against the fields that the constructor leaves, as at a call.
     this.invoke(fn, args, path, undefined, fn.constructs ? new Map() : undefined);
     if (rounding.length) this.omitRounding(rounding);
@@ -4257,6 +4359,7 @@ class Execution {
       hasExpensiveMath,
       touched,
       relaxed,
+      ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
     };

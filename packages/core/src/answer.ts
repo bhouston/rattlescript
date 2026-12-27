@@ -194,6 +194,8 @@ export interface Problem {
   folds: Map<string, { name: string; known?: Bool }>;
   /** Terms that are hard for the solver and that few proofs need, each with a free constant to replace it. */
   relaxed: [Bool | FP, Bool | FP][];
+  /** What is true of the Set parameters. */
+  sets?: Bool;
   /** Some query uses a square root or a trigonometric function. */
   hasExpensiveMath: boolean;
   /** The array parameters that something reads. */
@@ -422,7 +424,7 @@ export class Answering {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const premises = this.ctx.And(...solver.assertions());
           const values: [Z3Expr, Z3Expr][] = [];
-          const extra: Bool[] = [];
+          const extra: Bool[] = problem.sets ? [problem.sets] : [];
           for (const arg of args) {
             if (arg.sort === 'float64') values.push([arg.z, one]);
             if (mistake && arg.sort === 'unknown') {
@@ -481,12 +483,33 @@ export class Answering {
           return outcome;
         };
         const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
+        const few = fn.params.flatMap(({ name }, i) =>
+          problem.arrays.has(name) ? [(args[i] as IntegerTerm).z.le(3)] : [],
+        );
         // The length of such a string is a constant, so nothing is hard about it.
         const short =
           problem.relaxed.length && texts.length && !tape && !q.expectSat
             ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
         let status = short === 'sat' ? short : await attempt('solver', allowed, () => solver.check());
+        // Most goals need nothing of this, and the solver takes two or three times as many steps with it.
+        if (status !== 'unsat' && problem.sets && !guessed && !requireCertificates) {
+          solver.add(problem.sets);
+          (retry as typeof solver | undefined)?.release();
+          retry = undefined;
+          if (status === 'sat') {
+            const some = Math.min(allowed, resourceLimits.restricted);
+            limitSolver(solver, some, timeoutMs);
+            status = await attempt('solver', some, () => solver.check());
+            limitSolver(solver, allowed, timeoutMs);
+            // A few values are often enough to show that a claim is wrong.
+            if (status === 'unknown')
+              status =
+                !q.expectSat && (await search([...solver.assertions(), ...few], some)) === 'sat'
+                  ? 'sat'
+                  : await attempt('solver', allowed, () => solver.check());
+          }
+        }
         if (filled) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
@@ -530,10 +553,7 @@ export class Answering {
                 ),
               );
           }
-          const lengths = fn.params.flatMap(({ name }, i) =>
-            problem.arrays.has(name) ? [(args[i] as IntegerTerm).z] : [],
-          );
-          if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          if (few.length) restrictions.push(few);
           if (texts.length) restrictions.push(texts);
           for (const facts of restrictions) {
             if ((await search([...all, ...facts], resourceLimits.restricted)) !== 'sat') continue;
@@ -589,13 +609,14 @@ export class Answering {
               name.startsWith('alias.') &&
               !this.ctx.isTrue(model.eval((args[i] as Term).z as Bool, true));
             const counterexample = Object.fromEntries(
-              fn.params.flatMap(({ name, sort, range }, i) =>
+              fn.params.flatMap(({ name, sort, range, set }, i) =>
                 sort === 'object' || (range && range.min === range.max) || distinct(name, i)
                   ? []
                   : [
                       [
                         problem.arrays.has(name)
-                          ? arrayName(name) + '.length'
+                          ? arrayName(name) +
+                            (set || fn.records?.some((r) => r.map && r.name === arrayName(name)) ? '.size' : '.length')
                           : isCollection(sort)
                             ? name + '.size'
                             : name,
@@ -698,16 +719,24 @@ export class Answering {
             });
             for (const [key, value] of q.state ?? [])
               counterexample[sourceNames(key)] = display(this.ctx, model, value);
+            const whole = fn.object?.nil && q.result ? display(this.ctx, model, q.result) : undefined;
+            const none = whole === 'null' || whole === 'undefined';
             q.fields?.forEach((value, i) => {
               const field = fn.fields![i];
               if (field.payload && counterexample['$result.ok'] === 'false') return;
-              counterexample['$result.' + field.name] = display(this.ctx, model, value);
+              // Without an object, its fields have no values.
+              if (none) return;
+              const shown = display(this.ctx, model, value);
+              // Whether there is an array. Another result has no name for it.
+              if (fn.missing) {
+                if (!/^(?:true|false)$/.test(shown)) counterexample.$result = shown;
+              } else counterexample['$result.' + field.name] = shown;
             });
             // Identities say which object a method returns.
             if (q.result && q.result.sort !== 'object') {
               let key = '$result';
               while (Object.hasOwn(counterexample, key)) key = '$' + key;
-              counterexample[key] = display(this.ctx, model, q.result);
+              counterexample[key] = !fn.object || none ? display(this.ctx, model, q.result) : '{…}';
             }
             // Inputs are concrete only when every array is a fully printed parameter.
             const partial = [...problem.arrays.values()].some(
@@ -727,6 +756,7 @@ export class Answering {
             const facts = problem.queries
               .slice(0, problem.queries.indexOf(q))
               .flatMap((earlier) => ('assume' in earlier ? [earlier.assume] : []));
+            if (problem.sets) facts.push(problem.sets);
             const violation = this.ctx.And(q.formula, ...facts);
             const simplified = (await this.ctx.simplify(violation)) as Bool;
             // Extra facts only choose which violation to show.

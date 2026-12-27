@@ -7,8 +7,10 @@ import { parameterCall } from './function-parameters.js';
 import { functionArgument } from './local-functions.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
+  arrayOf,
   byPlace,
   children,
+  collectionParts,
   declaredName,
   elementSort,
   excluded,
@@ -20,7 +22,7 @@ import {
   presenceOf,
   sortParts,
 } from './ir.js';
-import type { ArraySort, Expr, Fn, Param, Shape, Sort } from './ir.js';
+import type { ArraySort, Expr, Fn, Param, Scalar, Shape, Sort } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -32,6 +34,8 @@ import {
   dataFields,
   elementsArgument,
   hasObject,
+  mapArgument,
+  mapSorts,
   nullableArgument,
   recordArgument,
   unbound,
@@ -275,6 +279,14 @@ function increase(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
   };
 }
 
+/** The array that a function gets for an argument. It gets the values of a local Set, as of a Set parameter. */
+function arrayArgument(lowering: Lowering, arg: ts.Expression, scope: Scope): Param['sort'] | undefined {
+  const sort = lowering.isName(arg) ? scope.get(lowering.nameOf(arg)) : undefined;
+  if (!isCollection(sort)) return sort;
+  const { key, value } = collectionParts(sort);
+  return value ? undefined : arrayOf(key as Scalar);
+}
+
 /**
  * What each type parameter of a called function stands for: the sort that holds every argument given for it. A contract
  * holds for each type, so the choice only decides how a value is represented.
@@ -300,27 +312,9 @@ function instantiation(
     else if (numericAnnotationName(scalarAnnotation(type), checker))
       fail(type, 'A numeric type cannot be a type argument. Annotate the result of the call instead');
     else declared('number', type, checker, policy);
-  for (const [i, input] of inputs.entries()) {
-    const arg = node.arguments[offset + i];
-    const sort = fn.params.find((p) => p.name === input)?.sort;
-    const own = sort && parameter(sort);
-    if (!arg || !own) continue;
+  const learn = (own: Sort, arg: ts.Expression, given: Sort) => {
     const { base, ...nil } = sortParts(own);
-    if (!isGeneric(base)) continue;
-    let given: Sort;
-    if (isArray(sort)) {
-      const records = givenRecords(lowering, arg, typeParameterName(base), declaredName(fn.name));
-      if (records) lowered.set(arg, records);
-      const array = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
-      if (!records && !isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
-      given = records?.sort ?? elementSort(array as ArraySort);
-    } else {
-      const value =
-        givenRecord(lowering, arg, typeParameterName(base), declaredName(fn.name)) ??
-        lowering.expression(arg, scope, mode);
-      lowered.set(arg, value);
-      given = value.sort;
-    }
+    if (!isGeneric(base)) return;
     if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
     if (given === 'unknown')
       fail(
@@ -340,6 +334,33 @@ function instantiation(
         `The arguments give the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} objects of different types. Declare them with one type, or with the same fields of the same types`,
       );
     if (value) types[base] = types[base] ? common(types[base], value, arg, fail) : value;
+  };
+  for (const [i, input] of inputs.entries()) {
+    const arg = node.arguments[offset + i];
+    if (!arg) continue;
+    const map = fn.records?.find((r) => r.name === input && r.map)?.sort as Shape | undefined;
+    if (map) {
+      const given = mapSorts(lowering, arg, scope);
+      map.forEach((part, at) => learn(part.sort as Sort, arg, given[at]!));
+      continue;
+    }
+    const sort = fn.params.find((p) => p.name === input)?.sort;
+    const own = sort && parameter(sort);
+    const base = own && sortParts(own).base;
+    if (!own || !isGeneric(base)) continue;
+    if (isArray(sort)) {
+      const records = givenRecords(lowering, arg, typeParameterName(base), declaredName(fn.name));
+      if (records) lowered.set(arg, records);
+      const array = records ? undefined : arrayArgument(lowering, arg, scope);
+      if (!records && !isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
+      learn(own, arg, records?.sort ?? elementSort(array as ArraySort));
+    } else {
+      const value =
+        givenRecord(lowering, arg, typeParameterName(base), declaredName(fn.name)) ??
+        lowering.expression(arg, scope, mode);
+      lowered.set(arg, value);
+      learn(own, arg, value.sort);
+    }
   }
   for (const sort of [...fn.params.map((p) => p.sort), fn.arrayResult ?? fn.sort]) {
     const own = parameter(sort);
@@ -577,12 +598,17 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     checkFields(checker, arg, checker.getTypeAtLocation(parameters[i]!), true);
     return values;
   };
-  const arrayArgument = (arg: ts.Expression, sort: ArraySort): Expr => {
+  const arrayValues = (arg: ts.Expression, sort: ArraySort, input: string): Expr => {
     // An array of records for a type parameter. See `givenRecords`.
     const given = lowered.get(arg);
     if (given && `${given.sort}[]` === sort) return given.expr;
-    if (!lowering.isName(arg) || scope.get(lowering.irName(arg)) !== sort)
-      return fail(arg, `Expected the name of a ${sort} array`);
+    if (!lowering.isName(arg) || arrayArgument(lowering, arg, scope) !== sort)
+      return fail(
+        arg,
+        target.fn.params.some((p) => p.name === input && p.set)
+          ? 'Expected the name of a Set parameter or a local Set'
+          : `Expected the name of a ${sort} array`,
+      );
     // The callee reads the current state. Only an array result could keep a reference to it.
     if (mutable.has(lowering.irName(arg)) && target.fn.arrayResult)
       fail(
@@ -610,7 +636,8 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     if (missing) {
       const own = target.fn.params.filter((p) => p !== missing && p.when?.tag === missing.name);
       // An array that is missing has no elements that the called function reads.
-      const none = () => own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
+      const none = () =>
+        own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
       const nil: Typed | undefined =
         !arg || isUndefined(lowering, arg, scope)
           ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }
@@ -622,10 +649,12 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       const there: Typed = from
         ? lowering.presence(from, loc)
         : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
-      const given = () => (shape ? records(arg!, shape.sort as Shape, i) : [arrayArgument(arg!, sortOf(own[0]!.sort) as ArraySort)]);
-      const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`)
+      const given = () =>
+        shape ? records(arg!, shape.sort as Shape, i) : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
+      const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`);
       return [expr, ...(from ? lowering.where(from, given) : given())];
     }
+    if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);
     if (shape?.nil) {
       const given = arg ?? defaults[i];
@@ -658,7 +687,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
       if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);
       return [{ loc: location(arg), kind: 'var', name: lowering.irName(arg) }];
     }
-    if (isArray(sort)) return [arrayArgument(arg, sort)];
+    if (isArray(sort)) return [arrayValues(arg, sort, input)];
     const value = lowered.get(arg);
     return [value ? convert(value, sort, arg) : lowering.expected(arg, scope, mode, sort)];
   });

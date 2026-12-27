@@ -157,7 +157,10 @@ function predicate(e: Expr): string | undefined {
       // Call the intrinsic, never a method an argument could override.
       const body = predicate(e.body);
       if (!body || e.method === 'map' || hidesRecords(e.body, [e.element, e.position])) return;
-      const params = e.position ? `${e.element}, ${e.position}` : e.element;
+      // Each field of an array of objects is an array of its own.
+      const field = /\[\]\.(\w+)$/.exec(e.name)?.[1];
+      const element = field ? `{ ${field}: ${e.element} }` : e.element;
+      const params = e.position ? `${element}, ${e.position}` : element;
       // The clause nests its scopes in the same way, so each name can shadow again.
       return (
         sourceNames(`globalThis.Array.prototype.${e.method}.call(${arrayName(e.name)}, (${params}) => `) + `${body})`
@@ -372,8 +375,16 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;
     }
+    // A clause reads a Set as the array of its values, and a Map as an array of objects with a key and a value.
+    const maps = (fn.records ?? []).filter((r) => r.map).map((r) => r.name);
+    const sets = [...fn.params.filter((p) => p.set).map((p) => p.name), ...maps];
+    const listed = (name: string) =>
+      maps.includes(name)
+        ? `[...globalThis.Map.prototype.entries.call(${name})].map(([key, value]) => ({ key, value }))`
+        : `[...globalThis.Set.prototype.values.call(${name})]`;
     const clause = (e: Expr, kind: string, condition: (text: string) => string) => {
-      const text = predicate(e);
+      const found = predicate(e);
+      const text = found && sets.length ? `((${sets.join(', ')}) => ${found})(${sets.map(listed).join(', ')})` : found;
       if (text) return `if (!(${condition(text)})) ${failure(e.loc, kind + ' failed')}`;
       const hint = quantified(e)
         ? '. Quantifiers and helpers such as noNaN do not run. Use every or some on an array'
@@ -386,7 +397,14 @@ export function guardExports(
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
     const checks = [
       ...values.flatMap((p) => {
-        const found = sortChecks(p.name, p.sort, argument, 'array' in p);
+        const set = sets.includes(p.name);
+        const checked = sortChecks(p.name, p.sort, argument, 'array' in p);
+        const found = set
+          ? [
+              `if (!(${p.name} instanceof globalThis.${maps.includes(p.name) ? 'Map' : 'Set'})) ${argument(p.name)}`,
+              `((${p.name}) => { ${checked.join('\n')} })(${listed(p.name)});`,
+            ]
+          : checked;
         const nil = 'nil' in p ? p.nil : 'when' in p ? (p.when?.sort as Nullable | undefined) : undefined;
         return nil ? unlessMissing(p.name, nil, found) : found;
       }),
