@@ -164,7 +164,22 @@ Of a part at a variable index, RattleScript knows that:
 - it occurs in the string, and does not contain the separator. For a regular expression this needs a single character class, as in `/[\\/]/` or `/\s+/`.
 - it is the same as the read with a literal index for the first three parts, and as the last part where the table has it.
 
-It does not know how the parts add up to the string. A failed contract about other parts can show an impossible model. `join`, a limit argument and a separator that is not a literal are unsupported. For the first parts, use `slice(0, n)` on the array.
+It does not know how the parts add up to the string. A failed contract about other parts can show an impossible model. A limit argument and a separator that is not a literal are unsupported. For the first parts, use `slice(0, n)` on the array.
+
+#### Join the parts of a split
+
+`join` with the separator of the split gives a part of the string back, and the result is exact:
+
+```ts
+/** @ensures path.includes('/') ? result === path.slice(0, path.lastIndexOf('/')) : result === '' */
+export function dirname(path: string): string {
+  return path.split('/').slice(0, -1).join('/');
+}
+```
+
+Write `path.lastIndexOf('/') + 1` in the contract and the checker reports that it fails.
+
+This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap. With another separator, after `map` or `filter`, or for a split with a regular expression, only the facts about [`join` of any array](rts.md#search-copy-and-join-arrays) are known.
 
 `s.split('?')[1]` is `undefined` if `s` has no `?`, although TypeScript gives it the type `string`. Code can test for that with a condition, `!`, `===` or `??`:
 
