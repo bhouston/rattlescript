@@ -497,7 +497,7 @@ export function caught(input: unknown): number { try { const r = S.safeParse(inp
     expect(() => z.object({ a: z.number() }).safeParse(input)).toThrow('read');
 });
 
-test('an array that a parse made keeps its facts over an await, and a parsed object is refused', async () => {
+test('an array that a parse made keeps its facts over an await, and so does a parsed object', async () => {
   const { verified, messages } = await check(`import { z } from 'zod';
 const S = z.object({ n: z.number().min(1), tags: z.array(z.number().min(1)).min(1), kind: z.enum(['a', 'b']), at: z.object({ m: z.number().min(1) }).nullable() });
 const Tags = z.array(z.number().min(1)).min(1);
@@ -525,23 +525,25 @@ export async function wrongField(s: S): Promise<number> { await pause(); return 
 export async function wrongLength(s: S): Promise<number> { await pause(); return s.tags.length; }
 /** @ensures result >= 1 */
 export async function wrongArray(tags: z.infer<typeof Tags>): Promise<number> { await pause(); return tags.length; }
+/** @ensures result >= 1 */
 export async function object(x: string): Promise<number> { const s = S.parse(x); await pause(); return s.n; }
+/** @ensures result >= 1 */
 export async function safe(x: string): Promise<number> { const r = S.safeParse(x); await pause(); return r.success ? r.data.n : 1; }
+/** @ensures result >= 1 */
 export async function scalar(x: string): Promise<number> { const { n } = S.parse(x); await pause(); return n; }`);
-  expect(verified.toSorted()).toEqual(['first', 'last', 'load', 'pause', 'picked', 'together', 'whole']);
-  const refused = (name: string) => expect.stringContaining(`so ${name} is unsupported here`);
-  expect(messages.toSorted()).toEqual([
-    expect.stringMatching(/Declare each field on its own, as in const n = value\.n$/),
-    refused('r'),
-    refused('s'),
-    ...Array(5).fill('Postcondition failed'),
-  ]);
-  // Node: no other value has the array, not even another result of the same input.
+  expect(verified.toSorted()).toEqual(
+    ['first', 'last', 'load', 'pause', 'picked', 'together', 'whole', 'object', 'safe', 'scalar'].toSorted(),
+  );
+  expect(messages).toEqual(Array(5).fill('Postcondition failed'));
+  // Node: no other value has the array or an object in the result, not even another result of the same input.
   for (const z of [zod4, zod3 as unknown as typeof zod4]) {
     const Tags = z.object({ tags: z.array(z.number()) });
     const input = { tags: [1] };
     const one = Tags.parse(input).tags;
     expect(new Set([input.tags, one, Tags.parse(input).tags, Tags.safeParse(input).data!.tags]).size).toBe(4);
+    const Nested = z.object({ at: z.object({ m: z.number() }) });
+    const nested = { at: { m: 1 } };
+    expect(new Set([nested.at, Nested.parse(nested).at, Nested.parse(nested).at]).size).toBe(3);
   }
 });
 
@@ -1058,4 +1060,37 @@ export function f(input: unknown): number { const v = S.parse(input); return v.t
   expect(assumptions.find((a) => a.name === 'parsed')!.trusted.map((one) => one.package)).toEqual([
     'zod@4.6.99 (untested, newer than 4.6.7)',
   ]);
+});
+
+test('the result of a parse is a new object, which stays as it is after an await', async () => {
+  const text = (body: string) => `import { z } from 'zod';
+const S = z.object({ q: z.number().min(0), i: z.object({ v: z.number().min(1) }), a: z.array(z.number()) });
+/** @ensures result */
+export async function f(x: unknown, o: { q: number }): Promise<boolean> { ${body} }`;
+  for (const body of [
+    'return S.parse(x).q >= 0;',
+    'const p = S.parse(x); const n = p.a.length; await null; return p.q >= 0 && p.i.v >= 1 && p.a.length === n;',
+    'const p = S.safeParse(x); if (!p.success) return true; const d = p.data; await null; return d.q >= 0;',
+    'const p = S.parse(x); const c = p.i; await null; return c.v >= 1;',
+  ])
+    expect(await check(text(body)), body).toMatchObject({ verified: ['f'], messages: [] });
+  for (const [body, message] of [
+    ['const p = S.parse(x); await null; return p.i.v > 1;', 'Postcondition failed'],
+    // The caller can change x between the two.
+    ['const q = S.parse(x).q; await null; const r = S.parse(x).q; return q === r;', 'Postcondition failed'],
+    ['const p = S.parse(x); { const p = o; await null; return p.q >= 0; }', 'so p is unsupported here'],
+  ] as const) {
+    const { verified, messages } = await check(text(body));
+    expect(verified, body).toEqual([]);
+    expect(messages, body).toContainEqual(expect.stringContaining(message));
+  }
+});
+
+test('an async arrow function can parse what it gets', async () => {
+  const text = (least: number) => `import { z } from 'zod';
+const S = z.object({ q: z.number().min(1) });
+/** @ensures result >= ${least} */
+export const f = async (x: unknown): Promise<number> => S.parse(x).q;`;
+  expect(await check(text(1))).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(text(2))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
 });

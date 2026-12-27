@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { trustedBody } from './contract-expression.js';
 import { scalarSort, type Policy } from './declared-sorts.js';
 import { isEntryCall } from './entry-value.js';
 import { builtIn } from './extensions.js';
@@ -22,13 +23,14 @@ import {
 } from './ir.js';
 import { boundNames, knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import type { Lowering, Mode, Use } from './lowering.js';
-import { overloaded } from './module-scope.js';
+import type { Lowering, Mode, Signature, Use } from './lowering.js';
+import { overloaded, valueSymbol } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { parameterType, resultType, returnType } from './signature-types.js';
 import { platformGlobal } from './library.js';
-import { fail, location } from './unsupported.js';
+import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
+import { isParse } from './zod-schemas.js';
 
 // An async function is checked like any other: its contract describes the value that its promise is fulfilled with, and
 // a rejection is a throw. Other code runs while it waits and can change every object that a caller gave it. So an `await`
@@ -49,7 +51,7 @@ export function fulfilled(type: ts.Type, checker: ts.TypeChecker): ts.Type | und
 }
 
 /** `T` in the annotation `Promise<T>`. */
-const promised = (node: ts.TypeNode) =>
+export const promised = (node: ts.TypeNode) =>
   ts.isTypeReferenceNode(node) &&
   ts.isIdentifier(node.typeName) &&
   node.typeName.text === 'Promise' &&
@@ -73,8 +75,20 @@ export const immutable = (type: ts.Type): boolean =>
 /** The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. */
 export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
   const written = resultType(node, checker);
-  if (!written || !isAsync(node)) return written;
+  if (!written || !givesPromise(node)) return written;
   return promised(written) ?? fail(written, 'Write the result type of an async function as Promise<T>');
+}
+
+const inPackage = (node: ts.Node) => node.getSourceFile().isDeclarationFile;
+
+/**
+ * Whether a call of the function gives a promise, whose value the contract describes. No check reads the body of a
+ * function with `@trusted` or of a package, so there the declared type says it.
+ */
+export function givesPromise(node: ts.SignatureDeclaration): boolean {
+  if (isAsync(node)) return true;
+  const written = node.type ?? ts.getJSDocReturnType(node);
+  return !!written && !!promised(written) && (inPackage(node) || !!trustedBody(node));
 }
 
 /**
@@ -131,23 +145,42 @@ const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
     return ts.isIdentifier(p.name) && !immutable(type) && !fulfilled(type, checker);
   });
 
-/** The first `await` from `start` on that the function itself has in this code. */
-const waits = (node: ts.Node, start = 0): ts.Node | undefined =>
-  ts.isAwaitExpression(node) && node.pos >= start
+/** The first `await` from `start` on that the function itself has in this code, or other node with the test `is`. */
+const waits = (node: ts.Node, start = 0, is: (node: ts.Node) => boolean = ts.isAwaitExpression): ts.Node | undefined =>
+  is(node) && node.pos >= start
     ? node
     : ts.isFunctionLike(node)
       ? undefined
-      : ts.forEachChild(node, (child) => waits(child, start));
+      : ts.forEachChild(node, (child) => waits(child, start, is));
+
+/** An `await`, or a `Promise.all` that the function returns, whose calls can change an object while others start. */
+const startsOrWaits = (node: ts.Node) =>
+  ts.isAwaitExpression(node) ||
+  (ts.isPropertyAccessExpression(node) && node.name.text === 'all' && node.expression.getText() === 'Promise');
 
 /** Reject what an async function cannot hold while it waits, and the forms that wait without `await`. */
-export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
   if (ts.getEffectiveTypeParameterDeclarations(node).length)
     fail(node, 'Type parameters are unsupported in an async function, because a value of such a type can be a promise');
   if (overloaded(node)) fail(node, 'Overloads are unsupported on an async function. Write one signature');
-  const result = checker.getAwaitedType(returnType(node, checker));
-  // Only the function that makes an array and the one that gets it know a new array.
-  const made = result && checker.isArrayType(result) && result.symbol.name === 'Array';
+  const declared = returnType(node, checker);
+  const result = checker.getAwaitedType(declared);
+  // Only the function that makes an array and the one that gets it know a new array. Other code can have a trusted one.
+  const made = result && checker.isArrayType(result) && result.symbol.name === (trusted ? 'ReadonlyArray' : 'Array');
   const [value] = made ? checker.getTypeArguments(result as ts.TypeReference) : [result];
+  if (trusted) {
+    if (!fulfilled(declared, checker)) fail(node.type ?? node, 'Expected the Promise of the standard library');
+    const written = resultAnnotation(node, checker);
+    // `recordFields` reads the fields.
+    const record = written && (ts.isUnionTypeNode(written) ? written.types : [written]).some(ts.isTypeLiteralNode);
+    if (record && !node.type && ts.getJSDocReturnType(node)) fail(node, literalResult);
+    if (!record && !(value && (value.flags & ts.TypeFlags.Void || immutable(value))))
+      fail(
+        node.type ?? node,
+        'A promise of a trusted function can only give a number, a bigint, a boolean, a string, null, undefined, nothing, a readonly array of such values, or an object whose type is written in place, as in Promise<{ readonly status: number }>',
+      );
+    return;
+  }
   if (!value || !(value.flags & ts.TypeFlags.Void || immutable(value)))
     fail(
       node.type ?? node,
@@ -156,7 +189,8 @@ export function checkAsync(node: ts.SignatureDeclaration, checker: ts.TypeChecke
   for (const param of node.parameters)
     for (const id of boundNames(param.name)) {
       const type = checker.getTypeAtLocation(id);
-      if (!immutable(type) && !(id === param.name && (fulfilled(type, checker) || isPlain(type))))
+      const unknown = !!(type.flags & ts.TypeFlags.Unknown);
+      if (!immutable(type) && !(id === param.name && (unknown || fulfilled(type, checker) || isPlain(type))))
         fail(
           param,
           `Other code can run while an async function waits, so ${id.text} is unsupported here. A parameter can be a number, a bigint, a boolean, a string or an object with fields, which can be null or undefined, an array, a Map, a Set, or a promise of a number, a bigint, a boolean or a string`,
@@ -216,6 +250,19 @@ function standsAlone(node: ts.AwaitExpression): boolean {
 }
 
 /**
+ * Whether an expression is the result of a parse or a part of it. Each schema that a check reads makes new arrays and
+ * objects with only scalars in them, so no other code has one.
+ */
+function fromParse(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  const e = unwrap(node);
+  if (ts.isPropertyAccessExpression(e)) return fromParse(e.expression, checker);
+  const d = ts.isIdentifier(e) && localDeclaration(e, checker);
+  if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.parent.flags & ts.NodeFlags.Const)
+    return !!d.initializer && fromParse(d.initializer, checker);
+  return isParse(e, checker);
+}
+
+/**
  * Reject a local that an async function has while it waits, if the local stands for an object that other code can have
  * too. A new array, Map or Set has no other name.
  */
@@ -226,7 +273,8 @@ export function checkLocal(lowering: Lowering, d: ts.VariableDeclaration) {
     d.parent,
     (n) => ts.isBlock(n) || ts.isCaseBlock(n) || ts.isIterationStatement(n, false) || ts.isFunctionLike(n),
   );
-  if (!scope || !ts.forEachChild(scope, (child) => waits(child, d.end))) return;
+  if (!scope || !ts.forEachChild(scope, (child) => waits(child, d.end, startsOrWaits))) return;
+  if (d.initializer && fromParse(d.initializer, checker)) return;
   for (const id of boundNames(d.name)) {
     const type = checker.getTypeAtLocation(id);
     const path = lowering.recordParams.has(checker.getSymbolAtLocation(id)!);
@@ -276,7 +324,12 @@ export function afterWait(lowering: Lowering, loc: Location): Stmt[] {
   const inputs = sharedInputs(lowering);
   if (!inputs.length) return [];
   const facts = lowering.requirements(inputs.filter((input) => !isNarrow(input)));
-  return [{ kind: 'wait', names: inputs.map((p) => p.name), facts, loc }];
+  const { checker, declaration } = lowering;
+  const kept = shared(declaration, checker)
+    .filter((p) => checker.getTypeAtLocation(p).flags & ts.TypeFlags.Unknown)
+    .map((p) => p.name.getText());
+  const names = inputs.map((p) => p.name).filter((name) => !kept.includes(name));
+  return [{ kind: 'wait', names, kept, facts, loc }];
 }
 
 /** The same after a statement that has an `await` and no statement inside it. */
@@ -336,12 +389,11 @@ export function checkNarrow(lowering: Lowering) {
 /** A caller goes on after other code has run, so a postcondition can only say what an object was at the call. */
 export function checkPostcondition(lowering: Lowering, node: ts.Node): void {
   const { checker, declaration } = lowering;
-  if (!isAsync(declaration) || isEntryCall(node, checker)) return;
+  // `old` has no declaration in a package. Its contract reads the arguments as they are at the call.
+  if (!givesPromise(declaration) || inPackage(declaration) || isEntryCall(node, checker)) return;
   if (ts.isIdentifier(node)) {
-    const symbol = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
-    if (shared(declaration, checker).some((p) => p === symbol?.valueDeclaration))
+    const named = valueSymbol(node, checker)?.valueDeclaration;
+    if (shared(declaration, checker).some((p) => p === named))
       fail(
         node,
         `Other code can change ${node.text} before the caller of an async function goes on. Write old(...) around what the postcondition reads of it, which gives the values at the call`,
@@ -359,10 +411,7 @@ export function refuseUnawaited({ declaration, started }: Lowering, node: ts.Cal
   const parent = skipParentheses(node);
   const read = ts.isAwaitExpression(parent) || returnsPromise(declaration, node);
   if (!read || ts.findAncestor(parent, ts.isFunctionLike) !== declaration)
-    fail(
-      node,
-      `${node.expression.getText()} is an async function, so this call gives a promise. Read its value with await ${node.getText()}`,
-    );
+    fail(node, `${node.expression.getText()} gives a promise. Read its value with await ${node.getText()}`);
 }
 
 /**
@@ -404,10 +453,10 @@ export function awaited(
     };
   }
   const called = ts.isCallExpression(value) && !value.questionDotToken && lowering.signatureOf(value.expression);
-  if (!(called && isAsync(called.declaration)) && !immutable(checker.getTypeAtLocation(value)))
+  if (!(called && givesPromise(called.declaration)) && !immutable(checker.getTypeAtLocation(value)))
     fail(
       node,
-      `Unsupported await of ${value.getText()}. Await a parameter of the type Promise<T>, a call of a checked async function, or a value that is not an object`,
+      `Unsupported await of ${value.getText()}. Await a parameter of the type Promise<T>, a call of an async function with a contract, or a value that is not an object`,
     );
   return lowering.expression(value, scope, mode, use);
 }
@@ -461,7 +510,7 @@ export function startedMap(lowering: Lowering, node: ts.Expression, all: ts.Expr
   const map = ts.isCallExpression(all) && ts.isPropertyAccessExpression(all.expression) && all.expression.name;
   const body = arrow && ts.isArrowFunction(arrow) && !arrow.type && !ts.isBlock(arrow.body) && arrow.body;
   const callee = body && ts.isCallExpression(body) ? lowering.signatureOf(body.expression) : undefined;
-  if (!map || map.text !== 'map' || !callee || !isAsync(callee.declaration)) return refuseStarted(all);
+  if (!map || map.text !== 'map' || !callee || !givesPromise(callee.declaration)) return refuseStarted(all);
   if (callee.fn.arrayResult)
     fail(
       body as ts.Expression,
@@ -469,8 +518,59 @@ export function startedMap(lowering: Lowering, node: ts.Expression, all: ts.Expr
     );
   if (mode.inContract || mode.inAssertion || ts.findAncestor(node.parent, ts.isFunctionLike) !== declaration)
     fail(node, 'Promise.all is supported only in a statement of the async function itself');
+  const starts = reachesTrusted(lowering, callee);
+  if (starts) refuseShared(lowering, all, starts);
   started.set(body as ts.Expression, { statement: !returned && ts.isExpressionStatement(skipParentheses(node)) });
   return all;
+}
+
+/**
+ * The trusted function whose promise a call of an async function can wait for, through any calls. The call runs it
+ * before it gives its own promise, and nothing says which objects such a function changes.
+ */
+export function reachesTrusted(lowering: Lowering, target: Signature): string | undefined {
+  const seen = new Set<Signature>();
+  const from = (signature: Signature): string | undefined => {
+    if (seen.has(signature) || !givesPromise(signature.declaration)) return;
+    seen.add(signature);
+    if (signature.fn.trusted) return signature.fn.name;
+    const visit = (node: ts.Node): string | undefined => {
+      const callee = ts.isCallExpression(node) ? lowering.signatureOf(unwrap(node.expression)) : undefined;
+      return (callee && from(callee)) ?? ts.forEachChild(node, visit);
+    };
+    return visit(signature.declaration);
+  };
+  return from(target);
+}
+
+/**
+ * Refuse to read an object of the caller of this function after a trusted one has started in the same `Promise.all`,
+ * because nothing says what that one changes before it waits.
+ */
+export function refuseShared({ checker, declaration }: Lowering, node: ts.Node, starts: string) {
+  const objects = new Set<ts.Node | undefined>(shared(declaration, checker));
+  const seen = new Set<ts.Node>();
+  const visit = (at: ts.Node): void => {
+    const named = ts.isIdentifier(at) ? valueSymbol(at, checker)?.valueDeclaration : undefined;
+    if (objects.has(named))
+      fail(
+        at.pos >= node.pos && at.end <= node.end ? at : node,
+        `${starts} is trusted, and it could change ${at.getText()} before Promise.all reads it here. Read what you need into constants first`,
+      );
+    // A function inside this one can read the object where it is called.
+    const inner = named && ts.isVariableDeclaration(named) ? named.initializer && unwrap(named.initializer) : named;
+    if (
+      inner &&
+      ts.isFunctionLike(inner) &&
+      !seen.has(inner) &&
+      ts.findAncestor(inner.parent, (n) => n === declaration)
+    ) {
+      seen.add(inner);
+      visit(inner);
+    }
+    ts.forEachChild(at, visit);
+  };
+  visit(node);
 }
 
 /** Refuse what `Promise.all` cannot wait for here. */
