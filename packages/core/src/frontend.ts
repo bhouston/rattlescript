@@ -128,7 +128,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { known, typeTest } from './lower-unknown.js';
+import { known, typeTest, unknownLength } from './lower-unknown.js';
 import { refuseFeatures } from './refused-features.js';
 import {
   checked,
@@ -622,6 +622,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       fail(node, 'Use a Map or Set only through size, has, get and its update methods. It cannot be aliased');
     return narrowed(lowering, node, { sort, expr: { loc, kind: 'var', name }, object: methods?.known.get(name) }, mode);
   }
+  const length = unknownLength(lowering, node, scope, mode);
+  if (length) return length;
   const accessed =
     (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) && !node.questionDotToken
       ? objectPath(lowering, node.expression)

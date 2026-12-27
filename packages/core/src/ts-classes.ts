@@ -60,12 +60,13 @@ function idle(node: ts.NonNullExpression): boolean {
 
 // Derived classes by the names of their members, which may override those of a
 // contract class. The suffix keeps the name apart from the type of that name.
-function derived(source: ts.SourceFile) {
+function derived(source: ts.SourceFile, kept: readonly ts.ClassDeclaration[]) {
   let text = '';
   const visit = (node: ts.Node): void => {
     const base =
       ts.isClassLike(node) && node.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
-    if (base) {
+    // A class that is kept is there itself.
+    if (base && !(node.parent === source && kept.includes(node as ts.ClassDeclaration))) {
       const members = (node as ts.ClassLikeDeclaration).members
         .filter((m) => m.name && !ts.isPrivateIdentifier(m.name) && !isStaticMember(m))
         .map((m) => {
@@ -188,7 +189,7 @@ function context(
   }
   if (unresolved.size) text += 'import { ' + [...unresolved].join(', ') + " } from 'unresolved';\n";
   if (others.size) text += `import { ${[...others].join(', ')} } from '${otherClass}';\n`;
-  text += derived(source);
+  text += derived(source, keptClasses(source));
   // Restate the writes of the omitted code in a form the checker reads.
   const { bindings, properties, accessors, redefined } = moduleWrites(source);
   for (const c of program.statements)
@@ -288,7 +289,10 @@ export function classesAsJavaScript(
   }
   for (const cls of classes) {
     modifiers(cls);
-    cls.heritageClauses?.forEach((clause) => remove(clause));
+    // `implements` has no effect at run time. The base class keeps its name, without type arguments.
+    for (const clause of cls.heritageClauses ?? [])
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause);
+      else remove(clause);
     for (const member of cls.members) {
       modifiers(member);
       // The value of a static field is code of the module, which `context` restates.
