@@ -1694,6 +1694,7 @@ class Execution {
       e.kind === 'slice' ||
       e.kind === 'pick' ||
       e.kind === 'parts' ||
+      e.kind === 'keys' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
     );
@@ -1710,6 +1711,14 @@ class Execution {
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
+      }
+      case 'keys': {
+        for (const check of e.checks) this.expr(check, env, path);
+        // An object can have other keys than those in its type, and a field in its type can be missing or not enumerable.
+        const name = 'keys' + this.fresh++;
+        const length = this.ctx.Int.const('length ' + name);
+        this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
+        return freshArray(this.ctx, 'string[]', name, length);
       }
       case 'parts': {
         const { z } = this.expr(e.operand, env, path) as StringTerm;
@@ -3060,6 +3069,7 @@ class Execution {
       case 'slice':
       case 'pick':
       case 'parts':
+      case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
         return { sort: 'number', z: (env.get(e.name) as Coll).z };

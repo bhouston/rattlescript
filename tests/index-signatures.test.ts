@@ -111,7 +111,6 @@ describe('reads of a literal key', () => {
     // A missing key and one that holds undefined differ.
     ['r: Text', "return 'a' in r ? '' : 'x';", 'The operator in is supported only for a lookup table'],
     ['r: Text', "return Object.hasOwn(r, 'a') ? '' : 'x';", 'Unsupported library method ObjectConstructor.hasOwn'],
-    ['r: Text', "return Object.keys(r).length ? '' : 'x';", 'Unsupported'],
     ['r: Text', "r.a = 'x'; return '';", 'Object parameter r.a is changed here'],
     ['r: Text', "delete r.a; return '';", 'Object parameter r.a is changed here'],
     ['r: Text', "const q = r; return q.a ?? '';", 'Pass a record directly'],

@@ -896,7 +896,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (ts.isForInStatement(node))
     fail(
       node,
-      'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over a readonly array',
+      'for...in is unsupported, because it also visits inherited fields. Name the fields, or use for...of over Object.keys or a readonly array',
     );
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];

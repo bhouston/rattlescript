@@ -36,7 +36,7 @@ import {
   type Mode,
   type RecordPath,
 } from './lowering.js';
-import { bindPath, counted, firstField, recordPath, unsupportedCall } from './lower-records.js';
+import { bindPath, counted, firstField, objectKeys, recordPath, unsupportedCall } from './lower-records.js';
 import { splitArray } from './lower-strings.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
@@ -686,7 +686,7 @@ export function arrayValue(
     if (!source) return;
     result = { sort: scope.get(source.name) as ArraySort, expr: { kind: 'array', name: source.name, loc } };
   } else {
-    result = splitArray(lowering, node, scope, mode);
+    result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
   if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
@@ -706,7 +706,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
     default:
-      return ['elements', 'join', 'slice', 'parts', 'pick'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick'].includes(expr.kind);
   }
 }
 
