@@ -354,7 +354,7 @@ const unsupported: [schema: string, message: string][] = [
   ['z.object({ x: z.union([z.number().transform((n) => -n), z.string()]) })', '.transform() is unsupported'],
   ['z.object({ x: z.array(z.number().transform((n) => -n)) })', '.transform() is unsupported'],
   ['z.object({ x: z.array(z.number().min(1)).refine((v) => v.push(0)) })', 'and can change the elements'],
-  ['z.object({ x: z.array(z.array(z.number())) })', 'An array in the elements of another array is unsupported'],
+  ['z.object({ x: z.array(z.array(z.number())) })', 'An array in the elements of another array, or in an object'],
   ['z.object({ x: z.array(z.number()).optional() })', 'An array that can be null or undefined is unsupported'],
   ['z.object({ x: z.array(z.object({ a: z.number() }).nullable()) })', 'supported in a schema only as a field'],
   [
@@ -1337,7 +1337,7 @@ export async function f(x: unknown): Promise<boolean> { ${body} }`;
   const S = new Function('z', `return ${schema}`)(zod4) as { parse: (x: unknown) => Date };
   const f = async (x: unknown) => {
     const d = S.parse(x);
-    await null;
+    await Promise.resolve();
     return !Number.isNaN(+d);
   };
   const at = new Date(5);
