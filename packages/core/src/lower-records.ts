@@ -208,7 +208,10 @@ export const read = (name: string, index: Expr | undefined, loc: Location): Expr
   index ? { kind: 'index', name, index, loc } : { kind: 'var', name, loc };
 
 const onlyIf = (name: string, when: When) =>
-  isNullable(when.sort) ? canBe(when.tag, when.sort) : `${name} can be read only if ${when.tag} is ${tagValues(when)}`;
+  isNullable(when.sort)
+    ? canBe(when.tag, when.sort)
+    : // A parse whose result only a pattern names has a name of its own.
+      `${name} can be read only if ${when.tag} is ${tagValues(when)}`.replaceAll(/#parsed\d+\./g, '');
 
 const canBe = (name: string, sort: Sort) => {
   const nil = sortParts(sort);

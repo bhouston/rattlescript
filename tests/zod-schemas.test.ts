@@ -467,11 +467,13 @@ export function wrong${i}(input: unknown): ${claim === 'result' ? 'boolean' : 'n
 test('the data of safeParse needs a check of success', async () => {
   const { verified, messages } = await check(`${shop}
 export function unchecked(input: unknown): number { const r = Order.safeParse(input); return r.data!.total; }
-export function named(input: unknown): number { const r = Cart.safeParse(input); const cart = r.data!; return cart.items.length; }`);
+export function named(input: unknown): number { const r = Cart.safeParse(input); const cart = r.data!; return cart.items.length; }
+export function pattern(input: unknown): number { const { data } = Order.safeParse(input); return data!.total; }`);
   expect(verified).toEqual([]);
   expect(messages).toEqual([
     'r.data.total can be read only if r.success is true',
     'r.data can be read only if r.success is true',
+    'data.total can be read only if success is true',
   ]);
   // Node: the data of a failed parse is undefined.
   expect(zod4.object({ total: zod4.number() }).safeParse({}).data).toBeUndefined();
