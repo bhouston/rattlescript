@@ -173,7 +173,7 @@ test.each([
   [
     'set: ReadonlySet<string>',
     'for (const a of set.values()) if (a) return 1; return 0;',
-    'Strings, local Maps and other iterables are unsupported',
+    'Strings, other Maps and Sets and other iterables are unsupported',
   ],
   ['set: ReadonlySet<string>', 'return Array.isArray(set) ? 1 : 0;', 'supports only size, has, for...of'],
   ['set: ReadonlySet<{ a: number }>', 'return 0;', 'Object keys are unsupported'],

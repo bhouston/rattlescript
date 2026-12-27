@@ -629,7 +629,7 @@ export class C {
     [
       'a loop over a field',
       '@ensures !result\nfor (const v of this.items) return true; return false;',
-      'a Set parameter of a function',
+      'a Map or Set parameter of a function',
     ],
   ])('refuses %s beside a Set parameter', async (_, code, message) => {
     const at = code.lastIndexOf('\n');
