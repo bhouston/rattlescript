@@ -87,6 +87,15 @@ export function wrongOnce${body('readonly string[]')}`);
   expect(report.verified).toEqual(['once']);
 });
 
+test('a precondition can contradict that the values of a Set differ', async () => {
+  const contract = (size: number, more = '') => `/** @requires set.size >= ${size}
+ * @ensures result === 0 */
+export function f(set: ReadonlySet<boolean>${more}): number { return 0; }`;
+  expect((await check(contract(2))).verified).toEqual(['f']);
+  for (const more of ['', ', a: number, b: number, c: number, d: number'])
+    expect((await check(contract(3, more))).diagnostics.map((d) => d.message)).toEqual(['Unsatisfiable preconditions']);
+});
+
 test('has, size and the values of a Set of numbers follow SameValueZero', async () => {
   const report = await check(`
 /** @ensures result === set.has(0) */

@@ -424,7 +424,7 @@ export class Answering {
           const one = this.ctx.Float.val(1, this.ctx.Float.sort64());
           const premises = this.ctx.And(...solver.assertions());
           const values: [Z3Expr, Z3Expr][] = [];
-          const extra: Bool[] = [];
+          const extra: Bool[] = problem.sets ? [problem.sets] : [];
           for (const arg of args) {
             if (arg.sort === 'float64') values.push([arg.z, one]);
             if (mistake && arg.sort === 'unknown') {
@@ -491,6 +491,8 @@ export class Answering {
         // Most goals need nothing of this, and the solver takes two or three times as many steps with it.
         if (status !== 'unsat' && problem.sets && !guessed && !requireCertificates) {
           solver.add(problem.sets);
+          (retry as typeof solver | undefined)?.release();
+          retry = undefined;
           if (status === 'sat') status = await attempt('solver', allowed, () => solver.check());
         }
         if (filled) limitSolver(solver, budget, timeoutMs);
