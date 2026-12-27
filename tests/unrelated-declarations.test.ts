@@ -1071,9 +1071,10 @@ export class User {
       'the same contract',
       `${load}export class Loud extends Counter {\n  /** @ensures result === 1 */\n  get(): number { return 1; }\n}`,
     ],
-  ])('%s', async (_, other) => {
+  ])('%s', async (name, other) => {
     const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${other}\n` });
-    expect(verified).toEqual([]);
+    // The method of the subclass keeps its own contract. The caller of the base class is still rejected.
+    expect(verified).toEqual(name === 'the same contract' ? ['Loud.get'] : []);
     expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
   });
 

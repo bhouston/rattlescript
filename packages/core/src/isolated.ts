@@ -60,7 +60,7 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
   for (const member of cls.members)
     if (
       ts.isPropertyDeclaration(member) &&
-      ts.isIdentifier(member.name) &&
+      (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) &&
       !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)
     )
       fields.set(member.name.text, member);
@@ -80,8 +80,10 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
           return;
         }
         used.add(access.name.text);
+        // A private name gets a local of its own: `this.#n` becomes `this$$n`.
+        const dot = access.name.text.startsWith('#') ? 6 : 5;
         // oxlint-disable-next-line typescript/no-misused-spread -- code points, as before this rule; changing it changes offsets for astral names
-        chars.splice(access.getStart(), 5, ...'this$');
+        chars.splice(access.getStart(), dot, ...'this$'.padEnd(dot, '$'));
         return;
       }
       ts.forEachChild(node, visit);
@@ -98,7 +100,7 @@ function construction(cls: ts.ClassDeclaration, tags: ts.JSDocTag[]): Piece[] {
       text:
         (type ? '/** @type {' + type + '} */ ' : '') +
         'const this$' +
-        field +
+        field.replace('#', '$') +
         ' = ' +
         declaration.initializer!.getText() +
         ';\n',
@@ -500,7 +502,8 @@ function project(
         lower(statement.name);
       } catch (e) {
         const message = 'Cannot check the constructor. ' + (e as Error).message;
-        const at = (invariants[0] ?? own[0])!.getStart();
+        // An inherited invariant can stand in another file.
+        const at = (classTags[0] ?? own[0] ?? constructor ?? statement).getStart();
         const problem = inSource(error(at, message));
         const node = constructor ?? statement;
         left.set(place(node), { node, problem, callee: calleeName(node) });

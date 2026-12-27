@@ -463,7 +463,13 @@ export function checkClaims(node: ts.FunctionLikeDeclaration, checker: ts.TypeCh
       const parameter = signature?.parameters[predicate?.parameterIndex ?? -1];
       const given = parameter && checker.getTypeOfSymbolAtLocation(parameter, child);
       // An unknown value stays unknown where a caller sees an object type, so nothing relies on that claim.
-      if (predicate?.type && !plain(predicate.type, given && anything(given)) && !same(predicate.type, given))
+      // A value whose type becomes never is an error where something relies on it.
+      if (
+        predicate?.type &&
+        !(predicate.type.flags & ts.TypeFlags.Never) &&
+        !plain(predicate.type, given && anything(given)) &&
+        !same(predicate.type, given)
+      )
         fail(result!, unproved + '. Return a boolean instead');
     }
     // `x++` gives a variable of type T a value that no T may be.

@@ -3,6 +3,7 @@
 // anything unsupported here is reported and not checked.
 import ts from 'typescript';
 import { returnType } from './accessors.js';
+import { written as isWritten } from './array-reads.js';
 import { builtIn } from './extensions.js';
 import { componentSwitch } from './component-switch.js';
 import {
@@ -41,11 +42,13 @@ import { builtInText } from './lower-strings.js';
 import { element, viewFact, viewLength, viewPaths, type Views } from './lower-views.js';
 import { convert, marker, type Lowering, type Mode, type Numbers, type ObjectForms } from './lowering.js';
 import type { MethodSources } from './method-source.js';
+import { hasBase, inheritedInvariants, withoutConstructor } from './subclasses.js';
 import {
   overloadDefault,
+  classInvariants,
   type ClassRef,
   hasMethodCall,
-  isNumberArray,
+  numberElement,
   isStaticMember,
   Methods,
   namedType,
@@ -78,7 +81,7 @@ type Declared = ObjectType & {
   class?: string;
 };
 
-const reference = ({ type, union, unsure, known, array, sequence, elements, view, field }: ObjectType): ObjectType => ({
+const reference = ({
   type,
   union,
   unsure,
@@ -86,6 +89,18 @@ const reference = ({ type, union, unsure, known, array, sequence, elements, view
   array,
   sequence,
   elements,
+  items,
+  view,
+  field,
+}: ObjectType): ObjectType => ({
+  type,
+  union,
+  unsure,
+  known,
+  array,
+  sequence,
+  elements,
+  items,
   view,
   field,
 });
@@ -346,23 +361,34 @@ function lowerWith(
   let resizes: ts.Node | undefined;
   let notified: ts.Node | undefined;
 
+  /** What the name of a numeric type says. */
+  function numericType(refinement: string, node: ts.Node): Declared {
+    found.numeric = true;
+    // The sort says all there is to know about some of these types.
+    const domain = numericRefinement(refinement, '', location(node), false);
+    return { sort: numericSort(refinement)!, numeric: true, ...(domain && { refinement }) };
+  }
+
+  /** An array of numbers that the program can change. */
+  function numberArray(element: string, node: ts.Node): Declared {
+    const same = element === 'number' || isPlain(numericType(element, node));
+    return { sort: 'object', array: true, known: true, ...(!same && { items: element }) };
+  }
+
   /** The type of a JSDoc annotation, or undefined if it is neither a scalar nor an object of a known class. */
   function declaredType(node: ts.TypeNode | undefined): Declared | undefined {
     if (!node) return;
     if (ts.isParenthesizedTypeNode(node)) return declaredType(node.type);
     const refinement = jsdocNumericName(node);
-    if (refinement) {
-      found.numeric = true;
-      // The sort says all there is to know about some of these types.
-      const domain = numericRefinement(refinement, '', location(node), false);
-      return { sort: numericSort(refinement)!, numeric: true, ...(domain && { refinement }) };
-    }
+    if (refinement) return numericType(refinement, node);
     if (node.kind === ts.SyntaxKind.NumberKeyword) return number;
     if (node.kind === ts.SyntaxKind.BooleanKeyword) return { sort: 'boolean' };
     if (node.kind === ts.SyntaxKind.StringKeyword) return { sort: 'string' };
+    if (node.kind === ts.SyntaxKind.BigIntKeyword) return { sort: 'bigint' };
     const listed = listedValues(node);
     if (listed) return { sort: 'string', refinement: listed };
-    if (isNumberArray(node)) return { sort: 'object', array: true, known: true };
+    const element = numberElement(node);
+    if (element) return numberArray(element, node);
     // The name of a class that is not found can be that of a number, or of another type with null.
     const orNull = (type?: Declared): Declared | undefined =>
       type?.sort === 'object' && !type.unsure ? { ...type, nullable: true } : undefined;
@@ -400,6 +426,15 @@ function lowerWith(
     return bodyDefault(withContract(sources, method).declaration, text) && bodyDefault(method, text);
   }
 
+  // ponytail: an array that only a callee changes counts as read, so the call is refused. Write in the method itself, or
+  // follow the calls here.
+  /** Whether a method can write to the elements of an array parameter. */
+  const changesArray = (method: Callable, { name }: ts.ParameterDeclaration) =>
+    some(
+      method.body!,
+      (node) => ts.isElementAccessExpression(node) && node.expression.getText() === name.getText() && isWritten(node),
+    );
+
   /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
   function annotated(method: Callable, param?: ts.ParameterDeclaration) {
     const node = param ? ts.getJSDocType(param) : returnType(method);
@@ -421,14 +456,16 @@ function lowerWith(
       return { declared, supported: !!declared || plain(node), problem };
     }
     const { type, element, readonly } = array;
-    const declared = readonly ? undefined : declaredType(type);
+    // The copy imports the numeric types, and a name of the file itself is no such type.
+    const numeric = numericAnnotationName(element, checker) ?? jsdocNumericName(element);
+    // An array of a numeric type that the method only reads is a sequence too.
+    const reads = readonly || (!!numeric && (ts.isArrayTypeNode(type) || (!!param && !changesArray(method, param))));
+    const declared = reads ? undefined : numeric ? numberArray(numeric, node) : declaredType(type);
     // The names in the copy are those of the file.
     if (declared?.elements) declared.elements.file = node.getSourceFile();
     const text = element.getText();
-    // The copy imports the numeric types, and a name of the file itself is no such type.
-    const numeric = !!(numericAnnotationName(element, checker) ?? jsdocNumericName(element));
     if (numeric) elementTypes.add(text);
-    const scalar = numeric || scalars.has(element.kind);
+    const scalar = !!numeric || scalars.has(element.kind);
     const named = namedType(element);
     const objects =
       named && methods.hasNoForm(named)
@@ -448,7 +485,7 @@ function lowerWith(
   function classOf(type: ClassRef, node: ts.Node): string | undefined {
     if (!methods.invariants(type).length) return;
     const cls = methods.resolve(type);
-    const broken = methods.brokenInvariant(cls);
+    const broken = methods.brokenInvariant(cls) ?? methods.uncheckedSubclass(cls);
     if (broken) fail(node, broken);
     const found = invariant.get(cls);
     // Each object would lead to another one.
@@ -458,10 +495,15 @@ function lowerWith(
     while ([...invariant.values()].some((other) => other.name === id)) id += "'";
     const entry: { name: string; known?: true } = { name: id };
     invariant.set(cls, entry);
-    const { copy, checker, file } = withContracts(sources, cls);
-    const declaration = copy.members.at(-1) as ts.MethodDeclaration;
-    const { requires } = lowerCallable(type, declaration, true, { declaration, checker, file }).fn;
-    invariants.push(...requires.map((expr) => ({ class: id, expr })));
+    invariants.push(
+      ...inheritedInvariants(methods, cls, (base) => classOf(base, node), invariants, id, sequenceClause),
+    );
+    if (classInvariants(cls).length) {
+      const { copy, checker, file } = withContracts(sources, cls);
+      const declaration = copy.members.at(-1) as ts.MethodDeclaration;
+      const { requires } = lowerCallable(type, declaration, true, { declaration, checker, file }).fn;
+      invariants.push(...requires.map((expr) => ({ class: id, expr })));
+    }
     entry.known = true;
     return id;
   }
@@ -546,8 +588,10 @@ function lowerWith(
 
   /** What the invariants of a class say about sequences. */
   function classSequences(type: ClassRef) {
-    if (!methods.invariants(type).some(({ comment }) => sequenceClause.test(String(comment)))) return;
-    const { copy, checker } = withContracts(sources, methods.resolve(type));
+    // Only the class itself can have such an invariant. See `inheritedInvariants`.
+    const cls = methods.classDeclaration(type);
+    if (!cls || !classInvariants(cls).some(({ comment }) => sequenceClause.test(String(comment)))) return;
+    const { copy, checker } = withContracts(sources, cls);
     return sequencePaths((copy.members.at(-1) as ts.MethodDeclaration).body!, checker);
   }
 
@@ -607,6 +651,7 @@ function lowerWith(
       return (stated && layouts[stated]) ?? number;
     }
     if (!cls) return fail(node, 'Expected an object');
+    methods.checkPrivate(cls, key, node);
     if (methods.accessor(cls, key)) fail(node, `Accessor ${cls.name}.${key} cannot be written or listed as a field`);
     // An accessor has no caller whose proof could show that another object has the field.
     if (ts.isAccessor(root) && object.object!.path !== 'this' && !cls.record && !methods.dataField(cls, key))
@@ -624,7 +669,9 @@ function lowerWith(
     if (domain && !declaredType(annotation)) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
-    const typed = declaredType(annotation);
+    const said = declaredType(annotation);
+    // Nothing checks what other code stores in the array.
+    const typed = said?.items ? undefined : said;
     // An object without a class can be any object that the program stores in the field.
     const stored = (type: ClassRef) => ({ ...type, field: { owner: cls, key } });
     if (typed?.type) typed.type = stored(typed.type);
@@ -653,7 +700,14 @@ function lowerWith(
           ? layouts[stated]
           : written;
     if (!declared || (declared.sort === 'string') !== !!methods.stringFields(cls)?.has(key))
-      return fail(node, 'Unsupported type of the field ' + key);
+      return fail(
+        node,
+        'Unsupported type of the field ' +
+          key +
+          (said?.items
+            ? `. Nothing checks that other code stores only ${said.items} in the array. Declare it as Array<${integers ? 'number' : 'float64'}>`
+            : ''),
+      );
     if (declared === number || capacity) methods.checkNumber(cls, key);
     if (declared.array) methods.checkContainer(cls, key, 'Array');
     if (declared.view) methods.checkContainer(cls, key, 'Float64Array');
@@ -663,14 +717,14 @@ function lowerWith(
   /** The value as one of the declared type. */
   function assigned(value: Typed, declared: Omit<Declared, 'class'>, node: ts.Node) {
     if (declared.sort !== 'object') return convert(value, declared.sort, node);
-    const { type, array, sequence, elements, view } = value.object ?? {};
+    const { type, array, sequence, elements, items, view } = value.object ?? {};
     const arrays = (array && !sequence && declared.array) || (view && declared.view);
     const [a, b] = arrays ? [elements, declared.elements] : [type, declared.type];
     const same = declared.union
       ? !!a && declared.union.some((other) => methods.sameType(a, other))
       : a && b
         ? methods.sameType(a, b) || (!arrays && methods.derives(a, b))
-        : arrays && a === b;
+        : arrays && a === b && items === declared.items;
     if (value.expr.kind === 'null' ? !declared.nullable : !same) fail(node, 'Expected the declared class');
     return value.expr;
   }
@@ -1034,11 +1088,13 @@ function lowerWith(
         return fail(node, 'Expected a constant index below a length that a precondition states');
       readsCell = node;
       if (kind === 'write') storesCell = node;
-      const type = object.object?.elements;
+      const { elements: type, items } = object.object!;
       const invariantClass = type && classOf(type, node);
       const declared: Declared = type
         ? { sort: 'object', type, ...(invariantClass && { class: invariantClass }) }
-        : number;
+        : items
+          ? numericType(items, node)
+          : number;
       const key = String(index);
       field(key, declared, node);
       if (!mode.inContract || inLoop(node))
@@ -1435,6 +1491,12 @@ function lowerWith(
         return { file, name: callee.getText() };
     }
 
+    /** The base class of the class with this code. */
+    function baseClass(node: ts.Node): ClassRef {
+      const cls = ts.isClassDeclaration(method.parent) && methods.above(method.parent);
+      return cls || fail(node, 'Cannot resolve the base class of ' + type.name);
+    }
+
     /** The callee is a method of an object, a class, or a top-level function. */
     function call(
       lowering: Lowering,
@@ -1458,22 +1520,28 @@ function lowerWith(
         if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
           fail(node, 'Method calls in the operand of ?? are unsupported here');
       const created = ts.isNewExpression(node) ? made(node) : undefined;
+      // `super(...)` runs the constructor of the base class on this object. It is lowered as for an object of that class.
+      const above = node.expression.kind === ts.SyntaxKind.SuperKeyword ? baseClass(node) : undefined;
       const receiver: Typed | undefined = created
         ? { sort: 'object', expr: { kind: 'new', loc: location(node) }, object: { type: created, path: fresh } }
-        : ts.isIdentifier(callee)
-          ? undefined
-          : callee.expression.kind === ts.SyntaxKind.SuperKeyword
-            ? getters.size
-              ? fail(node, 'A call through super is unsupported in a getter')
-              : self
-            : lowering.expression(callee.expression, scope, mode);
-      const cls = receiver ? receiver.object?.type : { file, name };
+        : above
+          ? self
+          : ts.isIdentifier(callee)
+            ? undefined
+            : callee.expression.kind === ts.SyntaxKind.SuperKeyword
+              ? getters.size
+                ? fail(node, 'A call through super is unsupported in a getter')
+                : self
+              : lowering.expression(callee.expression, scope, mode);
+      const cls = above ?? (receiver ? receiver.object?.type : { file, name });
       if (!cls) return fail(node, 'Expected an object with a known class');
-      const target = created
-        ? methods.creator(created, !ts.isIdentifier(callee))
-        : ts.isIdentifier(callee)
-          ? methods.helper(cls)
-          : methods.method(cls, callee.name.text, true, superUser(callee, method));
+      const target = above
+        ? methods.creator(above, false)
+        : created
+          ? methods.creator(created, !ts.isIdentifier(callee))
+          : ts.isIdentifier(callee)
+            ? methods.helper(cls)
+            : methods.method(cls, callee.name.text, true, superUser(callee, method));
       if (target === root) fail(node, 'Recursive method call');
       const before = lowered.find((body) => body.method === target);
       // Each class can declare the fields of an inherited method in its own way.
@@ -1727,11 +1795,14 @@ function lowerWith(
     }
 
     /** The fields that a class declares with a value. Parameters are not in scope there. */
-    function initializers(lowering: Lowering): Stmt[] {
-      return (declaration.parent as ts.ClassDeclaration).members.flatMap((member, i, members) => {
+    function initializers(lowering: Lowering, cls = declaration.parent as ts.ClassDeclaration): Stmt[] {
+      return cls.members.flatMap((member, i, members) => {
         if (!ts.isPropertyDeclaration(member) || isStaticMember(member)) return [];
         const { name, initializer } = member;
-        if (!ts.isIdentifier(name) || members.some((m, j) => j < i && m.name?.getText() === name.text))
+        if (
+          !(ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) ||
+          members.some((m, j) => j < i && m.name?.getText() === name.text)
+        )
           return fail(member, 'Expected a field with a name of its own');
         if (!initializer) return [];
         const nullable = nullableField(self, name.text, member, {}, 'write');
@@ -1884,6 +1955,15 @@ function lowerWith(
       }
       if (!ts.isExpressionStatement(node)) return;
       const effect = node.expression;
+      if (ts.isCallExpression(effect) && effect.expression.kind === ts.SyntaxKind.SuperKeyword) {
+        if (!constructs) fail(node, 'Expected super(...) in a constructor');
+        const base = methods.resolve(baseClass(node));
+        // The fields of a class get their values when the constructor of its base class has returned.
+        const made: Stmt[] = withoutConstructor(base, method.parent as ts.ClassDeclaration, effect)
+          ? initializers(lowering, withContracts(sources, base).copy)
+          : [{ kind: 'const', name: '#call' + temporaries++, expr: call(lowering, effect, scope, {}, true).expr, loc }];
+        return [...made, ...initializers(lowering)];
+      }
       if (ts.isPrefixUnaryExpression(effect) || ts.isPostfixUnaryExpression(effect))
         return store(lowering, effect, scope);
       // The value that the parameter has from the start. See `defaultOf`.
@@ -1924,7 +2004,11 @@ function lowerWith(
       refers,
       expression,
       statement,
-      ...(constructs && { initializers }),
+      // Those of a class with a base class run after `super(...)`.
+      ...(constructs && {
+        initializers: (lowering: Lowering) =>
+          hasBase(declaration.parent as ts.ClassDeclaration) ? [] : initializers(lowering),
+      }),
     };
     const constants = moduleConstants(declaration.getSourceFile(), checker);
     refuseFeatures(declaration, checker);

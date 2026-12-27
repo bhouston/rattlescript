@@ -30,6 +30,7 @@ import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
 import { numericRefinement, numericSort } from './numeric-refinement.js';
+import { asDeclared } from './property-origin.js';
 import { readKeys, type Keys } from './read-keys.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
@@ -86,41 +87,6 @@ function filled({ node, type, changed }: Member, checker: ts.TypeChecker): boole
   return (
     changed || checker.getNonNullableType(checker.getTypeFromTypeNode(given)) !== checker.getNonNullableType(type!)
   );
-}
-
-/** Whether a mapped type gives each property the type that it has, as in `{ [K in keyof T]: T[K] }` and `Pick`. */
-function keepsTypes({ typeParameter, nameType, type }: ts.MappedTypeNode, checker: ts.TypeChecker): boolean {
-  const named = (node: ts.TypeNode | undefined) =>
-    node && ts.isTypeReferenceNode(node) && !node.typeArguments
-      ? checker.getSymbolAtLocation(node.typeName)
-      : undefined;
-  if (nameType || !type || !ts.isIndexedAccessTypeNode(type)) return false;
-  if (named(type.indexType) !== checker.getSymbolAtLocation(typeParameter.name)) return false;
-  let keys = typeParameter.constraint;
-  // The parameter K of Pick<T, K extends keyof T>.
-  const parameter = named(keys)?.declarations?.[0];
-  if (parameter && ts.isTypeParameterDeclaration(parameter)) keys = parameter.constraint;
-  if (!keys || !ts.isTypeOperatorNode(keys) || keys.operator !== ts.SyntaxKind.KeyOfKeyword) return false;
-  const source = named(keys.type);
-  return !!source && source === named(type.objectType);
-}
-
-/**
- * Whether a property has the type that its declaration names. To TypeScript, uint8 and number are one type, so only the
- * way to the property shows it. The links are internal to TypeScript. Without them, a property of a mapped type counts
- * as changed.
- */
-export function asDeclared(property: ts.Symbol, checker: ts.TypeChecker): boolean {
-  type Links = {
-    containingType?: ts.Type;
-    mappedType?: { declaration: ts.MappedTypeNode };
-    syntheticOrigin?: ts.Symbol;
-  };
-  const { containingType, mappedType, syntheticOrigin } = (property as { links?: Links }).links ?? {};
-  // A property that TypeScript makes of those of a union or an intersection.
-  if (containingType) return false;
-  if (!mappedType) return !!property.valueDeclaration;
-  return !!syntheticOrigin && keepsTypes(mappedType.declaration, checker) && asDeclared(syntheticOrigin, checker);
 }
 
 /** The members of the object in a field. */

@@ -36,7 +36,7 @@ import {
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
-import { functionGiven, unreadParameter } from './read-keys.js';
+import { isCallable, pickedLocals, unreadParameter } from './read-keys.js';
 import type { CheckedFunction } from './module-scope.js';
 import {
   convert,
@@ -394,6 +394,9 @@ function objectsIn(lowering: Lowering, given: ts.Expression | undefined, shape: 
   });
 }
 
+const givenFunction = (input: string, name: string) =>
+  `${input} of ${name} can be a function, and this one could change something. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`;
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, declaration, fn, mutable } = lowering;
@@ -555,11 +558,12 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     const passed = passedTo(i);
     if (functionTypes[input]) return [];
     if (unreadInputs[i]) {
-      if (passed && !isUndefined(lowering, passed, scope) && !functionGiven(passed, checker))
-        fail(
-          passed,
-          `No check reads ${input} of ${target.fn.name}. Leave it out, or pass undefined or a function that is a parameter, as in options?.in`,
-        );
+      if (!passed || isUndefined(lowering, passed, scope)) return [];
+      const locals =
+        pickedLocals(passed, checker) ?? (isCallable(checker.getTypeAtLocation(passed)) ? undefined : [passed]);
+      // Nothing reads the values, but evaluating them can need a proof.
+      for (const local of locals ?? fail(passed, givenFunction(input, target.fn.name)))
+        unread.push(lowering.expression(local, scope, mode).expr);
       return [];
     }
     // A default also replaces undefined.
