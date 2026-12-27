@@ -4,13 +4,14 @@ title: Case studies
 
 # Case studies
 
-Five uses of RattleScript, from a small constructed example to a large existing codebase. Each one says what was checked, what failed and what was left unproved.
+Six uses of RattleScript, from a small constructed example to a large existing codebase. Each one says what was checked, what failed and what was left unproved.
 
 | Study                                            | Code                                                                                    | Result                                                                                                         |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [Checkout](checkout.md)                          | Five small functions written for this site                                              | Five planted bugs that a few ordinary tests miss, each with a counterexample and a verified fix                |
 | [Three.js](threejs.md)                           | An annotated fork of a real library                                                     | Wrong results when a method writes into its own input, and 610 of 3,909 eligible declarations (15.6%) verified |
 | [Five open-source projects](open-source.md)      | 50 small functions in date-fns, PixiJS, Hono, es-toolkit and Recharts, checked in place | None verified in its original file, 4 verified in a file of their own                                          |
+| [lodash](lodash.md)                              | An annotated fork of a real library                                                     | 80 of 478 functions verified, 33 of them resting on 8 trusted helpers, and nine changed lines of code          |
 | [A fixed library sample](#a-fixed-sample)        | Twelve functions from d3-ease, simple-statistics and lodash-es                          | Seven verified, four used unsupported constructs, no new upstream bugs                                         |
 | [RattleScript itself](#checking-its-own-helpers) | Arithmetic and validation helpers in this project                                       | 27 of 1,148 declarations verified                                                                              |
 

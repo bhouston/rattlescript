@@ -201,6 +201,24 @@ export class User {
     }
   });
 
+  test.each(["'./outer.js?x'", "'./outer.js#x'", "'./outer.js?x#y'", "'./%6futer.js'", '`./outer.js?v=${v}`'])(
+    'looks for the class in the file that %s loads',
+    async (name) => {
+      const files = (value: number) => ({
+        'inner.js': inner(),
+        'outer.js': "import { Inner } from './inner.js';\n" + outer(),
+        'user.js':
+          "import { Inner } from './inner.js';\n" +
+          user({ params: b, body: `b.n = ${value};` }) +
+          `export const load = (v) => import(${name});\n`,
+      });
+      for (const isolated of [true, false]) {
+        expect((await checkFiles(files(100), ['user.js'], isolated)).verified).not.toContain('User.m');
+        expect((await checkFiles(files(5), ['user.js'], isolated)).verified).toContain('User.m');
+      }
+    },
+  );
+
   test('can be broken in a loop that reaches other objects', async () => {
     const code = (value: string) => `/** @invariant this.n !== null */
 export class Node {

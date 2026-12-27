@@ -107,7 +107,7 @@ export function convert(
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
 const compareFirst = 'Compare it with null or undefined first';
-const testFirst = "Test its type first, as in typeof x === 'number'";
+export const testFirst = "Test its type first, as in typeof x === 'number'";
 /** Some operators run code of an object, and the others depend on the type. */
 export const untested = (operation: string) =>
   `${operation} is unsupported on a value of type unknown or any, or of a union such as string | number. ${testFirst}`;
@@ -190,6 +190,7 @@ export function scalar(
     const { sort, expr: operand } = expression(node.operand);
     const op = ts.tokenToString(node.operator);
     if (sort === 'object') fail(node, references);
+    if (sort === 'unknown' && op === '+') return { sort: 'float64', expr: convertAny(operand, 'float64') };
     if (sort === 'unknown') fail(node, untested(op!));
     if (isNullable(sort)) fail(node, `Expected a value for ${op}, got ${sort}. ${compareFirst}`);
     if (isGeneric(sort)) fail(node, opaque(op!, sort));
@@ -288,7 +289,8 @@ export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
 export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'object') fail(node, references);
-  if (value.sort === 'unknown' || (isNullable(value.sort) && value.kinds)) return anyText(value.expr, value.kinds);
+  if (value.sort === 'unknown' && !value.kinds) return convertAny(value.expr, 'string');
+  if (value.sort === 'unknown' || (isNullable(value.sort) && value.kinds)) return anyText(value.expr, value.kinds!);
   if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
   if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
@@ -309,8 +311,10 @@ export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, messag
 }
 
 export const textOnly = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
-/** The text of a value that can be anything. Oblige it to be no object, function or symbol, which could run code. */
-function anyText(operand: Expr, kinds: Kind[] = ['float64', 'string', 'boolean', 'bigint', 'null', 'undefined']): Expr {
+export const numberOnly =
+  'Conversion to number requires a number, boolean, null or undefined in a contract or a callback';
+/** The text of a value that has one of these kinds. */
+function anyText(operand: Expr, kinds: Kind[]): Expr {
   const { loc } = operand;
   const value: Expr = { kind: 'var', name: '__rattlescript_text', loc };
   const literal = (text: string): Expr => ({ kind: 'literal', value: text, loc });
@@ -335,11 +339,51 @@ function anyText(operand: Expr, kinds: Kind[] = ['float64', 'string', 'boolean',
       ]),
   ];
   // The last conversion obliges the value to have the only kind that is left.
-  const body = texts.reduceRight<Expr>(
+  return choice(operand, value, texts, as(last));
+}
+
+/** `Number(x)` or `String(x)` of a value that can be anything. Only the engine knows whether it can be an object here. */
+export function convertAny(operand: Expr, to: 'float64' | 'string'): Expr {
+  const { loc } = operand;
+  const value = operand.kind === 'var' ? operand : ({ kind: 'var', name: '__rattlescript_any', loc } as const);
+  const is = (of: string): Expr => ({ kind: 'test', test: 'typeof', of, operand: value, loc });
+  const as = (sort: Scalar): Typed => ({ sort, expr: { kind: 'convert', target: sort, operand: value, loc } });
+  const isNil = (nil: null | undefined): Expr => {
+    return { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: nil, loc }, loc };
+  };
+  const number = (n: number): Expr => ({ kind: 'literal', value: n, floating: true, loc });
+  const text = (sort: Scalar) =>
+    toText(as(sort), undefined!, () => {
+      throw new Error('Expected a scalar');
+    });
+  const last: Expr = { kind: 'coerce', to, operand: value, loc };
+  const results: [is: Expr, result: Expr][] =
+    to === 'string'
+      ? [
+          [is('string'), as('string').expr],
+          [is('boolean'), text('boolean')],
+          [is('bigint'), text('bigint')],
+          [{ kind: 'math', method: 'isSafeInteger', args: [value], loc }, text('float64')],
+          [isNil(null), { kind: 'literal', value: 'null', loc }],
+          [isNil(undefined), { kind: 'literal', value: 'undefined', loc }],
+        ]
+      : [
+          [is('number'), as('float64').expr],
+          [is('boolean'), { kind: 'conditional', test: as('boolean').expr, yes: number(1), else: number(0), loc }],
+          [isNil(null), number(0)],
+          [isNil(undefined), number(NaN)],
+        ];
+  return choice(operand, value, results, last);
+}
+
+/** The first of these results whose test holds for a value, which is evaluated once. */
+function choice(operand: Expr, value: Expr & { kind: 'var' }, results: [is: Expr, result: Expr][], last: Expr): Expr {
+  const { loc } = operand;
+  const body = results.reduceRight<Expr>(
     (other, [test, yes]) => ({ kind: 'conditional', test, yes, else: other, loc }),
-    as(last),
+    last,
   );
-  return { kind: 'binding', name: '__rattlescript_text', value: operand, body, loc };
+  return value === operand ? body : { kind: 'binding', name: value.name, value: operand, body, loc };
 }
 
 const kindOf = (base: Sort) => (numeric(base) ? 'number' : base);

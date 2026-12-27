@@ -16,6 +16,7 @@ import {
   parameterName,
   truth,
   untested,
+  convertAny,
   type Typed,
 } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -68,6 +69,7 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   const value = lowering.expression(arg!, scope, mode);
   const { sort, expr } = value;
   if (method === 'Boolean') return { sort: 'boolean', expr: truth(value, arg!, fail) };
+  if (sort === 'unknown' && method === 'Number') return { sort: 'float64', expr: convertAny(expr, 'float64') };
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   // A value of the type stays as it is, also NaN and -0.
   if (method === 'Number' ? numeric(sort) : !test && sort === 'bigint') return value;
