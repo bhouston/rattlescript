@@ -28,7 +28,7 @@ const fields = {
 };
 const params = { k: 'string', j: 'string', n: 'number', a: 'Node', b: 'Node', other: 'Cache', c: 'boolean' };
 /** A class with a map of each kind, and a method `m` with this contract and body. */
-const cache = (contract: string, body: string, { members = '', tags = '', before = '', init = '' } = {}) => `
+const cache = (contract: string, body: string, { members = '', before = '' } = {}) => `
 export class Node { constructor() { this.x = 0; } }
 ${before}
 export class Cache {
@@ -39,12 +39,14 @@ ${Object.entries(fields)
       `    /** @type {${type}} */\n    this.${name} = ${type[0] === '?' ? 'null' : `new ${/^\w+/.exec(type)![0]}()`};`,
   )
   .join('\n')}
-    this.count = 0;${init}
+    /** @type {Node} */
+    this.node = new Node();
+    this.count = 0;
   }
   /**
 ${Object.entries(params)
   .map(([name, type]) => `   * @param {${type}} ${name}\n`)
-  .join('')}${tags}${contract
+  .join('')}${contract
   .split('\n')
   .map((line) => `   * ${line.trim()}\n`)
   .join('')}   */
@@ -163,6 +165,21 @@ const wrong: [string, string, string][] = [
   ['the size through another type', '@ensures this.numbers.size === old(this.numbers.size)', 'this.names.add(k);'],
   ['another object with the map', '@requires !other.names.has(k)\n@ensures !other.names.has(k)', 'this.names.add(k);'],
   ['two objects that can be one', '@requires !this.nodes.has(b)\n@ensures !this.nodes.has(b)', 'this.nodes.set(a, a);'],
+  [
+    'a new map with a key that can be the same',
+    '@ensures !this.ids.has(j)',
+    'this.ids = new Map(); this.ids.set(k, n);',
+  ],
+  [
+    'a new map with an object that can be the same',
+    '@ensures !this.nodes.has(b)',
+    'this.nodes = new Map(); this.nodes.set(a, a);',
+  ],
+  [
+    'a new key in two maps',
+    '@ensures !other.nodes.has(this.node)',
+    'this.node = new Node(); this.nodes.set(this.node, a);',
+  ],
   ['a call that changes the map', '@ensures !this.names.has(k)', 'this.names.delete(k); this.put(j);'],
   ['an empty map', '@ensures this.ids.size === 0', ''],
   ['a missing key is not equal', '@requires !this.ids.has(k)\n@ensures this.ids.get(k) === n', ''],
@@ -371,6 +388,29 @@ export class Cache {
     expect(await check(text)).toMatchObject({ messages: [], verified: expect.arrayContaining(['Cache.add']) });
     const wrong = await check(text.replace('this.count = 1', 'this.count = -1'));
     expect(wrong.verified).not.toContain('Cache.add');
+  });
+
+  test('rejects a read of a map that the constructor does not set first', async () => {
+    const text = (before: string, after: string) => `
+export class C {
+  /** @type {Map<string, number>} */
+  m;
+  /** @ensures true */
+  constructor() { ${before} this.count = 0; ${after} }
+  /**
+   * @param {string} k
+   * @ensures this.m.has(k)
+   */
+  add(k) { this.m.set(k, 1); }
+}
+`;
+    const make = 'this.m = new Map();';
+    expect((await check(text('', make))).verified).toEqual(['C.constructor', 'C.add']);
+    expect((await check(text('', ''))).messages).toContainEqual(
+      expect.stringContaining('m can be undefined in a new C'),
+    );
+    const early = await check(text("this.m.set('a', 1);", make));
+    expect(early.verified).not.toContain('C.constructor');
   });
 
   test('knows a new map in a constructor', async () => {

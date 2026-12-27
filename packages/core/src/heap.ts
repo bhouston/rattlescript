@@ -171,6 +171,7 @@ export class Heap {
    */
   private apart(a: Place, b: Place, distinct = this.distinct): boolean {
     if (a.key?.sort === 'object' && b.key?.sort === 'object' && this.apart(a.key, b.key, distinct)) return true;
+    if (!a.index && a.z.eqIdentity(b.z)) return false;
     if (a.index)
       return a.z.eqIdentity(b.z) ? !!this.difference(a.index, b.index!) : distinct.includes(this.storage(a, b));
     if (distinct.includes(this.pair(a, b))) return true;
