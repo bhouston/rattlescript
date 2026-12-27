@@ -232,7 +232,7 @@ const isCallable = (type: ts.Type, checker: ts.TypeChecker): boolean =>
       (!type.getConstructSignatures().length &&
         !!checker
           .getPropertyOfType(type, 'apply')
-          ?.declarations?.some((d) => ts.isInterfaceDeclaration(d.parent) && /Function$/.test(d.parent.name.text)));
+          ?.declarations?.some((d) => ts.isInterfaceDeclaration(d.parent) && d.parent.name.text.endsWith('Function')));
 /** Whether a value of a type can be a function. The type any is trusted. */
 function canBeFunction(type: ts.Type, checker: ts.TypeChecker): boolean {
   if (type.isUnion()) return type.types.some((one) => canBeFunction(one, checker));
@@ -393,12 +393,12 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
     }
     if (ts.isPropertyAccessExpression(node)) {
       put(node.name.text, value);
-      return void add(node.name.text, value, node.expression);
+      return add(node.name.text, value, node.expression);
     }
     const key = checker.getTypeAtLocation(node.argumentExpression);
     if (key.flags & ts.TypeFlags.NumberLike) return;
     put(key.isStringLiteral() ? key.value : undefined, value, node);
-    if (key.isStringLiteral()) return void add(key.value, value, node.expression);
+    if (key.isStringLiteral()) return add(key.value, value, node.expression);
     const type = checker.getTypeAtLocation(value ?? node);
     const any = !!(type.flags & ts.TypeFlags.Any);
     // `o[k] = JSON.parse(text)` is trusted, unless the place is one for functions.
