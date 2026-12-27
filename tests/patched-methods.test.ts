@@ -349,4 +349,19 @@ export function one(a: T): number { return 1; }
   expect(await uses("import { type T } from './t.ts';")).toEqual(['one']);
   // Nothing loads the file.
   expect(await uses("import type { T } from './t.ts';")).toEqual(['one', 'Q.get']);
+  // Two files that share only the types of a third are not connected.
+  write('t.ts', 'export type T = number;\n');
+  write(
+    'q.ts',
+    `import { type T } from './t.ts';
+export class Q {
+  n: T = 0;
+  /** @ensures result >= 0 */
+  get(): number { return 1; }
+}
+`,
+  );
+  const other =
+    'class Other { get: () => number = () => 1; }\nexport function setup(o: Other): void { o.get = () => 2; }';
+  expect(await uses(`import { type T } from './t.ts';\n${other}`)).toContain('Q.get');
 });
