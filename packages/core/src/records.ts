@@ -489,8 +489,9 @@ export function reading(keys?: () => Keys): Reading {
 /** Why a key of an index signature that a function reads is not in the shape. */
 const refused = new WeakMap<Shape, Map<string, string>>();
 export const explain = (shape: Shape, reasons: Map<string, string>) => refused.set(shape, reasons);
+export const reasonOf = (shape: Shape, key: string) => refused.get(shape)?.get(key);
 export function refuseKey(node: ts.Node, shape: Shape, key: string) {
-  const reason = refused.get(shape)?.get(key);
+  const reason = reasonOf(shape, key);
   if (reason) unsupported(node, reason);
 }
 
