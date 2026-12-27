@@ -1455,6 +1455,14 @@ const p: Y<Y<Y<Y<B>>>> = q;`,
       'p.v.v.v.v',
     ],
     [
+      'a generic type below other types',
+      `interface X<T> { v: { t: T } }\ninterface Y<T> { v: { t: T } }
+const x = <T>(t: T): X<T> => ({ v: { t } });
+const q = x({ a: x({ a: x({ a: x(new <<Other|||B>>()) }) }) });
+const p: Y<{ a: Y<{ a: Y<{ a: Y<B> }> }> }> = q;`,
+      'p.v.t.a.v.t.a.v.t.a.v.t',
+    ],
+    [
       'thirty levels',
       `const q = ${'{ a: '.repeat(30)}new <<Other|||B>>()${' }'.repeat(30)};
 const p: ${'{ a: '.repeat(30)}B${' }'.repeat(30)} = q;`,
