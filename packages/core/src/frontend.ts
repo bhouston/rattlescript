@@ -229,7 +229,14 @@ import { awaited, checkAsync, isAsync, promiseType, resultAnnotation } from './l
 import { basename, relative } from 'node:path';
 import { classChain } from './class-fields.js';
 import ts from 'typescript';
-import { hasContractTag, readParts, trustedBodies, trustedBody, unreadCode } from './contract-expression.js';
+import {
+  hasContractTag,
+  invariantFirst,
+  readParts,
+  trustedBodies,
+  trustedBody,
+  unreadCode,
+} from './contract-expression.js';
 import type { TrustedDeclaration } from './assumptions.js';
 
 /** Whether code has a clause of a contract. */
@@ -1050,7 +1057,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     node,
     unsupportedStyle(node, checker) ??
       `Unsupported statement: ${ts.SyntaxKind[node.kind]}` +
-        (late ? '. Put requires, ensures and decreases first.' : ''),
+        (late ? '. Put requires, ensures and decreases first.' : called === 'invariant' ? '. ' + invariantFirst : ''),
   );
 }
 
