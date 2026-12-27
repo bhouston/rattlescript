@@ -275,7 +275,7 @@ export function numbers(xs: readonly unknown[]): unknown[] {
 - An array of any values can be passed to a function with a parameter `readonly T[]`. It cannot be passed as a `number[]`, although TypeScript accepts that for `any[]`. The check reports `Expected the name of a float64[] array`.
 - A [function of a package](contracts.md#contracts-of-packages) can take a `readonly unknown[]`, but not return an array of any values.
 - The proof knows nothing about the fields of an element, also after a cast. An element can be the array itself.
-- An array of arrays such as `unknown[][]`, and such an array in a record, a class or a function that [changes an object](rts.md#change-a-record), are unsupported.
+- An array of arrays such as `unknown[][]`, and such an array in an element of an array, a class or a function that [changes an object](rts.md#change-a-record), are unsupported. It can be [in a field of an object parameter](rts.md#read-an-array-in-a-field), and an argument then needs a field with elements of the same type.
 
 #### Convert a value of any type
 

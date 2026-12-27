@@ -184,11 +184,29 @@ test.each([
   ],
   // Where no value of any type can be, its arrays cannot be either.
   ['xs: readonly unknown[][]', 'return true;', 'found an array of unknown'],
-  ['x: { readonly xs: readonly unknown[] }', 'return x.xs.length >= 0;', 'An array in a field is unsupported'],
 ])('refuses f(%s) { %s }', async (params, body, message) => {
   const { verified, messages } = await check(f(params, body));
   expect(verified).not.toContain('f');
   expect(messages.join('\n')).toContain(message);
+});
+
+test('reads such an array in a field, and converts no other array to it', async () => {
+  const { verified, messages } = await check(`
+interface U { readonly xs: readonly unknown[] }
+/** @requires o.xs.length > 0
+ * @ensures Object.is(result, o.xs[0]) */
+export function head(o: U): unknown { return o.xs[0]; }
+/** @requires o.xs.length > 0
+ * @ensures result === o.xs[0] */
+export function same(o: U): unknown { return o.xs[0]; }
+/** @requires o.xs.length > 0
+ * @ensures true */
+export function pass(o: { readonly xs: readonly number[] }): unknown { return head(o); }
+`);
+  expect(verified).toEqual(['head']);
+  expect(messages).toHaveLength(2);
+  expect(messages).toContain('Postcondition failed');
+  expect(messages.join()).toContain('The elements of the argument need values of type unknown');
 });
 
 test('refuses a trusted function that can change such an array, and methods with one', async () => {
