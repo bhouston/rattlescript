@@ -477,6 +477,8 @@ export interface Reading {
   all?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
+  /** In an element of an array, the fields with an array whose length can be read. */
+  lengths?: () => Set<string>;
 }
 
 export function reading(keys?: () => Keys): Reading {
@@ -504,7 +506,7 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
@@ -539,6 +541,7 @@ function shapeOf(
             ...(all && { all }),
             ...(inner && { keys: inner }),
             ...(arrays && { arrays }),
+            ...(lengths && { lengths }),
           },
           all,
           key,
@@ -684,13 +687,21 @@ function recordField(
   const numericType = numericAnnotationName(written, checker);
   const sort = numericSort(numericType);
   if (sort) return { name, sort: admit(sort), ...refined(numericType), ...mark };
-  const nested = shapeOf(
-    written ? members(written, checker) : membersIn(member, checker),
-    value,
-    checker,
-    policy,
-    reading && names ? { ...reading, arrays: false } : reading,
-  );
+  const whole = member.type ?? checker.getTypeFromTypeNode(propType);
+  const list = names ? presentType(propType, checker) : propType;
+  const array = written ? !!arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole));
+  // An array inside an element is an object of which only the length is known.
+  const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
+  const nested =
+    array && reading?.lengths?.().has(name)
+      ? length
+      : shapeOf(
+          written ? members(written, checker) : membersIn(member, checker),
+          value,
+          checker,
+          policy,
+          reading && names ? { ...reading, arrays: false } : reading,
+        );
   if (nested && names) {
     const nil = admit('boolean');
     if (!isNullable(nil) || defaulted)
@@ -698,16 +709,11 @@ function recordField(
     return { name, sort: nested, nil, ...mark };
   }
   if (nested) return { name, sort: nested };
-  const whole = member.type ?? checker.getTypeFromTypeNode(propType);
-  const list = names ? presentType(propType, checker) : propType;
-  if (
-    reading?.arrays &&
-    (written ? arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole)))
-  ) {
-    const array = written
+  if (array && reading?.arrays) {
+    const elements = written
       ? arrayField(list!, propType, checker, policy)
       : filledArray(member, propType, checker, policy);
-    return { name, ...array, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
+    return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
   const refuseHidden = () => {
     const from = [...(member.from ?? []), propType];
@@ -1072,6 +1078,7 @@ export function elementShape(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
+  lengths?: () => Set<string>,
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
@@ -1080,7 +1087,7 @@ export function elementShape(
   const nil = nilOf(given);
   const missing = nil.null || nil.undefined;
   const present = missing ? presentType(element, checker) : element;
-  const shape = recordShape(present, checker, policy);
+  const shape = recordShape(present, checker, policy, { ...reading(), ...(lengths && { lengths }) });
   if (shape && missing) return maybeElement(elementFields(shape, element), nullable('boolean', nil) as Nullable);
   if (shape) return elementFields(shape, element);
   if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;

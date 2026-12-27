@@ -572,7 +572,6 @@ test.each([
   ['const u = us[0]; return (u as { readonly kind: "a"; readonly n: uint8 }).n;', 'Unsupported expression'],
   ['const u = us[0]; return "n" in u ? u.n : 0;', 'The operator in is supported only for a lookup table'],
   ['return ms[0].kind === "a" ? ms[0].v : 0;', 'In a union, give this field the same scalar type in each member'],
-  ['return ts[0].tags.length;', 'An array in a field can be read only in a parameter that is always one plain object'],
   [
     'return ts[0].tags[0].length;',
     'An array in a field can be read only in a parameter that is always one plain object',

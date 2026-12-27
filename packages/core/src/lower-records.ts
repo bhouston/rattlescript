@@ -211,6 +211,8 @@ export function optionalPath(
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
   const key = lowering.isMap(parent) ? entryField(node) : literalKey(node);
+  if (key === undefined && lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression)))
+    return fail(node, 'Only the length of an array inside an element can be read. Pass the array as a parameter');
   if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);

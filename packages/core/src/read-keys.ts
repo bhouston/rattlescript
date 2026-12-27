@@ -190,6 +190,33 @@ function passedOn(node: ts.Expression, checker: ts.TypeChecker): boolean {
 }
 
 /**
+ * The names of the fields whose length a function or one that it calls reads, as in `order.items.length`, also by
+ * another name of the field.
+ */
+export function lengthsRead(fn: ts.Node, checker: ts.TypeChecker): Set<string> {
+  const found = new Set<string>();
+  const seen = new Set<ts.Node>();
+  const nameField = (node: ts.Expression): void => {
+    if (wrapped(node)) return nameField(node.expression);
+    if (ts.isPropertyAccessExpression(node)) found.add(node.name.text);
+    const d = ts.isIdentifier(node) && valueSymbol(node, checker)?.valueDeclaration;
+    if (d && ts.isBindingElement(d)) found.add((d.propertyName ?? d.name).getText());
+    if (d && ts.isVariableDeclaration(d) && d.initializer && !ts.isIdentifier(d.initializer)) nameField(d.initializer);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'length') nameField(node.expression);
+    const target = ts.isCallExpression(node) && called(node, checker);
+    if (target && !seen.has(target)) {
+      seen.add(target);
+      visit(target);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(fn);
+  return found;
+}
+
+/**
  * The keys that a function reads from a parameter, also in its contracts, by other names and in the functions that it
  * passes the object to. A read that this leaves out is an error, because it has no input.
  */

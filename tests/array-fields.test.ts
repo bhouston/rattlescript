@@ -218,7 +218,6 @@ export function f(order: Order): number { drain(order); return order.items.lengt
 );
 
 test.each([
-  ['orders: Order[]', 'return orders[0]!.items.length;', 'An array in a field can be read only in a parameter'],
   ['box: { orders: Order[] }', 'return box.orders[0]!.items.length;', 'An array in a field can be read only in a'],
   ['order: Order | null', 'return order ? order.items.length : 0;', 'An array in a field can be read only in a'],
   [
@@ -570,5 +569,57 @@ test.each([
   const found = await messages(`import { ensures } from '@rattlescript/core';
 ${missing}
 export function f(${params}): number { ensures((r: number) => r >= -1); ${body} }`);
+  expect(found).toContain(message);
+});
+
+const orders = `interface Item { price: number } interface Order { id: number; items: Item[] } interface Loose { items?: string[] | null }
+function first(o: readonly Order[]): number { requires(o.length > 0); ensures((r: number) => r === o[0]!.items.length); return o[0]!.items.length; }
+`;
+test('the length of an array inside an element', async () => {
+  const one = '[[{ id: 1, items: [{ price: 1 }] }]]';
+  const none = '[[{ id: 1, items: [] }]]';
+  const read = (name: string, body: string, ensures: string, breaks?: string, type = 'Order') => ({
+    name,
+    params: `o: readonly ${type}[]`,
+    result: 'number',
+    requires: 'o.length > 0',
+    ensures,
+    body,
+    ...(breaks && { breaks }),
+  });
+  await runCases(`import { ensures, requires, invariant } from '@rattlescript/core';\n${orders}`, [
+    read('rightRead', 'return o[0]!.items.length;', 'r === o[0]!.items.length && r >= 0'),
+    read('rightAlias', 'const { items } = o[0]!; return items.length;', 'r === o[0]!.items.length'),
+    read('rightCall', 'return first(o);', 'r === o[0]!.items.length'),
+    // One object has one length.
+    read('rightSame', 'return o[0]! === o.at(-1)! ? o[0]!.items.length - o.at(-1)!.items.length : 0;', 'r === 0'),
+    read('rightFilter', 'return o.filter((x) => x.items.length > 0).length;', 'r <= o.length'),
+    read(
+      'rightLoop',
+      'for (const x of o) if (x.items.length > 0) return 1; return 0;',
+      '(r === 1) === o.some((x) => x.items.length > 0)',
+    ),
+    read('rightMissing', 'return o[0]!.items?.length ?? -1;', 'r >= -1', undefined, 'Loose'),
+    read('wrongEmpty', 'return o[0]!.items.length;', 'r > 0', none),
+    read('wrongOther', 'return o.at(-1)!.items.length;', 'r === o[0]!.items.length', `[[...${one}[0], ...${none}[0]]]`),
+    read('wrongCall', 'return first(o);', 'r === 0', one),
+    read('wrongMissing', 'return o[0]!.items!.length;', 'r >= 0', '[[{}]]', 'Loose'),
+    read('wrongFalse', 'return o[0]!.items.length;', 'false', none),
+  ]);
+}, 60_000);
+
+test.each([
+  ['return o[0]!.items.length > 0 ? o[0]!.items[0]!.price : 0;', 'Only the length of an array inside an element'],
+  ['const n = o[0]!.items.length; for (const x of o[0]!.items) return n; return 0;', 'for...of is only supported'],
+  ['const n = o[0]!.items.length; o[0]!.items.push({ price: 1 }); return n;', 'push is supported only on a local'],
+  ['const n = o[0]!.items.length; o[0]!.items = []; return n;', 'is changed here'],
+  [
+    'const xs: Item[] = []; const q: Order[] = [{ id: 1, items: xs }]; xs.push({ price: 1 }); return first(q);',
+    'The elements of the argument need a field items.length',
+  ],
+])('an array inside an element: %s is rejected', async (body, message) => {
+  const found = await messages(`import { ensures, requires } from '@rattlescript/core';
+${orders}
+export function f(o: Order[]): number { requires(o.length > 0); ensures((r: number) => r >= 0); ${body} }`);
   expect(found).toContain(message);
 });
