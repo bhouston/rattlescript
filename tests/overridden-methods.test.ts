@@ -1478,7 +1478,7 @@ const p: ${'{ a: '.repeat(30)}B${' }'.repeat(30)} = q;`,
 
   // Each step makes a new type, so without a limit the comparison does not end.
   const steps = (names: string, own: string) =>
-    [...names]
+    Array.from(names)
       .map((n, i) => `${n}: ${own}<${['T[]', '{ t: T }', 'Set<T>', '[T, T]', 'Map<string, T>'][i]}>;`)
       .join(' ');
   test.each(['abc', 'abcde'])(
