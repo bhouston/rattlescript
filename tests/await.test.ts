@@ -83,6 +83,44 @@ export const none = async (): Promise<bigint> => next(0n);`;
   expect(messages).toEqual(['Precondition failed calling next']);
 });
 
+test('an async function that returns nothing can return the promise of a call that gives nothing', async () => {
+  const step = `
+/** @requires x > 0n */
+export async function step(x: bigint): Promise<void> { await null; }
+/** @requires x > 0n */
+export const later = async (x: bigint): Promise<void> => step(x);
+export const waits = async (): Promise<void> => await later(1n);
+export async function returns(x: bigint): Promise<void> {
+  if (x > 0n) return step(x);
+  try { return await later(2n); } catch { return; }
+}
+/** @requires o.x > 0n
+ * @ensures old(o.x) > 0n */
+export async function held(o: { x: bigint }): Promise<void> { return step(o.x); }`;
+  const good = await check(step);
+  expect(good.messages).toEqual([]);
+  expect(good.verified).toEqual(['step', 'later', 'waits', 'returns', 'held']);
+  const wrong = await check(`${step}
+export const zero = async (): Promise<void> => step(0n);
+export async function none(x: bigint): Promise<void> { return await later(x); }
+/** @requires o.x > 0n */
+export async function changed(o: { x: bigint }): Promise<void> { await null; return step(o.x); }`);
+  expect(wrong.verified).toEqual(good.verified);
+  expect(wrong.messages).toEqual(['step', 'later', 'step'].map((name) => `Precondition failed calling ${name}`));
+});
+
+test.each([
+  [
+    'export async function f(): Promise<void> { try { return g(); } catch { return; } }',
+    'return g() in a try statement does not wait for the promise, so a catch does not see its rejection. Write return await g()',
+  ],
+  ['export const f = async (): Promise<void> => log();', 'Return value does not match the function return type'],
+  ['export const f = async (): Promise<void> => void g();', 'Return value does not match the function return type'],
+])('a returned value that is no awaited promise is refused where nothing is returned: %s', async (code, message) => {
+  const source = `export async function g(): Promise<void> { await null; }\nexport function log(): void {}\n${code}`;
+  expect(await check(source)).toMatchObject({ verified: ['g', 'log'], messages: [message] });
+});
+
 test('an async arrow function forgets the objects of its caller at an await', async () => {
   const source = (value: string) => `
 /** @ensures result === old(o.x) */
@@ -111,8 +149,34 @@ export const f = async (x) => ${result};`;
     const wrong = await verify([fixture(source('x + 1n'), 'js')], { isolated });
     expect(wrong).toMatchObject({ verified: [], diagnostics: [{ message: 'Postcondition failed' }] });
   }
-  const typed = '/** @type {(x: bigint) => Promise<bigint>} */\nexport const f = async (x) => x;';
-  expect((await check(typed, 'js')).messages).toEqual([expect.stringContaining('Unsupported type on f')]);
+});
+
+test('an async arrow function can take its types from the constant', async () => {
+  const source = (type: string, ensures: string) => `
+type F = ${type};
+/** @ensures ${ensures} */
+export const f: F = async (x) => x + 1n;
+/** @ensures result === 2n */
+export async function g(): Promise<bigint> { return await f(1n); }`;
+  const type = '(x: bigint) => Promise<bigint>';
+  expect(await check(source(type, 'result === x + 1n'))).toMatchObject({ verified: ['f', 'g'], messages: [] });
+  const wrong = await check(source(type, 'result === x + 2n'));
+  expect(wrong.verified).not.toContain('f');
+  expect(wrong.messages).toContain('Postcondition failed');
+  expect(await run(source(type, 'true'), 'f').f(1n)).toBe(2n);
+  const js = (ensures: string) => `/** @type {${type}}\n * @ensures ${ensures} */\nexport const f = async (x) => x;`;
+  expect(await check(js('result === x'), 'js')).toMatchObject({ verified: ['f'], messages: [] });
+  expect(await check(js('result > x'), 'js')).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('the numeric type of a promise in the type of a constant is checked', async () => {
+  const f = (fn: string) =>
+    `import type { uint8 } from '@rattlescript/core';\nexport const f: (x: number) => Promise<uint8> = ${fn};`;
+  expect(await check(f('async (x) => 255'))).toMatchObject({ verified: ['f'], messages: [] });
+  expect((await check(f('async (x) => 256'))).messages).toEqual(['Return type invariant failed: uint8']);
+  expect((await check(f('async (x: number): Promise<number> => 256'))).messages).toEqual([
+    'The function does not state this type, so uint8 has no effect here. Write it on the function',
+  ]);
 });
 
 const positive = `
@@ -1171,9 +1235,9 @@ test.each([
   ['then in a return', wrap('return p.then(() => 1);'), 'Unsupported library method Promise.then'],
   ['for await', wrap('for await (const x of [p]) return 1; return 1;'), 'for await is unsupported'],
   [
-    'an async arrow function with a type on the constant',
-    'export const f: (x: number) => Promise<number> = async (x) => x;',
-    'Write the types of an async arrow function on its parameters and its result, as in async (x: number): Promise<number> => ...',
+    'an async arrow function in a constant whose type gives another result',
+    'export const f: (x: number) => PromiseLike<number> = async (x) => x;',
+    'Write the result type of an async function as Promise<T>',
   ],
   [
     'an async function inside a function',
@@ -1242,6 +1306,11 @@ test.each([
   [
     'overloads of an async function',
     'export async function f(x: number): Promise<number>;\nexport async function f(x: string): Promise<string>;\n/** @ensures true */\nexport async function f(x: number | string): Promise<number | string> { return x; }',
+    'Overloads are unsupported on an async function. Write one signature',
+  ],
+  [
+    'an @overload tag of an async arrow function',
+    '/**\n * @overload\n * @param {number} x\n * @returns {Promise<number>}\n */\n/** @param {number} x\n * @returns {Promise<number>}\n * @ensures true */\nexport const f = async (x) => x; // class C',
     'Overloads are unsupported on an async function. Write one signature',
   ],
   [

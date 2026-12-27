@@ -204,6 +204,7 @@ import {
   setElement,
   type Policy,
 } from './declared-sorts.js';
+import { constantType, parameterType, resultType, returnType } from './signature-types.js';
 import { isLemma, isNative, proofOnly, refinement } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import {
@@ -235,6 +236,7 @@ import {
   checkAsync,
   checkNarrow,
   checkPostcondition,
+  fulfilled,
   isAsync,
   promiseAll,
   promiseType,
@@ -267,9 +269,11 @@ export const statesContract = (node: ts.Node, checker: ts.TypeChecker) =>
   contracted(node, checker) ||
   hasContractTag(topLevel(node)) ||
   ((ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
-    [node.type ?? ts.getJSDocReturnType(node), ...node.parameters.map((p) => p.type ?? ts.getJSDocType(p))].some(
-      (type) => type && namesRange(type, checker),
-    ));
+    [
+      constantType(node, checker)?.type,
+      resultType(node, checker),
+      ...node.parameters.map((p) => parameterType(p, checker)),
+    ].some((type) => type && namesRange(type, checker)));
 
 /** What a top-level statement is, for one that no check covers. */
 function unsupportedStatement(node: ts.Node, native: boolean) {
@@ -843,6 +847,20 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
 
+/** `return e` in a function that returns nothing. Only a promise can be `e`, and the function waits for it like `await e;`. */
+function returnedNothing(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
+  const { checker, declaration } = lowering;
+  const waited = ts.isAwaitExpression(unwrap(value)) || fulfilled(checker.getTypeAtLocation(value), checker);
+  if (!isAsync(declaration) || !waited) fail(value, 'Return value does not match the function return type');
+  return [awaitedStatement(lowering, value, scope, loc), complete(loc)];
+}
+
+/** Lower an `await` or a returned promise whose value nothing reads. */
+function awaitedStatement(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt {
+  const { expr } = lowering.expression(value, scope, executable, { statement: true });
+  return { loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr };
+}
+
 /** Whether a return without a value is one of the results that the type of the function admits. */
 const omits = ({ fn, nullable: allowed }: Lowering) =>
   fn.recordResult
@@ -978,7 +996,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (ts.isReturnStatement(node)) {
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
-    if (returnsVoid || !node.expression) fail(node, 'Return value does not match the function return type');
+    if (returnsVoid && node.expression) return returnedNothing(lowering, node.expression, scope, loc);
+    if (!node.expression) fail(node, 'Return value does not match the function return type');
     const value = node.expression;
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
@@ -1012,10 +1031,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);
-  if (update && ts.isAwaitExpression(update)) {
-    const { expr } = lowering.expression(update, scope, executable, { statement: true });
-    return [{ loc, kind: 'const', name: `#await:${loc.line}:${loc.column}`, expr }];
-  }
+  if (update && ts.isAwaitExpression(update)) return [awaitedStatement(lowering, update, scope, loc)];
   let assigned: Stmt[] | undefined;
   const lower = () => (assigned = update && assign(lowering, update, node, scope)) ?? [];
   const changes = update && ts.isBinaryExpression(update) ? unnamed(lowering, update.right, scope, lower) : lower();
@@ -1093,7 +1109,7 @@ const plainNumbers = ({ fn, declaration }: Signature, checker: ts.TypeChecker) =
       if (!ts.isIdentifier(parameter.name)) return [];
       const name = parameter.name.text;
       const input = fn.params.find((p) => p.name === name);
-      const annotation = parameter.type ?? ts.getJSDocType(parameter);
+      const annotation = parameterType(parameter, checker);
       return input?.sort === 'float64' && !numericAnnotationName(annotation, checker) ? name : [];
     }),
   );
@@ -1252,7 +1268,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (!fn.trusted)
     for (const parameter of declaration.parameters)
       if (!isDestructured(parameter)) {
-        const type = parameter.type ?? ts.getJSDocType(parameter);
+        const type = parameterType(parameter, checker);
         const rules = schemaRequires(type, parameterName(parameter, true).text, checker);
         signature.preconditions += rules.length;
         fn.requires.push(...rules);
@@ -1262,22 +1278,21 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const input = fn.params.find((p) => p.name === name);
-    const required = lowering.obligation(parameter.type ?? ts.getJSDocType(parameter), name, parameter, input?.sort);
+    const required = lowering.obligation(parameterType(parameter, checker), name, parameter, input?.sort);
     if (required) {
       fn.requires.push(required.expr);
       if (input) input.refinement = required.refinement;
     }
   }
   const resultName = '#return';
-  const guarantee = lowering.obligation(
-    resultAnnotation(declaration),
-    resultName,
-    resultAnnotation(declaration) ?? declaration,
-    fn.arrayResult ?? fn.sort,
-  );
+  const annotation = resultAnnotation(declaration, checker);
+  // The type of a constant can stand in another file.
+  const inConstant = resultType(declaration, checker) === constantType(declaration, checker)?.result;
+  const at = inConstant ? declaration : annotation!;
+  const guarantee = lowering.obligation(annotation, resultName, at, fn.arrayResult ?? fn.sort);
   if (guarantee) fn.ensures.push({ result: resultName, ...guarantee });
   for (const { name, sort, refinement: type } of fn.fields ?? []) {
-    const expr = type && numericRefinement(type, resultName + '.' + name, location(declaration.type!), false, sort);
+    const expr = type && numericRefinement(type, resultName + '.' + name, location(at), false, sort);
     if (expr) fn.ensures.push({ result: resultName, expr, refinement: type });
   }
   if (fn.recordResult)
@@ -1327,7 +1342,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             name: '#default:' + i,
             expr: lowering.expected(parameter.initializer, methods ? before(i) : new Map(), contract, sort),
           },
-          parameter.type ?? ts.getJSDocType(parameter),
+          parameterType(parameter, checker),
           '#default:' + i,
           parameter.initializer,
           sort,
@@ -1337,8 +1352,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   if (methods?.initializers) fn.body.push(...methods.initializers(lowering));
   const locals = new Map(params);
   if (!ts.isBlock(implementation)) {
-    if (returnsVoid) fail(implementation, 'Return value does not match the function return type');
-    fn.body.push(...returned(lowering, implementation, locals, location(implementation)));
+    const result = returnsVoid ? returnedNothing : returned;
+    fn.body.push(...result(lowering, implementation, locals, location(implementation)));
     return;
   }
   let inPrologue = true;
@@ -1473,7 +1488,7 @@ function checkTrusted(node: CheckedFunction, checker: ts.TypeChecker, library: L
   if (signature && checker.getTypePredicateOfSignature(signature))
     fail(node, 'type predicates are unsupported. Return a boolean instead');
   for (const p of node.parameters) {
-    if (arrayType(p.type ?? ts.getJSDocType(p), checker)?.readonly === false)
+    if (arrayType(parameterType(p, checker), checker)?.readonly === false)
       fail(p, `it can change the array ${p.name.getText()}. Only readonly array parameters are supported`);
     const changed = changedCollection(p, checker);
     if (changed) fail(p, `it can change the ${changed} ${p.name.getText()}. Declare it as Readonly${changed}`);
@@ -1821,13 +1836,16 @@ export function lower(
           checker.getSymbolAtLocation(node.expression)?.declarations?.some((d) => d.getSourceFile() === file)
         )
           return;
-        if (inertArrowBinding(item) && !arrowBinding(item))
-          fail(
-            item,
-            isAsync(item.initializer) && !isNative(file)
-              ? `Unsupported type on ${item.name.text}. Write the types of an async arrow function on its parameters and its result, as in async (x: number): Promise<number> => ...`
-              : 'Unsupported top-level arrow declaration',
-          );
+        if (inertArrowBinding(item) && !arrowBinding(item)) {
+          const given = constantType(item.initializer, checker);
+          if (!given) fail(item, 'Unsupported top-level arrow declaration');
+          const { problem, type } = given;
+          if (problem)
+            fail(
+              type,
+              `The checker cannot read the types of ${item.name.text} from the type of the constant, because ${problem}. Write the types on the function instead, ${item.type ? 'as in const f = (x: number): number => x' : 'with @param and @returns'}`,
+            );
+        }
         if (ts.isTypeAliasDeclaration(node) && refinement(file, node.name.text)) {
           aliases.push(node);
           return;
@@ -1949,8 +1967,8 @@ export function lower(
             ? true
             : forceMixed === 'arrays'
               ? !declaredName(name).includes('$') &&
-                (node.parameters.some((p) => array(p.type ?? ts.getJSDocType(p), 'parameter')) ||
-                  array(node.type ?? ts.getJSDocReturnType(node)))
+                (node.parameters.some((p) => array(parameterType(p, checker), 'parameter')) ||
+                  array(resultType(node, checker)))
               : forceMixed,
         );
         const ranged = general.floating ? rangedParameters(node, checker) : [];
@@ -1969,7 +1987,7 @@ export function lower(
           if (isDestructured(param)) {
             firstOrder(param, 'Object patterns');
             const { name, initializer } = param;
-            const type = param.type ?? ts.getJSDocType(param);
+            const type = parameterType(param, checker);
             const bound = patternShape(name, type, checker, numericPolicy);
             const shape = (trusted ? packageRecord(param, type, checker, numericPolicy) : undefined) ?? bound;
             const constantDefault = (value: ts.Expression): boolean =>
@@ -2002,7 +2020,7 @@ export function lower(
           }
           if (taken.has(id)) fail(param, 'Duplicate parameter');
           taken.add(id);
-          const type = param.type ?? ts.getJSDocType(param);
+          const type = parameterType(param, checker);
           if (param.questionToken && (callbackContext || increasingCallback(param.type, checker, !!callbackContext)))
             fail(param, onlyScalars);
           if (callbackContext && param === node.parameters[2]) continue;
@@ -2132,7 +2150,7 @@ export function lower(
         if (callbackContext && !callback) fail(node, 'Expected a GrowingStep callback');
         const signature = checker.getSignatureFromDeclaration(node);
         if (!signature) return fail(node, 'Missing function signature');
-        const declared = checker.getReturnTypeOfSignature(signature);
+        const declared = returnType(node, checker);
         const result = (isAsync(node) && checker.getAwaitedType(declared)) || declared;
         const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
@@ -2145,9 +2163,11 @@ export function lower(
         )
           fail(node, 'Expected a lemma with scalar or array parameters and a void return type');
         if (returnsVoid && proofOnly(node) && !lemma) fail(node, 'Specifications require a scalar result');
-        const fields = uncallable ? undefined : recordFields(node.type, checker, numericPolicy.defaultSort, fail);
+        // Only inline type syntax declares record fields.
+        const own = ts.getJSDocReturnType(node) ? node.type : resultType(node, checker);
+        const fields = uncallable ? undefined : recordFields(own, checker, numericPolicy.defaultSort, fail);
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
-        const written = resultAnnotation(node);
+        const written = resultAnnotation(node, checker);
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult = uncallable
           ? undefined
@@ -2167,7 +2187,7 @@ export function lower(
         );
         const recordsResult = first ? recordResult(node, result, checker, numericPolicy) : undefined;
         // TypeScript accepts any object here, but only inline type syntax declares record fields.
-        const returnTag = !node.type && !arrayResult && !recordsResult && ts.getJSDocReturnTag(node);
+        const returnTag = !own && !arrayResult && !recordsResult && ts.getJSDocReturnTag(node);
         if (returnTag && result.getProperties().length && result.symbol?.flags & ts.SymbolFlags.TypeLiteral)
           fail(returnTag, literalResult);
         const sort =
