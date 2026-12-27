@@ -285,6 +285,23 @@ describe('the invariant of a base class', () => {
     expect((await check(declared('-5'))).messages).toHaveLength(1);
   });
 
+  // The comment makes Derived a class with contracts, but nothing checks a member of a class whose base is not found.
+  test.each([
+    ['a constant', 'const Alias = Base;\n', 'Alias'],
+    ['parentheses', '', '(Base)'],
+  ])('cannot be used if a subclass names it through %s and stores in its field', async (_, before, name) => {
+    const source = (stored: string) =>
+      `${base}${before}// Keeps the @invariant of Base.\nexport class Derived extends ${name} {\n  poke(): void { this.x = ${stored}; }\n}\n`;
+    const report = await check(source('-5'));
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join('\n')).toMatch(
+      /Cannot use the invariant of Base, because field x is changed in line 1[12] of main\.ts by code that is not checked/,
+    );
+    const object = new (run(source('-5'), 'Derived').Derived)(0);
+    object.poke();
+    expect(object.get()).toBe(-5);
+  });
+
   test('can be used beside a class expression that extends another class or has no members', async () => {
     const other = `export class Other {\n  y: number = 0;\n}\nexport const Low = class extends Other {\n  poke(): void { this.y = -5; }\n};\nexport const Same = class extends Base {};\n`;
     expect((await check(base + other)).verified).toEqual(checkedBase);
