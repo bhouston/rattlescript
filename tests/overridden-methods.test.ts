@@ -872,6 +872,25 @@ export class H {
     ['a conditional', 'const X: typeof B = Date.now() > 0 ? <<Other|||B>> : B;\nclass E extends X {}'],
     ['a mixin', 'const mix = (X: typeof B) => class extends X {};\nclass E extends mix(<<Other|||B>>) {}'],
     [
+      'a mixin that names its class first',
+      'function mix(X: typeof B) { class M extends X {} return M; }\nclass E extends mix(<<Other|||B>>) {}',
+    ],
+    [
+      'an arm that is a class of the language',
+      'const X = (Date.now() < 0 ? Date : <<Other|||B>>) as typeof B;\nclass E extends X {}',
+      ' ',
+    ],
+    [
+      'a mixin with a type for this',
+      'function mix(this: void, X: typeof B, Y: typeof B) { return class extends X {}; }\nclass E extends mix(<<Other|||B>>, B) {}',
+      '. The code does not show which class mix(Other, B) is, the base of E',
+    ],
+    [
+      'a mixin of an object with the type of another one',
+      'const all = { mix: (X: typeof B) => class extends X {} };\nconst o: typeof all = { mix: () => class extends <<Other|||B>> {} };\nclass E extends o.mix(B) {}',
+      '. The code does not show which class o.mix(B) is, the base of E',
+    ],
+    [
       'a function that ignores its argument',
       'function mix(X: typeof B) { return class extends (<<Other|||X>> as typeof B) {}; }\nclass E extends mix(B) {}',
     ],
@@ -899,7 +918,7 @@ export class H {
     expect(uses(verified)).toEqual([]);
     expect(messages.join('\n')).toContain('must be an object made with new, not a value of type E');
     expect(messages.join('\n')).toContain(unseen);
-    if (!unseen.includes('does not show'))
+    if (!unseen.startsWith('. The') && unseen !== ' ')
       expect(uses((await check({ 'a.ts': right })).verified)).toEqual(['H.f', 'H.g']);
     const apart = { 'b.ts': `import { B, H } from './a.js';\n${twins(other + code + use)[0]}` };
     for (const files of [
@@ -943,6 +962,8 @@ export class H {
     ['a member of the global object', 'globalThis.GX = B;', 'globalThis.GX'],
     ['a member of a global that the files do not set', '', 'globalThis.lib.GX'],
     ['a member of a built-in object', 'Reflect.GX = B;', 'Reflect.GX'],
+    ['a class of the browser that a file replaces', 'globalThis.HTMLElement = B;', 'HTMLElement'],
+    ['the same through window', 'globalThis.window = globalThis;\nwindow.EventTarget = B;', 'EventTarget'],
     ['a member of a package', "import fs from 'node:fs';\nfs.GX = B;", 'fs.GX'],
   ])('%s', async (_, store, base) => {
     for (const isolated of [false, true])
@@ -962,6 +983,14 @@ export class H {
       expect(
         await users(`${load}\nexport class E extends ${load.includes('{') ? '' : 'events.'}EventEmitter ${own}`, true),
       ).toEqual(['H.f', 'H.g']);
+  });
+
+  test('but not a class with a stand-in for a class of the browser', async () => {
+    const element = (none: string) =>
+      `const Base = typeof HTMLElement === 'undefined' ? (${none} as unknown as typeof HTMLElement) : HTMLElement;\nexport class E extends Base { v(): number { return -7; } }\n`;
+    const files = (none: string) => ({ 'a.js': a, 'b.ts': `import { B } from './a.js';\n${element(none)}` });
+    expect((await check(files('class {}'))).verified).toContain('H.f');
+    expect((await check(files('B'))).verified).not.toContain('H.f');
   });
 
   test('the message says which base is unknown', async () => {

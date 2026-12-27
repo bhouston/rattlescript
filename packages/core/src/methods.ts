@@ -2527,8 +2527,14 @@ export class Methods {
       while (ts.isPropertyAccessExpression(global) && !globalObject(global.expression)) global = global.expression;
       const name = ts.isPropertyAccessExpression(global) ? global.name.text : root.text;
       const known = imported || intrinsics.has(name) || browserInterfaces(name).length;
-      // Code can add a class to the global object, and to an object of a package.
-      if (known && !keys.some((key) => this.program().some((other) => namedWrites(other).properties.has(key))))
+      // Code can add a class to the global object, and to an object of a package, or replace one there.
+      const names = imported ? keys : [name, ...keys];
+      if (
+        known &&
+        !this.program()
+          .map(namedWrites)
+          .some((w) => w.bindings.has(name) || names.some((key) => w.properties.has(key)))
+      )
         return false;
     }
     return this.checked?.mayDerive?.(last, cls) ?? true;
