@@ -308,7 +308,7 @@ test('aliasing, iteration and unsupported Map and Set forms are rejected', async
     ],
     [
       'export function f(m: ReadonlyMap<string, int>): int { let t = 0; for (const x of m) { t = t + 1; } return t; }',
-      'Strings, Maps and other iterables are unsupported',
+      'Strings, local Maps and other iterables are unsupported',
     ],
     [
       'export function f(s: ReadonlySet<string>): int { s.forEach((x) => x); return 0; }',

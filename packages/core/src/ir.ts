@@ -247,6 +247,8 @@ export type Expr = { loc: Location } & (
       element: string;
       position?: string;
       body: Expr;
+      /** The array has the keys of a Map, and the body tests whether the element is this key. */
+      key?: Expr;
       sort?: ArraySort;
     }
   // A left fold with an explicit initial value. Each invariant relates the
@@ -370,7 +372,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'quantifier':
       return { ...e, lower: f(e.lower), upper: f(e.upper), body: f(e.body) };
     case 'iterate':
-      return { ...e, body: f(e.body) };
+      return { ...e, body: f(e.body), ...(e.key && { key: f(e.key) }) };
     case 'reduce':
       return {
         ...e,
@@ -544,7 +546,8 @@ export const sourceNames = (text: string) => text.replaceAll(/#\d+/g, '');
 
 /** The type of a parameter that is a function. */
 export interface FunctionType {
-  params: (Sort | ArraySort)[];
+  /** The sort of a collection stands for a Map parameter. */
+  params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;
   void?: true;
   /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
@@ -558,8 +561,9 @@ export interface Fn {
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
-  // an input of the sort `nil` under its own name, which is a boolean if there is an object.
-  records?: (Shape[number] & { array?: true; nil?: Nullable })[];
+  // an input of the sort `nil` under its own name, which is a boolean if there is an object. A Map is the array of its
+  // entries, which have the fields `key` and `value`.
+  records?: (Shape[number] & { array?: true; map?: true; nil?: Nullable })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion

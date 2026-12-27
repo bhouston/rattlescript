@@ -441,6 +441,8 @@ export function sameElement(
   if ([left, right].some((side) => allKinds(lowering.checker.getTypeAtLocation(side)))) return;
   const [a, b] = [left, right].map((side) => optionalPath(lowering, side, scope, mode));
   if (!a?.index || !b?.index || !isElement(a) || !isElement(b)) return;
+  if (a.map || b.map)
+    fail(left.parent, 'Each read of an entry of a Map gives a new array. Compare the keys or the values');
   const loc = location(left.parent);
   const join = (op: '&&' | '===' | 'is', x: Expr, y: Expr): Expr => ({ kind: 'binary', op, left: x, right: y, loc });
   return withIndex(lowering, a, (i) =>

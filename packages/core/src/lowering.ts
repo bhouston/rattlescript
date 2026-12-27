@@ -247,6 +247,8 @@ export interface RecordPath {
   index?: Expr;
   /** The array itself. */
   array?: true;
+  /** The entries of a Map, or one of them. */
+  map?: true;
   /** For a field that only some members of a tagged union have, or of an object that can be missing. */
   when?: When;
   /** The parameter can be null or undefined. See `Fn.records`. */
@@ -404,13 +406,14 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
-      const { array, nil } = entry;
+      const { array, map, nil } = entry;
       for (const [id, { sort }] of bound)
         if (typeof sort !== 'string')
           this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
             name: id.getText(),
             sort,
             ...(array && { array }),
+            ...(map && { map }),
             ...(nil && { nil }),
           });
     }
@@ -494,10 +497,27 @@ export class Lowering {
     return ts.isIdentifier(node) && this.fn.params.some((p) => p.set && p.name === this.irName(node));
   }
 
-  /** The Set parameter whose values `[...set]` has. Nothing changes a Set, so this copy is the array that stands for it. */
+  /** The entries of a parameter that is a Map. */
+  mapOf(node: ts.Expression) {
+    const path = ts.isIdentifier(node) && this.recordParams.get(this.checker.getSymbolAtLocation(node)!);
+    return path && path.map && path.array ? path : undefined;
+  }
+
+  /** The entries that `map` or `[...map]` gives. */
+  entriesOf(node: ts.Expression) {
+    return this.mapOf(this.spreadSet(node) ?? node);
+  }
+
+  /**
+   * The Set or Map parameter whose content `[...set]` has. Nothing changes it, so this copy is the array that stands for
+   * it.
+   */
   private spreadSet(node: ts.Expression) {
     const [part, ...more] = ts.isArrayLiteralExpression(node) ? node.elements : [];
-    return part && !more.length && ts.isSpreadElement(part) && this.isSet(part.expression)
+    return part &&
+      !more.length &&
+      ts.isSpreadElement(part) &&
+      (this.isSet(part.expression) || this.mapOf(part.expression))
       ? part.expression
       : undefined;
   }

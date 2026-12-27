@@ -482,6 +482,9 @@ export class Answering {
           return outcome;
         };
         const texts = args.flatMap((arg) => stringIn(arg)?.z.length().eq(1) ?? []);
+        const few = fn.params.flatMap(({ name }, i) =>
+          problem.arrays.has(name) ? [(args[i] as IntegerTerm).z.le(3)] : [],
+        );
         // The length of such a string is a constant, so nothing is hard about it.
         const short =
           problem.relaxed.length && texts.length && !tape && !q.expectSat
@@ -493,7 +496,18 @@ export class Answering {
           solver.add(problem.sets);
           (retry as typeof solver | undefined)?.release();
           retry = undefined;
-          if (status === 'sat') status = await attempt('solver', allowed, () => solver.check());
+          if (status === 'sat') {
+            const some = Math.min(allowed, resourceLimits.restricted);
+            limitSolver(solver, some, timeoutMs);
+            status = await attempt('solver', some, () => solver.check());
+            limitSolver(solver, allowed, timeoutMs);
+            // A few values are often enough to show that a claim is wrong.
+            if (status === 'unknown')
+              status =
+                !q.expectSat && (await search(few, some)) === 'sat'
+                  ? 'sat'
+                  : await attempt('solver', allowed, () => solver.check());
+          }
         }
         if (filled) limitSolver(solver, budget, timeoutMs);
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
@@ -538,10 +552,7 @@ export class Answering {
                 ),
               );
           }
-          const lengths = fn.params.flatMap(({ name }, i) =>
-            problem.arrays.has(name) ? [(args[i] as IntegerTerm).z] : [],
-          );
-          if (lengths.length) restrictions.push(lengths.map((length) => length.le(3)));
+          if (few.length) restrictions.push(few);
           if (texts.length) restrictions.push(texts);
           if (floating) restrictions.push([]);
           for (const facts of restrictions) {
@@ -583,7 +594,8 @@ export class Answering {
                   : [
                       [
                         problem.arrays.has(name)
-                          ? arrayName(name) + (set ? '.size' : '.length')
+                          ? arrayName(name) +
+                            (set || fn.records?.some((r) => r.map && r.name === arrayName(name)) ? '.size' : '.length')
                           : isCollection(sort)
                             ? name + '.size'
                             : name,

@@ -153,7 +153,10 @@ function predicate(e: Expr): string | undefined {
       // Call the intrinsic, never a method an argument could override.
       const body = predicate(e.body);
       if (!body || e.method === 'map' || hidesRecords(e.body, [e.element, e.position])) return;
-      const params = e.position ? `${e.element}, ${e.position}` : e.element;
+      // Each field of an array of objects is an array of its own.
+      const field = /\[\]\.(\w+)$/.exec(e.name)?.[1];
+      const element = field ? `{ ${field}: ${e.element} }` : e.element;
+      const params = e.position ? `${element}, ${e.position}` : element;
       // The clause nests its scopes in the same way, so each name can shadow again.
       return (
         sourceNames(`globalThis.Array.prototype.${e.method}.call(${arrayName(e.name)}, (${params}) => `) + `${body})`
@@ -363,9 +366,13 @@ export function guardExports(
       diagnostics.push(error(fn.loc, 'Checked exports require scalar or readonly array parameters'));
       continue;
     }
-    // A clause reads a Set as the array of its values.
-    const sets = fn.params.filter((p) => p.set).map((p) => p.name);
-    const listed = (set: string) => `[...globalThis.Set.prototype.values.call(${set})]`;
+    // A clause reads a Set as the array of its values, and a Map as an array of objects with a key and a value.
+    const maps = (fn.records ?? []).filter((r) => r.map).map((r) => r.name);
+    const sets = [...fn.params.filter((p) => p.set).map((p) => p.name), ...maps];
+    const listed = (name: string) =>
+      maps.includes(name)
+        ? `[...globalThis.Map.prototype.entries.call(${name})].map(([key, value]) => ({ key, value }))`
+        : `[...globalThis.Set.prototype.values.call(${name})]`;
     const clause = (e: Expr, kind: string, condition: (text: string) => string) => {
       const found = predicate(e);
       const text = found && sets.length ? `((${sets.join(', ')}) => ${found})(${sets.map(listed).join(', ')})` : found;
@@ -385,7 +392,7 @@ export function guardExports(
         const checked = sortChecks(p.name, p.sort, argument, 'array' in p);
         const found = set
           ? [
-              `if (!(${p.name} instanceof globalThis.Set)) ${argument(p.name)}`,
+              `if (!(${p.name} instanceof globalThis.${maps.includes(p.name) ? 'Map' : 'Set'})) ${argument(p.name)}`,
               `((${p.name}) => { ${checked.join('\n')} })(${listed(p.name)});`,
             ]
           : checked;

@@ -32,6 +32,8 @@ import {
   dataFields,
   elementsArgument,
   hasObject,
+  mapArgument,
+  mapSorts,
   nullableArgument,
   recordArgument,
   unbound,
@@ -307,23 +309,9 @@ function instantiation(
     else if (numericAnnotationName(scalarAnnotation(type), checker))
       fail(type, 'A numeric type cannot be a type argument. Annotate the result of the call instead');
     else declared('number', type, checker, policy);
-  for (const [i, input] of inputs.entries()) {
-    const arg = node.arguments[offset + i];
-    const sort = fn.params.find((p) => p.name === input)?.sort;
-    const own = sort && parameter(sort);
-    if (!arg || !own) continue;
+  const learn = (own: Sort, arg: ts.Expression, given: Sort) => {
     const { base, ...nil } = sortParts(own);
-    if (!isGeneric(base)) continue;
-    let given: Sort;
-    if (isArray(sort)) {
-      const array = arrayArgument(lowering, arg, scope);
-      if (!isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
-      given = elementSort(array);
-    } else {
-      const value = lowering.expression(arg, scope, mode);
-      lowered.set(arg, value);
-      given = value.sort;
-    }
+    if (!isGeneric(base)) return;
     if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
     if (given === 'unknown')
       fail(
@@ -337,6 +325,28 @@ function instantiation(
       undefined: parts.undefined && !nil.undefined,
     });
     if (value) types[base] = types[base] ? common(types[base], value, arg, fail) : value;
+  };
+  for (const [i, input] of inputs.entries()) {
+    const arg = node.arguments[offset + i];
+    if (!arg) continue;
+    const map = fn.records?.find((r) => r.name === input && r.map)?.sort as Shape | undefined;
+    if (map) {
+      const given = mapSorts(lowering, arg, scope);
+      map.forEach((part, at) => learn(part.sort as Sort, arg, given[at]!));
+      continue;
+    }
+    const sort = fn.params.find((p) => p.name === input)?.sort;
+    const own = sort && parameter(sort);
+    if (!own || !isGeneric(sortParts(own).base)) continue;
+    if (isArray(sort)) {
+      const array = arrayArgument(lowering, arg, scope);
+      if (!isArray(array)) return fail(arg, 'Expected the name of an array of scalars');
+      learn(own, arg, elementSort(array));
+    } else {
+      const value = lowering.expression(arg, scope, mode);
+      lowered.set(arg, value);
+      learn(own, arg, value.sort);
+    }
   }
   for (const sort of [...fn.params.map((p) => p.sort), fn.arrayResult ?? fn.sort]) {
     const own = parameter(sort);
@@ -572,6 +582,7 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     // A default also replaces undefined.
     const arg = passed && defaults[i] && isUndefined(lowering, passed, scope) ? undefined : passed;
     const shape = target.fn.records?.find((r) => r.name === input);
+    if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) {
       const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
       checkFields(checker, arg!, checker.getTypeAtLocation(parameters[i]!), true);

@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { parameterSort, scalarSort, type Policy } from './declared-sorts.js';
-import { isArray, isCollection, isNullable, type Expr, type FunctionType } from './ir.js';
+import { mapShape, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
+import { isArray, isCollection, isNullable, type CollectionSort, type Expr, type FunctionType, type Shape } from './ir.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { pureParameters } from './module-writes.js';
@@ -37,6 +37,9 @@ function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChe
   return { signature: signature!, declaration };
 }
 
+/** Tells the types of Maps apart. */
+const mapSort = ([key, value]: Shape) => `Map<${key!.sort as string},${value!.sort as string}>` as CollectionSort;
+
 /** The arguments and the result of a parameter that is a function, or undefined for any other parameter. */
 export function functionType(
   param: ts.ParameterDeclaration,
@@ -64,6 +67,8 @@ export function functionType(
     if ((p as { name?: ts.Node }).name) parameterName(p);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
     plain(p.type, p);
+    const map = mapShape(p, checker, policy);
+    if (map) return mapSort(map);
     const sort = parameterSort(p, checker, policy, true);
     if (sort === 'unknown' || sort === 'object' || isCollection(sort) || isNullable(sort) || sort === 'float32')
       return refuse(p, sort);
@@ -103,6 +108,13 @@ export function parameterCall(
   const arrays: string[] = [];
   const args = node.arguments.flatMap((arg, i): Expr[] => {
     const sort = type.params[i]!;
+    if (isCollection(sort)) {
+      const map = lowering.mapOf(arg);
+      if (!map || mapSort(map.sort as Shape) !== sort)
+        return fail(arg, 'Expected the name of a parameter that is a Map with the same types of keys and values');
+      arrays.push(`${i} ${map.name}`);
+      return [];
+    }
     if (!isArray(sort)) return [lowering.expected(arg, scope, mode, sort)];
     const array = ts.isIdentifier(arg) ? lowering.irName(arg) : '';
     if (!fn.params.some((p) => p.name === array && p.sort === sort) || scope.get(array) !== sort || mutable.has(array))

@@ -2,7 +2,9 @@ import ts from 'typescript';
 import { isAny, onlyNil, scalarUnion } from './declared-sorts.js';
 import {
   arrayOf,
+  collectionParts,
   elementSort,
+  isCollection,
   isNullable,
   nullable,
   sortParts,
@@ -56,6 +58,19 @@ const missing = (node: ts.Node, field: ts.Symbol | undefined, checker: ts.TypeCh
     other,
   );
 
+/** What a Map parameter allows. */
+export const mapUses =
+  'A Map parameter supports only size, has, get, for (const [key, value] of map), [...map] and calls that take it by its name. It cannot be changed or aliased';
+
+const mapEntries =
+  'Name the key and the value of an entry, as in for (const [key, value] of map) or [...map].every(([key, value]) => …)';
+
+/** The field that `entry[0]` or `entry[1]` reads. */
+const entryField = (node: ts.AccessExpression) =>
+  ts.isElementAccessExpression(node) && ts.isNumericLiteral(node.argumentExpression)
+    ? ['key', 'value'][+node.argumentExpression.text]
+    : undefined;
+
 export const unsupportedCall = (method: string) =>
   `Array method ${method} is unsupported on an array of objects. Use every, some, find, findIndex, map, reduce or a loop, which can read the fields. The result of filter or slice needs a name, as in const ys = xs.filter(...), if you read more than its length`;
 
@@ -96,14 +111,18 @@ export function optionalPath(
     const binding = valueSymbol(node, checker);
     return binding && recordParams.get(binding);
   }
+  const map = lowering.entriesOf(node);
+  if (map) return map;
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
+    // No method of a Map gives an object. See `mapRead`.
+    if (lowering.mapOf(object)) return;
     const records = lowering.isName(object) && recordPath(lowering, object, scope, mode);
     if (!records || !records.array || ['every', 'some', 'findIndex', 'map', 'reduce'].includes(name.text)) return;
     if (name.text !== 'find' || ts.isOptionalChain(node)) return fail(node, unsupportedCall(name.text));
     // Without a match, the index is -1, where the array has no element.
     const { expr } = lowering.expression(node, scope, mode, { position: true });
-    return { name: records.name + '[]', sort: records.sort, index: expr };
+    return { name: records.name + '[]', sort: records.sort, index: expr, ...(records.map && { map: true }) };
   }
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   if (counted(node)) return;
@@ -120,11 +139,11 @@ export function optionalPath(
     if (node.questionDotToken || !ts.isElementAccessExpression(node))
       return fail(node, `Read an array of objects by index, as in ${name}[i]. This form is unsupported`);
     const at = lowering.expected(node.argumentExpression, scope, mode, 'number');
-    return { name: name + '[]', sort: parent.sort, index: at };
+    return { name: name + '[]', sort: parent.sort, index: at, ...(parent.map && { map: true }) };
   }
   const missable = node.questionDotToken && (parent.nil || (parent.index && isElement(parent)));
   // A string leaf is read by text().
-  const key = literalKey(node);
+  const key = parent.map ? entryField(node) : literalKey(node);
   if ((node.questionDotToken && !missable) || key === undefined || typeof parent.sort === 'string')
     return fail(node, 'Read record fields by name, as in p.x');
   const field = parent.sort.find((f) => f.name === key);
@@ -347,8 +366,20 @@ export const existing = ({ name, sort, index }: RecordPath, loc: Location) =>
 export function bindPath(lowering: Lowering, name: ts.BindingName, path: RecordPath, scope: Scope): void {
   const { checker, recordParams } = lowering;
   if (ts.isIdentifier(name)) {
+    // Each read of an entry gives a new array, so a name for one could be compared with another.
+    if (path.map && typeof path.sort !== 'string') fail(name, mapEntries);
     lowering.introduce(name, scope);
     recordParams.set(checker.getSymbolAtLocation(name)!, path);
+    return;
+  }
+  if (path.map && !path.array) {
+    if (!ts.isArrayBindingPattern(name) || name.elements.length > 2) return fail(name, mapEntries);
+    for (const [i, element] of name.elements.entries()) {
+      if (ts.isOmittedExpression(element)) continue;
+      if (element.dotDotDotToken || element.initializer || !ts.isIdentifier(element.name))
+        return fail(element, mapEntries);
+      bindPath(lowering, element.name, fieldOf(path, (path.sort as Shape)[i]!), scope);
+    }
     return;
   }
   if (ts.isArrayBindingPattern(name) || typeof path.sort === 'string' || path.array)
@@ -733,6 +764,36 @@ export function nullableArgument(
     given,
     ...fields.map((yes, i): Expr => ({ kind: 'conditional', test, yes, else: padding(inputs[i]!.sort, loc), loc })),
   ];
+}
+
+/** The sorts of the keys and of the values of a Map that a call passes by its name. */
+export function mapSorts(lowering: Lowering, arg: ts.Expression, scope: Scope): Sort[] {
+  const local = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
+  const map = lowering.mapOf(arg);
+  if (map) return (map.sort as Shape).map(({ sort }) => sort as Sort);
+  if (!isCollection(local)) return fail(arg, 'Expected the name of a Map');
+  const { key, value } = collectionParts(local);
+  return [key, value!];
+}
+
+/** The arrays of keys and values that a call passes for a Map. The engine gives each one what a local Map has now. */
+export function mapArgument(
+  lowering: Lowering,
+  arg: ts.Expression,
+  shape: Shape,
+  sortOf: (sort: Sort) => Sort,
+  scope: Scope,
+): Expr[] {
+  const given = mapSorts(lowering, arg, scope);
+  if (shape.some(({ sort }, i) => sortOf(sort as Sort) !== given[i]))
+    fail(arg, 'Expected a Map with the same types of keys and values. For numbers, use int or number in both places');
+  const map = lowering.mapOf(arg);
+  const names = map && fieldArrays(map.name, shape).map(({ name }) => name);
+  return fieldArrays('', shape).map((_, i): Expr => ({
+    kind: 'var',
+    name: names?.[i] ?? lowering.irName(arg),
+    loc: location(arg),
+  }));
 }
 
 /** The arrays of fields that a call passes for an array of records. */

@@ -1,6 +1,7 @@
 import type { Arith, Bool, Context, FP, Seq, SMTArray } from 'z3-solver';
 import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
+import { isValue, special } from './generics.js';
 import { freshNils, readNils, writeNils, type ArrayValue, type Nils } from './arrays.js';
 import { collectionParts, isNullable, sortParts, type CollectionSort, type Sort } from './ir.js';
 import { bool, lifted, minusZero, safe, type AnyTerm, type Term } from './terms.js';
@@ -60,6 +61,7 @@ export function freshCollection(
 // SameValueZero: -0 and +0 are one key. SMT floating point has a single NaN,
 // so every NaN is one key too. Safe-integer zero carries its sign separately.
 export function keyOf(ctx: Context, value: Term) {
+  if (value.sort === 'generic') return ctx.If(isValue(value, '-0'), ctx.Int.val(special[0]), value.z);
   if (value.sort !== 'float64') return value.z;
   return ctx.If(value.z.isZero(), ctx.Float.val(0, ctx.Float.sort64()), value.z);
 }

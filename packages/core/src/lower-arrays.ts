@@ -268,7 +268,8 @@ function visited(
   sort: ArraySort,
   records?: RecordPath,
 ) {
-  const pattern = !!records && ts.isObjectBindingPattern(item!.name);
+  const pattern =
+    !!records && (records.map ? ts.isArrayBindingPattern(item!.name) : ts.isObjectBindingPattern(item!.name));
   if (pattern && (item!.dotDotDotToken || item!.initializer))
     fail(item!, 'Only simple required parameters are supported');
   const name = pattern ? item!.name : parameterName(item!);
@@ -286,7 +287,7 @@ function visited(
     const inner = new Map(scope);
     if (typed) return inner.set(element, typed.sort);
     const at: Expr = { kind: 'var', name: position!, loc: location(item!) };
-    bindPath(lowering, name, { name: records!.name + '[]', sort: records!.sort, index: at }, inner);
+    bindPath(lowering, name, { ...records!, name: records!.name + '[]', array: undefined, index: at }, inner);
     return inner;
   };
   const check = (body: Typed) => {
@@ -381,23 +382,33 @@ export function search(
   mode: Mode,
   name: string,
   sort: ArraySort,
-  method: 'includes' | 'indexOf',
+  /** `position` is `indexOf` that finds NaN too, as the keys of a Map do. */
+  method: 'includes' | 'indexOf' | 'position',
+  /** Whether the array has the keys of a Map. */
+  keys = false,
 ): Typed {
   const { float64, mixed } = lowering;
   const loc = location(node);
   const [argument] = node.arguments;
   if (node.typeArguments || node.arguments.length !== 1 || ts.isSpreadElement(argument!))
-    return fail(node, `Expected ${method}(value) on an array with one argument. A start position is unsupported`);
+    return fail(
+      node,
+      method === 'position'
+        ? 'Expected get(key) with one argument'
+        : `Expected ${method}(value) on an array with one argument. A start position is unsupported`,
+    );
   return once(lowering, lowering.expression(argument!, scope, mode), (wanted) => {
     const element = lowering.freshCallbackBinding();
     const found: Typed = { sort: elementSort(sort), expr: { kind: 'var', loc, name: element } };
     const body =
-      method === 'includes'
+      method !== 'indexOf'
         ? sameValueZero(lowering, node, [node, found], [argument!, wanted])
         : binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail).expr;
+    const known = wanted.sort === found.sort || (found.sort === 'float64' && wanted.sort === 'number');
+    const key = keys && known && { key: convert(wanted, found.sort, argument!) };
     return {
       sort: method === 'includes' ? 'boolean' : 'number',
-      expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body },
+      expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body, ...key },
     };
   });
 }

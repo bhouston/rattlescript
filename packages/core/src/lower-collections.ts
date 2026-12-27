@@ -1,11 +1,15 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
-import { collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr, Stmt } from './ir.js';
+import { arrayOf, collectionParts, isCollection, isNullable, nullable, sortParts } from './ir.js';
+import type { Expr, Scalar, Shape, Sort, Stmt } from './ir.js';
 import type { Scope } from './loop-inference.js';
-import { executable, type Lowering, type Mode } from './lowering.js';
+import { search } from './lower-arrays.js';
+import { firstField, inside, mapUses, read } from './lower-records.js';
+import { convert, executable, once, type Lowering, type Mode } from './lowering.js';
+import { leaves } from './records.js';
 import { numeric, type Typed } from './scalar.js';
+import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 
 // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
@@ -32,6 +36,61 @@ export function newCollection(
   collections.add(name);
   const kind = d.parent.flags & ts.NodeFlags.Const ? 'const' : 'let';
   return [{ loc: location(d), kind, name, expr: { kind: 'collection', loc: location(init), sort: collection.sort } }];
+}
+
+/** Whether the value of `other` can be of another type than the values of a Map. */
+function otherKind(lowering: Lowering, value: Sort, other: ts.Expression) {
+  const base = numeric(value) ? 'float64' : value;
+  const kinds = allKinds(lowering.checker.getTypeAtLocation(other));
+  return lowering.nullable && (!kinds || kinds.some((kind) => kind !== base));
+}
+
+/**
+ * `m.get(k)` of a Map parameter: the value at the position of the key, or undefined. `other` is the right side of `??`,
+ * or null for `m.get(k)!`, where the key has to be there.
+ */
+export function mapEntry(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  other?: ts.Expression | null,
+): Typed | undefined {
+  const callee = ts.isCallExpression(node) ? node.expression : node;
+  const map = ts.isPropertyAccessExpression(callee) && lowering.mapOf(callee.expression);
+  if (!map || !ts.isCallExpression(node) || callee.name.text !== 'get') return;
+  if (ts.isOptionalChain(node)) fail(node, `Expected ${map.name}.get(key)`);
+  const loc = location(node);
+  const [key, value] = leaves(map.name + '[]', map.sort as Shape);
+  const sort = value!.sort as Sort;
+  if (other !== undefined && (isNullable(sort) || (other && otherKind(lowering, sort, other)))) return;
+  const position = search(lowering, node, scope, mode, key!.name, arrayOf(key!.sort as Scalar), 'position', true);
+  return once(lowering, position, ({ expr: index }) => {
+    const found = read(value!.name, index, loc);
+    const there = inside({ name: map.name + '[]', sort: map.sort, index }, loc);
+    if (other === null)
+      return { sort, expr: checked(lowering.freshCallbackBinding(), found, there, 'Map key may be missing', loc) };
+    const choose = (yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test: there, yes, else: no, loc });
+    if (other) return { sort, expr: choose(found, lowering.expected(other, scope, mode, sort)) };
+    const missing = nullable(sortParts(sort).base, { ...sortParts(sort), undefined: true });
+    const undef: Typed = { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } };
+    return { sort: missing, expr: choose(convert({ sort, expr: found }, missing, node), convert(undef, missing, node)) };
+  });
+}
+
+/** `m.size` or `m.has(k)` of a Map parameter. Any other use of its name has a message. */
+export function mapRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (lowering.mapOf(node)) return fail(node, mapUses);
+  const callee = ts.isCallExpression(node) ? node.expression : node;
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const map = lowering.mapOf(callee.expression);
+  if (!map) return;
+  const { name, sort } = firstField(map);
+  const used = ts.isPropertyAccessExpression(callee) && !ts.isOptionalChain(node) && callee.name.text;
+  if (used === 'size' && callee === node)
+    return { sort: 'number', expr: { kind: 'length', name, loc: location(node) } };
+  if (used === 'has' && ts.isCallExpression(node)) return search(lowering, node, scope, mode, name, sort, 'includes', true);
+  return fail(node, mapUses);
 }
 
 // `m.set(k, v)`, `s.add(k)`, `x.delete(k)` and `x.clear()` statements on a local Map or Set.
@@ -95,10 +154,7 @@ export function collectionRead(
   if (node.questionDotToken || callee.questionDotToken || node.arguments.length !== 1)
     fail(node, `Expected ${name}.${method}(key)`);
   if (method === 'get' && fallback !== undefined) {
-    const base = numeric(value!) ? 'float64' : value;
-    const kinds = fallback ? allKinds(lowering.checker.getTypeAtLocation(fallback)) : [];
-    const others = lowering.nullable && (!kinds || kinds.some((kind) => kind !== base));
-    if (isNullable(value) || others) return;
+    if (isNullable(value) || (fallback && otherKind(lowering, value!, fallback))) return;
   }
   const k = lowering.expected(node.arguments[0]!, scope, mode, key);
   if (method === 'has') return { sort: 'boolean', expr: { kind: 'has', loc, name, key: k } };
