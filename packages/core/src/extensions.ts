@@ -51,12 +51,37 @@ export function pathCandidates(base: string) {
 /** The paths that an import can mean. Node and bundlers read a URL, so `./c.js?x`, `./c.js#x` and `./c%2Ejs` load `./c.js`. */
 export function urlPaths(name: string): string[] {
   const path = name.replace(/(?!^)[?#].*$/s, '');
+  const paths = new Set([name, path]);
   try {
-    return [name, path, decodeURIComponent(path)];
+    paths.add(decodeURIComponent(path));
   } catch {
     // This is no URL, so only a tool that reads the text as it is can load it.
-    return [name, path];
   }
+  return [...paths];
+}
+
+/** The file that an import such as `#c`, an alias or the name of the own package loads. Libraries are left out. */
+export function ownModule(name: string, from: string, given?: ts.CompilerOptions): string | undefined {
+  if (relativePath(name) || !/^[\w@#]/.test(name)) return;
+  for (const path of urlPaths(name))
+    for (const moduleResolution of [ts.ModuleResolutionKind.NodeNext, ts.ModuleResolutionKind.Bundler]) {
+      const options = { ...given, moduleResolution, allowJs: true };
+      const { resolvedModule } = ts.resolveModuleName(path, resolve(from), options, ts.sys);
+      if (resolvedModule && !resolvedModule.isExternalLibraryImport)
+        return resolvedModule.resolvedFileName.replace(/\.d\.([mc]?)ts$/, '.$1js');
+    }
+}
+
+/** The scripts that an import such as `./c.js?x` in the file `from` can load. TypeScript finds no file for it. */
+export function urlScripts(name: string, from: string, options: ts.CompilerOptions): string[] {
+  const [, ...paths] = urlPaths(name);
+  const files =
+    relativePath(name) || name.startsWith('/')
+      ? paths.flatMap((path) => sourceCandidates(resolve(dirname(from), path)))
+      : paths.length
+        ? [ownModule(name, from, options) ?? []].flat()
+        : [];
+  return files.map((path) => resolve(path)).filter((path) => implementationFile(path) && ts.sys.fileExists(path));
 }
 
 /** Every path of a source file that an import of `path` can mean, for some tool. */

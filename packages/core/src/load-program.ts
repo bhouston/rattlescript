@@ -18,15 +18,8 @@ import {
 } from './library.js';
 import { checkerOptions, platformPacks, redeclarations, resolveImports } from './project.js';
 import { annotateDeclarations } from './library-imports.js';
-import {
-  declarationFile,
-  implementationFile,
-  javascriptFile,
-  relativePath,
-  sourceCandidates,
-  sourceOfMethod,
-  urlPaths,
-} from './extensions.js';
+import { declarationFile, implementationFile, javascriptFile, sourceOfMethod, urlScripts } from './extensions.js';
+import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
 import { nativeSources } from './proof-imports.js';
 import { globalTypes, withNumericTypes } from './jsdoc-numeric.js';
@@ -171,18 +164,21 @@ function selectPacks(ambient: string[], config: Settings) {
 }
 type Packs = ReturnType<typeof selectPacks>;
 
-/** The scripts behind imports such as `./c.js?x`, which TypeScript does not find. They can change what the files rely on. */
-function urlScripts(program: ts.Program, known: readonly string[]) {
+/** The scripts behind imports such as `./c.js?x`, which are not in the program. They can change what the files rely on. */
+function missingScripts(program: ts.Program, known: readonly string[]) {
   const found = new Set<string>();
   for (const file of program.getSourceFiles()) {
-    if (file.isDeclarationFile || !/['"`][.@#\w][^'"`\n]*[?#%]/.test(file.text)) continue;
+    if (file.isDeclarationFile || !/['"`][^'"`\n]+[?#%]/.test(file.text)) continue;
     visitAll(file, (node) => {
+      const [called] =
+        ts.isCallExpression(node) && /^(import|require)$/.test(node.expression.getText()) ? node.arguments : [];
+      const name = moduleSpecifier(node) ?? called;
+      if (!name) return;
       // In `./c.js?v=${v}`, the path is complete before the first value.
-      if (!ts.isStringLiteralLike(node) && !ts.isTemplateHead(node)) return;
-      if (!relativePath(node.text) || !/[?#%]/.test(node.text)) return;
-      for (const name of urlPaths(node.text))
-        for (const path of sourceCandidates(resolve(dirname(file.fileName), name)))
-          if (!known.includes(path) && ts.sys.fileExists(path)) found.add(path);
+      const { text } = ts.isTemplateExpression(name) ? name.head : ts.isStringLiteralLike(name) ? name : { text: '' };
+      if (ts.isTemplateExpression(name) && !/[?#]/.test(text)) return;
+      for (const path of urlScripts(text, file.fileName, program.getCompilerOptions()))
+        if (!known.includes(path)) found.add(path);
     });
   }
   return [...found];
@@ -436,7 +432,7 @@ function rewriteProgram(
     );
   let { others } = inputs;
   let program = load(others);
-  const missing = () => (projected ? [] : urlScripts(program, [...inputs.files, ...others]));
+  const missing = () => (projected ? [] : missingScripts(program, [...inputs.files, ...others]));
   // The files that this adds can have such imports too.
   for (let added = missing(); added.length; added = missing()) {
     others = [...others, ...added];

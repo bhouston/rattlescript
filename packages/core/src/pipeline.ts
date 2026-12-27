@@ -13,6 +13,7 @@ import {
   relativePath,
   sourceOfMethod,
   typescriptFile,
+  urlScripts,
 } from './extensions.js';
 import { contracted, lower } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
@@ -142,11 +143,20 @@ function connectedFiles(
         return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
       },
     );
+  /** The scripts that imports such as `./c.js?x` load. TypeScript does not find them, so they are no part of a group. */
+  const urlImports = (file: string) =>
+    (program.getSourceFile(file)?.statements ?? []).flatMap((node) => {
+      const name = moduleSpecifier(node);
+      return name && !loadsNothing(node, direct || verbatim)
+        ? urlScripts(name.text, file, program.getCompilerOptions()).filter((path) => program.getSourceFile(path))
+        : [];
+    });
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
   function loaded(group: string[], later = false) {
     const all = new Set(group);
     for (const file of all) {
       for (const { dependency, erased } of imports(file)) if (!erased) all.add(dependency);
+      for (const dependency of urlImports(file)) all.add(dependency);
       for (const dependency of later ? dynamicImports(file) : []) all.add(dependency);
     }
     return [...all].filter((file) => !group.includes(file));

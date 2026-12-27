@@ -257,3 +257,30 @@ export class R extends Q {
     expect(await files('export class S extends Q { a() { return 2; } }')).not.toContain('R.b');
   },
 );
+
+test('a script behind an import with a query counts as connected', async () => {
+  const files = async (name: string, change: string, use = 'patch(new Q());') => {
+    const folder = join(dir, String(++index));
+    mkdirSync(folder);
+    const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+    write('package.json', '{ "name": "own", "type": "module", "exports": "./*", "imports": { "#lib/*": "./*" } }');
+    write('q.js', `export ${method}`);
+    write(
+      'b.js',
+      `import { patch } from '${name}';\nimport { Q } from './q.js';\nexport const run = () => { ${use} };\n`,
+    );
+    write('c.js', change);
+    return (await verify([join(folder, 'b.js'), join(folder, 'q.js')])).verified;
+  };
+  const harmless = 'export function patch(o) { return o; }';
+  // Only the call tells what `o` is, so a file that no import connects is assumed not to do this.
+  const parameter = '/** @param {any} o */\nexport function patch(o) { o.a = () => 2; }';
+  for (const name of ['./c.js?x', '#lib/c.js?x', '#lib/c.js#x']) {
+    expect(await files(name, harmless), name).toEqual(['Q.a']);
+    expect(await files(name, parameter), name).toEqual([]);
+  }
+  // No import loads a text.
+  expect(await files('./d.js', "import { Q } from './q.js';\nQ.prototype.a = () => 2;", "return './c.js?x';")).toEqual([
+    'Q.a',
+  ]);
+});
