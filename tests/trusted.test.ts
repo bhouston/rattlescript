@@ -1071,7 +1071,7 @@ test('a trusted function cannot write to an object that the module shares', asyn
     ['', 'const own: Item = { id: 1 }; own.id = n; const xs = [own]; xs.push(own);'],
   ];
   for (const [module, code, target] of cases) {
-    const { trusted, problems } = await check({
+    const { verified, trusted, problems } = await check({
       'a.ts': `${module}
 interface Item { id: number }
 /** @trusted
@@ -1086,6 +1086,6 @@ export function same(items: readonly Item[]): boolean { const id = items[0]!.id;
     expect(trusted ?? [], module + code).toHaveLength(target ? 0 : 1);
     if (target)
       expect(problems.join(), module + code).toContain(`Cannot trust bump: it changes ${target}, and checked code`);
-    else expect(problems, module + code).toEqual([]);
+    expect(verified, module + code).toEqual(target ? [] : ['same']);
   }
 });
