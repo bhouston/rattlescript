@@ -124,9 +124,9 @@ describe.each([{}, { isolated: true }])('with options %j', (options) => {
     ],
     ['this', tags + 'export const f = (a) => this;', 'TS2322'],
     [
-      'a typed binding',
-      '/** @type {(a: int) => int}\n * @ensures result === a\n */\nexport const f = (a) => a;',
-      'arrow',
+      'a binding with a rest parameter',
+      '/** @type {(...a: bigint[]) => bigint}\n * @ensures result === a\n */\nexport const f = (a) => a;',
+      'Write the types on the function instead, with @param and @returns',
     ],
     [
       'a satisfies tag',

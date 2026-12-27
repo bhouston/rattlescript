@@ -545,7 +545,7 @@ export function escapeChar(char: string): string {
 | `async` and `await`                 | Partial     | [Async functions](#async-functions) that hold numbers, bigints, booleans and strings, take promises of them, and read objects and arrays.                                                                         |
 | Generators                          | Unsupported | Checked functions return one value.                                                                                                                                                                               |
 | Repeated and shadowed names         | Supported   | Names follow [TypeScript's scoping rules](tsconfig.md). Methods and isolated functions can shadow only scalar names.                                                                                              |
-| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result and none on `f` itself. Also [inside a function](#functions-inside-functions).                                     |
+| Arrow functions                     | Partial     | Top-level `const f = (a) => ...`, one per `const`, with types on the parameters and the result, or [on `f`](#arrow-functions-with-a-type-on-the-constant). Also [inside a function](#functions-inside-functions). |
 | Destructured parameters             | Partial     | [Object patterns](rts.md#destructure-a-parameter) with renames, nesting and constant defaults, in top-level functions.                                                                                            |
 | Overload signatures                 | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                              |
 | Rest parameters                     | Unsupported | Use an array parameter.                                                                                                                                                                                           |
@@ -585,6 +585,24 @@ export function atMost(value: bigint, a: bigint, b?: bigint): bigint {
 - A type such as `uint8` or `int` in an overload must also be in the implementation. An implementation with a contract about `result` must declare its result type.
 - For a [type parameter](#type-parameters), a literal as the argument gives the result a literal type. Write `f<number>(5)`.
 - The same rules apply to `@overload` in JSDoc comments. `.rts` files cannot declare overloads.
+
+### Arrow functions with a type on the constant
+
+A constant can have the type of its function. The parameters and the result get their types from there, and the contract stands on the constant:
+
+```ts
+type Choose<T> = (a: T, b: T) => T;
+
+/** @ensures result === a || result === b */
+export const least: Choose<bigint> = (a, b) => (a < b ? a : b);
+```
+
+- The type can be a function type, an alias, an interface, a type from another file or a package, or `typeof g`. It needs one call signature, without type parameters of its own, a type predicate as the result, or a rest parameter that the function reads.
+- For a generic alias or interface, a type such as `T` stands for the argument, so `Choose<uint8>` checks the range of the parameters and the result. A type that only contains `T`, such as `readonly T[]`, cannot be read. Write the types on the function too, as in `const count: Count<bigint> = (xs: readonly bigint[]): number => xs.length`.
+- A type on the function itself comes first. It must take every value that the type of the constant lets callers pass, also where TypeScript accepts less for a method. A type such as `uint8` or `int` on the constant must then also be on the function.
+- Callers see the result type of the constant, even if the function returns less, and know the rest from the contract. If the result is `void`, the function cannot return a value.
+- The function can have fewer parameters than its type. A checked call then passes only the ones that it has, and the types of the others have no effect.
+- In JavaScript, `/** @type {F} */` before the constant does the same, except for a type with `@template` and for one from `@callback`. A contract on the type itself is an error, also in another file. `satisfies`, `let` and `.rts` files are not supported here.
 
 ### Powers of constants
 
