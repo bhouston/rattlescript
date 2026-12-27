@@ -468,6 +468,7 @@ export function reading(keys?: () => Keys): Reading {
 
 /** Why a key of an index signature that a function reads is not in the shape. */
 const refused = new WeakMap<Shape, Map<string, string>>();
+export const explain = (shape: Shape, reasons: Map<string, string>) => refused.set(shape, reasons);
 export function refuseKey(node: ts.Node, shape: Shape, key: string) {
   const reason = refused.get(shape)?.get(key);
   if (reason) unsupported(node, reason);
@@ -989,10 +990,11 @@ export function elementShape(
   return;
 }
 
-/** The input for each scalar field of an object. `outer` says when there is an object. */
-export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { sort: Sort })[] {
+/** The inputs for the fields of an object. `outer` says when there is an object. */
+export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
-  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases }) => {
+  return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array }): Param[] => {
+    if (array) return arraysOf(prefix + '.' + name, sort);
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [
@@ -1007,6 +1009,15 @@ export function leaves(prefix: string, shape: Shape, outer?: When): (Param & { s
       : objectLeaves(prefix + '.' + name, { sort, ...(nil && { nil }) }, when);
   });
 }
+
+/** The inputs of an object in which no field is an array. Each is a scalar. */
+export const leaves = inputsOf as (...of: Parameters<typeof inputsOf>) => (Param & { sort: Sort })[];
+
+/** The arrays that an array consists of: itself, or those of `fieldArrays` for an array of objects. */
+export const arraysOf = (name: string, sort: Sort | Shape): { name: string; sort: ArraySort; refinement?: string }[] =>
+  typeof sort === 'string'
+    ? [{ name, sort: arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>) }]
+    : fieldArrays(name, sort);
 
 /** The inputs for an object with this name. If it can be missing, the first one says whether it is there. */
 export const objectLeaves = (

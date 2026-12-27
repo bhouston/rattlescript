@@ -2,7 +2,7 @@ import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { trigArity } from './float64.js';
 import { isGeneric, isNullable, nullable, sortParts } from './ir.js';
-import type { Expr } from './ir.js';
+import type { Expr, Sort } from './ir.js';
 import type { Scope } from './loop-inference.js';
 import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
@@ -104,7 +104,7 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   const call = external(lowering, node, scope, mode, member);
   if (!call || call.spec.sort === 'void')
     return fail(node, `Unsupported library method ${member.getText()}, which ${node.expression.getText()} names`);
-  return { sort: call.spec.sort, expr: call };
+  return { sort: call.spec.sort as Sort, expr: call };
 }
 
 // A call of a Math, Number or Object function that the engine models. Returns undefined for any other call.

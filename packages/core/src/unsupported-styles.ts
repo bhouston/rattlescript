@@ -24,6 +24,7 @@ function ownThis(node: ts.Node) {
     (ts.isArrowFunction(owner) || !(ts.isFunctionLike(owner) || ts.isClassElement(owner)))
   )
     owner = owner.parent;
+  if (ts.isSourceFile(owner)) return false;
   return ts.isClassElement(owner) || ts.isObjectLiteralElement(owner) || ts.isObjectLiteralElement(owner.parent);
 }
 

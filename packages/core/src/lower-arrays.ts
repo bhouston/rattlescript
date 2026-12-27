@@ -721,7 +721,7 @@ export function arrayValue(
     const { expr } = lowering.expression(node, scope, mode, { array: true });
     const types = expr.kind === 'call' && expr.types;
     result = { sort: types ? instantiateSort(sort, types) : sort, expr };
-  } else if (ts.isIdentifier(node)) {
+  } else if (ts.isIdentifier(node) || lowering.fieldArray(node)) {
     const name = lowering.irName(node);
     const sort = scope.get(name);
     if (!isArray(sort)) return;
@@ -796,7 +796,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
     default:
-      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted', 'external'].includes(expr.kind);
   }
 }
 
