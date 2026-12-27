@@ -116,6 +116,8 @@ RattleScript looks for the common forms of this mistake. It follows the code tha
 
 If it finds a field that can be read before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
+A field also counts as set if a function that runs before the read sets it. The call has to certainly run that function. So the code calls it by its name, as a method of `this`, as a parameter of the function that runs, or through a field, a static method or a constant object that no other code writes to.
+
 A method can also read a field that the constructor leaves without a value:
 
 ```ts

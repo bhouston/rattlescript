@@ -1291,3 +1291,128 @@ test('methods that call each other with new functions take no exponential time',
   const body = 'this.m0(() => { this.x = 1; }); this.x = a; this.y = this.x;';
   expect((await check(js(body, 'k = 0; ' + members.join('\n')))).verified).toContain('C.read');
 }, 60_000);
+
+// The walk runs the first function, which sets x, but Node runs the second one.
+const setX = '(): void => { this.x = 1; }';
+const nothing = '(): void => {}';
+const fieldF = 'f: () => void;';
+const putX = 'put(): void { this.x = 1; }';
+const inOneCall = (made: string, before = '') =>
+  `let f: (() => void) | undefined; const g = (h: () => void, n: number): void => { ${before} if (n === 1) f = ${made}; }; g(${nothing}, 1); g(${setX}, 0); f!();`;
+const typed = (body: string, members = '', before = '', heir = '') => `${before}
+export class C${heir && ' extends B'} {
+  x: number;
+  y: number;
+  ${members}
+  constructor(a: number) { ${heir && 'super();'} ${body} }
+  /** @ensures result !== result || result <= 0 || result > 0 */
+  read(): number { return this.y; }
+}`;
+test.each<[name: string, body: string, members?: string, before?: string, heir?: string]>([
+  ['a store in an object', `const o = { f: ${setX} }; o.f = ${nothing}; o.f();`],
+  ['a pattern', `const o = { f: ${setX} }; [o.f] = [${nothing}]; o.f();`],
+  [
+    'another name of an object',
+    `const o = { f: ${setX} }; const l: { f: () => void }[] = [o]; l[0]!.f = ${nothing}; o.f();`,
+  ],
+  ['one of two objects', `const o = a > 5 ? { f: ${setX} } : { f: ${nothing} }; o.f();`],
+  ['another object in a variable', `let o = { f: ${setX} }; o = { f: ${nothing} }; o.f();`],
+  [
+    'an element access',
+    `this.f = ${setX}; const l: { f: () => void }[] = [this]; l[0]!['f'] = ${nothing}; this.f();`,
+    fieldF,
+  ],
+  [
+    'a calculated key',
+    `this.f = ${setX}; for (const k of ['f'] as ('f' | 'g')[]) this[k] = ${nothing}; this.f();`,
+    `${fieldF} g: () => void = () => {};`,
+  ],
+  [
+    'Object.assign with an optional property',
+    `this.f = ${setX}; const p: { f?: () => void } = { f: ${nothing} }; Object.assign(this, p); this.f();`,
+    fieldF,
+  ],
+  [
+    'Object.assign by another name',
+    `this.f = ${setX}; Object.assign([this][0]!, { f: ${nothing} }); this.f();`,
+    fieldF,
+  ],
+  ['Reflect.set', `this.f = ${setX}; Reflect.set(this, 'f', ${nothing}); this.f();`, fieldF],
+  [
+    'a list',
+    `this.f = ${setX}; const l: (() => void)[] = [(): void => { this.f = ${nothing}; }]; l[0]!(); this.f();`,
+    fieldF,
+  ],
+  [
+    'a method of the base class',
+    `this.f = ${setX}; const l: (() => void)[] = [(): void => this.reset()]; l[0]!(); this.f();`,
+    '',
+    'class B { f: () => void = () => {}; reset(): void { this.f = () => {}; } }',
+    'B',
+  ],
+  [
+    'a store that replaces the initializer',
+    `const l: (() => void)[] = [(): void => { this.f = ${nothing}; }]; l[0]!(); this.f();`,
+    `f: () => void = ${setX};`,
+  ],
+  ['Object.assign that replaces a method', `Object.assign([this][0]!, { put: ${nothing} }); this.put();`, putX],
+  [
+    'a key that replaces a method',
+    `const k: string = 'put'; (this as unknown as Record<string, () => void>)[k] = ${nothing}; this.put();`,
+    putX,
+  ],
+  ['bind with another object', 'this.put = this.put.bind({ x: 1 } as this); this.put();', putX],
+  [
+    'a derived class of a helper',
+    'const h: H = new K(); h.set(this);',
+    '',
+    'class H { set(o: { x: number }): void { o.x = 1; } }\nclass K extends H { override set(): void {} }',
+  ],
+  ['a parameter of an earlier call', inOneCall('(): void => { h(); }')],
+  ['a constant of an earlier call', inOneCall('(): void => { k(); }', 'const k = h;')],
+  [
+    'a parameter that a nested function passes on',
+    inOneCall('(): void => { r(h); }', 'const r = (k: () => void): void => k();'),
+  ],
+  [
+    'a parameter of a call that a list makes',
+    `let f: (() => void) | undefined; const g = (h: () => void): void => { f = (): void => { h(); }; }; const l: ((h: () => void) => void)[] = [g]; g(${setX}); l[0]!(${nothing}); f!();`,
+  ],
+  [
+    'a parameter of a call in the call',
+    `let f: (() => void) | undefined; const g = (h: () => void, n: number): void => { f = (): void => { h(); }; if (n > 0) g(${nothing}, n - 1); }; g(${setX}, 1); f!();`,
+  ],
+  [
+    'a tag of an earlier call',
+    `let f: (() => void) | undefined; const g = (h: (l: TemplateStringsArray) => void, n: number): void => { if (n === 1) f = (): void => { h\`k\`; }; }; g(${nothing}, 1); g(${setX}, 0); f!();`,
+  ],
+  [
+    'an argument that is one of two functions',
+    `const s = ${setX}; const g = (h: () => void): void => h(); if (a > 5) g(s); g(a > 5 ? s : ${nothing});`,
+  ],
+])('does not count what a function stores that can be replaced by %s', async (_, body, members, before, heir) => {
+  const read = 'const q = this; this.y = q.x; this.x = a;';
+  const { verified, diagnostics } = await check(typed(`${body} ${read}`, members, before, heir), { ext: 'ts' });
+  expect(verified).toEqual([]);
+  expect(diagnostics.map((d) => d.message).join('\n')).toMatch(early);
+  const twin = await check(typed(`this.x = a; ${body} ${read}`, members, before, heir), { ext: 'ts' });
+  expect(twin.verified, JSON.stringify(twin.diagnostics)).toEqual(['C.read']);
+});
+
+test.each<[name: string, body: string, members?: string, before?: string]>([
+  ['a constant', 'const f = () => { this.x = 1; }; const g = () => { f(); }; g();'],
+  ['a field', 'this.f = () => { this.x = 1; }; const l = [1]; l[0] = 2; this.f();', '/** @type {() => void} */\nf;'],
+  ['a method that bind keeps', 'this.put = this.put.bind(this); this.put();', 'put() { this.x = 1; }'],
+  ['a method after Object.assign', 'Object.assign(this, { z: 1 }); this.put();', 'z = 0; put() { this.x = 1; }'],
+  [
+    'a method that gets two functions',
+    'this.run(() => {}); this.run(() => { this.x = 1; });',
+    'run(/** @type {() => void} */ h) { this.then(h); } then(/** @type {() => void} */ h) { h(); }',
+  ],
+  ['a static method', 'H.set(this);', '', 'class H { static set(/** @type {{ x: number }} */ o) { o.x = 1; } }'],
+  ['a constant object', 'H.set(this);', '', 'const H = { set(/** @type {{ x: number }} */ o) { o.x = 1; } };'],
+])('counts what %s stores', async (_, body, members = '', before = '') => {
+  const all = `/** @type {number} */\nx;\n/** @type {number} */\ny;\n${members}`;
+  const { verified, diagnostics } = await check(js(`${body} const q = this; this.y = q.x;`, all, before));
+  expect(verified, JSON.stringify(diagnostics)).toContain('C.read');
+});
