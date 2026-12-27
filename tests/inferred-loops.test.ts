@@ -93,7 +93,7 @@ test('checks explicit clauses in preference to inference', async () => {
   expect(report.diagnostics[0]?.message).toBe('Loop measure did not strictly decrease');
 });
 
-test.each(['i < 5 || i === 6', 'i <= 5', 'i < 1 + 2'])('requests explicit clauses for %s', async (guard) => {
+test.each(['i < 5 || i === 6', 'i < 1 + 2'])('requests explicit clauses for %s', async (guard) => {
   const report = await verify([
     fixture(`function f(): number {
     let i = 0;
@@ -359,3 +359,25 @@ test.each(['', 'i--;', 'if (i > 3) i++;'])('a bound behind a flag does not prove
 }`;
   expect((await verify([fixture(source, 'endless.ts')])).verified).toEqual([]);
 });
+
+test('the index of a forall can have the name of the array that a loop fills', async () => {
+  const positives = async (claim: string) =>
+    (
+      await verify([
+        fixture(
+          `import { forall } from '@rattlescript/core';
+/** @ensures ${claim} */
+export function positives(xs: readonly number[]): readonly number[] {
+  const r: number[] = [];
+  for (const x of xs) if (x > 0) r.push(x);
+  return r;
+}`,
+          'positives.ts',
+        ),
+      ])
+    ).verified;
+  for (const name of ['k', 'r', 'x', 'result2']) {
+    expect(await positives(`forall(0, result.length, (${name}) => result[${name}]! > 0)`)).toEqual(['positives']);
+    expect(await positives(`forall(0, result.length, (${name}) => result[${name}]! > 1)`)).toEqual([]);
+  }
+}, 120_000);

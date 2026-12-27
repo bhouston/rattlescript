@@ -18,8 +18,8 @@ import type { StringTerm } from './strings.js';
 
 /** A reference. Equal terms denote one object, and null is a value of the same sort. */
 export type ObjectTerm = { sort: 'object'; z: Expr };
-/** An element of a view. It is the storage at the address of the view plus the index. */
-export type Place = ObjectTerm & { index?: Arith };
+/** An element of a view is the storage at the address of the view plus the index. An entry of a map has a key. */
+export type Place = ObjectTerm & { index?: Arith; key?: Term };
 /**
  * Pairs of references, as `Heap.pair` names them, that are distinct if a Boolean has this value.
  * An `exact` one compares a single pair, so it has this value whenever they are distinct.

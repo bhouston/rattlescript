@@ -37,7 +37,7 @@ import {
   type Mode,
   type RecordPath,
 } from './lowering.js';
-import { bindPath, counted, firstField, recordPath, unsupportedCall } from './lower-records.js';
+import { bindPath, counted, firstField, objectKeys, recordPath, unsupportedCall } from './lower-records.js';
 import { splitArray } from './lower-strings.js';
 import { binary, numeric, untested, type Typed } from './scalar.js';
 import { fail, holesUnsupported, location } from './unsupported.js';
@@ -275,7 +275,9 @@ function visited(
   records?: RecordPath,
   placed = !!records,
 ) {
-  const pattern = !!records && ts.isObjectBindingPattern(item!.name);
+  const pattern =
+    !!records &&
+    (lowering.isMap(records) ? ts.isArrayBindingPattern(item!.name) : ts.isObjectBindingPattern(item!.name));
   if (pattern && (item!.dotDotDotToken || item!.initializer))
     fail(item!, 'Only simple required parameters are supported');
   const name = pattern ? item!.name : parameterName(item!);
@@ -293,7 +295,7 @@ function visited(
     const inner = new Map(scope);
     if (typed) return inner.set(element, typed.sort);
     const at: Expr = { kind: 'var', name: position!, loc: location(item!) };
-    bindPath(lowering, name, { name: records!.name + '[]', sort: records!.sort, index: at }, inner);
+    bindPath(lowering, name, { ...records!, name: records!.name + '[]', array: undefined, index: at }, inner);
     return inner;
   };
   const check = (body: Typed) => {
@@ -417,23 +419,33 @@ export function search(
   mode: Mode,
   name: string,
   sort: ArraySort,
-  method: 'includes' | 'indexOf',
+  /** `position` is `indexOf` that finds NaN too, as the keys of a Map do. */
+  method: 'includes' | 'indexOf' | 'position',
+  /** Whether the array has the keys of a Map. */
+  keys = false,
 ): Typed {
   const { float64, mixed } = lowering;
   const loc = location(node);
   const [argument] = node.arguments;
   if (node.typeArguments || node.arguments.length !== 1 || ts.isSpreadElement(argument!))
-    return fail(node, `Expected ${method}(value) on an array with one argument. A start position is unsupported`);
+    return fail(
+      node,
+      method === 'position'
+        ? 'Expected get(key) with one argument'
+        : `Expected ${method}(value) on an array with one argument. A start position is unsupported`,
+    );
   return once(lowering, lowering.expression(argument!, scope, mode), (wanted) => {
     const element = lowering.freshCallbackBinding();
     const found: Typed = { sort: elementSort(sort), expr: { kind: 'var', loc, name: element } };
     const body =
-      method === 'includes'
+      method !== 'indexOf'
         ? sameValueZero(lowering, node, [node, found], [argument!, wanted])
         : binary(node, loc, '===', node, found, argument!, wanted, float64, mixed, fail).expr;
+    const known = wanted.sort === found.sort || (found.sort === 'float64' && wanted.sort === 'number');
+    const key = keys && known && { key: convert(wanted, found.sort, argument!) };
     return {
       sort: method === 'includes' ? 'boolean' : 'number',
-      expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body },
+      expr: { kind: 'iterate', loc, method: method === 'includes' ? 'some' : 'findIndex', name, element, body, ...key },
     };
   });
 }
@@ -460,6 +472,10 @@ export function sameValueZero(
         : undefined;
   return same ? { kind: 'binary', op: '||', loc, left: expr, right: same } : expr;
 }
+
+/** What a Set parameter allows. Its `entries()` gives each value twice and no position. */
+export const setUses =
+  'A Set parameter supports only size, has, for...of, [...set] and calls that take it by its name. It cannot be changed or aliased';
 
 // A left fold with an explicit initial value. The callback may start with
 // invariant(...) clauses over the accumulator, the index and captured values.
@@ -642,6 +658,7 @@ export function receiver(
   if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
     return receiver(lowering, node.expression, scope, mode, naming, target);
   if (!lowering.isName(node)) return naming?.(node, target);
+  if (lowering.isSet(node)) fail(node, setUses);
   const path = recordPath(lowering, node, scope, mode);
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
@@ -673,6 +690,7 @@ export function arrayValue(
     const name = lowering.irName(node);
     const sort = scope.get(name);
     if (!isArray(sort)) return;
+    if (!returning && lowering.isSet(node)) fail(node, setUses);
     if (mutable.has(name) && !returning)
       fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
     result = { sort, expr: { kind: 'array', loc, name } };
@@ -723,7 +741,7 @@ export function arrayValue(
     if (!source) return;
     result = { sort: scope.get(source.name) as ArraySort, expr: { kind: 'array', name: source.name, loc } };
   } else {
-    result = splitArray(lowering, node, scope, mode);
+    result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
   if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
@@ -743,7 +761,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'iterate':
       return expr.method === 'map' || expr.method === 'filter';
     default:
-      return ['elements', 'join', 'slice', 'parts', 'pick', 'sorted'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
   }
 }
 

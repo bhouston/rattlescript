@@ -95,7 +95,7 @@ export const elementName = (name: string, index: string) =>
   name.includes('[]') ? name.replace(/\[\](#id$)?/, () => `[${index}]`) : `${name}[${index}]`;
 
 // A JS Map or Set with scalar keys compared by SameValueZero. A value is a scalar or null or undefined. Parameters are
-// readonly; locals are created empty and never escape.
+// readonly; locals are created empty and never escape. A Set parameter of a function is an array instead, see `Param`.
 export type CollectionSort = `Map<${Scalar},${string}>` | `Set<${Scalar}>`;
 export function isCollection(sort: Param['sort'] | undefined): sort is CollectionSort {
   return !!sort && (sort.startsWith('Map<') || sort.startsWith('Set<'));
@@ -158,6 +158,8 @@ export interface Param {
   range?: Range;
   name: string;
   sort: Sort | ArraySort | CollectionSort;
+  /** The array has the values of a Set in their order. */
+  set?: true;
   /** The class of an object, if the class has invariants. */
   class?: string;
 }
@@ -190,6 +192,9 @@ export type Expr = { loc: Location } & (
   // Between a scalar and a nullable sort or 'unknown', it keeps the value and obliges it to be one that the target has.
   // `hint` names a type that makes the conversion unnecessary.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
+  // `Number(x)` or `String(x)` of an unknown value that is none of the kinds whose result is known. For an object, it
+  // runs code of that object, and a symbol has no number.
+  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
@@ -247,6 +252,8 @@ export type Expr = { loc: Location } & (
       element: string;
       position?: string;
       body: Expr;
+      /** The array has the keys of a Map, and the body tests whether the element is this key. */
+      key?: Expr;
       sort?: ArraySort;
     }
   // A left fold with an explicit initial value. Each invariant relates the
@@ -286,6 +293,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'sorted'; name: string; descending: boolean }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
+  // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
+  | { kind: 'keys'; checks: Expr[] }
   // An unaliased local array that the function may mutate. `fresh` creates it
   // from a dense literal; `push` and `store` are the values of the assignments
   // that lower `name.push(...values)` and `name[index] = value`.
@@ -309,7 +318,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'null' }
   // A new object without any field. Only the first argument of a call of a constructor is one.
   | { kind: 'new' }
-  // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view.
+  // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view
+  // or, for a field with `keys`, the value for a key.
   | { kind: 'field'; object: Expr; field: string; index?: Expr; entry?: boolean }
 );
 /**
@@ -353,6 +363,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, values: e.values.map((x) => f(x)) };
     case 'join':
       return { ...e, arrays: e.arrays.map((x) => f(x)) };
+    case 'keys':
+      return { ...e, checks: e.checks.map((x) => f(x)) };
     case 'count':
       return { ...e, array: f(e.array) };
     case 'slice':
@@ -360,6 +372,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'date':
       return { ...e, operand: f(e.operand), ...('args' in e && { args: e.args.map((x) => f(x)) }) };
     case 'convert':
+    case 'coerce':
     case 'lengthOf':
     case 'unary':
     case 'increase':
@@ -387,7 +400,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'quantifier':
       return { ...e, lower: f(e.lower), upper: f(e.upper), body: f(e.body) };
     case 'iterate':
-      return { ...e, body: f(e.body) };
+      return { ...e, body: f(e.body), ...(e.key && { key: f(e.key) }) };
     case 'reduce':
       return {
         ...e,
@@ -530,6 +543,8 @@ export interface HeapField {
   nullable?: boolean;
   /** The class of a reference, if the class has invariants. */
   class?: string;
+  /** The sort of the key, if each object has a value for every key, as the entries of a map. */
+  keys?: Sort;
 }
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
@@ -567,7 +582,8 @@ export type FunctionArgument = { parameter: string } | { params: { name: string;
 
 /** The type of a parameter that is a function. */
 export interface FunctionType {
-  params: (Sort | ArraySort)[];
+  /** The sort of a collection stands for a Map parameter. */
+  params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;
   void?: true;
   /** The parameter is a `Promise<T>` of an async function, and each read of it is a `fresh` call without arguments. */
@@ -581,8 +597,9 @@ export interface Fn {
   /** The parameters that are functions, which are not in `params`. */
   functions?: { [name: string]: FunctionType };
   // Record parameters and arrays of records by source name, in declaration order. One that can be null or undefined has
-  // an input of the sort `nil` under its own name, which is a boolean if there is an object.
-  records?: (Shape[number] & { array?: true; nil?: Nullable })[];
+  // an input of the sort `nil` under its own name, which is a boolean if there is an object. A Map is the array of its
+  // entries, which have the fields `key` and `value`.
+  records?: (Shape[number] & { array?: true; map?: true; nil?: Nullable })[];
   /** The property chains of parameters that the body copies into fields which the called function cannot read. */
   copied?: { name: string; optional?: boolean }[][];
   // Record returns carry ordered projections alongside a boolean completion

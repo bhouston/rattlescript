@@ -23,6 +23,7 @@ import {
   hasElement,
   inside,
   isElement,
+  isObjectKeys,
   optionalPath,
   read,
   recordPath,
@@ -290,6 +291,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const made = lowering.signatureOf(node.expression)?.fn;
   if (made) return !!made.arrayResult || !!made.recordResult?.array;
   const { checker } = lowering;
+  if (isObjectKeys(node, checker)) return true;
   const { expression } = node;
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (
@@ -364,7 +366,9 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const fixed = (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
   if (!fixed && symbol && !value?.path.array) {
     const path = value?.path ?? optionalPath(lowering, init, scope, executable);
-    if (path?.index && isElement(path) && !path.optional && (value ?? !staysIn(lowering, symbol)))
+    // An entry of a Map gets no name. See `bindPath`.
+    const moves = path?.index && isElement(path) && !path.optional && !lowering.isMap(path);
+    if (moves && (value ?? !staysIn(lowering, symbol)))
       return movingLocal(lowering, d as typeof d & { name: ts.Identifier }, symbol, path, value?.made ?? [], scope);
   }
   if (!value) return;
@@ -602,6 +606,8 @@ export function sameElement(
 /** As `sameElement`, for the paths of two elements. `node` is one of the two expressions. */
 export function samePaths(lowering: Lowering, a: RecordPath, b: RecordPath, node: ts.Expression): Typed {
   const left = node;
+  if (lowering.isMap(a) || lowering.isMap(b))
+    fail(node.parent, 'Each read of an entry of a Map gives a new array. Compare the keys or the values');
   const loc = location(left.parent);
   const join = (op: '&&' | '===' | 'is', x: Expr, y: Expr): Expr => ({ kind: 'binary', op, left: x, right: y, loc });
   return withIndex(lowering, a, (i) =>

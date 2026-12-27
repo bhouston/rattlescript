@@ -111,7 +111,6 @@ describe('reads of a literal key', () => {
     // A missing key and one that holds undefined differ.
     ['r: Text', "return 'a' in r ? '' : 'x';", 'The operator in is supported only for a lookup table'],
     ['r: Text', "return Object.hasOwn(r, 'a') ? '' : 'x';", 'Unsupported library method ObjectConstructor.hasOwn'],
-    ['r: Text', "return Object.keys(r).length ? '' : 'x';", 'Unsupported'],
     ['r: Text', "r.a = 'x'; return '';", 'Object parameter r.a is changed here'],
     ['r: Text', "delete r.a; return '';", 'Object parameter r.a is changed here'],
     ['r: Text', "const q = r; return q.a ?? '';", 'Pass a record directly'],
@@ -494,7 +493,7 @@ function first(x: string | number): number { return typeof x === 'string' ? 1 : 
     expect(await f(param, result, body, post)).toEqual({ verified: true, messages: [] });
     expect(await f(param, result, body, `!(${post})`)).toEqual({ verified: false, messages: ['Postcondition failed'] });
   });
-  const kinds = 'Conversion to string requires a string, number, bigint, boolean, null or undefined';
+  const kinds = 'r.a can be an object, whose own code runs in this conversion';
   test.each([
     // A missing key.
     ['r: Values', 'string | number', 'return r.a;', 'Return type invariant failed: number|string'],

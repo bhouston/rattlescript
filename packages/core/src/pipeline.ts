@@ -36,7 +36,7 @@ import { acceptedErrors, fileSuppression, uncheckedFile, type Distrust, type Unt
 import { checkSettings, type Settings } from './settings.js';
 import { outsideStores } from './outside-stores.js';
 import { memberPlace } from './patches.js';
-import { seenAs, wrongStores } from './wrong-stores.js';
+import { otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import type { ReviewCase } from './review.js';
 import { declaredName, displayName, type Diagnostic, type Fn, type Location, type ProofDiagnostic } from './ir.js';
 import { constArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -374,6 +374,8 @@ interface GroupResult {
   patchedClasses: string[];
   /** Why a file that no import connects can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>;
+  /** The writes to a member of an object that can be a built-in one. */
+  builtinWrites: BuiltinWrite[];
   /** Successful queries by function, if requested. */
   goals?: Map<string, ProofGoal[]>;
 }
@@ -433,6 +435,7 @@ async function checkGroup(
   const untrusted: Untrusted = new Map([...loaded.untrusted, ...types.untrusted]);
   let patchedClasses: string[] = [];
   let replacedMembers: GroupResult['replacedMembers'] = new Map();
+  let builtinWrites: BuiltinWrite[] = [];
   const rejected = (stop?: Diagnostic): GroupResult => ({
     files,
     diagnostics:
@@ -454,6 +457,7 @@ async function checkGroup(
     unmodeled,
     patchedClasses,
     replacedMembers,
+    builtinWrites,
   });
   let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
@@ -481,7 +485,7 @@ async function checkGroup(
       const all = files.flatMap((file) => program.getSourceFile(file) ?? []);
       const found = lowerAll(all, true);
       diagnostics.push(...found.diagnostics);
-      ({ patchedClasses, replacedMembers } = found);
+      ({ patchedClasses, replacedMembers, builtinWrites } = found);
     }
     return rejected(diagnostics[0] ?? loaded.diagnostics.find((d) => files.includes(d.file)));
   }
@@ -493,7 +497,7 @@ async function checkGroup(
     }),
   );
   const { unsupported } = lowered;
-  ({ patchedClasses, replacedMembers } = lowered);
+  ({ patchedClasses, replacedMembers, builtinWrites } = lowered);
   const signatures = new Map<string, CheckedSignature>(lowered.signatures);
   let { functions } = lowered;
   const methods = files.flatMap((file) => parsedSource(file)?.methods ?? []);
@@ -566,6 +570,7 @@ async function checkGroup(
     throws: mayThrow(functions),
     patchedClasses,
     replacedMembers,
+    builtinWrites,
     unmodeled,
     goals,
   };
@@ -819,6 +824,7 @@ function classInputs(
   apart: string[],
   /** Why these can replace a method, by its `memberPlace`. */
   replacedMembers: ReadonlyMap<string, string>,
+  builtinWrites: BuiltinWrite[],
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, { text: string; origin: (offset: number) => number; source: ts.SourceFile }>();
@@ -887,14 +893,9 @@ function classInputs(
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
-  const wrongStore = wrongStores(
-    program,
-    sources,
-    written,
-    (loc) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc,
-    generated,
-    apart.flatMap((file) => program.getSourceFile(file) ?? []),
-  );
+  const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+  const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
+  const wrongStore = wrongStores(program, sources, written, original, generated, others);
   return {
     diagnostics,
     classes: {
@@ -906,6 +907,7 @@ function classInputs(
       replaced: (cls, key) =>
         replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
       seenAs: seenAs(sources, checker),
+      otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       running: [...running, ...generated.keys()],
     } satisfies ClassInputs,
@@ -1163,6 +1165,7 @@ export async function analyze(
     new Set([...files, ...checked.running]),
     checked.apart,
     new Map(checked.groups.flatMap((group) => [...group.replacedMembers])),
+    checked.groups.flatMap((group) => group.builtinWrites),
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
