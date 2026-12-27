@@ -503,6 +503,12 @@ const S = z.object({ n: z.number().min(1), tags: z.array(z.number().min(1)).min(
 const Tags = z.array(z.number().min(1)).min(1);
 type S = z.infer<typeof S>;
 async function pause(): Promise<void> {}
+/** @ensures Object.is(result, n) */
+async function load(n: number): Promise<number> { return n; }
+/** @ensures result >= 1 */
+export async function together(x: string): Promise<number> { const [n] = await Promise.all([load(S.parse(x).n), pause()]); return n; }
+/** @ensures result >= 2 */
+export async function wrongTogether(x: string): Promise<number> { const [n] = await Promise.all([load(S.parse(x).n), pause()]); return n; }
 /** @ensures result >= 1 */
 export async function picked(x: string): Promise<number> { const { tags } = S.parse(x); await pause(); return tags[0]!; }
 /** @ensures result >= 1 */
@@ -522,13 +528,13 @@ export async function wrongArray(tags: z.infer<typeof Tags>): Promise<number> { 
 export async function object(x: string): Promise<number> { const s = S.parse(x); await pause(); return s.n; }
 export async function safe(x: string): Promise<number> { const r = S.safeParse(x); await pause(); return r.success ? r.data.n : 1; }
 export async function scalar(x: string): Promise<number> { const { n } = S.parse(x); await pause(); return n; }`);
-  expect(verified.toSorted()).toEqual(['first', 'last', 'pause', 'picked', 'whole']);
+  expect(verified.toSorted()).toEqual(['first', 'last', 'load', 'pause', 'picked', 'together', 'whole']);
   const refused = (name: string) => expect.stringContaining(`so ${name} is unsupported here`);
   expect(messages.toSorted()).toEqual([
     expect.stringMatching(/Declare each field on its own, as in const n = value\.n$/),
     refused('r'),
     refused('s'),
-    ...Array(4).fill('Postcondition failed'),
+    ...Array(5).fill('Postcondition failed'),
   ]);
   // Node: no other value has the array, not even another result of the same input.
   for (const z of [zod4, zod3 as unknown as typeof zod4]) {
@@ -538,6 +544,43 @@ export async function scalar(x: string): Promise<number> { const { n } = S.parse
     expect(new Set([input.tags, one, Tags.parse(input).tags, Tags.safeParse(input).data!.tags]).size).toBe(4);
   }
 });
+
+test('a string that can be missing keeps its limit, and the rest of the object needs few steps', async () => {
+  const text = `import { z } from 'zod';
+const Order = z.object({
+  id: z.string().max(3).optional(),
+  n: z.number().min(1),
+  at: z.object({ zip: z.string().max(3).nullable() }),
+});
+type Order = z.infer<typeof Order>;
+/** @ensures result >= 1 */
+export function count(x: unknown): number { return Order.parse(x).n; }
+/** @ensures result <= 6 */
+export function id(x: unknown): number { const o = Order.parse(x); return o.id === undefined ? 0 : o.id.length; }
+/** @ensures result <= 6 */
+export function zip(x: unknown): number { const { at } = Order.parse(x); return at.zip === null ? 0 : at.zip.length; }`;
+  let steps = 0;
+  const { verified, messages } = await check(text, { onQuery: ({ resources }) => (steps += resources) });
+  expect(messages).toEqual([]);
+  expect(verified).toEqual(['count', 'id', 'zip']);
+  expect(steps).toBeLessThan(1_000_000);
+  const wrong = await check(
+    `${text.replace('>= 1', '>= 2').replaceAll('<= 6', '<= 5')}
+const Never = z.object({ s: z.string().min(9).max(3), n: z.number() });
+/** @ensures result === 7 */
+export function never(x: unknown): number { return Never.parse(x).n; }
+/** @requires o.id !== undefined && o.id.length > 6
+ * @ensures result === 7 */
+export function refused(o: Order): number { return o.n; }`,
+    { queryResourceLimit: 300_000 },
+  );
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.messages).toEqual([
+    ...Array(3).fill('Postcondition failed'),
+    expect.stringContaining('Every permitted input throws, so the postconditions say nothing'),
+    'Unsatisfiable preconditions',
+  ]);
+}, 120_000);
 
 test('an object in a field can be null or undefined, and its rules hold if it is there', async () => {
   const { verified, messages } = await check(`import { z } from 'zod';

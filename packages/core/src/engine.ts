@@ -673,6 +673,7 @@ class Execution {
   private readonly relaxed: [Bool | FP, Bool | FP][] = [];
   private readonly universals: Problem['universals'] = [];
   private readonly free: Problem['free'] = [];
+  private readonly parsed: Problem['parsed'] = [];
   private fresh = 0;
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
@@ -4016,9 +4017,10 @@ class Execution {
     return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: this.ctx.Int.const(id) });
   }
 
-  /** A value of which a library says only the type. */
+  /** A value that a schema gives. Its string exists, like that of a parameter, so its length is a safe integer. */
   private anything(sort: Mixed, name: string, path: Bool): AnyTerm {
-    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh);
+    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh, true);
+    this.parsed.push(term);
     this.queries.push({ source: { kind: 'external', name }, assume: path.implies(domain) });
     return term;
   }
@@ -4075,7 +4077,7 @@ class Execution {
     if (result.sort === 'string')
       this.queries.push({
         source: { kind: 'external', name: spec.name },
-        assume: path.implies(this.sized(result)),
+        assume: path.implies(spec.declaration ? this.give(result) : this.sized(result)),
       });
     if (spec.sort === 'float32' && result.sort === 'float64')
       this.queries.push({
@@ -4664,6 +4666,7 @@ class Execution {
       relaxed,
       universals,
       free,
+      parsed,
     } = this;
     return {
       fn,
@@ -4681,6 +4684,7 @@ class Execution {
       relaxed,
       universals,
       free,
+      parsed,
       ...(sets.length && { sets: this.ctx.And(...sets) }),
       hasGuardedIntegers: this.checkedIntegers.size > 0,
       hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,

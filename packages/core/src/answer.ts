@@ -221,6 +221,8 @@ export interface Problem {
   universals: { whole: Bool; index: Arith; body: Bool; none: Bool }[];
   /** The arrays that can have any elements, by the name that `freshCells` got. */
   free: [name: string, sort: ArraySort][];
+  /** The values that a schema gives, which can be null or undefined. */
+  parsed: AnyTerm[];
   /** The array parameters that something reads. */
   touched: Set<string>;
   /** Some binary64 value was tested to be a safe integer. */
@@ -625,6 +627,17 @@ export class Answering {
             const facts = all.map((fact) => this.ctx.substitute(fact, ...alike.rules, ...alike.elements) as Bool);
             const same = alike.elements.map(([cells, value]) => cells.eq(value) as Bool);
             if ((await search([...facts, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
+          }
+          // Without a value, no rule for it is left, such as one for the length of a string.
+          const absent = [...args, ...problem.parsed].flatMap((term): [Bool, Bool][] =>
+            term.sort === 'nullable'
+              ? [[this.ctx.isFalse(term.null) ? term.undefined : term.null, this.ctx.Bool.val(true)]]
+              : [],
+          );
+          if (status === 'unknown' && absent.length) {
+            const facts = all.map((fact) => this.ctx.substitute(fact, ...absent) as Bool);
+            const fresh = Math.min(budget, resourceLimits.fresh);
+            if ((await search([...facts, ...absent.map(([flag]) => flag)], fresh)) === 'sat') status = 'sat';
           }
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
