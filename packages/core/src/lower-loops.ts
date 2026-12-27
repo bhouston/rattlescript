@@ -4,7 +4,15 @@ import type { Expr, Scalar, Sort, Stmt } from './ir.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
-import { bindPath, firstField, isObjectKeys, mapUses, recordPath, visitedPath } from './lower-records.js';
+import {
+  bindPath,
+  firstField,
+  isObjectKeys,
+  mapUses,
+  recordPath,
+  refuseUnclaimed,
+  visitedPath,
+} from './lower-records.js';
 import { unnamed } from './record-results.js';
 import { splitArray } from './lower-strings.js';
 import {
@@ -280,6 +288,7 @@ export function forOf(lowering: Lowering, node: ts.ForOfStatement, scope: Scope)
     return { loc, kind: 'const', name: own, expr };
   });
   const array = scope.get(name);
+  if (!isArray(array)) refuseUnclaimed(lowering, source, scope, executable);
   if (!isArray(array))
     fail(
       node.expression,

@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { afterAll, describe, expect, test } from 'vitest';
+import { usedClasses } from '../packages/core/src/patches.js';
 import { compile, verify, type Options } from '../packages/core/src/verify.js';
 
 const root = mkdtempSync(join(tmpdir(), 'rattlescript-unrelated-'));
@@ -893,6 +895,106 @@ describe('a class whose methods a checked class uses', () => {
     expect(await run({ 'a.ts': main('return d.len();') })).toEqual(['C.get']);
     expect(await run({ 'a.ts': main('return d.len();'), 'p.ts': p })).toEqual([]);
     expect(await run({ 'a.ts': main('return 1;'), 'p.ts': p })).toEqual(['C.get']);
+  });
+});
+
+describe('a field that only a comment names', () => {
+  const plugin =
+    "export class Plugin { static init(): void { Object.defineProperty(this, 'ticker', { get: () => 1n }); } }\n";
+  const box = (doc: string, body = '', before = '') =>
+    `import { Plugin } from './p.js';\nexport const plugins = [Plugin];\n${before}export class Box {\n  ${before.includes('@') ? 'ticker = 0' : 'ticker: bigint = 0n'};\n` +
+    `  /**${doc} */\n  get(k: bigint): bigint {\n${body}\n    return 1n;\n  }\n}\n`;
+  const ok = ' @ensures result === 1n';
+  const loop = (tags: string) => `    let i = 0n;\n    /** ${tags} */\n    while (i < 3n) i++;`;
+  const run = async (main: string, code: string) => (await check({ 'a.ts': main, 'p.ts': code })).verified;
+  /** The members that the check of the class counts as used. */
+  const used = (main: string) => {
+    const [path] = save({ 'a.ts': main, 'p.ts': plugin });
+    const program = ts.createProgram([path!], { target: ts.ScriptTarget.ES2022, types: [] });
+    const file = program.getSourceFile(path!)!;
+    const { found, members } = usedClasses(file.statements.find(ts.isClassDeclaration)!, program.getTypeChecker(), [
+      file,
+    ]);
+    return { classes: [...found.keys()].map((c) => c.name!.text), keys: members.map((m) => m.key) };
+  };
+
+  test.each([
+    ['@requires', box(` @requires this.ticker === 0n\n   *${ok}`)],
+    ['@ensures', box(`${ok} || this.ticker === 0n`)],
+    ['@ensures after prose on its line', box(` @param k the size${ok} || this.ticker === 0n`)],
+    ['@ensures after an example', box(` A size.\n   * @example\n   * app.size\n   *${ok} || this.ticker === 0n`)],
+    [
+      'a clause with several lines',
+      box(
+        ok,
+        '    /**\n     * @assert k === k ||\n     *   this\n     *     .ticker === 0n\n     */\n    const a = 1n;',
+      ),
+    ],
+    ['a clause with a link', box(` @see {@link Box.get}${ok} || this.ticker === 0n`)],
+    ['a template', box(' @ensures `${this.ticker}` === `${this.ticker}`')],
+    ['@invariant of the class', box(ok, '', '/** @invariant this.ticker === 0 */\n')],
+    ['@invariant of a loop', box(ok, loop('@invariant i <= 3n && (i <= 3n || this.ticker === 0n)'))],
+    ['@decreases', box(ok, loop('@invariant i <= 3n\n     * @decreases 3n - i + this.ticker - this.ticker'))],
+    ['@assert', box(ok, '    /** @assert k === k || this.ticker === 0n */\n    const a = 1n;')],
+    [
+      '@assert at the end of a block',
+      box(ok, '    if (k > 0n) {\n      const a = 1n;\n      /** @assert a === 1n || this.ticker === 0n */\n    }'),
+    ],
+    ['@snapshot', box(` @snapshot t = this.ticker\n   *${ok}`)],
+    ['@reads', box(` @reads this.ticker\n   *${ok}`)],
+    ['@writes', box(` @writes this.ticker\n   *${ok}`)],
+    ['@preserves', box(` @preserves this.ticker\n   *${ok}`)],
+  ])('counts in %s', async (_, main) => {
+    expect(used(main).keys).toContain('ticker');
+    expect(await run(main, 'export class Plugin { n = 1; }\n')).toContain('Box.get');
+    expect(await run(main, plugin)).toEqual([]);
+  });
+
+  // The checker refuses these in a class for now, or does not know them.
+  test.each([
+    ['@lemma', box(ok, '    /** @lemma same(this.ticker) */\n    const a = 1n;')],
+    [
+      'a nested function',
+      box(ok, '    const f = (): void => {\n      /** @assert this.ticker === 0n */\n      const a = 1n;\n    };'),
+    ],
+    ['a tag with an unknown name', box(` @future this.ticker\n   *${ok}`)],
+    [
+      'a comment after a string with /**',
+      box(`${ok}`, "    const glob = 'src/**/*.ts';\n    /** @assert this.ticker */"),
+    ],
+  ])('counts in %s', (_, main) => {
+    expect(used(main).keys).toContain('ticker');
+  });
+
+  test.each([
+    ['a description', box(` Adds to app.ticker.\n   *${ok}`)],
+    [
+      'an example',
+      box(ok, '', "/**\n * A box.\n * @example\n * import { a } from '@x/y';\n * app.ticker.add();\n */\n"),
+    ],
+    ['a parameter', box(` @param k as in this.ticker\n   *${ok}`)],
+    ['a link', box(` {@link App.ticker}\n   * @see {@link App.ticker}\n   *${ok}`)],
+    ['a comment in the body', box(ok, '    /** Not this.ticker. */\n    const a = 1n;')],
+  ])('does not count in %s', async (_, main) => {
+    expect(used(main).keys).not.toContain('ticker');
+    expect(await run(main, plugin)).toEqual(['Box.get']);
+  });
+
+  test('a getter that prose names does not make its class a used one', () => {
+    const other = 'class Other { get size(): number { return 1; } }\n';
+    expect(used(box(` Like Other.size.\n   *${ok}`) + other).classes).toEqual([]);
+    expect(used(box(` @ensures result === 1n || other.size === 0`) + other).classes).toEqual(['Other']);
+  });
+
+  // `this` has the type of `Plugin`, and the call gives it an `App`. So the class of `this` is no reason to accept this.
+  test('counts for each class when a call can give another `this`', async () => {
+    const app =
+      "import { start } from './p.js';\nexport class App {\n  ticker: bigint = 0n;\n" +
+      '  /** @ensures result === this.ticker */\n  get(): bigint { return this.ticker; }\n}\nexport const run = start;\n';
+    const start = (code: string) =>
+      `${code}export const start = (app: object): void => { Plugin.init.call(app as any); };\n`;
+    expect(await run(app, start(plugin))).toEqual([]);
+    expect(await run(app, start('class Plugin { static init(): void {} }\n'))).toEqual(['App.get']);
   });
 });
 
