@@ -152,7 +152,7 @@ In a check of named files, a subclass needs a contract tag of its own, on the cl
 
 ### Override a method
 
-An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. Each override in the checked files then has to keep that contract:
+An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. If the declared class only inherits the method, the overrides in the other subclasses of its base class count too, because TypeScript accepts their objects there. Each override in the checked files then has to keep that contract:
 
 ```js
 export class Shape {
@@ -205,7 +205,7 @@ If no checked method calls `area` on a `Shape`, the two contracts can differ. Fo
 
 After a call, a field in `@writes` has an unknown value that fits the `@ensures`, where `old(this.x)` is the value before the call. The other fields keep theirs.
 
-A call that runs one body for certain does not need this. Examples are `super.area()` and a call on an object whose class has no subclass that overrides the method. It [runs the code of the method](#follow-calls-between-methods).
+A call that runs one body for certain does not need this. Examples are `super.area()` and a call of a method that no subclass overrides. It [runs the code of the method](#follow-calls-between-methods).
 
 RattleScript rejects the calls, and not the base method itself, in these cases:
 
@@ -765,7 +765,7 @@ RattleScript rejects a file when a name may not mean what its declaration says. 
 - A read such as `this.data.count` when the module gives `data` an object that RattleScript cannot identify. Examples are an untyped `this.data = data`, an untyped field that only holds `null`, a type such as `import('./inner.js').Inner`, and an object literal with a method or getter named `count`. Stores outside the class count too, as in `outer.data = new Inner()`. Declare the field with the name of a class that the module declares or imports.
 - An assignment to a property that has a setter or a getter. Update the underlying field instead.
 - A method, getter or setter that the module replaces by name, as in `this.total = () => 2` in a constructor, `Cart.prototype.total = ...` and `Object.assign(Cart.prototype, methods)`. For a method, a write to a property of that name on any other object counts too. For a getter or a setter, only a definition with `Object.defineProperty` does. `this.total = this.total.bind(this)` is allowed.
-- A getter or field that a checked method uses and a subclass overrides, and a method if the two contracts [cannot be compared](#override-a-method). A class with an unknown base class, such as a parameter of a mixin or a value of type `any`, counts as a subclass. A default check looks at the classes of every file of the check, and a project check also at those of [the other project files](tsconfig.md#which-files-are-checked). `--isolated` looks only in the files that it checks, the files that declare the class and its base classes, and the files that re-export them on the way.
+- A getter or field that a checked method uses and a subclass overrides, and a method if the two contracts [cannot be compared](#override-a-method). A class with an unknown base class, such as a parameter of a mixin, a `let` or the result of a call, counts as a subclass, whatever its type says. A `const` is followed to its value, so with `const X: typeof Shape = Counter`, a class that extends `X` is a subclass of `Counter`. A default check looks at the classes of every file of the check, and a project check also at those of [the other project files](tsconfig.md#which-files-are-checked). `--isolated` looks only in the files that it checks, the files that declare the class and its base classes, and the files that re-export them on the way.
 - A field that a class and its base class declare with different types. A field keeps the type that its base class declares, also when a subclass assigns it without a type.
 - A field whose `@type` stands anywhere else, such as in another method or inside an `if`, unless the class field or a top-level constructor assignment declares the same type or a union that includes it. Only a nested `@type {number}` needs no such declaration. A comment on `other.data = data` counts too, unless `other` has a type or a value that shows it is an object of an unrelated class. Declare the type of `other` if RattleScript cannot tell.
 - A field that the module gives, by its name, a value of another type, as in `this.count = names` with `@param {Array<string>} names`, `this.visible++` in a `boolean` field or `this.sizes.push('a')` in an array of numbers. RattleScript compares the declared types itself, also those from other files, and uses the [type errors of TypeScript](#when-a-method-is-rejected). A check such as `if (typeof value === 'number')` does not narrow a declared type like `number | string`, but a cast does. A value stored through an object whose class is unknown, as in `data.count = names`, is accepted and assumed to fit the field. So is [whatever is stored under a calculated key](verification.md#what-you-still-have-to-trust), as in `Object.assign(this, options)`.

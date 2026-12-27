@@ -3,6 +3,7 @@ import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import { classInvariants } from './methods.js';
+import { wrapper } from './module-writes.js';
 import { mayDerive, type MemberUse } from './patches.js';
 
 /**
@@ -55,8 +56,24 @@ export function classesOf(declared: ts.Type, checker: ts.TypeChecker): ts.ClassL
   );
 }
 
+/** Whether a class derives from another one as its type says. The type of a base such as `X as any` says nothing. */
+function extendsType(cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration, checker: ts.TypeChecker): boolean {
+  const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+  if (!base) return false;
+  let { expression }: { expression: ts.Expression } = base;
+  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+  if (wrapper(expression)) return true;
+  const type = checker.getTypeAtLocation(base);
+  return (type.isIntersection() ? type.types : [type]).some(({ symbol }) => {
+    const d = (symbol as ts.Symbol | undefined)?.valueDeclaration;
+    if (!d) return true;
+    if (d.getSourceFile().isDeclarationFile) return false;
+    return !ts.isClassLike(d) || d === from || extendsType(d, from, checker);
+  });
+}
+
 const isInstance = (own: ts.Type, cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) =>
-  classesOf(own, checker).some((c) => c === cls || mayDerive(c, cls as ts.ClassDeclaration, checker));
+  classesOf(own, checker).some((c) => c === cls || extendsType(c, cls, checker));
 
 const partsOf = (type: ts.Type, checker: ts.TypeChecker) => {
   const known = checker.getBaseConstraintOfType(type) ?? type;
