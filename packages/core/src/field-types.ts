@@ -234,7 +234,8 @@ export function foreignName(file: ts.SourceFile, name: string) {
     .every((id) => {
       const imported = ts.findAncestor(id, ts.isImportDeclaration);
       return (
-        !!imported && ts.isStringLiteral(imported.moduleSpecifier) && !imported.moduleSpecifier.text.startsWith('.')
+        // A path that starts with # is one of this package.
+        !!imported && ts.isStringLiteral(imported.moduleSpecifier) && !/^[.#]/.test(imported.moduleSpecifier.text)
       );
     });
 }

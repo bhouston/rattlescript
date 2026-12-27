@@ -433,7 +433,9 @@ export function annotate(
   classesOnly = false,
 ): Parsed | Rejection | undefined {
   let input = givenInput;
-  if (!project && ![...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags))) return;
+  // The names of the inserted calls are reserved in every file.
+  const tagged = [...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags));
+  if (!project && !tagged && !input.includes(prefix)) return;
   let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);

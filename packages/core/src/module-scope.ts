@@ -367,7 +367,8 @@ export function functionNames(
       const name = ts.isFunctionDeclaration(node) ? node.name : inertArrowBinding(node) ? node.name : undefined;
       if (name) add(name.text, node as ts.Declaration);
     }
-    for (const { declaration, functions } of methods(source)) add(functions[0]!.name, declaration);
+    for (const { declaration, functions } of methods(source))
+      if (!functions[0]!.overrides) add(functions[0]!.name, declaration);
   }
   const names = new Map<ts.Declaration, string>();
   for (const [name, files] of found) {
