@@ -8,7 +8,7 @@ title: 'Three.js: when the output is also an input'
 
 Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Reusing an input as that destination is what triggers the result: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
-The solver did not find this one. We saw it at runtime or in review first. We then wrote a contract for the method, and the solver checked the contract and confirmed the result. [Who found what](#who-found-what) has the split for the other findings.
+RattleScript found this while we wrote contracts for the Three.js math classes: the contract of the method does not verify with the original code. The same work found other methods with this problem, an [animation error on Bézier tracks with flat time handles](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md#animation-near-a-flat-time-handle), and that `Object3D.add` accepts an ancestor as a child, which can disconnect a subtree.
 
 We call 3 the expected result. That is our reading, not a guarantee that Three.js gives. We do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target. The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72), and no fix has been accepted upstream.
 
@@ -158,18 +158,9 @@ Seven other methods of `Matrix3` that call `set`, such as `invert` and `identity
 
 Without the brackets, the contract verifies, and so do the seven methods. The code stays as it is. We proposed it in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. It is the one correction we proposed upstream, and it has not been accepted there. The matrix constructors keep their optional arguments, because they test whether the first one is there.
 
-## Who found what
+## Reversing a segment
 
-A checker that confirms a known problem is less impressive than one that finds it, so here is the split.
-
-- **Seen at runtime or in review first.** Both `at` methods above, which the solver confirms. Also an [animation error on Bézier tracks with flat time handles](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) and `Object3D.add` accepting an ancestor as a child, which can disconnect a subtree.
-- **Found by the solver first.** The setters and copies on lines, rays, triangles and boxes, and several box operations.
-- **Found by writing a contract.** The parameters of `Matrix3.set` and `Matrix4.set` that are wrongly marked as optional. Their contracts verify only with the corrected JSDoc. The type rules report this, not the solver: a value that may be missing does not fit an array of numbers.
-- **Not recorded.** For some findings, such as `Ray.closestPointToPoint`, our notes do not establish which came first.
-
-To try shared objects at runtime on your own code, `rts explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
-
-Here is one the solver found first. Reversing a segment looks harmless:
+Reversing a segment looks harmless:
 
 ```js
 const line = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
@@ -178,6 +169,8 @@ console.log(line.start.x, line.end.x); // 5 5
 ```
 
 The expected result is `5 1`. Upstream copies the new start first, which overwrites the vector it is about to read as the new end. With the upstream body under the fork's contract, the solver reports `alias.end.this.start = true`: the incoming end is the current start. The fork saves the incoming end before writing, and that version verifies.
+
+To try shared objects at runtime on your own code, `rts explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
 
 ## How much of Three.js was checked
 
