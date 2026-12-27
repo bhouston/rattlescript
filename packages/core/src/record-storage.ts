@@ -70,7 +70,7 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
   }
   if (!isObject(checker.getNonNullableType(type), checker)) return;
   const nil = nilOf(type);
-  const own = nil.null ? presentType(annotation, checker) : annotation;
+  const own = presentType(annotation, checker);
   const shape = taggedShape(own, checker, policy) ?? recordShape(own, checker, policy);
   if (!shape) return;
   const sort = elementFields(shape, annotation);
@@ -78,9 +78,12 @@ export function declaredObjects(lowering: Lowering, d: ts.VariableDeclaration): 
 }
 
 /** Whether an expression gives an array in which each element is an object. */
-export function holdsObjects({ checker, methods }: Lowering, node: ts.Expression): boolean {
+export function holdsObjects(lowering: Lowering, node: ts.Expression): boolean {
+  const { checker, methods } = lowering;
   if (methods) return false;
-  const type = checker.getTypeAtLocation(node);
+  const whole = checker.getTypeAtLocation(node);
+  // Behind `xs?.` there is an `xs`.
+  const type = ts.isOptionalChain(node) && !lowering.chains(node) ? checker.getNonNullableType(whole) : whole;
   const element = checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
   if (!element || !isObject(checker.getNonNullableType(element), checker)) return false;
   return true;

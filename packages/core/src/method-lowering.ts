@@ -318,6 +318,9 @@ function missingKind(param: ts.ParameterDeclaration): 'null' | 'undefined' | und
   return none === omitted ? undefined : none ? 'null' : 'undefined';
 }
 
+/** Whether a parameter has `null` as its default. */
+const isNullByDefault = ({ initializer }: ts.ParameterDeclaration) => initializer?.kind === ts.SyntaxKind.NullKeyword;
+
 /** Whether a parameter without a default is a scalar that can be undefined. */
 function optionalScalar(param: ts.ParameterDeclaration): boolean {
   const type = ts.getJSDocType(param);
@@ -532,7 +535,7 @@ function lowerWith(
       const declared = given && declaredType(given);
       return { declared, supported: declared?.sort === 'object', problem: undefined };
     }
-    const nil = param && !param.initializer && missingKind(param);
+    const nil = param && (!param.initializer || isNullByDefault(param)) && missingKind(param);
     const object = nil && declaredType(present(node));
     if (object && object.type && object.known && !object.union && !object.unsure)
       return { declared: { ...object, nil, nullable: nil === 'null' }, supported: true, problem: undefined };
@@ -1010,7 +1013,9 @@ function lowerWith(
       }
       const created = declared?.type && !declared.union && methods.freshDefault(fallback, method);
       const fresh = !!created && methods.sameType(created, declared.type!);
-      if (fallback && !scalarDefault(param) && !readsField && !fresh && !(declared?.array && isEmptyArray(fallback)))
+      const stands = nil && isNullByDefault(param);
+      const empty = declared?.array && fallback && isEmptyArray(fallback);
+      if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty)
         fail(param, 'Unsupported parameter default');
       if (fresh && !expanded) newDefaults.push(created);
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name, ...(nil && { nil }) });
@@ -1996,6 +2001,7 @@ function lowerWith(
           omitted && !initializer && ts.isMethodDeclaration(target) && overloadDefault(target, name.getText());
         if (part && omitted)
           fail(node, `A subclass overrides ${labelOf(target)} and can have another default. Write every argument`);
+        if (omitted && isNullByDefault(param) && annotated(target, param)?.declared?.nil) return { omitted };
         return {
           arg:
             (omitted ? (initializer ?? written) : arg) || fail(node, 'Expected every argument of ' + callee.getText()),

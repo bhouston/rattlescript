@@ -259,3 +259,84 @@ export class W extends V {
   expect(less.verified).not.toContain('V.call');
   expect(less.messages).toContain('W.m overrides V.m, but its parameter p cannot be null');
 });
+
+// Optional access to an array, a let without a value, a returned parameter and null as a default.
+const objects = `interface P { readonly id: bigint }
+/** @ensures result === (xs === null ? -1 : xs.length) */
+export function size(xs: readonly bigint[] | null = null): number { return xs ? xs.length : -1; }
+/** @ensures result === (s === null ? -1 : s.size) */
+export function sizeS(s: ReadonlySet<bigint> | null = null): number { return s ? s.size : -1; }
+/** @requires p !== null
+ * @ensures result === p!.id */
+export function given(p: P | null = null): bigint { return p!.id; }
+`;
+const g = async (params: string, result: string, body: string, post = 'true') => {
+  const file = save(`${objects}/** @ensures ${post} */\nexport function f(${params}): ${result} { ${body} }`);
+  const { verified, diagnostics } = await verify([file]);
+  return { ok: verified.includes('f'), messages: diagnostics.map((d) => d.message) };
+};
+const XS = 'xs?: readonly P[] | null';
+const BS = 'bs?: readonly bigint[] | null';
+test.each([
+  ['c: boolean, p?: P', 'P | undefined', 'return c ? p : undefined;', 'c && p ? result?.id === p.id : !result'],
+  ['p?: P', 'P | undefined', 'return p;', 'p ? result?.id === p.id : result === undefined'],
+  ['c: boolean, p?: P', 'P | undefined', 'let b: P | undefined; if (c) b = p; return b;', 'c || result === undefined'],
+  ['', 'boolean', 'let b: P | undefined; return b === undefined;', 'result'],
+  [
+    'p?: P',
+    'bigint',
+    'let b: P | undefined = undefined; b = p; const c = b; b = undefined; return c ? c.id : 0n;',
+    'result === (p ? p.id : 0n)',
+  ],
+  [
+    'xs: readonly P[]',
+    'boolean',
+    'let b: P | undefined; \n/** @invariant !b || b.id > 0n */\nfor (const x of xs) if (x.id > 0n) b = x; return !b || b.id > 0n;',
+    'result',
+  ],
+  [BS, 'number', 'const ys = bs?.filter((x) => x > 0n); return ys ? 1 : 0;', 'result === (bs ? 1 : 0)'],
+  [BS, 'number', 'const ys = bs?.map((x) => x + 1n); return ys?.length ?? -1;', 'result === (bs ? bs.length : -1)'],
+  [BS, 'number', 'const ys = bs?.map((x) => x + 1n) ?? []; return ys.length;', 'result === (bs ? bs.length : 0)'],
+  [BS, 'number', 'const ys = bs?.slice(1).map((x) => x + 1n); return ys ? 1 : 0;', 'result === (bs ? 1 : 0)'],
+  [XS, 'number', 'const ys = xs?.filter((x) => x.id > 0n); return ys ? 1 : 0;', 'result === (xs ? 1 : 0)'],
+  [XS, 'boolean', 'return xs?.[0] === undefined;', 'result === (!xs || xs.length === 0)'],
+  ['xs?: readonly (P | null)[]', 'boolean', 'return xs?.[0] === null;', 'xs !== undefined || !result'],
+  [XS, 'bigint', 'return xs?.[0]?.id ?? 0n;', 'result === (xs && xs.length > 0 ? xs[0].id : 0n)'],
+  [XS, 'boolean', 'const x = xs?.find((x) => x.id > 1n); return x ? x.id > 1n : true;', 'result'],
+  ['', 'boolean', 'return size() === -1 && size(undefined) === -1 && size(null) === -1;', 'result'],
+  ['', 'number', 'return sizeS();', 'result === -1'],
+])('with objects, f(%s): %s { %s }', async (params, result, body, post) => {
+  expect(await g(params, result, body, post)).toEqual({ ok: true, messages: [] });
+  expect(await g(params, result, body, `!(${post})`)).toEqual({ ok: false, messages: ['Postcondition failed'] });
+});
+test.each([
+  ['p?: P | null', 'P | undefined', 'return p!;', 'p can be null or undefined'],
+  [XS, 'bigint', 'return xs![0]!.id;', 'xs can be null or undefined'],
+  [XS, 'bigint', 'const x = xs?.[0]; return x!.id;', 'Array index out of bounds'],
+  [BS, 'number', 'const ys = bs?.slice(1); return ys!.length;', 'ys can be undefined'],
+  ['bs?: readonly bigint[]', 'number', 'return size(bs);', 'bs can be null or undefined'],
+  ['', 'bigint', 'return given();', 'Precondition failed calling given'],
+  ['xs?: readonly bigint[] | null, c = true', 'number', 'let b: readonly bigint[] | undefined; return 0;', 'an array'],
+])('with objects, refuses f(%s): %s { %s }', async (params, result, body, message) => {
+  const { ok, messages } = await g(params, result, body);
+  expect(ok).toBe(false);
+  expect(messages.join('\n')).toContain(message);
+});
+test('null as the default of an object in a method', async () => {
+  const run = async (post: string) => {
+    const file = save(`export class V {
+  x: bigint = 1n;
+  /** @ensures result === (p === null ? 0n : p.x) */
+  m(p: V | null = null): bigint { return p ? p.x : 0n; }
+  /** @ensures ${post} */
+  f(): bigint { return this.m() + this.m(undefined) + this.m(this); }
+  /** @ensures true */
+  g(p?: V): bigint { return this.m(p); }
+}`);
+    const { verified, diagnostics } = await verify([file]);
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  const refused = 'p can be undefined';
+  expect(await run('result === this.x')).toEqual({ verified: ['V.m', 'V.f'], messages: [refused] });
+  expect(await run('result !== this.x')).toEqual({ verified: ['V.m'], messages: ['Postcondition failed', refused] });
+});

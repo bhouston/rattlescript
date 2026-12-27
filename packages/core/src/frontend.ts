@@ -497,7 +497,7 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   if (ts.isParenthesizedExpression(node)) return optionalArray(lowering, node.expression, scope, mode, use);
   const loc = location(node);
   const own = use.condition ? lowering.missing(node) : undefined;
-  if (own) return { sort: 'boolean', expr: isThere(lowering, own, loc) };
+  if (own) return { sort: 'boolean', expr: lowering.isThere(own, loc) };
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
     const array = nil(node.right) ? node.left : nil(node.left) ? node.right : undefined;
@@ -511,13 +511,11 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   }
   const nullish = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken;
   const whole = nullish ? plainName(node.left) : node;
-  if (!ts.isOptionalChain(whole)) return;
-  let link: ts.Expression = whole;
-  while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
-  const name = isAccess(link) && lowering.skips(link) && lowering.missing(link.expression);
-  if (!name) return;
+  const skipped = lowering.skipping(whole);
+  if (!skipped) return;
+  const { name, link } = skipped;
   const rest = lowering.chain(name, link, () => lowering.expression(whole, scope, mode));
-  const test = isThere(lowering, name, loc);
+  const test = lowering.isThere(name, loc);
   const choice = (sort: Sort, other: Typed, at: ts.Expression): Typed => ({
     sort,
     expr: { kind: 'conditional', test, yes: convert(rest, sort, whole), else: convert(other, sort, at), loc },
@@ -530,13 +528,6 @@ function optionalArray(lowering: Lowering, node: ts.Expression, scope: Scope, mo
   const value = choice(nullable(base, { ...nil, undefined: true }), none, whole);
   return other ? coalesce(node, value, other) : value;
 }
-
-const isThere = (lowering: Lowering, name: string, loc: Location): Expr => {
-  const { sort, expr } = lowering.presence(name, loc);
-  return present(whenThere(name, sort as Nullable), expr);
-};
-
-const isAccess = (node: ts.Node) => ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
@@ -896,6 +887,10 @@ function branch(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
     ? node.statements.flatMap((s) => lowering.statement(s, inner))
     : lowering.statement(node, inner);
 }
+
+/** Whether an array, `Map` or `Set` parameter can be null. */
+const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
+  params.some((p) => p.name === presenceOf(name.getText()) && sortParts(p.sort as Sort).null);
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
@@ -1470,9 +1465,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
       });
       floating.push(i);
     }
-    // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one.
+    // The parameter of a method stands for any array, also for `[]`, and for any object, also for a new one. An array,
+    // `Map` or `Set` parameter that can be null stands for null too.
     else if (
       parameter.initializer &&
+      !(parameter.initializer.kind === ts.SyntaxKind.NullKeyword && canBeNull(fn, parameter)) &&
       !(methods && (ts.isArrayLiteralExpression(parameter.initializer) || ts.isNewExpression(parameter.initializer)))
     ) {
       const sort = fn.params.find((p) => p.name === parameter.name.getText())!.sort as Sort;

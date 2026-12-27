@@ -156,6 +156,17 @@ export function optionalPath(
   }
   const map = lowering.entriesOf(node);
   if (map) return map;
+  // `xs?.[i]` and `xs?.find(f)`. An array that is missing has no element at -1.
+  const skipped = lowering.skipping(node);
+  if (skipped && (skipped.link === node || (ts.isCallExpression(node) && skipped.link === node.expression))) {
+    const { name, link } = skipped;
+    const path = lowering.chain(name, link, () => optionalPath(lowering, node, scope, mode));
+    if (!path?.index) return path;
+    const loc = location(node);
+    const none: Expr = { kind: 'literal', value: -1, loc };
+    const test = lowering.isThere(name, loc);
+    return { ...path, index: { kind: 'conditional', test, yes: path.index, else: none, loc } };
+  }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
     // No method of a Map gives an object. See `mapRead`.
@@ -167,7 +178,7 @@ export function optionalPath(
       ['every', 'some', 'findIndex', 'findLastIndex', 'map', 'reduce', 'includes', 'indexOf'].includes(name.text)
     )
       return;
-    if (!['find', 'findLast', 'at'].includes(name.text) || ts.isOptionalChain(node))
+    if (!['find', 'findLast', 'at'].includes(name.text) || lowering.chains(node))
       return fail(node, unsupportedCall(name.text));
     // Without a match, the index is -1, where the array has no element.
     const { expr } =

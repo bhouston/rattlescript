@@ -33,6 +33,7 @@ import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, present, wherePresent } from './tagged-unions.js';
+import { isAccess } from './module-writes.js';
 import { bindings, presentType, whenThere } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
@@ -731,6 +732,31 @@ export class Lowering {
     return !!node.questionDotToken && !this.decided.has(node);
   }
 
+  /** Whether `?.` can skip an expression. */
+  chains(node: ts.Expression): boolean {
+    let link = node;
+    while (ts.isOptionalChain(link)) {
+      if (this.skips(link as ts.CallExpression)) return true;
+      link = link.expression;
+    }
+    return false;
+  }
+
+  /** The link of a chain that skips the rest of it where an array is missing, as `xs?.map` in `xs?.map(f).length`. */
+  skipping(node: ts.Expression): { name: string; link: ts.AccessExpression } | undefined {
+    if (!ts.isOptionalChain(node)) return;
+    let link: ts.Expression = node;
+    while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
+    const name = isAccess(link) && this.skips(link) && this.missing(link.expression);
+    return name ? { name, link: link as ts.AccessExpression } : undefined;
+  }
+
+  /** Whether there is an array that can be null or undefined. */
+  isThere(name: string, loc: Location): Expr {
+    const { sort, expr } = this.presence(name, loc);
+    return present(whenThere(name, sort as Nullable), expr);
+  }
+
   /** Lower the rest of a chain behind `xs?.`, which runs only where the array is there. */
   chain<T>(name: string, link: ts.Node, lower: () => T): T {
     this.decided.add(link);
@@ -762,9 +788,8 @@ export class Lowering {
   private proving(names: string[], value: Expr): Expr {
     const { loc } = value;
     return names.reduce((body, name) => {
-      const { sort, expr } = this.presence(name, loc);
-      const test = present(whenThere(name, sort as Nullable), expr);
-      return checked(this.freshCallbackBinding(), body, test, canBe(name, sort as Nullable), loc);
+      const nil = this.optionalArrays.get(name)!;
+      return checked(this.freshCallbackBinding(), body, this.isThere(name, loc), canBe(name, nil), loc);
     }, value);
   }
 

@@ -214,9 +214,10 @@ export function age(name: string, ages?: ReadonlyMap<string, bigint>): bigint {
 ```
 
 - Every read is proved to happen only where there is an array or an object. `items!.length` without a test reports `items can be null or undefined`.
-- `items?.length`, `items?.some(...)`, `items ?? []` and `items && items.length` work as in JavaScript. The same holds for a `Map` or `Set`, apart from `set ?? []`. An empty array is a true condition.
+- `items?.length`, `items?.some(...)`, `items?.[0]?.id`, `items?.find(...)`, `items ?? []` and `items && items.length` work as in JavaScript. So do `const kept = items?.filter(...)` and `items?.map(...) ?? []`. For a `Map` or `Set`, `?.` works too, but `set ?? []` does not. An empty array is a true condition.
+- `null` works as the default of a parameter, as in `items: readonly bigint[] | null = null`.
 - A call can pass the value on to a parameter that can be missing, or to any other one after a test. A counterexample shows `items = null`.
-- Give a `const` for a new array or object a type, as in `const kept: readonly bigint[] | null = ok ? [1n] : null`. A `let` can hold such an object and start as `null`, as in `let best: Item | null = null`, but not such an array. A parameter cannot be assigned.
+- Give a `const` for a new array or object a type, as in `const kept: readonly bigint[] | null = ok ? [1n] : null`. A `let` can hold such an object and start as `null` or without a value, as in `let best: Item | null = null` and `let best: Item | undefined`, but not such an array. A parameter cannot be assigned.
 - An element that can be missing is read as `items[i]?.id`, or after a test of `const item = items[i]`. Two such elements cannot be compared with `===`, and `includes` and `indexOf` do not take one. Use `some` with a test of the fields.
 - A result that is an object can be `null`, `undefined`, a parameter, an element of an array, a new object literal or a call that returns one, also in `found ?? { id: 0n }`. A contract can read its fields, but cannot say which object it is, as in `result === item`. If the type has no `null`, the result is an [element of an array](rts.md#read-an-array-of-records) or a new one, which a contract can compare with an element.
 - Bind a call with such a result to a `const` before you read it or pass it on. Checked code cannot change the object or the array.
