@@ -150,6 +150,8 @@ export class MethodSources {
     readonly replaced?: ClassInputs['replaced'],
     /** The subclasses in other files that override a method, if an ordinary run has found that each can be checked. */
     readonly overridden?: ClassInputs['overridden'],
+    /** Whether one class may derive from another one, if an ordinary run knows what the names in the files mean. */
+    readonly mayDerive?: ClassInputs['mayDerive'],
   ) {}
 
   /** The files that the method checker has parsed, for every method. */
