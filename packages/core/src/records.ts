@@ -999,7 +999,7 @@ export function presentType(type: ts.TypeNode | undefined, checker: ts.TypeCheck
 }
 
 /** The shape of an element that can be null or undefined: a field without a name, which `elementPath` opens. */
-const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
+export const maybeElement = (sort: Shape, nil: Nullable): Shape => [{ name: '', sort, nil }];
 
 /** What an element that can be null or undefined is, for the shape of the elements of an array. */
 export const maybeOf = (shape: Shape) =>

@@ -2157,7 +2157,7 @@ export function lower(
             fail(param, 'it takes an object that can be undefined, which only a checked function can take');
           if (omitted && !maybe && (shape || (elements && trusted) || library)) fail(param, onlyScalars);
           const optionalSort =
-            missing && !shape && !maybe
+            missing && !shape && !elements && !maybe
               ? (setSort(array, checker, general) ?? arraySort(array, checker, general, 'parameter'))
               : undefined;
           const sort = nullable('boolean', nil) as Nullable;

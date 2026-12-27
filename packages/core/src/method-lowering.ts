@@ -1094,13 +1094,7 @@ function lowerWith(
     /** The same object, where it is there. */
     const there = (lowering: Lowering, value: Typed, message: string): Typed => ({
       ...value,
-      expr: withCheck(
-        lowering.freshCallbackBinding(),
-        value.expr,
-        isNil('!==', value.expr),
-        message,
-        value.expr.loc,
-      ),
+      expr: withCheck(lowering.freshCallbackBinding(), value.expr, isNil('!==', value.expr), message, value.expr.loc),
     });
 
     /** `===`, `!==`, `==` or `!=` with a parameter for an object that can be null or undefined. */
@@ -1116,11 +1110,11 @@ function lowerWith(
       const strict = op.length === 3;
       const none = other.kind === ts.SyntaxKind.NullKeyword ? 'null' : isUndefined(other) ? 'undefined' : undefined;
       let expr: Expr;
-      if (none)
-        expr = strict && none !== param.nil ? { kind: 'literal', value: false, loc } : isNil('===', param.expr);
+      if (none) expr = strict && none !== param.nil ? { kind: 'literal', value: false, loc } : isNil('===', param.expr);
       else {
         const value = (a && b) ?? lowering.expression(other, scope, mode);
-        if (!value.object?.known && value.object?.path !== 'this') return fail(node, 'Expected null, undefined or an object of a class');
+        if (!value.object?.known && value.object?.path !== 'this')
+          return fail(node, 'Expected null, undefined or an object of a class');
         const same: Expr = { kind: 'binary', op: '===', left: param.expr, right: value.expr, loc };
         // One object stands for null and undefined, and anything else that is missing is null.
         const kinds = a && b ? a.nil === b.nil : param.nil === 'null';
@@ -1869,8 +1863,8 @@ function lowerWith(
           : known && known.nil === type.nil
             ? known
             : omitted
-            ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
-            : lowering.expression(arg, scope, mode);
+              ? on(receiver ?? self, values, () => lowering.expression(arg, new Map(), mode))
+              : lowering.expression(arg, scope, mode);
         // It is evaluated after the calls in the arguments, and each of them runs once.
         if (arg && omitted && calls && some(arg, (n) => ts.isIdentifier(n)))
           fail(node, 'Unsupported default after another call');

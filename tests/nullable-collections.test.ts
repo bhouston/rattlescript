@@ -149,3 +149,70 @@ export function sizeM(m: ReadonlyMap<string, bigint> | null): number { return m 
   expect(() => sizeM(undefined)).toThrow('invalid argument m');
   expect(() => sizeM(new Map())).toThrow('precondition');
 });
+
+// Methods: an object of a class can be null or undefined as a parameter, and a Map or Set as a field.
+const method = async (params: string, result: string, body: string, post = 'true') => {
+  const file = save(
+    `export class V {
+  x: bigint = 0n;
+  m: Map<string, bigint> | null = null;
+  k: Set<bigint> | null = null;
+  next: V | null = null;
+  /** @ensures this.x === old(p.x) */
+  need(p: V): void { this.x = p.x; }
+  /** @ensures p === undefined ? this.x === old(this.x) : this.x === old(p.x) */
+  take(p?: V): void { if (p) this.x = p.x; }
+  /** @requires p !== null
+   * @ensures this.x === old(p!.x) */
+  given(p: V | null): void { this.x = p!.x; }
+  /** @ensures ${post} */
+  f(${params}): ${result} { ${body} }
+}`,
+  );
+  const { verified, diagnostics } = await verify([file]);
+  return { ok: verified.includes('V.f'), messages: diagnostics.map((d) => d.message) };
+};
+test.each([
+  ['p?: V', 'bigint', 'if (p === undefined) return 0n; return p.x;', 'result === (p === undefined ? 0n : p.x)'],
+  ['p: V | null', 'bigint', 'return p ? p.x : 0n;', 'result === (p === null ? 0n : p.x)'],
+  ['p?: V', 'bigint', 'return p?.x ?? 7n;', 'result === (p === undefined ? 7n : p.x)'],
+  ['p?: V', 'void', 'const q = p ?? this; this.x = q.x + 1n;', 'this.x === old(p === undefined ? this.x : p.x) + 1n'],
+  ['p?: V', 'void', 'p?.need(this);', 'p === undefined || p.x === this.x'],
+  ['p?: V', 'void', 'if (p) this.need(p);', 'p === undefined || this.x === old(p.x)'],
+  ['p?: V', 'void', 'this.take(p); this.take();', 'p !== undefined || this.x === old(this.x)'],
+  ['p: V | null', 'void', 'if (p !== null) this.given(p);', 'p === null || this.x === old(p.x)'],
+  ['p?: V', 'boolean', 'return p === this;', 'result === (p === this)'],
+  ['p: V | null, q: V | null', 'boolean', 'return p === q;', 'p !== null || q !== null || result'],
+  ['', 'boolean', 'return this.next ? true : false;', 'result === (this.next !== null)'],
+  ['', 'number', 'return this.m?.size ?? -1;', 'result === (this.m === null ? -1 : this.m!.size)'],
+  ['a: string', 'void', 'this.m?.set(a, 1n);', 'this.m === null || this.m!.has(a)'],
+  [
+    'v: bigint',
+    'boolean',
+    'if (!this.k) return false; return this.k.has(v);',
+    'result === (this.k !== null && this.k!.has(v))',
+  ],
+])('the method f(%s): %s { %s }', async (params, result, body, post) => {
+  expect(await method(params, result, body, post)).toEqual({ ok: true, messages: [] });
+  expect(await method(params, result, body, `!(${post})`)).toEqual({ ok: false, messages: ['Postcondition failed'] });
+});
+
+test.each([
+  ['p?: V', 'bigint', 'return p!.x;', 'p can be undefined'],
+  ['p: V | null', 'bigint', 'return p!.x;', 'p can be null'],
+  ['p?: V', 'void', 'p!.need(this);', 'p can be undefined'],
+  ['p?: V', 'void', 'this.need(p!);', 'p can be undefined'],
+  ['p: V | null', 'void', 'this.given(p);', 'Precondition failed calling V.given'],
+  ['a: string', 'void', 'this.m!.set(a, 1n);', 'can be null'],
+  ['p?: V | null', 'bigint', 'return 0n;', 'an object cannot be null too'],
+  ['p?: readonly bigint[]', 'bigint', 'return 0n;', 'Only a number, bigint, boolean, string or an object of a class'],
+])('refuses the method f(%s): %s { %s }', async (params, result, body, message) => {
+  const { ok, messages } = await method(params, result, body);
+  expect(ok).toBe(false);
+  expect(messages.join('\n')).toContain(message);
+});
+
+test('a contract of a method cannot read a missing object', async () => {
+  const { ok, messages } = await method('p?: V', 'bigint', 'return 0n;', 'p!.x === p!.x');
+  expect({ ok, messages }).toEqual({ ok: false, messages: ['p can be undefined'] });
+});

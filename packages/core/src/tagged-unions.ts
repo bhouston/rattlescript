@@ -1,18 +1,29 @@
 import ts from 'typescript';
-import { arrayType, type Policy } from './declared-sorts.js';
+import { arrayType, nilOf, type Policy } from './declared-sorts.js';
 import {
   isGeneric,
   isNullable,
+  nullable,
   sortParts,
   sourceNames,
   type Expr,
   type Location,
+  type Nullable,
   type Shape,
   type Sort,
   type When,
 } from './ir.js';
 import { listed, predicate } from './numeric-refinement.js';
-import { elementFields, elementShape, members, membersOf, presentType, recordShape, type Reading } from './records.js';
+import {
+  elementFields,
+  elementShape,
+  maybeElement,
+  members,
+  membersOf,
+  presentType,
+  recordShape,
+  type Reading,
+} from './records.js';
 import { numeric } from './scalar.js';
 import { quote } from './strings.js';
 import { fail } from './unsupported.js';
@@ -109,8 +120,11 @@ export function elementsShape(
 ): Shape | undefined {
   let element = arrayType(type, checker)?.element;
   while (element && ts.isParenthesizedTypeNode(element)) element = element.type;
-  const union = element && taggedShape(element, checker, policy);
-  return union ? elementFields(union, element!) : elementShape(type, checker, policy);
+  const union = element && taggedShape(element, checker, policy, true);
+  if (!union) return elementShape(type, checker, policy);
+  const fields = elementFields(union, element!);
+  const nil = nilOf(checker.getTypeFromTypeNode(element!));
+  return nil.null || nil.undefined ? maybeElement(fields, nullable('boolean', nil) as Nullable) : fields;
 }
 
 /** The fields of an object that can be null or undefined. */
