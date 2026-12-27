@@ -375,7 +375,7 @@ function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   const result = checker.getReturnTypeOfSignature(signature);
   const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
   if (returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
-  const sort = returnsVoid ? 'boolean' : scalarSort(result, fn, resultAnnotation(fn), checker, policy);
+  const sort = returnsVoid ? 'boolean' : scalarSort(result, fn, resultAnnotation(fn, checker), checker, policy);
   if (!isScalar(sort))
     fail(
       fn,

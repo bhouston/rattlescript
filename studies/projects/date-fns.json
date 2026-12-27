@@ -1,0 +1,2432 @@
+{
+  "repository": "https://github.com/bhouston/date-fns",
+  "branch": "rattlescript-contracts",
+  "commit": "bda1da52bdcd23aa36d8020660d1cf196dd60464",
+  "base": {
+    "repository": "https://github.com/date-fns/date-fns",
+    "tag": "v4.4.0",
+    "commit": "cd53d2538cfa318404eff7ade6449b49bf34562e"
+  },
+  "tsconfig": "pkgs/core/tsconfig.json",
+  "source": "pkgs/core/src",
+  "rattlescript": "0.0.14",
+  "verified": [
+    {
+      "file": "_lib/addLeadingZeros/index.ts",
+      "name": "addLeadingZeros",
+      "wrong": "@ensures result.length === targetLength",
+      "rejected": "counterexample",
+      "change": ["number < 0", "number < -1"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "_lib/protectedTokens/index.ts",
+      "name": "isProtectedDayOfYearToken",
+      "wrong": "@ensures result === (token === 'D')",
+      "rejected": "counterexample",
+      "change": ["/^D+$/", "/^D+/"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "_lib/protectedTokens/index.ts",
+      "name": "isProtectedWeekYearToken",
+      "wrong": "@ensures result === (token === 'Y')",
+      "rejected": "counterexample",
+      "change": ["/^Y+$/", "/^Y*$/"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "addDays/index.ts",
+      "name": "addDays",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date, options?.in)", "toDate(0, options?.in)"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "addHours/index.ts",
+      "name": "addHours",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "addMilliseconds/index.ts",
+      "name": "addMilliseconds",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": [" + amount", " - amount"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "addMinutes/index.ts",
+      "name": "addMinutes",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "addMonths/index.ts",
+      "name": "addMonths",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date, options?.in)", "toDate(0, options?.in)"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "addQuarters/index.ts",
+      "name": "addQuarters",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["amount * 3", "(amount || 0) * 3"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "addSeconds/index.ts",
+      "name": "addSeconds",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["amount *", "-amount *"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "addWeeks/index.ts",
+      "name": "addWeeks",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["amount * 7", "(amount || 0) * 7"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "addYears/index.ts",
+      "name": "addYears",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["amount * 12", "(amount || 0) * 12"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "compareAsc/index.ts",
+      "name": "compareAsc",
+      "wrong": "@ensures !Number.isNaN(result)",
+      "rejected": "inconclusive",
+      "change": ["return 1;", "return -1;"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "compareDesc/index.ts",
+      "name": "compareDesc",
+      "wrong": "@ensures !Number.isNaN(result)",
+      "rejected": "counterexample",
+      "change": ["return -1", "return 1"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "constructNow/index.ts",
+      "name": "constructNow",
+      "wrong": "@ensures +result <= 0",
+      "rejected": "counterexample",
+      "change": ["Date.now()", "NaN"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "daysToWeeks/index.ts",
+      "name": "daysToWeeks",
+      "wrong": "@ensures result * 7 <= days",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "Math.round("],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "differenceInMilliseconds/index.ts",
+      "name": "differenceInMilliseconds",
+      "wrong": "@ensures Number.isNaN(result) || result >= 0",
+      "rejected": "inconclusive",
+      "change": ["+toDate(laterDate) - +toDate(earlierDate)", "+toDate(earlierDate) - +toDate(laterDate)"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "endOfDay/index.ts",
+      "name": "endOfDay",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "endOfDecade/index.ts",
+      "name": "endOfDecade",
+      "wrong": "@ensures Number.isNaN(+result) === (date instanceof Date && Number.isNaN(+date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "endOfHour/index.ts",
+      "name": "endOfHour",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["setMinutes(59, 59, 999)", "setMinutes(9600, 59, 999)"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "endOfMinute/index.ts",
+      "name": "endOfMinute",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "endOfMonth/index.ts",
+      "name": "endOfMonth",
+      "wrong": "@ensures Number.isNaN(+result) === (date instanceof Date && Number.isNaN(+date))",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "endOfSecond/index.ts",
+      "name": "endOfSecond",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["setMilliseconds(999)", "setMilliseconds(6e8)"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "endOfYear/index.ts",
+      "name": "endOfYear",
+      "wrong": "@ensures Number.isNaN(+result) === (date instanceof Date && Number.isNaN(+date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "fromUnixTime/index.ts",
+      "name": "fromUnixTime",
+      "wrong": "@ensures implies(!Number.isNaN(+result), +result === unixTime * 1000)",
+      "rejected": "inconclusive",
+      "change": ["* 1000", "* 100"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getDate/index.ts",
+      "name": "getDate",
+      "wrong": "@ensures Number.isNaN(result) || result > 1",
+      "rejected": "counterexample",
+      "change": [".getDate()", ".getFullYear()"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getDay/index.ts",
+      "name": "getDay",
+      "wrong": "@ensures Number.isNaN(result) || result > 0",
+      "rejected": "counterexample",
+      "change": [".getDay()", ".getDate()"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getDaysInMonth/index.ts",
+      "name": "getDaysInMonth",
+      "wrong": "@ensures Number.isNaN(result) || result <= 30",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "getHours/index.ts",
+      "name": "getHours",
+      "wrong": "@ensures Number.isNaN(result) || result > 0",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getISODay/index.ts",
+      "name": "getISODay",
+      "wrong": "@ensures Number.isNaN(result) || result > 1",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getMilliseconds/index.ts",
+      "name": "getMilliseconds",
+      "wrong": "@ensures Number.isNaN(result) || result > 0",
+      "rejected": "counterexample",
+      "change": [".getMilliseconds()", ".getFullYear()"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getMinutes/index.ts",
+      "name": "getMinutes",
+      "wrong": "@ensures Number.isNaN(result) || result > 0",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getMonth/index.ts",
+      "name": "getMonth",
+      "wrong": "@ensures Number.isNaN(result) || result > 0",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getQuarter/index.ts",
+      "name": "getQuarter",
+      "wrong": "@ensures Number.isNaN(result) || result > 1",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getSeconds/index.ts",
+      "name": "getSeconds",
+      "wrong": "@ensures Number.isNaN(result) || result > 0",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "getTime/index.ts",
+      "name": "getTime",
+      "wrong": "@ensures implies(date instanceof Date, result === +date)",
+      "rejected": "counterexample",
+      "change": ["+toDate(date)", "+toDate(date) + 1"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "getUnixTime/index.ts",
+      "name": "getUnixTime",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(result), result <= +date / 1000)",
+      "rejected": "inconclusive",
+      "change": ["/ 1000", "/ 100"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "getYear/index.ts",
+      "name": "getYear",
+      "wrong": "@ensures Number.isNaN(result) || result > 0",
+      "rejected": "counterexample",
+      "change": [".getFullYear()", ".getTime()"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "hoursToMilliseconds/index.ts",
+      "name": "hoursToMilliseconds",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "-Math.trunc("],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "hoursToMinutes/index.ts",
+      "name": "hoursToMinutes",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(hours * minutesInHour)", "hours * minutesInHour"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "hoursToSeconds/index.ts",
+      "name": "hoursToSeconds",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["hours *", "(hours + 1) *"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isAfter/index.ts",
+      "name": "isAfter",
+      "wrong": "@ensures implies(date instanceof Date && dateToCompare instanceof Date, result === !(dateToCompare > date))",
+      "rejected": "counterexample",
+      "change": [" > ", " >= "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isBefore/index.ts",
+      "name": "isBefore",
+      "wrong": "@ensures implies(date instanceof Date && dateToCompare instanceof Date, result === !(dateToCompare < date))",
+      "rejected": "counterexample",
+      "change": [" < ", " <= "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isEqual/index.ts",
+      "name": "isEqual",
+      "wrong": "@ensures implies(leftDate instanceof Date && rightDate instanceof Date, result === (leftDate === rightDate))",
+      "rejected": "counterexample",
+      "change": ["=== +toDate", ">= +toDate"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isFirstDayOfMonth/index.ts",
+      "name": "isFirstDayOfMonth",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["=== 1", "!== 1"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isFriday/index.ts",
+      "name": "isFriday",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["getDay() === 5", "getDay() !== 5"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isFuture/index.ts",
+      "name": "isFuture",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["+toDate(date) > Date.now()", "!(+toDate(date) <= Date.now())"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isLastDayOfMonth/index.ts",
+      "name": "isLastDayOfMonth",
+      "wrong": "@ensures !result",
+      "rejected": "inconclusive",
+      "change": [" === ", " !== "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isMonday/index.ts",
+      "name": "isMonday",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["getDay() === 1", "getDay() !== 1"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isPast/index.ts",
+      "name": "isPast",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["+toDate(date) < Date.now()", "!(+toDate(date) >= Date.now())"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isSameMinute/index.ts",
+      "name": "isSameMinute",
+      "wrong": "@ensures implies(laterDate instanceof Date && earlierDate instanceof Date && result, +laterDate === +earlierDate)",
+      "rejected": "inconclusive",
+      "change": [" === ", " !== "],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "isSameSecond/index.ts",
+      "name": "isSameSecond",
+      "wrong": "@ensures implies(laterDate instanceof Date && earlierDate instanceof Date && result, +laterDate === +earlierDate)",
+      "rejected": "inconclusive",
+      "change": [" === ", " !== "],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "isSaturday/index.ts",
+      "name": "isSaturday",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["getDay() === 6", "getDay() !== 6"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isSunday/index.ts",
+      "name": "isSunday",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["getDay() === 0", "getDay() !== 0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isThisMinute/index.ts",
+      "name": "isThisMinute",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["return isSame", "return !isSame"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isThisSecond/index.ts",
+      "name": "isThisSecond",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["return isSame", "return !isSame"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isThursday/index.ts",
+      "name": "isThursday",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["getDay() === 4", "getDay() !== 4"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isTuesday/index.ts",
+      "name": "isTuesday",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["getDay() === 2", "getDay() !== 2"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isWednesday/index.ts",
+      "name": "isWednesday",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["getDay() === 3", "getDay() !== 3"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "isWeekend/index.ts",
+      "name": "isWeekend",
+      "wrong": "@ensures !result",
+      "rejected": "counterexample",
+      "change": ["day === 0 || day === 6", "day !== 1 && day !== 2"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "lastDayOfYear/index.ts",
+      "name": "lastDayOfYear",
+      "wrong": "@ensures Number.isNaN(+result) === (date instanceof Date && Number.isNaN(+date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "millisecondsToHours/index.ts",
+      "name": "millisecondsToHours",
+      "wrong": "@ensures result * 3600000 <= milliseconds",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "Math.round("],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "millisecondsToMinutes/index.ts",
+      "name": "millisecondsToMinutes",
+      "wrong": "@ensures result * 60000 <= milliseconds",
+      "rejected": "counterexample",
+      "change": ["milliseconds /", "(milliseconds + 1) /"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "millisecondsToSeconds/index.ts",
+      "name": "millisecondsToSeconds",
+      "wrong": "@ensures result * 1000 <= milliseconds",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "Math.round("],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "minutesToHours/index.ts",
+      "name": "minutesToHours",
+      "wrong": "@ensures result * 60 <= minutes",
+      "rejected": "counterexample",
+      "change": ["minutes /", "(minutes + 1) /"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "minutesToMilliseconds/index.ts",
+      "name": "minutesToMilliseconds",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["minutes * ", "minutes + "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "minutesToSeconds/index.ts",
+      "name": "minutesToSeconds",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["minutes *", "(minutes + 1) *"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "monthsToQuarters/index.ts",
+      "name": "monthsToQuarters",
+      "wrong": "@ensures result * 3 <= months",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "Math.floor("],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "monthsToYears/index.ts",
+      "name": "monthsToYears",
+      "wrong": "@ensures result * 12 <= months",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "Math.round("],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "nextDay/index.ts",
+      "name": "nextDay",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "inconclusive",
+      "change": ["addDays(date, delta", "addDays(0, 1"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "nextFriday/index.ts",
+      "name": "nextFriday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "nextMonday/index.ts",
+      "name": "nextMonday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "nextSaturday/index.ts",
+      "name": "nextSaturday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "nextSunday/index.ts",
+      "name": "nextSunday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "nextThursday/index.ts",
+      "name": "nextThursday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "nextTuesday/index.ts",
+      "name": "nextTuesday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "nextWednesday/index.ts",
+      "name": "nextWednesday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "dayPeriodEnumToHours",
+      "wrong": "@ensures implies(result === 0, dayPeriod === 'am' || dayPeriod === 'midnight')",
+      "rejected": "counterexample",
+      "change": ["return 17", "return 24"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "isLeapYearIndex",
+      "wrong": "@ensures result === (year % 4 === 0)",
+      "rejected": "counterexample",
+      "change": ["year % 100 !== 0", "year % 200 !== 0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousDay/index.ts",
+      "name": "previousDay",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "inconclusive",
+      "change": ["subDays(date, delta", "subDays(0, 1"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousFriday/index.ts",
+      "name": "previousFriday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousMonday/index.ts",
+      "name": "previousMonday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousSaturday/index.ts",
+      "name": "previousSaturday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousSunday/index.ts",
+      "name": "previousSunday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousThursday/index.ts",
+      "name": "previousThursday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousTuesday/index.ts",
+      "name": "previousTuesday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "previousWednesday/index.ts",
+      "name": "previousWednesday",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "quartersToMonths/index.ts",
+      "name": "quartersToMonths",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(quarters * monthsInQuarter)", "quarters * monthsInQuarter"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "quartersToYears/index.ts",
+      "name": "quartersToYears",
+      "wrong": "@ensures result * 4 <= quarters",
+      "rejected": "counterexample",
+      "change": ["quarters /", "(quarters + 1) /"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "secondsToHours/index.ts",
+      "name": "secondsToHours",
+      "wrong": "@ensures result * 3600 <= seconds",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "Math.round("],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "secondsToMilliseconds/index.ts",
+      "name": "secondsToMilliseconds",
+      "wrong": "@ensures Number.isNaN(seconds) || seconds === 0 || Math.abs(result) > Math.abs(seconds)",
+      "rejected": "counterexample",
+      "change": ["seconds *", "Math.trunc(seconds) *"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "secondsToMinutes/index.ts",
+      "name": "secondsToMinutes",
+      "wrong": "@ensures result * 60 <= seconds",
+      "rejected": "counterexample",
+      "change": ["seconds /", "(seconds + 1) /"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "setDate/index.ts",
+      "name": "setDate",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "setDayOfYear/index.ts",
+      "name": "setDayOfYear",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["setDate(dayOfYear)", "setDate(dayOfYear + 1000)"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "setHours/index.ts",
+      "name": "setHours",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["setHours(hours)", "setHours(hours + 240)"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "setISODay/index.ts",
+      "name": "setISODay",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "inconclusive",
+      "change": ["day - currentDay", "(day || 1) - currentDay"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "setMilliseconds/index.ts",
+      "name": "setMilliseconds",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "setMinutes/index.ts",
+      "name": "setMinutes",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["setMinutes(minutes)", "setMinutes(minutes + 9600)"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "setSeconds/index.ts",
+      "name": "setSeconds",
+      "wrong": "@ensures implies(date instanceof Date && !Number.isNaN(+result), +result === +date)",
+      "rejected": "counterexample",
+      "change": ["setSeconds(seconds)", "setSeconds(seconds + 600000)"],
+      "changeRejected": "built-in check"
+    },
+    {
+      "file": "setYear/index.ts",
+      "name": "setYear",
+      "wrong": "@ensures implies(Number.isNaN(+result), Number.isNaN(year))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "startOfDay/index.ts",
+      "name": "startOfDay",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "startOfDecade/index.ts",
+      "name": "startOfDecade",
+      "wrong": "@ensures Number.isNaN(+result) === (date instanceof Date && Number.isNaN(+date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "startOfHour/index.ts",
+      "name": "startOfHour",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["setMinutes(0, 0, 0)", "setMinutes(9600, 0, 0)"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "startOfMinute/index.ts",
+      "name": "startOfMinute",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "startOfMonth/index.ts",
+      "name": "startOfMonth",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "startOfSecond/index.ts",
+      "name": "startOfSecond",
+      "wrong": "@ensures implies(date instanceof Date && Math.abs(+date) <= 8.6e15, +result === +date)",
+      "rejected": "counterexample",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "startOfYear/index.ts",
+      "name": "startOfYear",
+      "wrong": "@ensures Number.isNaN(+result) === (date instanceof Date && Number.isNaN(+date))",
+      "rejected": "inconclusive",
+      "change": ["toDate(date", "toDate(0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "subDays/index.ts",
+      "name": "subDays",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["-amount", "-(amount || 0)"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "subHours/index.ts",
+      "name": "subHours",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "subMilliseconds/index.ts",
+      "name": "subMilliseconds",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "subMinutes/index.ts",
+      "name": "subMinutes",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["-amount", "-amount || 0"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "subMonths/index.ts",
+      "name": "subMonths",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["-amount", "-(amount || 0)"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "subQuarters/index.ts",
+      "name": "subQuarters",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["-amount", "-(amount || 0)"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "subSeconds/index.ts",
+      "name": "subSeconds",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "inconclusive"
+    },
+    {
+      "file": "subWeeks/index.ts",
+      "name": "subWeeks",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["-amount", "-(amount || 0)"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "subYears/index.ts",
+      "name": "subYears",
+      "wrong": "@ensures implies(date instanceof Date, Object.is(+result, +date))",
+      "rejected": "counterexample",
+      "change": ["(date, ", "(0, "],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "weeksToDays/index.ts",
+      "name": "weeksToDays",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["weeks *", "(weeks + 1) *"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "yearsToDays/index.ts",
+      "name": "yearsToDays",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["Math.trunc(", "-Math.trunc("],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "yearsToMonths/index.ts",
+      "name": "yearsToMonths",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["years *", "(years + 1) *"],
+      "changeRejected": "counterexample"
+    },
+    {
+      "file": "yearsToQuarters/index.ts",
+      "name": "yearsToQuarters",
+      "wrong": "@ensures Number.isInteger(result)",
+      "rejected": "counterexample",
+      "change": ["years *", "(years + 1) *"],
+      "changeRejected": "counterexample"
+    }
+  ],
+  "trusted": [
+    {
+      "file": "constructFrom/index.ts",
+      "name": "constructFrom"
+    },
+    {
+      "file": "toDate/index.ts",
+      "name": "toDate"
+    }
+  ],
+  "noUsefulContract": [
+    {
+      "file": "endOfToday/index.ts",
+      "name": "endOfToday"
+    },
+    {
+      "file": "endOfYesterday/index.ts",
+      "name": "endOfYesterday"
+    },
+    {
+      "file": "getDecade/index.ts",
+      "name": "getDecade"
+    },
+    {
+      "file": "milliseconds/index.ts",
+      "name": "milliseconds"
+    },
+    {
+      "file": "startOfToday/index.ts",
+      "name": "startOfToday"
+    },
+    {
+      "file": "startOfTomorrow/index.ts",
+      "name": "startOfTomorrow"
+    },
+    {
+      "file": "startOfYesterday/index.ts",
+      "name": "startOfYesterday"
+    }
+  ],
+  "blocked": [
+    {
+      "file": "_lib/defaultOptions/index.ts",
+      "name": "getDefaultOptions",
+      "message": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "_lib/defaultOptions/index.ts",
+      "name": "setDefaultOptions",
+      "message": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "_lib/getRoundingMethod/index.ts",
+      "name": "getRoundingMethod",
+      "message": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "_lib/getTimezoneOffsetInMilliseconds/index.ts",
+      "name": "getTimezoneOffsetInMilliseconds",
+      "message": "Unsupported library method DateConstructor.UTC"
+    },
+    {
+      "file": "_lib/normalizeDates/index.ts",
+      "name": "normalizeDates",
+      "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+    },
+    {
+      "file": "_lib/normalizeInterval/index.ts",
+      "name": "normalizeInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "_lib/protectedTokens/index.ts",
+      "name": "warnOrThrowProtectedError",
+      "message": "Unsupported statement: ExpressionStatement"
+    },
+    {
+      "file": "_lib/tp/index.ts",
+      "name": "fromTp",
+      "message": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "_lib/tp/index.ts",
+      "name": "toTpInstant",
+      "message": "Expected bigint, number, boolean or string"
+    },
+    {
+      "file": "add/index.tp.ts",
+      "name": "tpyAdd",
+      "message": "Expected local with initializer"
+    },
+    {
+      "file": "add/index.ts",
+      "name": "add",
+      "message": "Name each field in this pattern, without rest elements, defaults or computed keys"
+    },
+    {
+      "file": "addBusinessDays/index.tp.ts",
+      "name": "tpyAddBusinessDays",
+      "message": "Expected local with initializer"
+    },
+    {
+      "file": "addBusinessDays/index.ts",
+      "name": "addBusinessDays",
+      "message": "The Date _date that this function makes can be used only through its methods, +_date, a comparison such as _date < other, and new Date(_date), and not in a nested function. It cannot be an argument or part of another value. Use _date.getTime() there"
+    },
+    {
+      "file": "addDays/index.tp.ts",
+      "name": "tpyAddDays",
+      "message": "Expected local with initializer"
+    },
+    {
+      "file": "addISOWeekYears/index.ts",
+      "name": "addISOWeekYears",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "areIntervalsOverlapping/index.ts",
+      "name": "areIntervalsOverlapping",
+      "message": "Expected local with initializer"
+    },
+    {
+      "file": "clamp/index.ts",
+      "name": "clamp",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "closestIndexTo/index.ts",
+      "name": "closestIndexTo",
+      "message": "Expected bigint, number, boolean or string, found an array. Array parameters need elements that are scalars, or objects of an interface or object type, in a type such as number[]"
+    },
+    {
+      "file": "closestTo/index.ts",
+      "name": "closestTo",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInBusinessDays/index.ts",
+      "name": "differenceInBusinessDays",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInCalendarDays/index.ts",
+      "name": "differenceInCalendarDays",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInCalendarISOWeekYears/index.ts",
+      "name": "differenceInCalendarISOWeekYears",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInCalendarISOWeeks/index.ts",
+      "name": "differenceInCalendarISOWeeks",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInCalendarMonths/index.ts",
+      "name": "differenceInCalendarMonths",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInCalendarQuarters/index.ts",
+      "name": "differenceInCalendarQuarters",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInCalendarWeeks/index.ts",
+      "name": "differenceInCalendarWeeks",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInCalendarYears/index.ts",
+      "name": "differenceInCalendarYears",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInDays/index.ts",
+      "name": "differenceInDays",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInHours/index.ts",
+      "name": "differenceInHours",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInISOWeekYears/index.ts",
+      "name": "differenceInISOWeekYears",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInMinutes/index.ts",
+      "name": "differenceInMinutes",
+      "message": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "differenceInMonths/index.ts",
+      "name": "differenceInMonths",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInQuarters/index.ts",
+      "name": "differenceInQuarters",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInSeconds/index.ts",
+      "name": "differenceInSeconds",
+      "message": "Unsupported expression: CallExpression"
+    },
+    {
+      "file": "differenceInWeeks/index.ts",
+      "name": "differenceInWeeks",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "differenceInYears/index.ts",
+      "name": "differenceInYears",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachDayOfInterval/index.ts",
+      "name": "eachDayOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachHourOfInterval/index.ts",
+      "name": "eachHourOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachMinuteOfInterval/index.ts",
+      "name": "eachMinuteOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachMonthOfInterval/index.ts",
+      "name": "eachMonthOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachQuarterOfInterval/index.ts",
+      "name": "eachQuarterOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachWeekOfInterval/index.ts",
+      "name": "eachWeekOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachWeekendOfInterval/index.ts",
+      "name": "eachWeekendOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachWeekendOfMonth/index.ts",
+      "name": "eachWeekendOfMonth",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachWeekendOfYear/index.ts",
+      "name": "eachWeekendOfYear",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "eachYearOfInterval/index.ts",
+      "name": "eachYearOfInterval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "endOfISOWeek/index.ts",
+      "name": "endOfISOWeek",
+      "message": "Expected a named data field"
+    },
+    {
+      "file": "endOfISOWeekYear/index.ts",
+      "name": "endOfISOWeekYear",
+      "message": "The Date fourthOfJanuaryOfNextYear that this function makes can be used only through its methods, +fourthOfJanuaryOfNextYear, a comparison such as fourthOfJanuaryOfNextYear < other, and new Date(fourthOfJanuaryOfNextYear), and not in a nested function. It cannot be an argument or part of another value. Use fourthOfJanuaryOfNextYear.getTime() there"
+    },
+    {
+      "file": "endOfQuarter/index.ts",
+      "name": "endOfQuarter",
+      "message": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare currentMonth as int if it is always whole"
+    },
+    {
+      "file": "endOfTomorrow/index.ts",
+      "name": "endOfTomorrow",
+      "message": "The Date date that this function makes can be used only through its methods, +date, a comparison such as date < other, and new Date(date), and not in a nested function. It cannot be an argument or part of another value. Use date.getTime() there"
+    },
+    {
+      "file": "endOfWeek/index.ts",
+      "name": "endOfWeek",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "format/index.ts",
+      "name": "format",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "formatDistance/index.ts",
+      "name": "formatDistance",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "formatDistanceStrict/index.ts",
+      "name": "formatDistanceStrict",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "formatDistanceToNow/index.ts",
+      "name": "formatDistanceToNow",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "formatDistanceToNowStrict/index.ts",
+      "name": "formatDistanceToNowStrict",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "formatDuration/index.ts",
+      "name": "formatDuration",
+      "message": null,
+      "helper": {
+        "file": "locale/_lib/buildLocalizeFn/index.ts",
+        "message": "TypeScript diagnostic suppressions are unsupported in code that formatDuration uses. Fix the error and remove this comment"
+      }
+    },
+    {
+      "file": "formatISO/index.ts",
+      "name": "formatISO",
+      "message": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare absoluteOffset as int if it is always whole"
+    },
+    {
+      "file": "formatISO9075/index.ts",
+      "name": "formatISO9075",
+      "message": "Unverified callee isValid"
+    },
+    {
+      "file": "formatISODuration/index.ts",
+      "name": "formatISODuration",
+      "message": "Name each field in this pattern, without rest elements, defaults or computed keys"
+    },
+    {
+      "file": "formatRFC3339/index.ts",
+      "name": "formatRFC3339",
+      "message": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare absoluteOffset as int if it is always whole"
+    },
+    {
+      "file": "formatRFC7231/index.ts",
+      "name": "formatRFC7231",
+      "message": "Unverified callee isValid"
+    },
+    {
+      "file": "formatRelative/index.ts",
+      "name": "formatRelative",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "getDayOfYear/index.ts",
+      "name": "getDayOfYear",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "getDaysInYear/index.ts",
+      "name": "getDaysInYear",
+      "message": "Unverified callee isLeapYear"
+    },
+    {
+      "file": "getDefaultOptions/index.ts",
+      "name": "getDefaultOptions",
+      "message": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "getISOWeek/index.ts",
+      "name": "getISOWeek",
+      "message": "Unverified callee startOfISOWeek"
+    },
+    {
+      "file": "getISOWeekYear/index.ts",
+      "name": "getISOWeekYear",
+      "message": "The Date fourthOfJanuaryOfNextYear that this function makes can be used only through its methods, +fourthOfJanuaryOfNextYear, a comparison such as fourthOfJanuaryOfNextYear < other, and new Date(fourthOfJanuaryOfNextYear), and not in a nested function. It cannot be an argument or part of another value. Use fourthOfJanuaryOfNextYear.getTime() there"
+    },
+    {
+      "file": "getISOWeeksInYear/index.ts",
+      "name": "getISOWeeksInYear",
+      "message": "Unverified callee startOfISOWeekYear"
+    },
+    {
+      "file": "getOverlappingDaysInIntervals/index.ts",
+      "name": "getOverlappingDaysInIntervals",
+      "message": "Expected local with initializer"
+    },
+    {
+      "file": "getWeek/index.ts",
+      "name": "getWeek",
+      "message": "Unverified callee startOfWeek"
+    },
+    {
+      "file": "getWeekOfMonth/index.ts",
+      "name": "getWeekOfMonth",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "getWeekYear/index.ts",
+      "name": "getWeekYear",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "getWeeksInMonth/index.ts",
+      "name": "getWeeksInMonth",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "interval/index.ts",
+      "name": "interval",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "intervalToDuration/index.ts",
+      "name": "intervalToDuration",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "intlFormat/index.ts",
+      "name": "intlFormat",
+      "message": null,
+      "helper": {
+        "file": "intlFormat/index.ts",
+        "message": "DateTimeFormatOptions is a built-in object. Pass the values that the function needs instead"
+      }
+    },
+    {
+      "file": "intlFormatDistance/index.ts",
+      "name": "intlFormatDistance",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isDate/index.ts",
+      "name": "isDate",
+      "message": "call is unsupported on a function. Call the function directly, as in f(x)"
+    },
+    {
+      "file": "isExists/index.ts",
+      "name": "isExists",
+      "message": "new Date is supported only with one argument, which is a number, a string or a Date"
+    },
+    {
+      "file": "isLeapYear/index.ts",
+      "name": "isLeapYear",
+      "message": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare year as int if it is always whole"
+    },
+    {
+      "file": "isMatch/index.ts",
+      "name": "isMatch",
+      "message": null,
+      "helper": {
+        "file": "locale/_lib/buildLocalizeFn/index.ts",
+        "message": "TypeScript diagnostic suppressions are unsupported in code that isMatch uses. Fix the error and remove this comment"
+      }
+    },
+    {
+      "file": "isSameDay/index.ts",
+      "name": "isSameDay",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isSameHour/index.ts",
+      "name": "isSameHour",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isSameISOWeek/index.ts",
+      "name": "isSameISOWeek",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isSameISOWeekYear/index.ts",
+      "name": "isSameISOWeekYear",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isSameMonth/index.ts",
+      "name": "isSameMonth",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isSameQuarter/index.ts",
+      "name": "isSameQuarter",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isSameWeek/index.ts",
+      "name": "isSameWeek",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isSameYear/index.ts",
+      "name": "isSameYear",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isThisHour/index.ts",
+      "name": "isThisHour",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isThisISOWeek/index.ts",
+      "name": "isThisISOWeek",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isThisMonth/index.ts",
+      "name": "isThisMonth",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isThisQuarter/index.ts",
+      "name": "isThisQuarter",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isThisWeek/index.ts",
+      "name": "isThisWeek",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isThisYear/index.ts",
+      "name": "isThisYear",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isToday/index.ts",
+      "name": "isToday",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isTomorrow/index.ts",
+      "name": "isTomorrow",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "isValid/index.ts",
+      "name": "isValid",
+      "message": "Unverified callee isDate"
+    },
+    {
+      "file": "isWithinInterval/index.ts",
+      "name": "isWithinInterval",
+      "message": "Expected local with initializer"
+    },
+    {
+      "file": "isYesterday/index.ts",
+      "name": "isYesterday",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "lastDayOfDecade/index.ts",
+      "name": "lastDayOfDecade",
+      "message": "The Date _date that this function makes can be used only through its methods, +_date, a comparison such as _date < other, and new Date(_date), and not in a nested function. It cannot be an argument or part of another value. Use _date.getTime() there"
+    },
+    {
+      "file": "lastDayOfISOWeek/index.ts",
+      "name": "lastDayOfISOWeek",
+      "message": "Expected a named data field"
+    },
+    {
+      "file": "lastDayOfISOWeekYear/index.ts",
+      "name": "lastDayOfISOWeekYear",
+      "message": "The Date fourthOfJanuary that this function makes can be used only through its methods, +fourthOfJanuary, a comparison such as fourthOfJanuary < other, and new Date(fourthOfJanuary), and not in a nested function. It cannot be an argument or part of another value. Use fourthOfJanuary.getTime() there"
+    },
+    {
+      "file": "lastDayOfMonth/index.ts",
+      "name": "lastDayOfMonth",
+      "message": "The Date _date that this function makes can be used only through its methods, +_date, a comparison such as _date < other, and new Date(_date), and not in a nested function. It cannot be an argument or part of another value. Use _date.getTime() there"
+    },
+    {
+      "file": "lastDayOfQuarter/index.ts",
+      "name": "lastDayOfQuarter",
+      "message": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare currentMonth as int if it is always whole"
+    },
+    {
+      "file": "lastDayOfWeek/index.ts",
+      "name": "lastDayOfWeek",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "lightFormat/index.ts",
+      "name": "lightFormat",
+      "message": "formattingTokensRegExp is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in formattingTokensRegExp.test(s), s.replace(formattingTokensRegExp, t) and s.split(formattingTokensRegExp), and cannot be exported"
+    },
+    {
+      "file": "max/index.ts",
+      "name": "max",
+      "message": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "min/index.ts",
+      "name": "min",
+      "message": "A type parameter can only be joined with null or undefined, found DateArg<DateType>. Give each type a parameter of its own"
+    },
+    {
+      "file": "parse/_lib/Parser.ts",
+      "name": "Parser.run",
+      "message": null,
+      "helper": {
+        "file": "transpose/index.ts",
+        "message": "Expected bigint, number, boolean or string, found ResultDate"
+      }
+    },
+    {
+      "file": "parse/_lib/Parser.ts",
+      "name": "Parser.validate",
+      "message": null,
+      "helper": {
+        "file": "transpose/index.ts",
+        "message": "Expected bigint, number, boolean or string, found ResultDate"
+      }
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "DateTimezoneSetter.set",
+      "message": "The value of the field timestampIsSet cannot be used here, because its type boolean|undefined names no class that is found. Import the class with `import` or `@import`, or only compare the field with null, set it to null or copy it to a field that can be null too"
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "Setter.validate",
+      "message": "Setter.validate is overridden in ValueSetter"
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "ValueSetter.set",
+      "message": "Expected a supported @return type"
+    },
+    {
+      "file": "parse/_lib/Setter.ts",
+      "name": "ValueSetter.validate",
+      "message": "Expected a unique synchronous instance method ValueSetter.validateValue"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMMidnightParser.ts",
+      "name": "AMPMMidnightParser.parse",
+      "message": "Cannot resolve Parser, the base class of AMPMMidnightParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMMidnightParser.ts",
+      "name": "AMPMMidnightParser.set",
+      "message": "Cannot resolve Parser, the base class of AMPMMidnightParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMParser.ts",
+      "name": "AMPMParser.parse",
+      "message": "Cannot resolve Parser, the base class of AMPMParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/AMPMParser.ts",
+      "name": "AMPMParser.set",
+      "message": "Cannot resolve Parser, the base class of AMPMParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DateParser.ts",
+      "name": "DateParser.parse",
+      "message": "Cannot resolve Parser, the base class of DateParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DateParser.ts",
+      "name": "DateParser.set",
+      "message": "Cannot resolve Parser, the base class of DateParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DateParser.ts",
+      "name": "DateParser.validate",
+      "message": "Cannot resolve Parser, the base class of DateParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayOfYearParser.ts",
+      "name": "DayOfYearParser.parse",
+      "message": "Cannot resolve Parser, the base class of DayOfYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayOfYearParser.ts",
+      "name": "DayOfYearParser.set",
+      "message": "Cannot resolve Parser, the base class of DayOfYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayOfYearParser.ts",
+      "name": "DayOfYearParser.validate",
+      "message": "Cannot resolve Parser, the base class of DayOfYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayParser.ts",
+      "name": "DayParser.parse",
+      "message": "Cannot resolve Parser, the base class of DayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayParser.ts",
+      "name": "DayParser.set",
+      "message": "Cannot resolve Parser, the base class of DayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayParser.ts",
+      "name": "DayParser.validate",
+      "message": "Cannot resolve Parser, the base class of DayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayPeriodParser.ts",
+      "name": "DayPeriodParser.parse",
+      "message": "Cannot resolve Parser, the base class of DayPeriodParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/DayPeriodParser.ts",
+      "name": "DayPeriodParser.set",
+      "message": "Cannot resolve Parser, the base class of DayPeriodParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/EraParser.ts",
+      "name": "EraParser.parse",
+      "message": "Cannot resolve Parser, the base class of EraParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/EraParser.ts",
+      "name": "EraParser.set",
+      "message": "Cannot resolve Parser, the base class of EraParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ExtendedYearParser.ts",
+      "name": "ExtendedYearParser.parse",
+      "message": "Cannot resolve Parser, the base class of ExtendedYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ExtendedYearParser.ts",
+      "name": "ExtendedYearParser.set",
+      "message": "Cannot resolve Parser, the base class of ExtendedYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/FractionOfSecondParser.ts",
+      "name": "FractionOfSecondParser.parse",
+      "message": "Cannot resolve Parser, the base class of FractionOfSecondParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/FractionOfSecondParser.ts",
+      "name": "FractionOfSecondParser.set",
+      "message": "Cannot resolve Parser, the base class of FractionOfSecondParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0To11Parser.ts",
+      "name": "Hour0To11Parser.parse",
+      "message": "Cannot resolve Parser, the base class of Hour0To11Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0To11Parser.ts",
+      "name": "Hour0To11Parser.set",
+      "message": "Cannot resolve Parser, the base class of Hour0To11Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0To11Parser.ts",
+      "name": "Hour0To11Parser.validate",
+      "message": "Cannot resolve Parser, the base class of Hour0To11Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0to23Parser.ts",
+      "name": "Hour0to23Parser.parse",
+      "message": "Cannot resolve Parser, the base class of Hour0to23Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0to23Parser.ts",
+      "name": "Hour0to23Parser.set",
+      "message": "Cannot resolve Parser, the base class of Hour0to23Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour0to23Parser.ts",
+      "name": "Hour0to23Parser.validate",
+      "message": "Cannot resolve Parser, the base class of Hour0to23Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1To24Parser.ts",
+      "name": "Hour1To24Parser.parse",
+      "message": "Cannot resolve Parser, the base class of Hour1To24Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1To24Parser.ts",
+      "name": "Hour1To24Parser.set",
+      "message": "Cannot resolve Parser, the base class of Hour1To24Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1To24Parser.ts",
+      "name": "Hour1To24Parser.validate",
+      "message": "Cannot resolve Parser, the base class of Hour1To24Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1to12Parser.ts",
+      "name": "Hour1to12Parser.parse",
+      "message": "Cannot resolve Parser, the base class of Hour1to12Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1to12Parser.ts",
+      "name": "Hour1to12Parser.set",
+      "message": "Cannot resolve Parser, the base class of Hour1to12Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/Hour1to12Parser.ts",
+      "name": "Hour1to12Parser.validate",
+      "message": "Cannot resolve Parser, the base class of Hour1to12Parser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISODayParser.ts",
+      "name": "ISODayParser.parse",
+      "message": "Cannot resolve Parser, the base class of ISODayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISODayParser.ts",
+      "name": "ISODayParser.set",
+      "message": "Cannot resolve Parser, the base class of ISODayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISODayParser.ts",
+      "name": "ISODayParser.validate",
+      "message": "Cannot resolve Parser, the base class of ISODayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneParser.ts",
+      "name": "ISOTimezoneParser.parse",
+      "message": "Cannot resolve Parser, the base class of ISOTimezoneParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneParser.ts",
+      "name": "ISOTimezoneParser.set",
+      "message": "Cannot resolve Parser, the base class of ISOTimezoneParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneWithZParser.ts",
+      "name": "ISOTimezoneWithZParser.parse",
+      "message": "Cannot resolve Parser, the base class of ISOTimezoneWithZParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOTimezoneWithZParser.ts",
+      "name": "ISOTimezoneWithZParser.set",
+      "message": "Cannot resolve Parser, the base class of ISOTimezoneWithZParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekParser.ts",
+      "name": "ISOWeekParser.parse",
+      "message": "Cannot resolve Parser, the base class of ISOWeekParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekParser.ts",
+      "name": "ISOWeekParser.set",
+      "message": "Cannot resolve Parser, the base class of ISOWeekParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekParser.ts",
+      "name": "ISOWeekParser.validate",
+      "message": "Cannot resolve Parser, the base class of ISOWeekParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekYearParser.ts",
+      "name": "ISOWeekYearParser.parse",
+      "message": "Cannot resolve Parser, the base class of ISOWeekYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/ISOWeekYearParser.ts",
+      "name": "ISOWeekYearParser.set",
+      "message": "Cannot resolve Parser, the base class of ISOWeekYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalDayParser.ts",
+      "name": "LocalDayParser.parse",
+      "message": "Cannot resolve Parser, the base class of LocalDayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalDayParser.ts",
+      "name": "LocalDayParser.set",
+      "message": "Cannot resolve Parser, the base class of LocalDayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalDayParser.ts",
+      "name": "LocalDayParser.validate",
+      "message": "Cannot resolve Parser, the base class of LocalDayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekParser.ts",
+      "name": "LocalWeekParser.parse",
+      "message": "Cannot resolve Parser, the base class of LocalWeekParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekParser.ts",
+      "name": "LocalWeekParser.set",
+      "message": "Cannot resolve Parser, the base class of LocalWeekParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekParser.ts",
+      "name": "LocalWeekParser.validate",
+      "message": "Cannot resolve Parser, the base class of LocalWeekParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekYearParser.ts",
+      "name": "LocalWeekYearParser.parse",
+      "message": "Cannot resolve Parser, the base class of LocalWeekYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekYearParser.ts",
+      "name": "LocalWeekYearParser.set",
+      "message": "Cannot resolve Parser, the base class of LocalWeekYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/LocalWeekYearParser.ts",
+      "name": "LocalWeekYearParser.validate",
+      "message": "Cannot resolve Parser, the base class of LocalWeekYearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/MinuteParser.ts",
+      "name": "MinuteParser.parse",
+      "message": "Cannot resolve Parser, the base class of MinuteParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/MinuteParser.ts",
+      "name": "MinuteParser.set",
+      "message": "Cannot resolve Parser, the base class of MinuteParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/MinuteParser.ts",
+      "name": "MinuteParser.validate",
+      "message": "Cannot resolve Parser, the base class of MinuteParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/MonthParser.ts",
+      "name": "MonthParser.parse",
+      "message": "Cannot resolve Parser, the base class of MonthParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/MonthParser.ts",
+      "name": "MonthParser.set",
+      "message": "Cannot resolve Parser, the base class of MonthParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/MonthParser.ts",
+      "name": "MonthParser.validate",
+      "message": "Cannot resolve Parser, the base class of MonthParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/QuarterParser.ts",
+      "name": "QuarterParser.parse",
+      "message": "Cannot resolve Parser, the base class of QuarterParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/QuarterParser.ts",
+      "name": "QuarterParser.set",
+      "message": "Cannot resolve Parser, the base class of QuarterParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/QuarterParser.ts",
+      "name": "QuarterParser.validate",
+      "message": "Cannot resolve Parser, the base class of QuarterParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/SecondParser.ts",
+      "name": "SecondParser.parse",
+      "message": "Cannot resolve Parser, the base class of SecondParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/SecondParser.ts",
+      "name": "SecondParser.set",
+      "message": "Cannot resolve Parser, the base class of SecondParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/SecondParser.ts",
+      "name": "SecondParser.validate",
+      "message": "Cannot resolve Parser, the base class of SecondParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneLocalDayParser.ts",
+      "name": "StandAloneLocalDayParser.parse",
+      "message": "Cannot resolve Parser, the base class of StandAloneLocalDayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneLocalDayParser.ts",
+      "name": "StandAloneLocalDayParser.set",
+      "message": "Cannot resolve Parser, the base class of StandAloneLocalDayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneLocalDayParser.ts",
+      "name": "StandAloneLocalDayParser.validate",
+      "message": "Cannot resolve Parser, the base class of StandAloneLocalDayParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneMonthParser.ts",
+      "name": "StandAloneMonthParser.parse",
+      "message": "Cannot resolve Parser, the base class of StandAloneMonthParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneMonthParser.ts",
+      "name": "StandAloneMonthParser.set",
+      "message": "Cannot resolve Parser, the base class of StandAloneMonthParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneMonthParser.ts",
+      "name": "StandAloneMonthParser.validate",
+      "message": "Cannot resolve Parser, the base class of StandAloneMonthParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneQuarterParser.ts",
+      "name": "StandAloneQuarterParser.parse",
+      "message": "Cannot resolve Parser, the base class of StandAloneQuarterParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneQuarterParser.ts",
+      "name": "StandAloneQuarterParser.set",
+      "message": "Cannot resolve Parser, the base class of StandAloneQuarterParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/StandAloneQuarterParser.ts",
+      "name": "StandAloneQuarterParser.validate",
+      "message": "Cannot resolve Parser, the base class of StandAloneQuarterParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampMillisecondsParser.ts",
+      "name": "TimestampMillisecondsParser.parse",
+      "message": "Cannot resolve Parser, the base class of TimestampMillisecondsParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampMillisecondsParser.ts",
+      "name": "TimestampMillisecondsParser.set",
+      "message": "Cannot resolve Parser, the base class of TimestampMillisecondsParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampSecondsParser.ts",
+      "name": "TimestampSecondsParser.parse",
+      "message": "Cannot resolve Parser, the base class of TimestampSecondsParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/TimestampSecondsParser.ts",
+      "name": "TimestampSecondsParser.set",
+      "message": "Cannot resolve Parser, the base class of TimestampSecondsParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/YearParser.ts",
+      "name": "YearParser.parse",
+      "message": "Cannot resolve Parser, the base class of YearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/YearParser.ts",
+      "name": "YearParser.set",
+      "message": "Cannot resolve Parser, the base class of YearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/parsers/YearParser.ts",
+      "name": "YearParser.validate",
+      "message": "Cannot resolve Parser, the base class of YearParser, which may redefine its members"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "mapValue",
+      "message": "Expected bigint, number, boolean or string beside null"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "normalizeTwoDigitYear",
+      "message": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare rangeEnd as int if it is always whole"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseAnyDigitsSigned",
+      "message": "Expected bigint, number, boolean or string beside null"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseNDigits",
+      "message": "Expected bigint, number, boolean or string beside null"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseNDigitsSigned",
+      "message": "Expected bigint, number, boolean or string beside null"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseNumericPattern",
+      "message": "RegExp is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "parse/_lib/utils.ts",
+      "name": "parseTimezonePattern",
+      "message": "RegExp is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "parse/index.ts",
+      "name": "parse",
+      "message": "escapedStringRegExp is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in escapedStringRegExp.test(s), s.replace(escapedStringRegExp, t) and s.split(escapedStringRegExp), and cannot be exported"
+    },
+    {
+      "file": "parseISO/index.ts",
+      "name": "parseISO",
+      "message": "Unsupported expression: ArrowFunction"
+    },
+    {
+      "file": "parseJSON/index.ts",
+      "name": "parseJSON",
+      "message": "String method match is unsupported"
+    },
+    {
+      "file": "roundToNearestHours/index.ts",
+      "name": "roundToNearestHours",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "roundToNearestMinutes/index.ts",
+      "name": "roundToNearestMinutes",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "set/index.ts",
+      "name": "set",
+      "message": "A local for new Date(x) must be a const in a statement of its own"
+    },
+    {
+      "file": "setDay/index.ts",
+      "name": "setDay",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "setDefaultOptions/index.ts",
+      "name": "setDefaultOptions",
+      "message": "Expected bigint, number, boolean or string, found DefaultOptions"
+    },
+    {
+      "file": "setISOWeek/index.ts",
+      "name": "setISOWeek",
+      "message": "The Date _date that this function makes can be used only through its methods, +_date, a comparison such as _date < other, and new Date(_date), and not in a nested function. It cannot be an argument or part of another value. Use _date.getTime() there"
+    },
+    {
+      "file": "setISOWeekYear/index.ts",
+      "name": "setISOWeekYear",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "setMonth/index.ts",
+      "name": "setMonth",
+      "message": "The Date midMonth that this function makes can be used only through its methods, +midMonth, a comparison such as midMonth < other, and new Date(midMonth), and not in a nested function. It cannot be an argument or part of another value. Use midMonth.getTime() there"
+    },
+    {
+      "file": "setQuarter/index.ts",
+      "name": "setQuarter",
+      "message": "Unverified callee setMonth"
+    },
+    {
+      "file": "setWeek/index.ts",
+      "name": "setWeek",
+      "message": "The Date date_ that this function makes can be used only through its methods, +date_, a comparison such as date_ < other, and new Date(date_), and not in a nested function. It cannot be an argument or part of another value. Use date_.getTime() there"
+    },
+    {
+      "file": "setWeekYear/index.ts",
+      "name": "setWeekYear",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "startOfISOWeek/index.ts",
+      "name": "startOfISOWeek",
+      "message": "Expected a named data field"
+    },
+    {
+      "file": "startOfISOWeekYear/index.ts",
+      "name": "startOfISOWeekYear",
+      "message": "The Date fourthOfJanuary that this function makes can be used only through its methods, +fourthOfJanuary, a comparison such as fourthOfJanuary < other, and new Date(fourthOfJanuary), and not in a nested function. It cannot be an argument or part of another value. Use fourthOfJanuary.getTime() there"
+    },
+    {
+      "file": "startOfQuarter/index.ts",
+      "name": "startOfQuarter",
+      "message": "Unsupported float64 remainder. Only the literal 1 can divide a floating-point number, as in x % 1. Declare currentMonth as int if it is always whole"
+    },
+    {
+      "file": "startOfWeek/index.ts",
+      "name": "startOfWeek",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "startOfWeekYear/index.ts",
+      "name": "startOfWeekYear",
+      "message": "Only direct calls to verified functions are supported"
+    },
+    {
+      "file": "sub/index.ts",
+      "name": "sub",
+      "message": "Name each field in this pattern, without rest elements, defaults or computed keys"
+    },
+    {
+      "file": "subBusinessDays/index.ts",
+      "name": "subBusinessDays",
+      "message": "Unverified callee addBusinessDays"
+    },
+    {
+      "file": "subISOWeekYears/index.ts",
+      "name": "subISOWeekYears",
+      "message": null,
+      "helper": {
+        "file": "_lib/normalizeDates/index.ts",
+        "message": "Declare the result type of the implementation. The overloads do not say what it returns"
+      }
+    },
+    {
+      "file": "tp/isSaturday/index.ts",
+      "name": "tpIsSaturday",
+      "message": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "tp/isSunday/index.ts",
+      "name": "tpIsSunday",
+      "message": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "tp/isWeekend/index.ts",
+      "name": "tpIsWeekend",
+      "message": "ZonedDateTime is a built-in object. Pass the values that the function needs instead"
+    },
+    {
+      "file": "transpose/index.ts",
+      "name": "transpose",
+      "message": "Expected bigint, number, boolean or string, found ResultDate"
+    }
+  ]
+}
