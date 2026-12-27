@@ -389,7 +389,10 @@ function integerQuotient(ctx: Context, method: string, a: IntegerTerm, b: Intege
 // A field map has the key '.' + its name, which no binding has.
 type Env = Map<string, AnyTerm | Cells | Coll | FieldMap>;
 /** What a function parameter of a callee is in a call: a function parameter of the checked function, or what the caller wrote. */
-type Given = { name: string } | { params: { name: string; sort: Sort }[]; body: Expr; env: Env };
+type Given =
+  | { name: string }
+  // The arrays are those of the caller, which the names in the body mean.
+  | { params: { name: string; sort: Sort }[]; body: Expr; env: Env; arrays: Map<string, ArrayValue> };
 /** A path that leaves a list of statements before its end, with the locals and fields as they are there. */
 interface Leave {
   path: Bool;
@@ -803,7 +806,7 @@ class Execution {
           throw new Unsupported(e.loc, `Expected the function that the call passes for ${value.parameter}`);
         continue;
       }
-      const own = { ...value, env: new Map(env) };
+      const own = { ...value, env: new Map(env), arrays: this.arrays };
       // It has to give a value of its type for every argument, because the callee was proved for such a function.
       let domain = path;
       const args = value.params.map(({ sort }) => {
@@ -827,7 +830,8 @@ class Execution {
   }
 
   /** The value of a function that a call passed. It is an expression that assumes nothing, like an array callback. */
-  private computed({ params, body, env }: Extract<Given, { body: Expr }>, args: AnyTerm[], path: Bool, loc: Location) {
+  private computed(given: Extract<Given, { body: Expr }>, args: AnyTerm[], path: Bool, loc: Location) {
+    const { params, body, env } = given;
     if (args.length !== params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const scope = new Map(env);
     params.forEach(({ name, sort }, i) => {
@@ -836,6 +840,8 @@ class Execution {
       scope.set(name, args[i]!);
     });
     const first = this.queries.length;
+    const { arrays } = this;
+    this.arrays = given.arrays;
     this.quantifierDepth++;
     try {
       const result = this.anyExpr(body, scope, path);
@@ -844,6 +850,7 @@ class Execution {
       return result;
     } finally {
       this.quantifierDepth--;
+      this.arrays = arrays;
     }
   }
 

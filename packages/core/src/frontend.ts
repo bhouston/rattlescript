@@ -444,7 +444,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const own =
     methods?.expression(lowering, node, scope, mode) ??
     awaited(lowering, node, scope, mode, use) ??
-    localFunction(lowering, node, scope, mode);
+    localFunction(lowering, node, scope, mode, use);
   if (own) return own;
   const loc = location(node);
   const named = namedConstant(node, checker, constants);
@@ -1083,7 +1083,11 @@ function inferNumbers(signature: Signature, environment: Environment): () => Wid
       if (!(e instanceof Unsupported)) throw e;
       return undefined;
     }
-    return sameBodies([fn], [signature.fn]) ? undefined : [[signature.fn, fn]];
+    // The functions inside it are lowered with it, one for each call.
+    const [own, other] = [signature.fn.locals ?? [], fn.locals ?? []];
+    if (own.length !== other.length || own.some(({ name }, i) => name !== other[i]!.name)) return undefined;
+    if (sameBodies([fn, ...other], [signature.fn, ...own])) return undefined;
+    return [[signature.fn, fn], ...own.map((local, i): [Fn, Fn] => [local, other[i]!])];
   };
 }
 
@@ -1141,7 +1145,8 @@ export function lowerOnce(signature: Signature, environment: Environment, number
   try {
     lowerBody(signature, environment, numbers);
     const more = [...widened].filter((d) => !whole.has(d));
-    const uses = more.length ? undefined : neededIntegers(signature.fn.body);
+    const { fn } = signature;
+    const uses = more.length ? undefined : neededIntegers([fn, ...(fn.locals ?? [])].flatMap(({ body }) => body));
     const found = [...floats].filter((d) => uses?.has(names.get(d)!));
     if (!more.length && !found.length) {
       const { requires, ensures, body } = signature.fn;
@@ -1174,13 +1179,14 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn.params);
     checkVars(signature.declaration, environment.checker);
   }
-  const lowering = new Lowering(signature, environment, expression, statement);
+  const lowering = new Lowering(signature, environment, expression, statement, lowerBody);
   lowering.numbers = numbers;
   const { checker, declaration, fn, objects, returnsVoid, fieldsRead, methods } = lowering;
   const params: Scope = new Map(fn.params.map((p) => [p.name, p.sort]));
   for (const parameter of declaration.parameters)
     for (const id of isDestructured(parameter) ? boundNames(parameter.name) : [parameterName(parameter, true)])
       lowering.introduce(id, params);
+  signature.captured?.(lowering, params);
   lowering.refine(fn.params);
   // The rules of a schema are requirements like those of a numeric type.
   if (!fn.trusted)
@@ -2489,6 +2495,10 @@ export function lower(
     if (strict.size || members.size) sources.forEach((file) => ts.forEachChild(file, visit));
     return { withoutContract, uncheckedCalls };
   }
+  // A function inside a function with statements is listed after the functions of the module, whose calls run it.
+  for (const entry of signatures.values())
+    if (!entry.uncallable && !unsupported.has(entry.fn.name))
+      for (const local of entry.fn.locals ?? []) signatures.set(local.name, { ...entry, fn: local, preconditions: 0 });
   // A file that others import types from has done its part.
   const [first] = sources;
   const empty = !signatures.size && !diagnostics.length && !classes && !statementsOnly && !contractsOnly;

@@ -605,8 +605,10 @@ export interface Fn {
   globals?: { name: string; fields: [string, Expr][] }[];
   // The fields that no write may reach while the method runs. Each object is the one at the start of the method.
   preserves?: { object: Expr; field: string; path: string }[];
-  // A method that is only a callee. Each call runs its body, and it has no proof of its own.
+  // A method that is only a callee, or a function inside this one. Each call runs its body, and it has no proof of its own.
   expanded?: boolean;
+  /** The functions inside this one whose bodies have statements, one for each call. They are `expanded`. */
+  locals?: Fn[];
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */

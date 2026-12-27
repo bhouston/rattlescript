@@ -62,6 +62,13 @@ test.each([
   ],
   ['a shadowing let', contract('result === 6'), '', 'var x = 6; { let x = 7; x = 8; } return x;', undefined],
   ['a block', contract('result === n', '@param {uint8} n'), 'n', 'if (n > 3) { var x = n; return x; } return n;', 5],
+  [
+    'a nested function that has statements',
+    contract('result === 6'),
+    '',
+    'var x = 6; function g() { const y = x; return y; } return g();',
+    undefined,
+  ],
 ])('%s verifies, and a wrong contract has a counterexample', async (_, tags, params, body, input) => {
   const code = `${tags}export function f(${params}) { ${body} }`;
   const right = await check(code);
@@ -175,11 +182,6 @@ test.each([
   ],
   ['named like a parameter', 'var xs = xs; return 1;', 'The var xs is declared again'],
   ['named arguments', 'var arguments = 1; return 1;', "Invalid use of 'arguments'"],
-  [
-    'with a nested function that has statements',
-    'var x = 1; function g() { const y = x; return y; } return g();',
-    'has to be one expression',
-  ],
   [
     'that a nested function reads too early',
     'var y = g(); var x = 1; function g() { return x; } return y;',

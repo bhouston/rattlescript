@@ -1,9 +1,12 @@
 import ts from 'typescript';
-import { byPlace, isArray, isCollection, mapChildren, sortParts } from './ir.js';
-import type { Expr, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
+import { hasDate, parameterSort, scalarSort } from './declared-sorts.js';
+import { byPlace, declaredName, isArray, isCollection, mapChildren, sortParts } from './ir.js';
+import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort } from './ir.js';
+import { resultAnnotation } from './lower-await.js';
 import type { Scope } from './loop-inference.js';
 import { typedParameter, typedResult } from './lower-arrays.js';
-import { parameterName, type Lowering, type Mode, type Signature } from './lowering.js';
+import { convert, marker, parameterName, type Lowering, type Mode, type Signature, type Use } from './lowering.js';
+import type { CheckedFunction } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { declared, declares, early, isFunctionValue, named, strip, type Inner } from './inner-functions.js';
@@ -14,8 +17,26 @@ const elsewhere =
 const assigns = ({ kind }: ts.BinaryOperatorToken) =>
   kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 
-/** The one expression that is the body. It is lowered where the function is called, so it can only read. */
-function bodyOf(fn: Inner): ts.Expression {
+const cannotAssign =
+  'A function inside a function cannot assign. Return the new value and assign it where the function is called';
+
+/** What a node writes to, if it is a write: the left side of an assignment, or what `++`, `--` and `delete` change. */
+function written(node: ts.Node): ts.Expression | undefined {
+  if (ts.isBinaryExpression(node) && assigns(node.operatorToken)) return node.left;
+  if (
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+  )
+    return node.operand;
+  if (ts.isDeleteExpression(node)) return node.expression;
+  // `for (x of xs)` assigns to a variable that is declared elsewhere.
+  if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
+    return node.initializer;
+  return;
+}
+
+/** Reject what no function inside a function can have, whatever its body is. */
+function checkHead(fn: Inner) {
   if (fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) || fn.asteriskToken)
     fail(fn, 'A function that is called where it is written, or passed on, cannot be async or a generator');
   if (fn.typeParameters) fail(fn, 'A function inside a function cannot have type parameters');
@@ -23,27 +44,13 @@ function bodyOf(fn: Inner): ts.Expression {
     parameterName(p);
     if (p.questionToken) fail(p, 'Only simple required parameters are supported');
   }
-  const { body } = fn;
-  let value: ts.Expression | undefined;
-  if (body && !ts.isBlock(body)) value = body;
-  else if (body?.statements.length === 1 && ts.isReturnStatement(body.statements[0]!))
-    value = body.statements[0].expression;
-  if (!value)
-    return fail(
-      body ?? fn,
-      'The body of a function inside a function has to be one expression, or one return of an expression. Move a function with statements to the top level of the module',
-    );
+}
+
+/** Reject what a body cannot use, here or in a function inside it. `writes` says which writes are refused. */
+function checkBody(fn: Inner, body: ts.Node, writes: (target: ts.Expression) => boolean) {
   const check = (node: ts.Node): void => {
-    const writes =
-      (ts.isBinaryExpression(node) && assigns(node.operatorToken)) ||
-      ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-        (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) ||
-      ts.isDeleteExpression(node);
-    if (writes)
-      fail(
-        node,
-        'A function inside a function cannot assign. Return the new value and assign it where the function is called',
-      );
+    const target = written(node);
+    if (target && writes(target)) fail(node, cannotAssign);
     if (ts.isAwaitExpression(node) || ts.isYieldExpression(node))
       fail(node, 'A function inside a function cannot use await or yield');
     // An arrow function has these from the function around it, where the body is lowered.
@@ -56,7 +63,26 @@ function bodyOf(fn: Inner): ts.Expression {
     if (own) fail(node, `A function inside a function cannot use ${node.getText()}`);
     ts.forEachChild(node, check);
   };
-  check(value);
+  check(body);
+}
+
+/** The one expression that a body is, if it is one: the body of an arrow function, or the only `return`. */
+function single({ body }: Inner): ts.Expression | undefined {
+  if (body && !ts.isBlock(body)) return body;
+  const only = body?.statements.length === 1 ? body.statements[0]! : undefined;
+  return only && ts.isReturnStatement(only) ? only.expression : undefined;
+}
+
+/** The one expression that is the body. It is lowered where the function is called, so it can only read. */
+function bodyOf(fn: Inner): ts.Expression {
+  checkHead(fn);
+  const value = single(fn);
+  if (!value)
+    return fail(
+      fn.body ?? fn,
+      'The body of a function inside a function has to be one expression, or one return of an expression. Move a function with statements to the top level of the module',
+    );
+  checkBody(fn, value, () => true);
   return value;
 }
 
@@ -64,7 +90,14 @@ const scalars = ['bigint', 'number', 'float64', 'boolean', 'string'];
 const isScalar = (sort: Param['sort'] | undefined) =>
   typeof sort === 'string' && !isArray(sort) && !isCollection(sort) && scalars.includes(sortParts(sort).base ?? '');
 
-const running = new WeakMap<Lowering, Set<Inner>>();
+const lowerings = new WeakMap<Lowering, Set<Inner>>();
+/** The functions inside the checked one whose calls are being lowered, also in a function that is lowered on its own. */
+function active(lowering: Lowering): Set<Inner> {
+  const root = lowering.outer ?? lowering;
+  const set = lowerings.get(root) ?? new Set();
+  lowerings.set(root, set);
+  return set;
+}
 
 const constant = (e: Expr): boolean =>
   e.kind === 'literal' || ((e.kind === 'convert' || e.kind === 'unary') && e.operand.kind === 'literal');
@@ -90,10 +123,10 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
 }
 
 /** A call of a function inside the checked one is its body, with the arguments as constants. */
-function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: Scope, mode: Mode): Typed {
+function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: Scope, mode: Mode, use: Use): Typed {
   if (lowering.projected)
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
-  const value = bodyOf(fn);
+  checkHead(fn);
   const count = fn.parameters.length;
   if (
     node.questionDotToken ||
@@ -102,13 +135,14 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
     node.arguments.some(ts.isSpreadElement)
   )
     fail(node, `Pass exactly the ${count} arguments that the function declares`);
-  const active = running.get(lowering) ?? new Set();
-  running.set(lowering, active);
-  if (active.has(fn))
+  const running = active(lowering);
+  if (running.has(fn))
     fail(
       node,
       'A function inside a function cannot call itself. Move it to the top level of the module and give it @decreases',
     );
+  if (!single(fn)) return expand(lowering, node, fn, scope, mode, use);
+  const value = bodyOf(fn);
   // JavaScript evaluates every argument before the body, in the scope of the call.
   const given = node.arguments.map((arg) => {
     const value = lowering.expression(arg, scope, mode);
@@ -125,12 +159,12 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
     inner.set(name, typed.sort);
     return { name, typed };
   });
-  active.add(fn);
+  running.add(fn);
   let result: Typed;
   try {
     result = lowering.expression(value, inner, mode);
   } finally {
-    active.delete(fn);
+    running.delete(fn);
   }
   // A numeric type on the result is an obligation, as for an array callback.
   result = typedResult(lowering, fn, result);
@@ -140,6 +174,193 @@ function inline(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: S
   for (const [i, { name }] of [...params.entries()].toReversed())
     expr = { kind: 'binding', loc, name, value: given[i]!.expr, body: expr };
   return { ...result, expr };
+}
+
+const onlyScalars =
+  'A function inside a function whose body has statements reads only the numbers, bigints, booleans and strings of the function around it';
+
+/** The declarations of a function that give a name a value: variables, parameters and functions. */
+const binds = (d: ts.Declaration) =>
+  ts.isVariableDeclaration(d) || ts.isParameter(d) || ts.isBindingElement(d) || ts.isFunctionDeclaration(d);
+
+const within = (node: ts.Node, outer: ts.Node) => node.pos >= outer.pos && node.end <= outer.end;
+
+/**
+ * The names of the checked function that a function inside it uses, each with one use: its own, those of the functions
+ * inside it, and those of every function of the checked one that it can call. A use in a branch that never runs counts
+ * too.
+ */
+function captures(lowering: Lowering, fn: Inner, found = new Map<ts.Symbol, ts.Identifier>(), seen = new Set<Inner>()) {
+  const { checker } = lowering;
+  const { declaration: top } = lowering.outer ?? lowering;
+  seen.add(fn);
+  const visit = (node: ts.Node): void => {
+    if (ts.isTypeNode(node)) return;
+    ts.forEachChild(node, visit);
+    if (!ts.isIdentifier(node)) return;
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    const outside = (d: ts.Declaration) => binds(d) && d !== top && within(d, top) && !within(d, fn);
+    if (!symbol || found.has(symbol) || !symbol.declarations?.some(outside)) return;
+    found.set(symbol, node);
+    const called = named(lowering, node);
+    if (called && !seen.has(called)) captures(lowering, called, found, seen);
+  };
+  visit(fn);
+  return found;
+}
+
+/**
+ * A call of a function inside the checked one whose body has statements. The function is lowered for this call as a
+ * function of its own without a contract, whose body the engine runs at the call. What it reads of the functions around
+ * it are more parameters, which get the values that the names have when the call runs. So it cannot write to them.
+ */
+function expand(lowering: Lowering, node: ts.CallExpression, fn: Inner, scope: Scope, mode: Mode, use: Use): Typed {
+  const { checker, policy } = lowering;
+  const root = lowering.outer ?? lowering;
+  if (lowering.methods || root.methods)
+    fail(node, 'A function with statements inside a method is unsupported. Move it to the top level of the module');
+  if (mode.inContract || mode.inAssertion || mode.quantified || mode.inCallback || root.fn.spec || root.fn.lemma)
+    fail(
+      node,
+      'A function inside a function whose body has statements can only be called in code that runs, and not in a contract, an assertion, the test of a loop or a callback',
+    );
+  const { body } = fn;
+  if (!body || !ts.isBlock(body)) return fail(fn, 'Expected a function with a body');
+  for (const statement of body.statements) {
+    const call = ts.isExpressionStatement(statement) && ts.isCallExpression(statement.expression);
+    const clause = call && marker(checker, statement.expression as ts.CallExpression);
+    if (clause && ['requires', 'ensures', 'decreases'].includes(clause))
+      fail(
+        statement,
+        'A function inside a function cannot have a contract. Its calls are checked with its body. Move it to the top level of the module to give it one',
+      );
+  }
+  const read = captures(lowering, fn);
+  const outer = (id: ts.Node): boolean => {
+    const symbol = ts.isIdentifier(id) && checker.getSymbolAtLocation(id);
+    return !!symbol && read.has(symbol);
+  };
+  // What is written through a field or an index is the object at the start of the path.
+  const base = (target: ts.Expression): ts.Expression =>
+    ts.isPropertyAccessExpression(target) ||
+    ts.isElementAccessExpression(target) ||
+    ts.isParenthesizedExpression(target) ||
+    ts.isNonNullExpression(target)
+      ? base(target.expression)
+      : target;
+  // A pattern assigns to each name in it.
+  const names = (target: ts.Node): boolean => outer(target) || !!ts.forEachChild(target, names);
+  checkBody(fn, body, (target) => names(base(target)));
+  // JavaScript evaluates every argument before the body, in the scope of the call.
+  const params = fn.parameters.map((p, i): Param & { sort: Sort } => {
+    const sort = hasDate(checker.getTypeAtLocation(p)) ? undefined : parameterSort(p, checker, policy, true);
+    if (!isScalar(sort))
+      fail(
+        node.arguments[i]!,
+        'An argument of a function inside a function has to be a number, a bigint, a boolean or a string',
+      );
+    return { name: p.name.getText(), sort: sort as Sort };
+  });
+  const given = node.arguments.map((arg, i) => {
+    const value = lowering.expression(arg, scope, mode);
+    if (!isScalar(value.sort) || value.object)
+      fail(arg, 'An argument of a function inside a function has to be a number, a bigint, a boolean or a string');
+    return convert(value, params[i]!.sort, arg);
+  });
+  // The names that the body reads, with the values that they have at the call.
+  const reads: { id: ts.Identifier; from?: string; sort?: Sort }[] = [];
+  for (const [symbol, at] of read) {
+    const id = ts.getNameOfDeclaration(symbol.valueDeclaration);
+    if (!id || !ts.isIdentifier(id)) return fail(at, `${onlyScalars}, and ${at.text} is none of them`);
+    const called = named(lowering, at);
+    if (called) {
+      // A function declaration has its value from the start. A const is marked if its declaration has run.
+      if (!ts.isFunctionDeclaration(called) && declared(lowering, at, called, scope)) reads.push({ id });
+      continue;
+    }
+    const from = lowering.irName(at);
+    const sort = scope.get(from);
+    if (!sort) fail(at, `Unknown or unsupported variable '${at.text}'`);
+    const special =
+      lowering.dates.has(from) ||
+      lowering.collections.has(from) ||
+      lowering.mutable.has(from) ||
+      lowering.newArrays.has(from) ||
+      lowering.unset.has(from) ||
+      lowering.guards.has(from) ||
+      lowering.ghosts.has(symbol) ||
+      lowering.records.has(symbol) ||
+      lowering.recordParams.has(symbol) ||
+      mode.callbackLocals?.has(symbol) ||
+      mode.callbackDeclared?.has(symbol);
+    if (special || !isScalar(sort)) fail(at, `${onlyScalars}, and ${at.text} is none of them`);
+    reads.push({ id, from, sort: sort as Sort });
+  }
+  const signature = checker.getSignatureFromDeclaration(fn);
+  if (!signature) return fail(fn, 'Missing function signature');
+  const result = checker.getReturnTypeOfSignature(signature);
+  const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
+  if (returnsVoid && !use.statement) fail(node, 'Void functions cannot be used as values');
+  const sort = returnsVoid ? 'boolean' : scalarSort(result, fn, resultAnnotation(fn), checker, policy);
+  if (!isScalar(sort))
+    fail(
+      fn,
+      'A function inside a function whose body has statements has to return a number, a bigint, a boolean, a string or nothing',
+    );
+  const own = ts.isFunctionDeclaration(fn)
+    ? fn.name?.text
+    : ts.isVariableDeclaration(fn.parent)
+      ? fn.parent.name.getText()
+      : undefined;
+  const loc = location(node);
+  const locals = (root.fn.locals ??= []);
+  // The name is shown up to the first space, where no function of a module has a dot. The rest keeps the functions of
+  // each call apart.
+  const shown = `${declaredName(root.fn.name)}.${own ?? 'function'}`;
+  const name = `${shown} (in ${root.fn.name} ${loc.line}:${loc.column} #${locals.length})`;
+  const lowered: Fn = {
+    expanded: true,
+    lemma: false,
+    spec: false,
+    ...(returnsVoid && { void: true }),
+    loc: location(fn),
+    name,
+    params,
+    sort,
+    requires: [],
+    ensures: [],
+    body: [],
+  };
+  locals.push(lowered);
+  const captured: Signature['captured'] = (inner, known) => {
+    inner.outer = root;
+    for (const { id, sort: kind } of reads) {
+      const local = inner.introduce(id, known, true);
+      if (!kind) continue;
+      known.set(local, kind);
+      lowered.params.push({ name: local, sort: kind });
+    }
+  };
+  const running = active(lowering);
+  running.add(fn);
+  try {
+    lowering.inner({
+      declaration: fn as CheckedFunction,
+      policy,
+      returnsVoid,
+      preconditions: 0,
+      objects: new Map(),
+      fn: lowered,
+      captured,
+    });
+  } finally {
+    running.delete(fn);
+  }
+  const values = reads.flatMap(({ from }): Expr[] => (from ? [{ kind: 'var', name: from, loc }] : []));
+  if (lowered.params.length !== given.length + values.length) fail(node, 'Unsupported parameters');
+  return { sort, expr: { kind: 'call', loc, name, args: [...given, ...values] } };
 }
 
 /** Whether a call is one of a function inside the checked one, or of a function that is written as the callee. */
@@ -152,16 +373,22 @@ export function callsInner(lowering: Lowering, node: ts.CallExpression): boolean
  * A use of a function inside the checked one: a call of it, or a use that has no meaning here. Undefined for any other
  * expression.
  */
-export function localFunction(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+export function localFunction(
+  lowering: Lowering,
+  node: ts.Expression,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+): Typed | undefined {
   if (isFunctionValue(node)) fail(node, elsewhere);
   if (ts.isIdentifier(node)) return named(lowering, node) && fail(node, elsewhere);
   if (!ts.isCallExpression(node)) return;
   const callee = strip(node.expression);
-  if (isFunctionValue(callee)) return inline(lowering, node, callee, scope, mode);
+  if (isFunctionValue(callee)) return inline(lowering, node, callee, scope, mode, use);
   const fn = ts.isIdentifier(callee) ? named(lowering, callee) : undefined;
   if (!fn) return;
   if (!declared(lowering, callee as ts.Identifier, fn, scope)) early(callee as ts.Identifier);
-  return inline(lowering, node, fn, scope, mode);
+  return inline(lowering, node, fn, scope, mode, use);
 }
 
 /**
@@ -220,6 +447,16 @@ function onlyComputes(lowering: Lowering, node: ts.Expression, scope: Scope, own
     return refuse();
   }
   if (ts.isParenthesizedExpression(node)) return each(node.expression);
+  // An array of the caller that nothing changes. The engine proves that an index is in it for every argument.
+  const array = (of: ts.Expression) => {
+    const name = ts.isIdentifier(of) ? lowering.irName(of) : '';
+    return !own.has(name) && isArray(scope.get(name)) && !lowering.mutable.has(name);
+  };
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && node.name.text === 'length')
+    return array(node.expression) ? undefined : refuse();
+  const element = ts.isNonNullExpression(node) ? node.expression : node;
+  if (ts.isElementAccessExpression(element) && !element.questionDotToken && array(element.expression))
+    return each(element.argumentExpression);
   if (ts.isPrefixUnaryExpression(node) && prefixes.has(node.operator)) return each(node.operand);
   if (ts.isBinaryExpression(node) && operators.has(node.operatorToken.getText())) return each(node.left, node.right);
   if (ts.isConditionalExpression(node)) return each(node.condition, node.whenTrue, node.whenFalse);
@@ -297,13 +534,12 @@ export function functionArgument(
     return { name, sort: sort as Sort };
   });
   onlyComputes(lowering, body, inner, new Set(params.map((p) => p.name)));
-  const active = running.get(lowering) ?? new Set();
-  running.set(lowering, active);
-  active.add(fn);
+  const running = active(lowering);
+  running.add(fn);
   try {
     const result = lowering.expected(body, inner, { quantified: true, inCallback: true }, type.sort);
     return { params, body: moved(result, location(arg), arg) };
   } finally {
-    active.delete(fn);
+    running.delete(fn);
   }
 }
