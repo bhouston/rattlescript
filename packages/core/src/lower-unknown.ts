@@ -37,6 +37,19 @@ export function known(lowering: Lowering, node: ts.Expression, value: Typed): Ty
   return { sort, kinds: allKinds(type), expr: { kind: 'convert', target: sort, operand: value.expr, loc } };
 }
 
+/** `x.length` where x can be any value. */
+export function unknownLength(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'length' || node.questionDotToken) return;
+  let object = inner(node.expression);
+  while (ts.isAsExpression(object)) object = inner(object.expression);
+  if (!ts.isIdentifier(object) || scope.get(lowering.irName(object)) !== 'unknown') return;
+  const { expr: operand, sort } = lowering.expression(node.expression, scope, mode);
+  if (sort !== 'unknown') return;
+  if (!plain(lowering.checker.getTypeAtLocation(node), true))
+    fail(node, 'The checker cannot prove that the length has this type. Declare it as number');
+  return known(lowering, node, { sort, expr: { kind: 'lengthOf', operand, loc: location(node) } });
+}
+
 /** The declaration `const type = typeof x` of a name, and the variable that keeps the value which `x` has there. */
 export function storedTypeof(node: ts.Expression, checker: ts.TypeChecker) {
   const d = ts.isIdentifier(node) ? localDeclaration(node, checker) : undefined;

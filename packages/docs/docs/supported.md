@@ -209,6 +209,7 @@ export function toCount(value: any): number {
 - `Array.isArray(x)` and `x instanceof Date` work for the classes that the platform declares. The proof knows only that the value is then an object or, for `instanceof`, a function, and that the same question gets the same answer. It does not know that a `Date` is not a `Map`. `instanceof` with a class of your own is unsupported.
 - After a test, the value has the type that TypeScript gives it. The check proves this where the value is used, and reports `x can be something other than number` otherwise. So a caller can rely on a type predicate such as `isNumber` only through its contract, as above. `x as number` and `/** @type {number} */ (x)` are checked in the same way.
 - `if (x)`, `!x`, `Boolean(x)`, `x && y` and `x || y` work without a test. An object, a function and a symbol are true. The text of a value, as in `` `${x}` ``, `String(x)` and `'a' + x`, is an obligation: the value must be a scalar, `null` or `undefined`, and a number must be a [safe integer](strings.md#convert-integers-to-strings).
+- `x.length` works if `x` is neither `null` nor `undefined`. The result is a value of any type again, because an object such as `{ length: -5 }` or `{ length: 'a' }` can have any value there. For a string it is the length, and for a number, a bigint, a boolean and a symbol it is `undefined`. After a test such as `Number.isSafeInteger(x.length)`, write `x.length as number` in a contract, or keep the length in a `const` and test that. `x?.length` is unsupported.
 - Every other use needs a test first. Arithmetic, `==` with other values, properties and calls report `... is unsupported on a value of type unknown or any`. This includes `+x`. Passing the value as a `number` reports `Expected float64, got a value that can have another type`.
 - TypeScript accepts a value of type `any` for every other type, such as the parameter `x: 0 | 1` of a package function. RattleScript does not, also where it knows that the value is a number, as with an `any` result of a callback. A cast to a type such as `0 | 1` or `'up' | 'down'` needs a value that TypeScript already knows to be one of them. Declare the value as `unknown` and test it, as in `if (x === 0 || x === 1)`.
 - A wrong type predicate can make TypeScript conclude that a value is impossible and give it the type `never`. Such a value is accepted in calculations, conditions and the message of a `throw`, and where only a type such as `number`, `string` or `boolean` is wanted. Elsewhere it is an error. After a test of every case, end with a `throw`.
@@ -911,7 +912,7 @@ Prefer comments. A [`.rts` module](rts.md) has clauses for both, which are remov
 
 ### `Inconclusive solver result`
 
-The solver reached a limit, ran out of memory or stack space, crashed or gave up. This is neither a proof nor a bug, and it fails the check. The message says which. Rerun only if it ran out of time. Otherwise try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
+The solver reached a limit, ran out of memory or stack space, crashed or gave up. This is neither a proof nor a bug, and it fails the check. The message says which. A rerun gives the same answer, unless the solver used its processor time or crashed. Try tighter input bounds, smaller functions, or `int` or `bigint` instead of fractions.
 
 ## Something missing?
 
