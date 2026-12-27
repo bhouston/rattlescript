@@ -48,6 +48,17 @@ export function pathCandidates(base: string) {
   };
 }
 
+/** The paths that an import can mean. Node and bundlers read a URL, so `./c.js?x`, `./c.js#x` and `./c%2Ejs` load `./c.js`. */
+export function urlPaths(name: string): string[] {
+  const path = name.replace(/(?!^)[?#].*$/s, '');
+  try {
+    return [name, path, decodeURIComponent(path)];
+  } catch {
+    // This is no URL, so only a tool that reads the text as it is can load it.
+    return [name, path];
+  }
+}
+
 /** Every path of a source file that an import of `path` can mean, for some tool. */
 export function sourceCandidates(path: string): string[] {
   const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];

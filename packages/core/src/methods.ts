@@ -48,7 +48,7 @@ import {
 } from './field-types.js';
 import { contains } from './var-scope.js';
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
-import { extensionOf, importedScript, javascriptFile, relativePath, sourceCandidates } from './extensions.js';
+import { extensionOf, importedScript, javascriptFile, relativePath, sourceCandidates, urlPaths } from './extensions.js';
 import { nullableDomain } from './null-guard.js';
 import { visitAll } from './untrusted.js';
 import { integerDomain } from './numeric-refinement.js';
@@ -340,15 +340,7 @@ function relativeNames(file: ts.SourceFile, options?: ts.CompilerOptions) {
     if (complete && relativePath(node.text)) add(node.text);
   });
   function add(name: string) {
-    names.add(name);
-    // Node and bundlers read a URL here, so `./c.js?x`, `./c.js#x` and `./c%2Ejs` load `./c.js`.
-    const path = name.replace(/[?#].*$/s, '');
-    names.add(path);
-    try {
-      names.add(decodeURIComponent(path));
-    } catch {
-      // This is no URL, so only a tool that reads the text as it is can load it.
-    }
+    for (const path of urlPaths(name)) names.add(path);
   }
   return names;
 }

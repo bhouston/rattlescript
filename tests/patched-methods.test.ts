@@ -223,3 +223,37 @@ test.each(['Q.prototype.a as any', 'Q.prototype.a satisfies any', '<any>Q.protot
     expect((await verify([file])).verified).toEqual(['Q.a']);
   },
 );
+
+// Node and bundlers load `c.js` for each of these imports, and TypeScript finds no file for them.
+test.each(["'./c.js?x'", "'./c.js#x'", "'./%63.js'", '`./c.js?v=${1}`', "'./d.js?x'"])(
+  'reads the file that %s loads for what it changes',
+  async (name) => {
+    const checked = `import { Q } from './q.js';
+export const load = () => import(${name});
+export class R extends Q {
+  /** @returns {number}
+   * @ensures result === 1 */
+  b() { return this.a(); }
+  /** @param {number} x
+   * @returns {number}
+   * @ensures result !== result || result >= 0 */
+  c(x) { return Math.abs(x); }
+}
+`;
+    const files = async (change: string) => {
+      const folder = join(dir, String(++index));
+      mkdirSync(folder);
+      const write = (file: string, text: string) => writeFileSync(join(folder, file), text);
+      write('q.js', 'export ' + method);
+      write('b.js', checked);
+      write('c.js', `import { Q } from './q.js';\n${change}\nexport default 1;\n`);
+      write('d.js', "import './c.js?y';\nexport default 1;\n");
+      const { verified } = await verify([join(folder, 'b.js'), join(folder, 'q.js')]);
+      return verified.toSorted();
+    };
+    expect(await files('export const q = new Q();')).toEqual(['Q.a', 'R.b', 'R.c']);
+    expect(await files('Math.abs = () => -1;')).not.toContain('R.c');
+    expect(await files('Q.prototype.a = () => 2;')).toEqual(['R.c']);
+    expect(await files('export class S extends Q { a() { return 2; } }')).not.toContain('R.b');
+  },
+);
