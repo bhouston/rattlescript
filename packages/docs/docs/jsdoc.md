@@ -234,7 +234,7 @@ A lemma must be a top-level function declaration with a body. `@lemma` is unsupp
 
 ## Check array callbacks
 
-JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
+JSDoc contracts and function bodies can use `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map`, `filter` and `reduce` with inline arrow callbacks, as described in [array callbacks](rts.md#check-array-callbacks), and [`includes`, `indexOf`, `slice` and spread](rts.md#search-copy-and-join-arrays). Write fold invariants in a [comment before the reducer](#loop-invariants-and-assertions). Declare an array result with `@returns {readonly int[]}`. For example:
 
 ```js
 /**

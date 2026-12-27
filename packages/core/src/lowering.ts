@@ -437,6 +437,23 @@ export class Lowering {
     ts.forEachChild(node, (child) => this.scan(child));
   }
 
+  /** The values that the function assigns to a local with `=`. */
+  assigned(local: ts.Symbol): ts.Expression[] {
+    const values: ts.Expression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(node.left) &&
+        this.checker.getSymbolAtLocation(node.left) === local
+      )
+        values.push(node.right);
+      ts.forEachChild(node, visit);
+    };
+    visit(this.declaration);
+    return values;
+  }
+
   noteQuotient(name: ts.Identifier, { expr }: Typed) {
     // Division converts each safe-integer operand to binary64.
     if (expr.kind !== 'binary' || expr.op !== '/') return;

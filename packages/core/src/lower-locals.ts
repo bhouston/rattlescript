@@ -11,7 +11,7 @@ import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, objectPath, presence } from './lower-objects.js';
 import { heldRecord } from './generic-fields.js';
 import { bindRecord, changedRecord, elementAssign, ofRecord, recordLocal } from './lower-records.js';
-import { chained, createdLocal, unnamed } from './record-results.js';
+import { chained, createdLocal, moveLocal, unnamed } from './record-results.js';
 import { splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, nothing, type Lowering } from './lowering.js';
@@ -163,18 +163,7 @@ function unset(lowering: Lowering, d: ts.VariableDeclaration, id: ts.Identifier,
   const note = d.type ?? ts.getJSDocType(d);
   const symbol = checker.getSymbolAtLocation(id)!;
   // Without a declared type, the values that the function stores decide.
-  const stored: ts.Expression[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(node.left) &&
-      checker.getSymbolAtLocation(node.left) === symbol
-    )
-      stored.push(node.right);
-    ts.forEachChild(node, visit);
-  };
-  if (!note) visit(lowering.declaration);
+  const stored = note ? [] : lowering.assigned(symbol);
   const types = note ? [checker.getTypeAtLocation(d)] : stored.map((value) => checker.getTypeAtLocation(value));
   const sortOf = (type: ts.Type) =>
     checker.getNonNullableType(type).flags & ts.TypeFlags.Never
@@ -217,9 +206,9 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
       : undefined;
   if (!assignment && !step) return;
   const left = assignment ? assignment.left : step!.operand;
-  const stored = assignment && elementAssign(lowering, assignment, scope);
+  const stored = assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
   if (stored) return stored;
-  if (ofRecord(lowering, left)) changedRecord(left);
+  if (ofRecord(lowering, left)) changedRecord(left, checker);
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';

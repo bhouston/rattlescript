@@ -54,6 +54,7 @@ import {
 } from './terms.js';
 import {
   filtered,
+  sorted,
   firstMatch,
   freshArray,
   freshCells,
@@ -1796,6 +1797,7 @@ class Execution {
       e.kind === 'join' ||
       e.kind === 'slice' ||
       e.kind === 'pick' ||
+      e.kind === 'sorted' ||
       e.kind === 'parts' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
@@ -1813,6 +1815,12 @@ class Execution {
       case 'pick': {
         const [from, at] = [this.array(e.name, env)!, this.array(e.at, env)!];
         return { length: at.length, sort: from.sort, read: (index) => from.read((at.read(index) as Term).z as Arith) };
+      }
+      case 'sorted': {
+        const array = this.array(e.name, env)!;
+        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
+        this.queries.push({ assume: facts });
+        return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'parts': {
         const { z } = this.expr(e.operand, env, path) as StringTerm;
@@ -1910,13 +1918,13 @@ class Execution {
           length: array.length,
           sort,
           read: (at) => {
-            const replace = <T extends Bool | Arith | FP>(t: T) => this.ctx.substitute(t, [index, at]) as T;
+            const replace = <T extends Bool | Arith | FP | Seq>(t: T) => this.ctx.substitute(t, [index, at]) as T;
             const moved = (term: Term): Term => {
               if (term.sort === 'float64') return fp.floating(replace(term.z));
               if (term.sort === 'boolean') return bool(replace(term.z));
               if (term.sort === 'generic') return { ...term, z: replace(term.z) };
-              if (term.sort === 'string' || term.sort === 'object')
-                throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
+              if (term.sort === 'string') return { sort: 'string', z: replace(term.z) };
+              if (term.sort === 'object') throw new Unsupported(e.loc, `Arrays of ${term.sort}s are unsupported`);
               return {
                 sort: term.sort,
                 z: replace(term.z),
@@ -3182,8 +3190,9 @@ class Execution {
         if (e.method === 'every') return bool(this.ctx.ForAll([index], range.implies(test)));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
         const found = this.ctx.Int.const('found' + this.fresh++);
-        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found) });
-        if (e.method === 'findIndex') return { sort: 'number', z: found };
+        const last = e.method.startsWith('findLast');
+        this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
+        if (e.method.endsWith('Index')) return { sort: 'number', z: found };
         // Without a match, the element at -1 has no meaning, and the flag says so.
         return this.stored(unlessMissing(this.ctx, found.eq(-1), array.read(found), array.sort), path);
       }
@@ -3196,6 +3205,7 @@ class Execution {
       case 'join':
       case 'slice':
       case 'pick':
+      case 'sorted':
       case 'parts':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':
@@ -3308,6 +3318,8 @@ class Execution {
       this.fresh++;
       env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
     }
+    // The arrays of a local array of records have one length.
+    const lengths = new Map<string, Arith>();
     for (const name of modified) {
       const old = env.get(name);
       if (!old || old.sort === 'field') continue;
@@ -3325,7 +3337,9 @@ class Execution {
         continue;
       }
       if (old.sort === 'cells') {
-        const cells = freshCells(this.ctx, old.elem, symbol, this.ctx.Int.const(symbol));
+        const length = lengths.get(arrayName(name)) ?? this.ctx.Int.const(symbol);
+        if (name.includes('[]')) lengths.set(arrayName(name), length);
+        const cells = freshCells(this.ctx, old.elem, symbol, length);
         path = path.and(cells.z.ge(0)).and(cells.z.le(maxLength));
         env.set(name, cells);
         continue;

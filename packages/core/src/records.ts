@@ -177,7 +177,13 @@ export function recordFields(
             ? numeric
             : value.kind === ts.SyntaxKind.BooleanKeyword
               ? 'boolean'
-              : (numericSort(numericType) ?? fail(prop, 'Expected a scalar field type'));
+              : (numericSort(numericType) ??
+                fail(
+                  prop,
+                  isObject(checker.getTypeFromTypeNode(value), checker)
+                    ? 'A field with an object needs a result type with a name, as in type Result = { readonly item: Item }'
+                    : 'Expected a scalar field type',
+                ));
       if (fields.some((f) => f.name === name)) fail(prop, 'Duplicate record field');
       fields.push({
         name,
@@ -939,6 +945,12 @@ export function elementFields(shape: Shape, element: ts.Node): Shape {
   return left.length ? left : unsupported(element, mixedElement);
 }
 
+/** Whether each value of a type is an object other than an array. */
+export const isObject = (type: ts.Type, checker: ts.TypeChecker): boolean =>
+  type.isUnionOrIntersection()
+    ? type.types.every((t) => isObject(t, checker))
+    : !!(type.flags & ts.TypeFlags.Object) && !checker.isArrayType(type) && !checker.isTupleType(type);
+
 /** The object type of the elements of an array parameter. The function only reads them, like a record. */
 export function elementShape(
   type: ts.TypeNode | undefined,
@@ -951,11 +963,7 @@ export function elementShape(
   if (!element) return;
   if (shape) return elementFields(shape, element);
   const given = checker.getTypeFromTypeNode(element);
-  const isObject = (t: ts.Type): boolean =>
-    t.isUnionOrIntersection()
-      ? t.types.every(isObject)
-      : !!(t.flags & ts.TypeFlags.Object) && !checker.isArrayType(t) && !checker.isTupleType(t);
-  if (anything(given) || !isObject(checker.getNonNullableType(given))) return;
+  if (anything(given) || !isObject(checker.getNonNullableType(given), checker)) return;
   const nil = nilOf(given);
   if (nil.null || nil.undefined) unsupported(element, 'Elements that are objects cannot be null or undefined');
   refuseObjects(given, element);

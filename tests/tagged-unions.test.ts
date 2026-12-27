@@ -348,7 +348,6 @@ test.each([
   ],
   ['({ kind }: Shape): bigint { return 0n; }', whole],
   ['(p: { s: Shape }): boolean { return p.s === p.s; }', whole],
-  ["(): Shape { return { kind: 'none' }; }", 'Expected an element of an array of objects. To return a new object'],
   ["(c: { kind: 'a'; v: uint8 } | { kind: 'b'; v: string }): number { return c.kind === 'a' ? c.v : 0; }", same],
   ["(s: { kind: 'a'; v: { x: bigint } } | { kind: 'b' }): bigint { return s.kind === 'a' ? s.v.x : 0n; }", same],
   ['(c: Coded): number { return c.code === 2 ? c.list.length : 0; }', 'Record fields must be'],

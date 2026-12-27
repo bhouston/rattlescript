@@ -33,6 +33,7 @@ import {
   hasObject,
   nullableArgument,
   recordArgument,
+  recordPath,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
@@ -587,6 +588,11 @@ export function functionCall(lowering: Lowering, node: ts.CallExpression, scope:
     const shape = target.fn.records?.find((r) => r.name === input);
     if (shape?.array) {
       const values = elementsArgument(lowering, arg!, shape.sort as Shape, scope, mode);
+      if (mutable.has(recordPath(lowering, arg!, scope, mode)!.name) && target.fn.recordResult?.array)
+        fail(
+          arg!,
+          'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
+        );
       checkFields(checker, arg!, checker.getTypeAtLocation(parameters[i]!), true);
       return values;
     }
