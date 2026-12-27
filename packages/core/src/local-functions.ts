@@ -70,19 +70,30 @@ export function changedArgument(
     // A default, as in `[m.id = 1] = ids`.
     return ts.isBinaryExpression(at) && assigns(at.operatorToken) ? targets(at.left) : [at];
   };
+  /** Whether a value is that of a parameter if it has one, as in `m || {}`. */
+  const orParameter = (value: ts.Expression | undefined): boolean => {
+    const at = value && unwrap(value);
+    return (
+      !!at &&
+      ts.isBinaryExpression(at) &&
+      [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(at.operatorToken.kind) &&
+      inParameter(symbol(unwrap(at.left)))
+    );
+  };
   const visit = (node: ts.Node): void => {
     // `var m = { ...m }` gives the parameter `m` another value.
     if (ts.isVariableDeclaration(node) || ts.isBindingElement(node)) {
       const list = node.parent;
       const loop = ts.isForOfStatement(list.parent) || ts.isForInStatement(list.parent);
       const given = ts.isBindingElement(node) || node.initializer || loop;
-      if (given && ts.isIdentifier(node.name)) replaced.add(symbol(node.name));
+      if (given && ts.isIdentifier(node.name) && !orParameter(node.initializer)) replaced.add(symbol(node.name));
     }
     const target = written(node);
     for (const to of target ? targets(target) : []) {
       if (!ts.isIdentifier(to)) found.push([symbol(root(to)), to]);
-      // `m ??= {}` keeps an object that is there.
-      else if (!ts.isBinaryExpression(node) || !keeps.has(node.operatorToken.kind)) replaced.add(symbol(to));
+      // `m ??= {}` and `m = m ?? {}` keep an object that is there.
+      else if (!ts.isBinaryExpression(node) || !(keeps.has(node.operatorToken.kind) || orParameter(node.right)))
+        replaced.add(symbol(to));
     }
     ts.forEachChild(node, visit);
   };
