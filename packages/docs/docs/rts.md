@@ -426,7 +426,8 @@ export function byTag(items: readonly Item[], tag: string): Item | undefined {
 - A [function of a package](contracts.md#contracts-of-packages) can take a `readonly` array of objects whose fields are all `readonly`. A call proves the range of every field of every element.
 - A function that [changes a record](#change-a-record), or calls one that does, cannot take an array of records, because an element could be the object that changes.
 - An element can have a field with an array, but no function can read that field. Give the function the array as a parameter of its own.
-- Elements can be [`null` or `undefined`](supported.md#arrays-and-objects-that-can-be-missing), as in `readonly (Item | null)[]`. Class methods with an array of records are rejected.
+- Elements can be [`null` or `undefined`](supported.md#arrays-and-objects-that-can-be-missing), as in `readonly (Item | null)[]`.
+- A class method can [read such an array](classes.md#read-an-array-of-objects-in-a-method) in a parameter or in a field, without elements that can be missing.
 
 ## Check array callbacks
 
