@@ -6,7 +6,7 @@ import { parameterType } from './signature-types.js';
 import { fail } from './unsupported.js';
 
 export const unsupportedMethod = (method: string) =>
-  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice or reduce`;
+  `Unsupported array method ${method}. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, map, filter, slice, join or reduce`;
 
 /** The element type of a parameter written without `readonly`, such as number[]. */
 function plainElement(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
@@ -28,6 +28,7 @@ const reads = new Set([
   'includes',
   'indexOf',
   'slice',
+  'join',
   'at',
   'toSorted',
   'entries',
@@ -131,9 +132,11 @@ export function checkArrayReads(
         while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
         if (ts.isCallExpression(argument.parent) && argument.parent.expression !== argument) return;
       }
+      // `Array` alone in a comment has elements of type any.
+      const text = element.getText().replace(/^Array$/, 'any');
       fail(
         node,
-        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare it as readonly ${ts.isUnionTypeNode(element) ? `(${element.getText()})` : element.getText()}[]`,
+        `Array parameter ${name} can only be read here, or passed directly to a checked function. To return it or give it another name, copy it, as in [...${name}], or declare it as readonly ${ts.isUnionTypeNode(element) ? `(${text})` : text}[]`,
       );
     };
     visit(declaration.body!);

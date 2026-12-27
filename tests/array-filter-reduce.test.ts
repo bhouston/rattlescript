@@ -254,7 +254,7 @@ test('rejects unsupported folds', async () => {
   ).toEqual(["Unknown or unsupported variable 'x'"]);
   expect(
     await messages(`export function f(xs: readonly bigint[]): number { return xs.map(x => x > 0n).length; }`, 'ts'),
-  ).toEqual(['Array elements must be bigint or numeric']);
+  ).toEqual(['Array elements must be strings, bigint or numeric']);
 }, 60_000);
 
 test('reduce callbacks allow local constants while checking their initializers', async () => {

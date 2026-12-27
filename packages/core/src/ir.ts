@@ -73,15 +73,15 @@ export type StringMethod =
   | 'String';
 /** Whether a `math` method is `Number(x)` of a bigint or `BigInt(x)` of a number. */
 export const isConversion = (method: string) => method === 'Number' || method === 'BigInt';
-export type ArraySort = `${Scalar | Generic}[]` | `(${Nullable})[]`;
+export type ArraySort = `${Scalar | Generic | 'unknown'}[]` | `(${Nullable})[]`;
 export function isArray(sort: Param['sort'] | undefined): sort is ArraySort {
   return !!sort?.endsWith('[]');
 }
-export function arrayOf(element: Exclude<Sort, 'object' | 'unknown'>): ArraySort {
+export function arrayOf(element: Exclude<Sort, 'object'>): ArraySort {
   return isNullable(element) ? `(${element})[]` : `${element}[]`;
 }
-export function elementSort(sort: ArraySort): Exclude<Sort, 'object' | 'unknown'> {
-  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object' | 'unknown'>;
+export function elementSort(sort: ArraySort): Exclude<Sort, 'object'> {
+  return sort.replace(/^\(?(.*?)\)?\[\]$/, '$1') as Exclude<Sort, 'object'>;
 }
 
 /**
@@ -170,6 +170,8 @@ export interface Param {
   set?: true;
   /** The class of an object, if the class has invariants. */
   class?: string;
+  /** The null object stands for this value of a parameter of a method. */
+  nullable?: 'null' | 'undefined';
 }
 export interface ExternalCall {
   kind: 'external';
@@ -201,8 +203,9 @@ export type Expr = { loc: Location } & (
   // `hint` names a type that makes the conversion unnecessary.
   | { kind: 'convert'; target: Exclude<Sort, 'object'>; operand: Expr; message?: string; hint?: string }
   // `Number(x)` or `String(x)` of an unknown value that is none of the kinds whose result is known. For an object, it
-  // runs code of that object, and a symbol has no number.
-  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr }
+  // runs code of that object, and a symbol has no number. `text` marks an operand that is a string: no code runs and
+  // nothing throws.
+  | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr; text?: true }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
   | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
@@ -297,6 +300,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'slice'; name: string; from?: Expr; to?: Expr }
   // The length of a `slice` or a `filter` that has no name.
   | { kind: 'count'; array: Expr }
+  // `array.join(separator)` for an array of strings.
+  | { kind: 'joined'; array: Expr; separator: Expr }
   // The elements of `name` at the positions in the array `at`, which are all inside.
   | { kind: 'pick'; name: string; at: string }
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
@@ -378,6 +383,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, checks: e.checks.map((x) => f(x)) };
     case 'count':
       return { ...e, array: f(e.array) };
+    case 'joined':
+      return { ...e, array: f(e.array), separator: f(e.separator) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'date':

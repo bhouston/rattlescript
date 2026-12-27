@@ -30,6 +30,7 @@ import {
   type Word,
 } from './int32.js';
 import {
+  anyValue,
   bool,
   hasTag,
   lifted,
@@ -141,7 +142,7 @@ import {
 } from 'z3-solver';
 import { exactMatch, parseRegex, regexTerm } from './regex.js';
 import { casedTest, literalPattern, replacedLengths, type Cased } from './string-functions.js';
-import { exactReplacement, splitParts, stringOperation, type StringTerm } from './strings.js';
+import { exactReplacement, joinedText, splitParts, stringOperation, type StringTerm } from './strings.js';
 import {
   dayOf,
   madeFrom,
@@ -377,6 +378,13 @@ function floatingLiteral(expr: Expr) {
 // Every JS string has at most 2^53 - 1 code units (ECMA-262 §6.1.4). With one less, the number of its parts is a safe
 // integer too, and no engine makes one of either length.
 const maxText = Number.MAX_SAFE_INTEGER - 1;
+/** The value of an integer literal, which can have a minus sign. */
+function integerLiteral(e: Expr): number | undefined {
+  if (e.kind === 'convert') return integerLiteral(e.operand);
+  if (e.kind === 'unary' && e.op === '-') return -(integerLiteral(e.operand) ?? NaN) || undefined;
+  return e.kind === 'literal' && Number.isSafeInteger(e.value) ? (e.value as number) : undefined;
+}
+
 const lengthBound = (term: StringTerm) => term.z.length().le(maxText);
 /** The length of the text of a safe integer, with its sign. */
 const maxDigits = 17;
@@ -391,7 +399,7 @@ const engineBound = (z: Seq) =>
 const readsLength = (e: Expr): boolean =>
   (e.kind === 'string' && e.method === 'length') || children(e).some(readsLength);
 /** Whether a clause can say something about the length of a string. */
-const measures = (e: Expr): boolean => e.kind === 'string' || e.kind === 'call' || children(e).some(measures);
+const measures = (e: Expr): boolean => ['string', 'joined', 'call'].includes(e.kind) || children(e).some(measures);
 
 function signed(value: IntegerTerm) {
   return value.z.lt(0).or(minusZero(value));
@@ -585,6 +593,8 @@ function select(
       values: pick(a.values, b.values)!,
       signs: pick(a.signs, b.signs),
       nils: nils(a.nils, b.nils),
+      parts:
+        a.parts && Object.fromEntries(Object.entries(a.parts).map(([part, x]) => [part, pick(x, b.parts![part])!])),
     };
   if (a.sort === 'generic' && b.sort === 'generic' && a.type === b.type) return { ...a, z: ctx.If(test, a.z, b.z) };
   if (a.sort === 'float64' && b.sort === 'float64') {
@@ -664,6 +674,8 @@ class Execution {
   /** The array parameters that something reads. */
   private readonly touched = new Set<string>();
   /** The content of each local Map or Set that a function got, in some order. */
+  // Z3 gives the id of a term that is gone to another one, so each is kept.
+  private readonly joins = new Map<string, { all: Seq; rest: Seq; terms: { id(): number }[] }>();
   private readonly sequences = new Map<Coll, { name: string; arrays: Record<string, ArrayValue> }>();
   /** The results of toLowerCase and toUpperCase, by the number of the term. */
   private readonly cased = new Map<number, Cased>();
@@ -990,8 +1002,9 @@ class Execution {
   }
 
   private notNull(value: ObjectTerm, message: string, loc: Location, path: Bool) {
-    // Only a field or a result that can be null leads to null.
-    if ([...this.heap!.fields, ...this.functions].some(({ nullable }) => nullable))
+    // Only a field, a result or a parameter that can be null leads to null.
+    const places = [...this.heap!.fields, ...this.functions, ...this.functions.flatMap((fn) => fn.params)];
+    if (places.some(({ nullable }) => nullable))
       this.queries.push({ loc, message, formula: path.and(this.heap!.isNull(value)) });
   }
 
@@ -1117,8 +1130,8 @@ class Execution {
   /** A value as one that could be anything. */
   private untyped(source: AnyTerm, loc: Location): UnknownTerm {
     if (source.sort === 'unknown') return source;
-    if (source.sort === 'generic' || source.sort === 'object' || source.sort === 'number')
-      throw new Unsupported(loc, 'Expected a scalar');
+    if (source.sort === 'generic') return anyValue(source);
+    if (source.sort === 'object' || source.sort === 'number') throw new Unsupported(loc, 'Expected a scalar');
     const { null: isNull, undefined: isUndefined, value } = lifted(this.ctx, source);
     const [none, nothing] = [tags.indexOf('undefined'), tags.indexOf('null')].map((n) => this.ctx.Int.val(n));
     // Without a value, it is null or undefined.
@@ -2163,7 +2176,12 @@ class Execution {
         const position = (x: Expr) => slicePosition(this.expr(x, env, path).z as Arith, array.length);
         const from = e.from ? position(e.from) : this.ctx.Int.val(0);
         const to = e.to ? position(e.to) : array.length;
+        const [first, last] = [e.from ? integerLiteral(e.from) : 0, e.to && integerLiteral(e.to)];
+        const { parts } = array;
+        const known =
+          parts && !parts.from && parts.to === undefined && first !== undefined && !e.to === (last === undefined);
         return {
+          ...(known && { parts: { ...parts, from: first, to: last } }),
           length: this.ctx.If(to.gt(from), to.sub(from), this.ctx.Int.val(0)),
           sort: array.sort,
           read: (index) => array.read(from.add(index)),
@@ -2176,8 +2194,7 @@ class Execution {
         this.starting = starting;
         const { array, index, range, body } = this.callback(e, env, path);
         const sort = elementSort(e.sort);
-        if (body.sort === 'unknown' || !this.fits(body, sort))
-          throw new Unsupported(e.loc, 'Incorrect map element type');
+        if (!this.fits(body, sort)) throw new Unsupported(e.loc, 'Incorrect map element type');
         if (starting) {
           const { name, made, facts } = starting;
           const known = path.and(range).implies(this.ctx.And(...facts));
@@ -2207,6 +2224,13 @@ class Execution {
                 negativeZero: term.negativeZero && replace(term.negativeZero),
               };
             };
+            if (body.sort === 'unknown')
+              return {
+                ...body,
+                tag: replace(body.tag),
+                views: Object.fromEntries(Object.entries(body.views).map(([tag, view]) => [tag, moved(view)])),
+                ...(body.identity && { identity: replace(body.identity) }),
+              };
             if (body.sort !== 'nullable') return moved(body);
             return {
               ...body,
@@ -2327,6 +2351,19 @@ class Execution {
     }
   }
 
+  /** The text of a `join`, and what follows its first separator. The same elements and separator give the same text. */
+  private unknownJoin({ length, read }: ArrayValue, separator: Seq) {
+    const terms = [length, (read(this.ctx.Int.const('#joined')) as StringTerm).z, separator];
+    const key = terms.map((term) => term.id()).join(' ');
+    let known = this.joins.get(key);
+    if (!known) {
+      const name = '#join' + this.joins.size;
+      known = { all: this.ctx.String.const(name), rest: this.ctx.String.const(name + 'rest'), terms };
+      this.joins.set(key, known);
+    }
+    return known;
+  }
+
   /** The keys of a Map or Set in some order, which stays the same until it changes, and the values in this order. */
   private contentOf(coll: Coll, path: Bool): Record<string, ArrayValue> {
     const known = this.sequences.get(coll);
@@ -2378,7 +2415,7 @@ class Execution {
 
   /** Whether an expression can throw although its checks hold. Methods record their own throws. */
   private risky(e: Expr, env: Env): boolean {
-    if (e.kind === 'coerce') return true;
+    if (e.kind === 'coerce' && !e.text) return true;
     const throws = e.kind === 'call' && this.throws.has(e.name);
     if (throws && !this.functions.find((fn) => fn.name === e.name)?.expanded) return true;
     if (this.handler?.guarded) {
@@ -3549,6 +3586,32 @@ class Execution {
         return e.upper ? this.prefix(e, e.upper, env, path) : this.reduce(e, env, path);
       case 'count':
         return { sort: 'number', z: this.arrayValue(e.array, env, path).length };
+      case 'joined': {
+        const array = this.arrayValue(e.array, env, path);
+        const { z: separator } = evaluate(e.separator) as StringTerm;
+        const lemma = (assume: Bool) => {
+          if (!this.quantifierDepth) this.queries.push({ assume });
+        };
+        const define = (assume: Bool) => {
+          if (this.quantifierDepth)
+            throw new Unsupported(
+              loc,
+              'join of an array of unknown length is unsupported in a quantifier or an array callback',
+            );
+          this.queries.push({ assume });
+        };
+        const { z, exact } = joinedText(
+          this.ctx,
+          array,
+          separator,
+          () => this.unknownJoin(array, separator),
+          define,
+          lemma,
+        );
+        // Little is known about more elements, so a counterexample can be impossible.
+        if (!exact) this.fresh++;
+        return this.concat(z, path);
+      }
       case 'array':
       case 'elements':
       case 'join':
@@ -4670,7 +4733,7 @@ class Execution {
     });
     const rounding: string[] = [];
     const lengths = new Map<string, Arith>();
-    const args = fn.params.map(({ name, sort, range, class: type, set }, i): AnyTerm | Coll => {
+    const args = fn.params.map(({ name, sort, range, class: type, set, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
         const { term, domain } = this.arbitrary(sort, symbol, true);
@@ -4678,7 +4741,8 @@ class Execution {
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
       }
-      if (sort === 'object' && this.heap) return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type);
+      if (sort === 'object' && this.heap)
+        return fn.constructs && !i ? this.heap.make() : this.heap.object(name, type, !!nullable);
       if (isCollection(sort)) {
         const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
         path = path.and(facts);

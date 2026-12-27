@@ -6,6 +6,7 @@ import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
 import { harmless } from './harmless.js';
 import { functionArgument } from './local-functions.js';
+import { inputsOf } from './records.js';
 import { instantiateSort, NullableElements, recordFields, type TypeArguments } from './generics.js';
 import {
   arrayOf,
@@ -40,7 +41,6 @@ import {
   mapSorts,
   nullableArgument,
   recordArgument,
-  recordPath,
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
@@ -319,11 +319,6 @@ function instantiation(
     const { base, ...nil } = sortParts(own);
     if (!isGeneric(base)) return;
     if (given === 'object') fail(arg, 'An object cannot be an argument for a type parameter here');
-    if (given === 'unknown')
-      fail(
-        arg,
-        'A value of type unknown or any, or of a union such as string | number, cannot be an argument for a type parameter. Test its type first, or declare the parameter of the function as unknown',
-      );
     // What the parameter admits beside T is not part of T.
     const parts = sortParts(given);
     const value = nullable(parts.base, {
@@ -343,6 +338,7 @@ function instantiation(
     if (!arg) continue;
     const map = fn.records?.find((r) => r.name === input && r.map)?.sort as Shape | undefined;
     if (map) {
+      if (!map.some((part) => isGeneric(sortParts(part.sort as Sort).base))) continue;
       const given = mapSorts(lowering, arg, scope);
       map.forEach((part, at) => learn(part.sort as Sort, arg, given[at]!));
       continue;
@@ -375,7 +371,8 @@ function instantiation(
         node,
         `The arguments do not say what the type parameter ${typeParameterName(base)} of ${declaredName(fn.name)} is. Pass a value that is not just null or undefined`,
       );
-    const has = isGeneric(parts.base) ? excluded(parts.base) : undefined;
+    // An unknown value can be anything, as a value of a type parameter without a constraint.
+    const has = parts.base === 'unknown' ? [] : isGeneric(parts.base) ? excluded(parts.base) : undefined;
     const number = has ? !has.includes('number') : numeric(parts.base);
     const admits = {
       null: parts.null || (has && !has.includes('null')),
@@ -617,13 +614,19 @@ export function functionCall(
     const given = { ...type, params: type.params.map((sort) => sortOf(sort)), sort: sortOf(type.sort) };
     return [name, functionArgument(lowering, node.arguments[offset + at], given, name, scope)] as const;
   });
-  const records = (arg: ts.Expression, shape: Shape, i: number) => {
-    const values = elementsArgument(lowering, arg, shape, scope, mode);
-    if (mutable.has(recordPath(lowering, arg, scope, mode)!.name) && target.fn.recordResult?.array)
+  /** The result can be an array of objects that the call passes, itself or in an object, so it must not change later. */
+  const refuseShared = (arg: ts.Expression, values: Expr[]) => {
+    const changes = (e: Expr): boolean =>
+      e.kind === 'var' ? e.name.includes('[]') && mutable.has(arrayName(e.name)) : children(e).some(changes);
+    if (target.fn.recordResult?.array && values.some(changes))
       fail(
         arg,
         'A mutable local array cannot be passed to a function that returns an array. Pass a copy made with slice',
       );
+  };
+  const records = (arg: ts.Expression, shape: Shape, i: number) => {
+    const values = elementsArgument(lowering, arg, shape, scope, mode);
+    refuseShared(arg, values);
     checkFields(checker, arg, checker.getTypeAtLocation(parameters[i]!), true);
     return values;
   };
@@ -736,10 +739,11 @@ export function functionCall(
       // An array that is missing has no elements that the called function reads.
       const none = () =>
         own.map((p): Expr => ({ kind: 'elements', values: [], sort: sortOf(p.sort) as ArraySort, loc }));
+      const given = arg ?? defaults[i];
       const nil: Typed | undefined =
-        !arg || isUndefined(lowering, arg, scope)
+        !given || isUndefined(lowering, given, scope)
           ? { sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }
-          : arg.kind === ts.SyntaxKind.NullKeyword
+          : given.kind === ts.SyntaxKind.NullKeyword
             ? { sort: 'null', expr: { kind: 'literal', value: null, loc } }
             : undefined;
       if (nil) return [convert(nil, missing.sort as Sort, arg ?? node), ...none()];
@@ -747,10 +751,14 @@ export function functionCall(
       const there: Typed = from
         ? lowering.presence(from, loc)
         : { sort: 'boolean', expr: { kind: 'literal', value: true, loc } };
-      const given = () =>
-        shape ? records(arg!, shape.sort as Shape, i) : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
+      const values = () =>
+        shape?.map
+          ? mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope)
+          : shape
+            ? records(arg!, shape.sort as Shape, i)
+            : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
       const { expr } = narrowTo(there, missing.sort as Sort, `${arg!.getText()} can be null or undefined`);
-      return [expr, ...(from ? lowering.where(from, given) : given())];
+      return [expr, ...(from ? lowering.where(from, values) : values())];
     }
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);
@@ -762,8 +770,12 @@ export function functionCall(
     if (shape) {
       const { name } = parameters[i]!;
       const given = arg ?? defaults[i]!;
+      const check = () => checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      // An argument without a field for an array can have a getter there, which says more than the missing field.
+      if (inputsOf('', shape.sort as Shape).some(({ sort }) => isArray(sort))) check();
       const values = recordArgument(lowering, given, shape.sort as Shape, arg ? scope : new Map(), mode, name, unread);
-      checkFields(checker, given, checker.getTypeAtLocation(parameters[i]!));
+      refuseShared(given, values);
+      check();
       return values;
     }
     const sort = sortOf(target.fn.params.find((p) => p.name === input)!.sort);

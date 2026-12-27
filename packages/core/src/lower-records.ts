@@ -143,7 +143,8 @@ export function optionalPath(
   const part = lowering.parts.get(node);
   if (part) return part.records;
   // Nothing takes a Map as an array of its entries, whatever methods a program declares. `[...map]` gives them.
-  if (lowering.mapOf(node)) return fail(node, mapUses);
+  // A test for null gives the name a value, and reads nothing.
+  if (!lowering.updates.has(node) && lowering.mapOf(node)) return fail(node, mapUses);
   // Neither changes the value. A read of a field still has to prove that the index is inside.
   if (ts.isParenthesizedExpression(node)) return recordPath(lowering, node.expression, scope, mode);
   if (ts.isNonNullExpression(node))
@@ -156,6 +157,17 @@ export function optionalPath(
   }
   const map = lowering.entriesOf(node);
   if (map) return map;
+  // `xs?.[i]` and `xs?.find(f)`. An array that is missing has no element at -1.
+  const skipped = lowering.skipping(node);
+  if (skipped && (skipped.link === node || (ts.isCallExpression(node) && skipped.link === node.expression))) {
+    const { name, link } = skipped;
+    const path = lowering.chain(name, link, () => optionalPath(lowering, node, scope, mode));
+    if (!path?.index) return path;
+    const loc = location(node);
+    const none: Expr = { kind: 'literal', value: -1, loc };
+    const test = lowering.isThere(name, loc);
+    return { ...path, index: { kind: 'conditional', test, yes: path.index, else: none, loc } };
+  }
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     const { expression: object, name } = node.expression;
     // No method of a Map gives an object. See `mapRead`.
@@ -167,7 +179,7 @@ export function optionalPath(
       ['every', 'some', 'findIndex', 'findLastIndex', 'map', 'reduce', 'includes', 'indexOf'].includes(name.text)
     )
       return;
-    if (!['find', 'findLast', 'at'].includes(name.text) || ts.isOptionalChain(node))
+    if (!['find', 'findLast', 'at'].includes(name.text) || lowering.chains(node))
       return fail(node, unsupportedCall(name.text));
     // Without a match, the index is -1, where the array has no element.
     const { expr } =
@@ -214,7 +226,7 @@ export function optionalPath(
   if (parent.index && type && (scalarUnion(type) || onlyNil(type))) return fail(node, mixedElement);
   const other =
     type && isObject(checker.getNonNullableType(type))
-      ? 'An object in a field of a tagged union is unsupported. Give the function the object as a parameter of its own'
+      ? 'An object in a field of a tagged union needs the same type in each member that has the field. Give the function the object as a parameter of its own'
       : 'In a union, give this field the same scalar type in each member that has it, or another name in each';
   return missing(node, symbol, checker, parent.sort.some((f) => f.tag) ? other : undefined);
 }
@@ -265,10 +277,10 @@ const onlyIf = (name: string, when: When) =>
  */
 export function reached(lowering: Lowering, path: RecordPath, loc: Location, outer = false): Expr[] {
   const when = outer ? path.when : whenOf(path);
-  if (!when || !isNullable(when.sort)) return [];
+  if (!when) return [];
   const test = present(when, tagOf(when, path.index, loc));
   const made: Expr = { kind: 'literal', value: true, loc };
-  return [checked(lowering.freshCallbackBinding(), made, test, canBe(when.tag, when.sort), loc)];
+  return [checked(lowering.freshCallbackBinding(), made, test, onlyIf(path.name, when), loc)];
 }
 
 /**
@@ -1033,11 +1045,13 @@ export function recordArgument(
   const guarded = (value: Expr, test: Expr, message: string) =>
     checked(lowering.freshCallbackBinding(), value, test, message, loc);
   // The called function cannot read a field that its tag excludes, so any value stands for it.
-  const unused = (name: string, sort: Sort, when: When, tag: Expr) =>
-    guarded(
-      padding(sort, loc),
-      not(present(when, tag)),
-      `The argument needs the field ${name}, with the type of the parameter, if ${when.tag} is ${tagValues(when)}`,
+  const unused = (name: string, sort: Sort | Shape, when: When, tag: Expr, nil?: Nullable): Expr[] =>
+    (typeof sort === 'string' ? [{ sort }] : objectLeaves(name, { sort, ...(nil && { nil }) })).map((input) =>
+      guarded(
+        padding(input.sort, loc),
+        not(present(when, tag)),
+        `The argument needs the field ${name}, with the type of the parameter, if ${when.tag} is ${tagValues(when)}`,
+      ),
     );
   // TypeScript has checked the shape, but int, float64 and float32 are all number there.
   const scalar = (source: RecordPath, name: string, sort: Sort, when?: When): Expr => {
@@ -1051,7 +1065,7 @@ export function recordArgument(
       sortParts(own).base === base ||
       (own === 'unknown' && ['bigint', 'boolean', 'float64', 'string'].includes(base!));
     if (!field || typeof field.sort !== 'string' || !same(field.sort)) {
-      if (tag) return unused(name, sort, when, tag);
+      if (tag) return unused(name, sort, when, tag)[0]!;
       // Its type can leave out an optional field that the object has.
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
       return fail(arg, 'Record argument needs field ' + name + ' of type ' + sort);
@@ -1074,6 +1088,8 @@ export function recordArgument(
     withInput(want).flatMap(({ name, sort, nil, when, array }) => {
       if (typeof sort === 'string' && !array) return [scalar(source, name, sort, when)];
       const field = typeof source.sort === 'string' ? undefined : source.sort.find((f) => f.name === name);
+      const tag = when && scalar(source, when.tag, when.sort);
+      if (tag && typeof field?.sort !== 'object') return unused(name, sort, when, tag, nil);
       if (array) {
         if (!field?.array || whenOf(source))
           return fail(
@@ -1085,7 +1101,18 @@ export function recordArgument(
       if (!field) return fail(arg, `The type of the argument needs a field ${name} of a supported type`);
       const object = fieldOf(source, field);
       const shape = sort as Shape;
-      return nil ? pathInputs(lowering, arg, object, { sort: shape, nil }, scope, mode) : project(object, shape);
+      const values = nil
+        ? pathInputs(lowering, arg, object, { sort: shape, nil }, scope, mode)
+        : project(object, shape);
+      if (!tag) return values;
+      const inputs = objectLeaves(name, { sort: shape, ...(nil && { nil }) });
+      return values.map((yes, i): Expr => ({
+        kind: 'conditional',
+        test: present(when, tag),
+        yes,
+        else: padding(inputs[i]!.sort, loc),
+        loc,
+      }));
     });
   const source = from ?? recordPath(lowering, arg, scope, mode);
   if (source?.array) return fail(arg, 'Expected an object, not an array');
@@ -1129,7 +1156,7 @@ export function recordArgument(
     if (optional && nil)
       return nullableArgument(lowering, undefined, { name, sort: sort as Shape, nil }, scope, mode, unread, loc);
     if (optional) return [convert(absent, sort as Sort, arg)];
-    if (when) return [unused(name, sort as Sort, when, values.get(when.tag)![0]!)];
+    if (when) return unused(name, sort, when, values.get(when.tag)![0]!, nil);
     const initial = element(name)?.initializer;
     if (!initial)
       return fail(
@@ -1256,8 +1283,8 @@ function pathInputs(
 
 /** The sorts of the keys and of the values of a Map that a call passes by its name. */
 export function mapSorts(lowering: Lowering, arg: ts.Expression, scope: Scope): Sort[] {
-  const local = ts.isIdentifier(arg) ? scope.get(lowering.irName(arg)) : undefined;
-  const map = lowering.mapOf(arg);
+  const local = ts.isIdentifier(arg) ? scope.get(lowering.nameOf(arg)) : undefined;
+  const map = lowering.mapNamed(arg);
   if (map) return (map.sort as Shape).map(({ sort }) => sort as Sort);
   if (!isCollection(local)) return fail(arg, 'Expected the name of a Map');
   const { key, value } = collectionParts(local);

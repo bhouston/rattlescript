@@ -610,6 +610,9 @@ const declareClass = 'Declare the field with a class that can be found';
 // Built-in containers whose length is data.
 const container = /^(?:(?:Readonly)?Array|(?:Uint8Clamped|(?:Big)?(?:Ui|I)nt(?:8|16|32|64)|Float(?:32|64))Array)$/;
 
+/** Whether a type is a built-in array. A write to its length converts the value, and can fail. */
+export const isContainer = (type: ClassRef) => container.test(globalName(type) ?? '');
+
 // The size of a built-in collection changes only when the collection does.
 const holdsSize = (name: string, key: string) =>
   key === 'length' ? container.test(name) : key === 'size' && /^(?:Readonly)?(?:Map|Set)$/.test(name);

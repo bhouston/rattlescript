@@ -33,6 +33,7 @@ import type { Scope } from './loop-inference.js';
 import { implementation, resolveSymbol, type CheckedFunction, type Constants } from './module-scope.js';
 import { numericRefinement } from './numeric-refinement.js';
 import { canBe, checked, present, wherePresent } from './tagged-unions.js';
+import { isAccess } from './module-writes.js';
 import { bindings, presentType, whenThere } from './records.js';
 import { listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
@@ -478,8 +479,7 @@ export class Lowering {
       const { name } = this.declaration.parameters.find((p) => p.name.getText() === entry.name)!;
       // A pattern binds names of its own, and those of its scalar fields are ordinary parameters.
       const bound = ts.isObjectBindingPattern(name) ? bindings(name, entry.sort as Shape) : [[name, entry] as const];
-      const { array } = entry;
-      for (const [id, { sort, nil }] of bound)
+      for (const [id, { sort, nil, array }] of bound)
         if (typeof sort !== 'string')
           this.recordParams.set(this.checker.getSymbolAtLocation(id)!, {
             name: id.getText(),
@@ -587,7 +587,8 @@ export class Lowering {
   }
 
   /** The array that a field of an object holds, as in `order.items`. */
-  fieldArray(node: ts.Expression): RecordPath | undefined {
+  fieldArray(given: ts.Expression): RecordPath | undefined {
+    const node = plainName(given);
     if (!ts.isPropertyAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
       if (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at)) return pathOf(at.expression);
@@ -624,11 +625,19 @@ export class Lowering {
 
   /** Whether an expression is the name of a parameter that is a Set. */
   isSet(node: ts.Expression) {
-    return ts.isIdentifier(node) && this.fn.params.some((p) => p.set && p.name === this.nameOf(node));
+    const id = plainName(node);
+    return ts.isIdentifier(id) && this.fn.params.some((p) => p.set && p.name === this.nameOf(id));
   }
 
-  /** The entries of a parameter that is a Map. */
+  /** The entries of a parameter that is a Map, for code that reads them. */
   mapOf(node: ts.Expression) {
+    const path = this.mapNamed(node);
+    if (path) this.reads(path.name);
+    return path;
+  }
+
+  /** The same for a look at what the name stands for, which reads nothing. */
+  mapNamed(node: ts.Expression) {
     const name = plainName(node);
     const path = ts.isIdentifier(name) && this.recordParams.get(this.checker.getSymbolAtLocation(name)!);
     return path && path.array && this.isMap(path) ? path : undefined;
@@ -664,7 +673,7 @@ export class Lowering {
     return part &&
       !more.length &&
       ts.isSpreadElement(part) &&
-      (this.isSet(part.expression) || this.mapOf(visitedPart(part.expression).of) || this.listName(part.expression))
+      (this.isSet(visitedPart(part.expression).of) || this.mapNamed(visitedPart(part.expression).of))
       ? part.expression
       : undefined;
   }
@@ -723,6 +732,31 @@ export class Lowering {
     return !!node.questionDotToken && !this.decided.has(node);
   }
 
+  /** Whether `?.` can skip an expression. */
+  chains(node: ts.Expression): boolean {
+    let link = node;
+    while (ts.isOptionalChain(link)) {
+      if (this.skips(link as ts.CallExpression)) return true;
+      link = link.expression;
+    }
+    return false;
+  }
+
+  /** The link of a chain that skips the rest of it where an array is missing, as `xs?.map` in `xs?.map(f).length`. */
+  skipping(node: ts.Expression): { name: string; link: ts.AccessExpression } | undefined {
+    if (!ts.isOptionalChain(node)) return;
+    let link: ts.Expression = node;
+    while (ts.isCallExpression(link) || (isAccess(link) && !link.questionDotToken)) link = link.expression;
+    const name = isAccess(link) && this.skips(link) && this.missing(link.expression);
+    return name ? { name, link: link as ts.AccessExpression } : undefined;
+  }
+
+  /** Whether there is an array that can be null or undefined. */
+  isThere(name: string, loc: Location): Expr {
+    const { sort, expr } = this.presence(name, loc);
+    return present(whenThere(name, sort as Nullable), expr);
+  }
+
   /** Lower the rest of a chain behind `xs?.`, which runs only where the array is there. */
   chain<T>(name: string, link: ts.Node, lower: () => T): T {
     this.decided.add(link);
@@ -754,9 +788,8 @@ export class Lowering {
   private proving(names: string[], value: Expr): Expr {
     const { loc } = value;
     return names.reduce((body, name) => {
-      const { sort, expr } = this.presence(name, loc);
-      const test = present(whenThere(name, sort as Nullable), expr);
-      return checked(this.freshCallbackBinding(), body, test, canBe(name, sort as Nullable), loc);
+      const nil = this.optionalArrays.get(name)!;
+      return checked(this.freshCallbackBinding(), body, this.isThere(name, loc), canBe(name, nil), loc);
     }, value);
   }
 

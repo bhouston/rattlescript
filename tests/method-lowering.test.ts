@@ -1375,7 +1375,6 @@ class Target {
     ['if (flat.x === undefined) return this;', 'Flat|Deep', "Unknown or unsupported variable 'undefined'"],
     ['', 'Flat|Positive', 'Expected a parameter with a supported JSDoc type'],
     ['', 'Flat|Array<Flat>', 'Expected a parameter with a supported JSDoc type'],
-    ['', 'Flat|null', 'Expected a parameter with a supported JSDoc type'],
   ])('rejects %s with %s', async (body, type, message) => {
     await expect(check(vectors('@ensures true', body, type), 'Target.copy')).rejects.toThrow(message);
   });
@@ -1740,7 +1739,6 @@ ${pair(same + '\n' + tags, body)}`;
 
 test.each([
   ['s', 'Expected a parameter with a supported JSDoc type'],
-  ['{Pair|null} s', 'Expected a parameter with a supported JSDoc type'],
   ['{number|boolean} s', 'Expected a parameter with a supported JSDoc type'],
 ])('rejects a parameter %s', async (param, message) => {
   await expect(check(pair(same, 'return this;', '@param ' + param), 'Pair.change')).rejects.toThrow(message);

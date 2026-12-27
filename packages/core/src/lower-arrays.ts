@@ -38,6 +38,7 @@ import {
   narrowTo,
   once,
   parameterName,
+  plainName,
   type Lowering,
   type Mode,
   localLists,
@@ -70,11 +71,7 @@ export function aliasing(operation: string) {
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || base === 'string' || sort === 'object' || sort === 'unknown')
-    return fail(
-      node,
-      `Array elements must be bigint or numeric${sort === 'unknown' ? ', but this value has the type unknown or any' : ''}`,
-    );
+  if (base === 'boolean' || sort === 'object') return fail(node, 'Array elements must be strings, bigint or numeric');
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
 }
@@ -533,9 +530,11 @@ export function sameValueZero(
   // Only a value can be NaN, so null, undefined and any other literal need no other test than `===`.
   const literal = found.expr.kind === 'literal' && !Number.isNaN(found.expr.value);
   if (!sortParts(wanted.sort).base || literal) return expr;
-  const float = (value: Typed, at: ts.Node) => convert(value, nullable('float64', sortParts(value.sort)), at);
+  // Any value can be NaN.
+  const other = [found, wanted].some(({ sort }) => sort === 'unknown') && 'unknown';
+  const float = (value: Typed, at: ts.Node) => convert(value, other || nullable('float64', sortParts(value.sort)), at);
   const same: Expr | undefined =
-    base && numeric(base) && base !== 'number'
+    other || (base && numeric(base) && base !== 'number')
       ? { kind: 'binary', op: 'is', loc, left: float(found, foundNode), right: float(wanted, wantedNode) }
       : isGeneric(base)
         ? { kind: 'binary', op: 'is', loc, left: found.expr, right: wanted.expr }
@@ -716,6 +715,33 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
+/** `xs.join(separator)` for an array of strings. */
+export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression: object, name } = node.expression;
+  if (name.text !== 'join' || !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object))) return;
+  const [separator, extra] = node.arguments;
+  if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
+    fail(node, 'Expected join(separator) with at most one argument');
+  const loc = location(node);
+  const source = receiver(lowering, object, scope, mode);
+  const own = source && scope.get(source.name);
+  const array =
+    source && !source.records && isArray(own)
+      ? { sort: own, expr: { kind: 'array', name: source.name, loc } as const }
+      : source
+        ? fail(node, joinForm)
+        : arrayValue(lowering, object, scope, mode, undefined, true);
+  if (!array) return withoutName(object, mode);
+  if (elementSort(array.sort) !== 'string') fail(node, joinForm);
+  const between: Expr = separator
+    ? lowering.expected(separator, scope, mode, 'string')
+    : { kind: 'literal', value: ',', loc };
+  return { sort: 'string', expr: { kind: 'joined', array: array.expr, separator: between, loc } };
+}
+const joinForm =
+  'join needs an array of strings without null and undefined. Convert other elements first, as in const words = xs.map((x) => String(x))';
+
 export interface Source {
   name: string;
   records?: RecordPath;
@@ -740,13 +766,21 @@ export function receiver(
   return path?.array ? { name: firstField(path).name, records: path } : { name: lowering.irName(node) };
 }
 
+/** The link of `xs?.map(f)`, which gives a new array wherever there is an `xs`. */
+export function skippedArray(lowering: Lowering, given: ts.Expression) {
+  const node = plainName(given);
+  const callee = ts.isCallExpression(node) && node.expression;
+  if (!callee || !ts.isPropertyAccessExpression(callee)) return;
+  return ['map', 'filter', 'slice', 'toSorted'].includes(callee.name.text) ? lowering.skipping(node) : undefined;
+}
+
 export type Choice = ts.ConditionalExpression | (ts.BinaryExpression & { left: ts.Identifier });
 /** Whether an expression chooses between arrays by a test or, as `xs ?? ys`, by whether a parameter is there. */
 export const isChoice = (lowering: Lowering, node: ts.Expression): node is Choice =>
   ts.isConditionalExpression(node) ||
   (ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
-    !!lowering.missing(node.left));
+    !!(lowering.missing(node.left) ?? skippedArray(lowering, node.left)));
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
@@ -803,9 +837,8 @@ export function arrayValue(
     result = { sort, expr: { kind: 'elements', loc, sort, values: converted } };
   } else if (
     ts.isCallExpression(node) &&
-    !node.questionDotToken &&
+    !lowering.chains(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    !node.expression.questionDotToken &&
     ['map', 'filter', 'slice'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
@@ -830,7 +863,7 @@ export function arrayValue(
     result = objectKeys(lowering, node, scope, mode) ?? splitArray(lowering, node, scope, mode);
     if (!result) return;
   }
-  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker);
+  if (lowering.nullable) for (const at of new Set([original, node])) refuseAny(at, lowering.checker, result.sort);
   if (!target || result.sort === target) return result;
   const wide = result.expr.kind === 'array' && widened(lowering, node, result.expr.name, result.sort, target);
   if (!wide) return fail(original, `Expected readonly ${target}, got ${result.sort}`);
@@ -848,7 +881,8 @@ export function widened(
   wanted: ArraySort,
 ): Expr | undefined {
   const [own, other] = [sortParts(elementSort(given)), sortParts(elementSort(wanted))];
-  if (own.base !== other.base || (own.null && !other.null) || (own.undefined && !other.undefined)) return;
+  if (wanted !== 'unknown[]')
+    if (own.base !== other.base || (own.null && !other.null) || (own.undefined && !other.undefined)) return;
   if (lowering.isSet(node)) return;
   const loc = location(node);
   const element = lowering.freshCallbackBinding();
@@ -906,7 +940,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
   const sort =
     (annotation && arraySort(annotation, checker, policy, 'local')) ??
     (values[0] ? newArrayOf(values[0].sort, init) : annotation ? undefined : fn.arrayResult);
-  if (annotation) refuseAny(d, checker);
+  if (annotation) refuseAny(d, checker, sort);
   if (!sort)
     return fail(
       d,
