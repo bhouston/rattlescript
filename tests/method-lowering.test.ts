@@ -1446,6 +1446,9 @@ describe('unrolled loops', () => {
       undefined,
     ],
     ['@ensures this.x === 3', 'for (let i = 0; i < 3; i++) this.x = i;', 'Postcondition failed'],
+    // An inclusive limit is not unrolled. Its bounds are inferred.
+    ['@ensures result === this', 'for (let i = 0; i <= 3; i++) this.x = 1;', undefined],
+    ['@ensures this.x === 2', 'for (let i = 0; i <= 3; i++) this.x = 1;', 'Postcondition failed'],
     [
       '@ensures this.x === 1',
       'for (let i = 0; i < 3; i++) { if (a.x === i) return this; this.x = 1; }',
@@ -1803,10 +1806,6 @@ test.each([
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
     ],
     ['for (let i = 0; ; i++) this.x = 1;', 'Unsupported for loop without a condition'],
-    [
-      'for (let i = 0; i <= 3; i++) this.x = 1;',
-      'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',
-    ],
     [
       'for (let i = 0; i < a.x; i++) this.x = 1;',
       'Unsupported loop. Add /** @invariant ... @decreases ... */ directly before it, or start the body with invariant(...) followed by decreases(...)',

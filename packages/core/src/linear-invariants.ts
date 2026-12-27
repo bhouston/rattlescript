@@ -1,0 +1,168 @@
+import { sourceNames, statements, type Expr, type Stmt } from './ir.js';
+
+type Scope = Map<string, unknown>;
+
+/** What a guard says about a loop. The engine checks all of it like clauses of the user. */
+export interface Inferred {
+  index: string;
+  sort: 'number' | 'bigint';
+  limit: Expr;
+  invariant: Expr;
+  bounds: string;
+  decreases: Expr;
+  distance: string;
+  down: Expr | undefined;
+  guesses: Expr[];
+  start: boolean;
+}
+
+/** A local that holds the value of `of` before the loop. */
+export interface Entry {
+  name: string;
+  of: string;
+}
+
+const maxRelations = 4;
+
+/** What one iteration adds: a literal, or a local or parameter that the body leaves alone. */
+type Step = bigint | { name: string; minus: boolean };
+
+// The step of each integer whose only write in the body is one `v = v + c` or `v = v - c` outside any branch. This
+// only picks candidates: a write that this misses makes the engine drop them.
+function steps(body: Stmt[], scope: Scope): Map<string, Step> {
+  const writes = new Map<string, number>();
+  for (const s of statements(body)) if (s.kind === 'assign') writes.set(s.name, (writes.get(s.name) ?? 0) + 1);
+  const out = new Map<string, Step>();
+  for (const s of body) {
+    if (s.kind !== 'assign' || writes.get(s.name) !== 1) continue;
+    const sort = scope.get(s.name);
+    const { expr } = s;
+    if (sort !== 'number' && sort !== 'bigint') continue;
+    if (expr.kind !== 'binary' || (expr.op !== '+' && expr.op !== '-')) continue;
+    if (expr.left.kind !== 'var' || expr.left.name !== s.name) continue;
+    const { right } = expr;
+    if (right.kind === 'var' && scope.get(right.name) === sort && !writes.has(right.name))
+      out.set(s.name, { name: right.name, minus: expr.op === '-' });
+    if (right.kind !== 'literal') continue;
+    const { value } = right;
+    if (typeof value !== (sort === 'bigint' ? 'bigint' : 'number')) continue;
+    if (typeof value === 'number' && !Number.isSafeInteger(value)) continue;
+    const step = BigInt(value as number | bigint);
+    if (step !== 0n) out.set(s.name, expr.op === '+' ? step : -step);
+  }
+  return out;
+}
+
+const mirrored: Record<string, string> = { '<': '>', '>': '<', '<=': '>=', '>=': '<=', '!==': '!==' };
+
+// A guard that compares a counter with a limit that the body leaves alone, for the forms that `inferGuard` does not
+// know: a counter that goes down to any limit, `<=`, `!==` and a limit on the left.
+function guard(test: Expr, scope: Scope, body: Stmt[], start: string): Inferred | undefined {
+  const step = steps(body, scope);
+  const changed = new Set([...statements(body)].map((s) => (s.kind === 'assign' ? s.name : '')));
+  const conjuncts = (e: Expr): Expr[] =>
+    e.kind === 'binary' && e.op === '&&' ? [...conjuncts(e.left), ...conjuncts(e.right)] : [e];
+  for (const part of conjuncts(test)) {
+    if (part.kind !== 'binary' || !(part.op in mirrored)) continue;
+    const flip = part.left.kind !== 'var' || !step.has(part.left.name);
+    const [left, limit] = flip ? [part.right, part.left] : [part.left, part.right];
+    const op = flip ? mirrored[part.op]! : part.op;
+    if (left.kind !== 'var') continue;
+    const by = step.get(left.name);
+    const sort = scope.get(left.name);
+    if (typeof by !== 'bigint' || (sort !== 'number' && sort !== 'bigint')) continue;
+    let at: bigint | undefined;
+    if (limit.kind === 'literal') {
+      const { value } = limit;
+      if (typeof value !== (sort === 'bigint' ? 'bigint' : 'number')) continue;
+      if (typeof value === 'number' && !Number.isSafeInteger(value)) continue;
+      at = BigInt(value as number | bigint);
+    } else if (limit.kind !== 'var' || scope.get(limit.name) !== sort || changed.has(limit.name)) continue;
+    const down = by < 0n;
+    const size = down ? -by : by;
+    // `i !== limit` with a larger step can pass the limit.
+    if (op === '!==' ? size !== 1n : down !== (op === '>' || op === '>=')) continue;
+    const { loc } = part;
+    const bin = (o: string, a: Expr, b: Expr): Expr => ({ kind: 'binary', op: o, left: a, right: b, loc });
+    const show = (x: bigint) => String(x) + (sort === 'bigint' ? 'n' : '');
+    const first: Expr = { kind: 'var', name: start, loc };
+    // How far the counter can be past the limit after the last iteration.
+    const slack = size - (op === '<=' || op === '>=' ? 0n : 1n);
+    const limitText = limit.kind === 'var' ? limit.name : show(at!);
+    const shift = down ? -slack : slack;
+    const amount = shift < 0n ? -shift : shift;
+    const literal = (x: bigint): Expr => ({ kind: 'literal', value: sort === 'bigint' ? x : Number(x), loc });
+    if (at !== undefined && sort === 'number' && !Number.isSafeInteger(Number(at + shift))) continue;
+    // A literal limit is folded, so that its bound has no arithmetic that can overflow.
+    const edge =
+      at !== undefined ? literal(at + shift) : shift ? bin(shift < 0n ? '-' : '+', limit, literal(amount)) : limit;
+    const edgeText =
+      at !== undefined
+        ? show(at + shift)
+        : shift
+          ? `${limitText} ${shift < 0n ? '-' : '+'} ${show(amount)}`
+          : limitText;
+    const within = down ? bin('<=', edge, left) : bin('<=', left, edge);
+    const withinText = down ? `${edgeText} <= ${left.name}` : `${left.name} <= ${edgeText}`;
+    // A counter that starts past the limit of `!==` never reaches it, so that guard gets no way out.
+    const free = op !== '!==';
+    return {
+      index: left.name,
+      sort,
+      limit,
+      invariant: free ? bin('||', within, bin('===', left, first)) : within,
+      bounds: sourceNames(free ? `(${withinText} || ${left.name} === start)` : withinText),
+      decreases: down ? bin('-', left, limit) : bin('-', limit, left),
+      distance: sourceNames(down ? `${left.name} - ${limitText}` : `${limitText} - ${left.name}`),
+      down: down ? bin('-', first, left) : undefined,
+      guesses: [down ? bin('<=', left, first) : bin('<=', first, left), ...(free ? [within] : [])],
+      start: true,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Adds the linear relations between the counter and the other integers that step by a constant, as in
+ * `s - s0 === 3 * (i - i0)`, where `s0` and `i0` are the values before the loop. `found` is the guard that
+ * `inferLoop` knows, if any. Numbers that are not integers get no relation, because their sums are rounded.
+ */
+export function linear(
+  found: Inferred | undefined,
+  test: Expr,
+  scope: Scope,
+  body: Stmt[],
+  start: string,
+): (Inferred & { relations: Expr[]; entry: Entry[] }) | undefined {
+  const loop = found ?? guard(test, scope, body, start);
+  if (!loop) return undefined;
+  const step = steps(body, scope);
+  const by = step.get(loop.index);
+  const entry: Entry[] = [];
+  const relations: Expr[] = [];
+  if (typeof by === 'bigint') {
+    const { loc } = loop.limit;
+    const { sort } = loop;
+    const bin = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+    const ref = (name: string): Expr => ({ kind: 'var', name, loc });
+    const times = (k: bigint, e: Expr): Expr => {
+      const size = k < 0n ? -k : k;
+      const scaled =
+        size === 1n ? e : bin('*', { kind: 'literal', value: sort === 'bigint' ? size : Number(size), loc }, e);
+      return k < 0n ? { kind: 'unary', op: '-', operand: scaled, loc } : scaled;
+    };
+    const gcd = (a: bigint, b: bigint): bigint => (b ? gcd(b, a % b) : a < 0n ? -a : a);
+    const moved = loop.start ? bin('-', ref(loop.index), ref(start)) : ref(loop.index);
+    for (const [name, other] of step) {
+      if (name === loop.index || scope.get(name) !== sort || relations.length >= maxRelations) continue;
+      const of = `${start}:${name}`;
+      entry.push({ name: of, of: name });
+      const change = bin('-', ref(name), ref(of));
+      if (typeof other === 'bigint') {
+        const shared = gcd(by, other);
+        relations.push(bin('===', times(by / shared, change), times(other / shared, moved)));
+      } else relations.push(bin('===', times(other.minus ? -by : by, change), bin('*', ref(other.name), moved)));
+    }
+  }
+  return { ...loop, relations, entry };
+}
