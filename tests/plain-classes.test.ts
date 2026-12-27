@@ -375,3 +375,43 @@ export class Tally {
   },
   60_000,
 );
+
+const method = (body: string, before = '') => `${before}export class A {\n  n = 1;\n  ${body}\n}\n`;
+test.each([
+  [
+    'a comment in an inline object type',
+    'Object.is(result, o.scale)',
+    'result === o.scale + 1',
+    '(o: Options): number { return o.scale; }',
+    'interface Options { size?: { /** In pixels. */ width?: number }; scale: number }\n',
+  ],
+  [
+    'a comment that would add a type',
+    'Object.is(result, o.k)',
+    'result <= 255',
+    '(o: O): number { return o.k; }',
+    'interface O {\n  k: number // */ /** @type {uint8} @x\n    | 0;\n}\n',
+  ],
+  ['a comment in a result type', 'result === 1', 'result === 2', '(): /* px */ number { return 1; }'],
+  ['the end of a comment', 'result.length === 2', 'result.length === 3', "(k: '*/'): string { return k; }"],
+  ['a tag', 'result.length === 8', 'result.length === 3', "(k: '@trusted'): string { return k; }"],
+  ['two spaces', "result === 'a  b'", "result === 'a b'", "(k: 'a  b'): string { return k; }"],
+  ['a tab', "result === '\\t'", "result === ' '", "(k: '\t'): string { return k; }"],
+])('the type of a class member can hold %s', async (_, right, wrong, code, before = '') => {
+  const good = await verify([save(method(`/** @ensures ${right} */\n  m${code}`, before), 'ts')]);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toContain('A.m');
+  const bad = await verify([save(method(`/** @ensures ${wrong} */\n  m${code}`, before), 'ts')]);
+  expect(bad.verified).not.toContain('A.m');
+  expect(bad.diagnostics.map(({ message }) => message)).toEqual([expect.stringContaining('Postcondition failed')]);
+});
+
+test('the type of a class field can hold a comment and the end of a comment', async () => {
+  const source = method(
+    "size: { /** px */ w: number } = { w: 1 };\n  kind: '*/' = '*/';\n  /** @ensures result === 2 */\n  m(): number { return 2; }\n  /** @ensures result === 3 */\n  bad(): number { return 2; }",
+  );
+  const { verified, diagnostics } = await verify([save(source, 'ts')]);
+  expect(verified).toContain('A.m');
+  expect(verified).not.toContain('A.bad');
+  expect(diagnostics.map(({ message }) => message)).toEqual([expect.stringContaining('Postcondition failed')]);
+});
