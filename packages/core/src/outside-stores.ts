@@ -3,7 +3,7 @@ import { changed, changers, fieldChanges, placeValue, type FieldChange } from '.
 import { classStandIns } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
-import { isAccess, memberKey, reflected, wrapper } from './module-writes.js';
+import { instanceClass, isAccess, memberKey, reflected, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { derivedClasses, mayDerive } from './patches.js';
 import { asDeclared } from './property-origin.js';
@@ -372,11 +372,15 @@ export function outsideStores(
     return !!limit && (!own || checker.isTypeAssignableTo(own, constraint(limit)) || constraint(limit) === limit);
   };
 
-  const disguises = new Map<ts.Type, ts.Type[]>();
-  /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
-  function maySame(type: ts.Type, owner: ts.Type | undefined): boolean {
+  const disguises = { names: new Map<ts.Type, ts.Type[]>(), overlaps: new Map<ts.Type, ts.Type[]>() };
+  /**
+   * Whether an object of one type may be the object of the other, also under a type that the code gives it. With
+   * `overlaps`, a cast counts from each type that the object fits, such as an interface.
+   */
+  function maySame(type: ts.Type, owner: ts.Type | undefined, by: keyof typeof disguises = 'names'): boolean {
     if (!owner || overlaps(type, owner)) return true;
-    let others = disguises.get(owner);
+    const linked = { names, overlaps }[by];
+    let others = disguises[by].get(owner);
     if (!others) {
       const found = (others = [owner]);
       const { named, shapes } = conversions();
@@ -387,11 +391,11 @@ export function outsideStores(
       for (const other of found) {
         const any = dictionary(other);
         for (const from of rest)
-          if ((names(from, other) || (any && dictionary(from) && sees(from, other))) && rest.delete(from))
+          if ((linked(from, other) || (any && dictionary(from) && sees(from, other))) && rest.delete(from))
             add(named.get(from)!);
         for (const from of open) if (!any && overlaps(from, other) && open.delete(from)) add(shapes.get(from)!);
       }
-      disguises.set(owner, others);
+      disguises[by].set(owner, others);
     }
     return others.some((other) => sees(type, other));
   }
@@ -790,6 +794,22 @@ export function outsideStores(
       return !!value && valueFits(value, type);
     });
 
+  /** Whether an expression can have an object of a class as its value. If its type does not tell, it can. */
+  const mayBe = (object: ts.Expression, cls: ts.ClassDeclaration): boolean => {
+    const type = typeOf(object);
+    // `Object.assign` can give the functions of an object literal to any class, and code can reach an impossible value.
+    const open =
+      (object.kind === ts.SyntaxKind.ThisKeyword && !instanceClass(object)) ||
+      partsOf(type).some(
+        (t) => t.flags & ts.TypeFlags.Never || (t.getSymbol()?.flags ?? 0) & ts.SymbolFlags.ObjectLiteral,
+      );
+    return (
+      open ||
+      maySame(type, checker.getTypeAtLocation(cls), 'overlaps') ||
+      (wrapper(object) && mayBe(object.expression, cls))
+    );
+  };
+
   type Broken = { node: ts.Node; key?: string } | undefined;
   const broken = new Map<ts.ClassDeclaration, Broken>();
   return {
@@ -800,6 +820,7 @@ export function outsideStores(
     holds: (object: FieldChange['object'], cls?: ts.ClassDeclaration) =>
       !(!ts.isClassLike(object) && literal(object)) &&
       (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true)),
+    mayBe,
     rangeStore,
     /** A store in code that is not checked and that can break the numeric type of a field. */
     storeFrom(cls: ts.ClassDeclaration, key: string, ignored: (change: FieldChange) => boolean) {

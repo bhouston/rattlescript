@@ -3,18 +3,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { loadProject } from '../packages/core/src/project.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const root = mkdtempSync(join(tmpdir(), 'rattlescript-imported-classes-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
-async function check(files: Record<string, string>) {
+async function check(files: Record<string, string>, project = false) {
   const dir = join(root, 'p' + count++);
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text + '\n');
   }
-  const { verified, diagnostics } = await verify([join(dir, 'a.ts')]);
+  const loaded = project ? loadProject([], { project: dir }) : undefined;
+  const options = loaded && { compilerOptions: loaded.compilerOptions, otherFiles: loaded.skipped };
+  const { verified, diagnostics } = await verify(loaded?.files ?? [join(dir, 'a.ts')], options);
   return { verified, messages: diagnostics.map((d) => d.message), places: diagnostics.map((d) => [d.file, d.line]) };
 }
 
@@ -335,4 +338,142 @@ export class L {
   expect(verified).toEqual([]);
   expect(new Set(messages)).toEqual(new Set(['Expected a parameter with a supported JSDoc type']));
   for (const [file, line] of places) expect([String(file).endsWith('lib.ts'), line]).toEqual([true, 2]);
+});
+
+// A write to a method counts for each object that can be one of the class, whatever name or type the code gives it.
+const box = 'export class Box {\n  size: number = 0;\n  len(): number { return this.size; }\n}';
+const reel =
+  'export class Reel {\n  turns: number = 1;\n  len(): number { return this.turns; }\n}\nexport const EMPTY = new Reel();';
+const usesBox = (more = '') =>
+  user(
+    `import { Box } from './box.js';\nimport './c.js';${more}`,
+    'Object.is(result, b.size)',
+    'b: Box): number',
+    'return b.len();',
+  );
+const both = "import { Box } from './box.js';\nimport { Reel, EMPTY } from './reel.js';\n";
+const boxFiles = (code: string, more: Record<string, string> = {}) => ({
+  'a.ts': usesBox(),
+  'box.ts': box,
+  'reel.ts': reel,
+  'c.ts': both + code,
+  ...more,
+});
+
+test.each([
+  ['an object', 'EMPTY.len = () => 7;'],
+  ['a prototype', 'Reel.prototype.len = () => 7;'],
+  ['a parameter', 'export function mute(r: Reel): void { r.len = () => 7; }'],
+  [
+    'a union of other types',
+    'export function mute(r: Reel | null | string[]): void { if (r && "len" in r) r.len = () => 7; }',
+  ],
+  ['a type parameter', 'export function mute<T extends Reel>(r: T): void { r.len = () => 7; }'],
+  ['Object.assign', 'Object.assign(EMPTY, { len: () => 7 });'],
+  ['Object.defineProperty', "Object.defineProperty(EMPTY, 'len', { value: () => 7 });"],
+  ['this in a subclass', 'export class Quiet extends Reel { constructor() { super(); this.len = () => 7; } }'],
+])('a method of the same name that code replaces in another class: %s', async (_, code) => {
+  expect((await check(boxFiles(code))).verified).toEqual(['A.m']);
+});
+
+test.each<[string, string, Record<string, string>?]>([
+  ['an instance', 'export const b = new Box();\nb.len = () => 7;'],
+  ['an alias of the class', 'const B = Box;\nB.prototype.len = () => 7;'],
+  ['an alias of the instance type', 'type B = Box;\nexport function mute(b: B): void { b.len = () => 7; }'],
+  ['a subclass', 'class Sub extends Box {}\nexport function mute(b: Sub): void { b.len = () => 7; }'],
+  [
+    'a base class',
+    'export function mute(b: Base): void { b.len = () => 7; }',
+    {
+      'box.ts': `export class Base { len(): number { return 0; } }\n${box.replace('Box', 'Box extends Base')}`,
+      'c.ts': "import { Base } from './box.js';\nexport function mute(b: Base): void { b.len = () => 7; }",
+    },
+  ],
+  ['an interface', 'interface Sized { len(): number }\nexport function mute(b: Sized): void { b.len = () => 7; }'],
+  ['a shape', 'export function mute(b: { size: number; len(): number }): void { b.len = () => 7; }'],
+  ['a part of the class', "export function mute(b: Pick<Box, 'len'>): void { b.len = () => 7; }"],
+  ['any', 'export function mute(b: any): void { b.len = () => 7; }'],
+  ['a union', 'export function mute(b: Box | Reel): void { b.len = () => 7; }'],
+  ['a type parameter', 'export function mute<T extends { len(): number }>(b: T): void { b.len = () => 7; }'],
+  ['a cast at the write', 'export function mute(b: unknown): void { (b as Reel).len = () => 7; }'],
+  [
+    'a cast',
+    'const mute = (r: Reel) => { r.len = () => 7; };\nexport const go = (b: Box) => mute(b as unknown as Reel);',
+  ],
+  [
+    'a cast in two steps',
+    'const mute = (r: Reel) => { r.len = () => 7; };\ninterface Sized { len(): number }\nexport const go = (s: Sized) => mute(s as Reel);\nexport const all = (b: Box) => go(b);',
+  ],
+  [
+    'a type error',
+    'const mute = (r: Reel) => { r.len = () => 7; };\n// @ts-expect-error\nexport const go = (b: Box) => mute(b);',
+  ],
+  ['Object.assign', 'export function mute(b: Box): void { Object.assign(b, { len: () => 7 }); }'],
+  [
+    'Object.assign on an interface',
+    'interface Sized { len(): number }\nexport const mute = (b: Sized) => Object.assign(b, { len: () => 7 });',
+  ],
+  ['Object.assign with the prototype', 'Object.assign(Box.prototype, { len: () => 7 });'],
+  ['Object.defineProperty', "export const mute = (b: object) => Object.defineProperty(b, 'len', { value: () => 7 });"],
+  ['a key in brackets', "export function mute(b: Box): void { b['len'] = () => 7; }"],
+  [
+    'this in a mixin',
+    'const mixin = { mute(this: any) { this.len = () => 7; } };\nObject.assign(Box.prototype, mixin);',
+  ],
+  [
+    'this in a mixin with its own type',
+    'const mixin = { len: () => 1, mute() { this.len = () => 7; } };\nexport const add = (b: Box) => Object.assign(b, { mute: mixin.mute });',
+  ],
+  [
+    'a constant for this in a mixin',
+    'const mixin = { len: () => 1, mute() { const self = this; self.len = () => 7; } };\nexport const add = (b: Box) => Object.assign(b, { mute: mixin.mute });',
+  ],
+  [
+    'this in a mixin with a declared type',
+    'const mixin: { len(): number; mute(): void } = { len: () => 1, mute() { this.len = () => 7; } };\nexport const add = (b: Box) => Object.assign(b, { mute: mixin.mute });',
+  ],
+  [
+    'an impossible value',
+    'export function mute(r: Reel): void {\n  if (r instanceof Reel) return;\n  // @ts-expect-error\n  r.len = () => 7;\n}',
+  ],
+  ['this in a function', 'export function mute(this: { len(): number }): void { this.len = () => 7; }'],
+  [
+    'a class that extends a parameter',
+    'type Made = new (...args: any[]) => { len(): number };\nexport const Muted = <T extends Made>(Base: T) => class extends Base { mute(): void { this.len = () => 7; } };',
+  ],
+  ['a pattern', 'export function mute(b: Box): void { [b.len] = [() => 7]; }'],
+  ['a prototype that a value leads to', 'Object.getPrototypeOf(new Box()).len = () => 7;'],
+  [
+    'a file behind another one',
+    '',
+    { 'c.ts': "import './d.js';", 'd.ts': "import { Box } from './box.js';\nBox.prototype.len = () => 7;" },
+  ],
+  [
+    'an import before the class',
+    '',
+    {
+      'a.ts': usesBox().replace(/^(.*)\n(.*)$/m, '$2\n$1'),
+      'c.ts': 'export function mute(b: { len(): number }): void { b.len = () => 7; }',
+    },
+  ],
+])('a method that code can replace: %s', async (_, code, more) => {
+  const { verified, messages } = await check(boxFiles(code, more));
+  expect(verified).toEqual([]);
+  expect(messages).toContainEqual(expect.stringContaining('may be replaced'));
+});
+
+test('another file gives an object of the class the type of the changed one', async () => {
+  const write = 'export const mute = (r: Reel) => { r.len = () => 7; };';
+  const config = '{ "compilerOptions": { "strict": true, "target": "es2022", "module": "esnext", "types": [] } }';
+  const run = (more: Record<string, string>) => check({ ...boxFiles(write, more), 'tsconfig.json': config }, true);
+  const passes = (b: string) =>
+    `import { Box } from './box.js';\nimport { mute } from './c.js';\nimport { Reel } from './reel.js';\nmute(${b});`;
+  expect((await run({ 'd.ts': passes('new Reel()') })).verified).toEqual(['A.m']);
+  const { verified, messages } = await run({ 'd.ts': passes('new Box() as unknown as Reel') });
+  expect(verified).toEqual([]);
+  expect(messages).toContain('The method len may be replaced by code in c.ts');
+  // TypeScript accepts a class of the same shape without a cast.
+  const twins = { 'box.ts': box.replaceAll('size', 'turns'), 'a.ts': usesBox().replace('b.size', 'b.turns') };
+  expect((await run({ ...twins, 'd.ts': passes('new Reel()') })).verified).toEqual(['A.m']);
+  expect((await run({ ...twins, 'd.ts': passes('new Box()') })).verified).toEqual([]);
 });

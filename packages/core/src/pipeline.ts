@@ -432,6 +432,8 @@ async function checkGroup(
   trustedElsewhere: ts.Node[],
   loaded: LoadedProgram,
   names: ReturnType<typeof functionNames>,
+  /** Whether an expression in one of these files can have an object of a class as its value. */
+  mayBe: ReturnType<typeof outsideStores>['mayBe'],
   library: LibraryImports,
   config: Settings,
   { tape, pass, review, evidence }: Collectors,
@@ -484,7 +486,9 @@ async function checkGroup(
       elsewhere,
       trustedElsewhere,
       (object, cls) =>
-        (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls),
+        elsewhere.has(object.getSourceFile())
+          ? (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls)
+          : mayBe(object, cls),
       config.contractsOnly && !config.projected,
     );
   if (sources.length !== files.length) {
@@ -802,6 +806,10 @@ async function checkProgram(
   const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => program.getSourceFile(file) ?? []);
   const trustedCode = sourcesOf(checked).map((file) => [file, trustedBodies(file)] as const);
   const all = sourcesOf([...near, ...apart]);
+  // Any file of the program can give an object the type of another class.
+  let everywhere: ReturnType<typeof outsideStores> | undefined;
+  const mayBe: ReturnType<typeof outsideStores>['mayBe'] = (object, cls) =>
+    (everywhere ??= outsideStores(all, loaded.checker, new Map())).mayBe(object, cls);
   for (const files of connected) {
     const others = sourcesOf(runs(files));
     const own = new Set([...sourcesOf(files), ...others]);
@@ -814,6 +822,7 @@ async function checkProgram(
       trustedElsewhere,
       loaded,
       names,
+      mayBe,
       library,
       config,
       collectors,
