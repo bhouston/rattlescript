@@ -218,6 +218,8 @@ RattleScript rejects the calls, and not the base method itself, in these cases:
 - The base method or an override can throw.
 - The call leaves out an argument, because the default of an override can differ.
 - The call is in a constructor, or can lead back to the method that contains it, as in a tree whose nodes call the method of their children.
+- An argument, or the object of the call, is a private constant with `@scratch` or `@fixed`, because the override can return it or compare it with another object.
+- The call is in a loop and can return a new object, in a method that can break the invariant of an object that it does not know.
 - The result is a `readonly` array or can be `undefined`, or is a number, string or boolean that can be `null`.
 - `@writes` lists a field that holds an object or an array.
 

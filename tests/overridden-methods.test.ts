@@ -350,6 +350,8 @@ export class V {
 `;
   const wraps = (of: string) =>
     `/** @requires p.x >= 0\n   * @ensures true */\n  m(p: P): V { return new V(new W(${of})); }`;
+  const wrap = (of: string) => `/** @requires p.x >= 0\n   * @ensures true */\n  m(p: P): W { return new W(${of}); }`;
+  const broken = ({ P }: Parameters<Holds>[0]['a']) => Object.assign(new P(), { x: -5 });
   test.each<[string, string, Holds, RegExp]>([
     [
       'has only what the contract says',
@@ -436,6 +438,68 @@ export class V {
       ({ h }) => h.f().w.p.x >= 0,
       /This can break the invariant of another W/,
     ],
+    // The invariant of the new `W` holds where the call returns it, and not where `f` starts.
+    [
+      'can hold an object that broke the invariant before the call',
+      classes(
+        wrap('new P()'),
+        wrap('p'),
+        `/** @requires o.x === -5
+   * @ensures <<result === 1|||result === 1 || result === 2>> */
+  f(o: P): number { o.x = 1; const w = this.b.m(o); w.p.x = 2; return o.x; }`,
+        p + holder,
+      ),
+      ({ h, a }) => h.f(broken(a)) === 1,
+      post,
+    ],
+    [
+      'can keep an object that broke the invariant before the call',
+      classes(
+        wraps('new P()'),
+        wraps('p'),
+        '/** @requires o.x === -5\n   * @ensures true */\n  f(o: P): V { o.x = 1; const v = this.b.m(o); o.x = <<-1|||3>>; return v; }',
+        p + holder,
+      ),
+      ({ h, a }) => h.f(broken(a)).w.p.x >= 0,
+      /This can break the invariant of another W/,
+    ],
+    [
+      'can be a new object with an invariant from a getter',
+      classes(
+        'p: P = new P();\n  /** @ensures true */\n  get m(): W { return new W(new P()); }',
+        '/** @ensures true */\n  get m(): W { return this.p.x >= 0 ? new W(this.p) : new W(new P()); }',
+        `/** @requires this.b.p.x === -5
+   * @ensures <<result === 1|||result === 1 || result === 2>> */
+  f(): number { this.b.p.x = 1; const w = this.b.m; w.p.x = 2; return this.b.p.x; }`,
+        p + holder,
+      ),
+      ({ h }) => {
+        h.b.p.x = -5;
+        return h.f() === 1;
+      },
+      post,
+    ],
+    [
+      'can come from an earlier iteration and have an invariant',
+      classes(
+        wraps('new P()'),
+        wraps('p'),
+        `v: V | null = null;
+  /** @requires p.x === 0
+   * @ensures true */
+  f(p: P): V | null {
+    <<let i = 0;
+    /** @invariant i >= 0 && i <= 1 && p.x === 0
+     * @decreases 1 - i */
+    while (i < 1) { this.v = this.b.m(p); i = i + 1; }|||this.v = this.b.m(p);>>
+    p.x = <<-1|||1>>;
+    return this.v;
+  }`,
+        p + holder,
+      ),
+      ({ h, a }) => h.f(new a.P()).w.p.x >= 0,
+      /A loop cannot call B\.m, which can return a new object, in a method that can break the invariant/,
+    ],
     [
       'can be null',
       classes(
@@ -483,6 +547,91 @@ export class H {
 `;
     expect((await check({ 'a.js': js(5) }, true)).verified).toEqual(['B.m', 'D.m', 'H.f']);
     expect((await check({ 'a.js': js(-5) }, true)).verified).toEqual(['B.m']);
+  });
+});
+
+// The proof of an override knows nothing about a private object of the module, so it takes its parameters for other objects.
+describe('a private object of the module as an argument', () => {
+  const source = (tag: string, arg: string, type: string, base: string, derived: string, code: string) => `class P {
+  ${arg ? '/** @param {number} x */' : ''}
+  constructor(${arg && 'x'}) {
+    /** @type {number} */
+    this.x = ${arg ? 'x' : '0'};
+  }
+}
+/** @${tag} */
+const s = new P(${arg});
+class B {
+  /** @ensures ${type === 'P' ? 'true' : 'result === 1'}
+   * @param {P} p
+   * @returns {${type}} */
+  m(p) { ${base} }
+}
+class D extends B {
+  /** @ensures ${type === 'P' ? 'true' : 'result === 1'}
+   * @param {P} p
+   * @returns {${type}} */
+  m(p) { ${derived} }
+}
+class H {
+  constructor() {
+    /** @type {B} */
+    this.b = new B();
+  }
+  /** @ensures result === 1
+   * @returns {number} */
+  f() { ${code} }
+}
+`;
+  const rejected = /Cannot pass a @scratch or @fixed object to B\.m, which a subclass overrides/;
+  test.each([
+    [
+      'which the override returns',
+      (given: string) =>
+        source(
+          'scratch',
+          '',
+          'P',
+          'return new P();',
+          'return p;',
+          `s.x = 1; const p = new P(); const r = this.b.m(${given}); r.x = 2; return s.x;`,
+        ),
+    ],
+    [
+      'which the override compares',
+      (given: string) =>
+        source(
+          'scratch',
+          '',
+          'number',
+          'return 1;',
+          'return p === s ? 2 : 1;',
+          `const p = new P(); return this.b.m(${given});`,
+        ),
+    ],
+    [
+      'with fixed fields, which the caller changes through the result',
+      (given: string) =>
+        source(
+          'fixed x',
+          '1',
+          'P',
+          'return new P(1);',
+          'return p;',
+          `const p = new P(1); const r = this.b.m(${given}); r.x = 2; return s.x;`,
+        ),
+    ],
+  ])('%s', async (_, program) => {
+    const result = (code: string) => {
+      const { H, D } = run(code, 'H', 'D');
+      return Object.assign(new H(), { b: new D() }).f();
+    };
+    expect(result(program('s'))).toBe(2);
+    expect(result(program('p'))).toBe(1);
+    const wrong = await check({ 'a.js': program('s') });
+    expect(wrong.verified).toEqual(['B.m', 'D.m']);
+    expect(wrong.messages.join('\n')).toMatch(rejected);
+    expect((await check({ 'a.js': program('p') })).verified).toEqual(['B.m', 'D.m', 'H.f']);
   });
 });
 
