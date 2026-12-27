@@ -94,6 +94,7 @@ import {
   children,
   collectionParts,
   declaredName,
+  needsProof,
   displayName,
   elementSort,
   expressions,
@@ -109,6 +110,7 @@ import {
   nullable,
   sortParts,
   sourceNames,
+  withIndexes,
   statements,
   resultField,
 } from './ir.js';
@@ -629,7 +631,7 @@ function select(
 }
 
 const named = (e: Expr) =>
-  e.kind === 'var' && !/^(?:#|__rattlescript)/.test(e.name) ? sourceNames(e.name) : 'The value';
+  e.kind === 'var' && !/^(?:#|__rattlescript)/.test(e.name) ? withIndexes(sourceNames(e.name)) : 'The value';
 
 interface Live {
   object: ObjectTerm;
@@ -845,7 +847,13 @@ class Execution {
   }
 
   /** Oblige the fields in `env` to satisfy the invariants of an object, and return where they do. */
-  private maintain(live: Live, env: Env, path: Bool, loc: Location, at: 'call' | 'created' | 'exit' | 'throw') {
+  private maintain(
+    live: Live,
+    env: Env,
+    path: Bool,
+    loc: Location,
+    at: 'call' | 'created' | 'exit' | 'throw' | 'await',
+  ) {
     const { object, type, nullable } = live;
     if (this.unfinished.some(({ z }) => object.z.eqIdentity(z))) return path;
     const fields = new Map(this.heap!.fields.map(({ name }) => [name, env.get('.' + name) as FieldMap]));
@@ -868,11 +876,13 @@ class Execution {
             ? `The constructor of ${type} does not establish the class invariant`
             : at === 'throw'
               ? `The class invariant of ${type} can be broken where this throws`
-              : this.others.has(object)
-                ? `This can break the invariant of another ${type}, because ` +
-                  (this.others.get(object)!.shared ??
-                    `an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, store a new object instead of changing this one, or keep the numbers that it compares in ${type} itself`)
-                : `Precondition failed calling ${type} invariant at ${at}`,
+              : at === 'await' && !this.others.has(object)
+                ? `The class invariant of ${type} can be broken at this await, where other code can use the object`
+                : this.others.has(object)
+                  ? `This can break the invariant of another ${type}, because ` +
+                    (this.others.get(object)!.shared ??
+                      `an object that the method changes can be that one or be in it. Limit the new value in @requires, use a constant limit in the invariant, store a new object instead of changing this one, or keep the numbers that it compares in ${type} itself`)
+                  : `Precondition failed calling ${type} invariant at ${at}`,
         formula: before.and(test.not()),
       });
       path = path.and(this.ctx.Or(there.not(), test));
@@ -3761,8 +3771,9 @@ class Execution {
     const start: [string, AnyTerm][] = [];
     // A write can reach any object, so a written field is forgotten in all of them. The other fields keep their values.
     const written = new Set([...this.running([stmt])].flatMap((s) => (s.kind === 'write' ? s.field : [])));
+    const waits = [...this.running([stmt])].some((s) => s.kind === 'wait' && s.heap);
     for (const field of this.heap?.fields ?? []) {
-      if (!written.has(field.name)) continue;
+      if (!waits && !written.has(field.name)) continue;
       // Its values are not inputs, so a model can be unreachable.
       this.fresh++;
       env.set('.' + field.name, this.heap!.arbitrary(field, start, env.get('.' + field.name) as FieldMap));
@@ -3986,6 +3997,7 @@ class Execution {
       }
       if (stmt.kind === 'wait') {
         path = this.forget(stmt.names, env, path, [stmt]);
+        if (stmt.heap && this.heap) this.yields(env, path, stmt.loc);
         continue;
       }
       if (stmt.kind === 'start') {
@@ -4275,23 +4287,51 @@ class Execution {
           loc,
           path,
         );
-    let held = path;
-    for (const live of this.live) held = this.maintain(live, env, held, loc, 'call');
+    this.maintainAll(env, path, loc, 'call');
     this.before = new Map(env);
     const exits: Exit[] = [];
     this.block(fn.body, env, path, exits);
     // A block that returns leaves its fields in the exit.
     for (const { name: field } of exits.length ? this.heap!.fields : [])
       env.set('.' + field, exits[0]!.env.get('.' + field)!);
+    this.assumeInvariants(env, path, !!fn.someObject);
     const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
-    // The call can make an object that the method does not know, around those that the method knows.
-    if (fn.someObject)
-      for (const { since } of this.others.values())
-        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.fresh++)), fields });
-    for (const live of this.live) this.trust(live, fields, this.exists(live, path));
     const made =
       fn.someObject && this.heap!.some({ ...fn.someObject, nullable: fn.nullable }, [{ holds: path, fields }], true);
     return { result: made ?? exits[0]?.result };
+  }
+
+  private maintainAll(env: Env, path: Bool, loc: Location, at: 'call' | 'await') {
+    let held = path;
+    for (const live of this.live) held = this.maintain(live, env, held, loc, at);
+  }
+
+  /** Other code runs. It finds every object as a caller of a method would, and leaves them so, with any other values. */
+  private yields(env: Env, path: Bool, loc: Location) {
+    if (this.unfinished.length) throw new Unsupported(loc, 'A constructor cannot call an async method');
+    // ponytail: as in `anyOverride`. Other code can make an object at each `await`.
+    if (this.heap!.foreign && this.loops && this.others.size)
+      throw new Unsupported(
+        loc,
+        'An await in a loop is unsupported in a method that can break the invariant of an object that it does not know',
+      );
+    this.maintainAll(env, path, loc, 'await');
+    this.fresh++;
+    for (const field of this.heap!.fields) {
+      const key = '.' + field.name;
+      env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
+    }
+    this.assumeInvariants(env, path, true);
+  }
+
+  /** Other code has run, and left each object with its invariants. It can also have `made` new ones. */
+  private assumeInvariants(env: Env, path: Bool, made: boolean) {
+    const fields = new Map(this.heap!.fields.map((field) => [field.name, env.get('.' + field.name) as FieldMap]));
+    // Such an object can lead to those that the method knows, which does not know it.
+    if (made)
+      for (const { since } of this.others.values())
+        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.fresh++)), fields });
+    for (const live of this.live) this.trust(live, fields, this.exists(live, path));
   }
 
   /** No proof stands behind the facts of a trusted function. Facts that no result satisfies would prove anything. */
@@ -5039,6 +5079,8 @@ async function solveAlone(
 ): Promise<ProofReport> {
   const report: ProofReport = { verified: [], diagnostics: [] };
   const calls = new Map(functions.map((fn) => [fn, dependencies(fn)]));
+  for (const [fn, names] of calls)
+    for (const { name, loc, called } of fn.passes ?? []) if (called) names.set(name, loc);
   const ordered = callGroups(functions, calls);
   const groups = new Map<string, Fn[]>();
   for (const members of ordered) for (const fn of members) groups.set(fn.name, members);
@@ -5197,8 +5239,11 @@ async function solveAlone(
         if (throws.size)
           for (const [name, loc] of calledIn([...statements(fn.body)].filter((s) => s.kind === 'assert')))
             if (throws.has(name)) throw new Unsupported(loc, `An assertion cannot call ${name}, which may throw`);
-        for (const { name, loc } of fn.passes ?? [])
-          if (!groups.has(name)) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
+        for (const { name, loc, called } of fn.passes ?? []) {
+          const target = groups.get(name)?.find((other) => other.name === name);
+          if (!target) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
+          if (called && target.requires.length) throw new Unsupported(loc, needsProof(declaredName(name)));
+        }
         for (const [name, loc] of calls.get(fn)!) {
           const target = groups.get(name);
           // The method that is not verified has a message, and so do the callers of `fn`.

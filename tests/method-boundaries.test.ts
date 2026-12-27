@@ -42,16 +42,12 @@ test('folds parenthesized imported constants only inside a function', () => {
   expect(folded).toEqual([undefined, '(2 + 3)']);
 });
 
-test.each([
-  'async function f(){return 1;}',
-  'function* f(){return 1;}',
-  'const f = () => 1;',
-  'function f(){} function f(){return 1;}',
-])('rejects helper %s', (text) => {
-  expect(() => new Methods().helper({ file: source(text), name: 'f' })).toThrow(
-    'Expected a synchronous top-level function: f',
-  );
-});
+test.each(['function* f(){return 1;}', 'const f = () => 1;', 'function f(){} function f(){return 1;}'])(
+  'rejects helper %s',
+  (text) => {
+    expect(() => new Methods().helper({ file: source(text), name: 'f' })).toThrow('Expected a top-level function: f');
+  },
+);
 
 test('accepts only scalar defaults of the declared kind over earlier numeric parameters', () => {
   const file = source(`
@@ -159,7 +155,7 @@ const lookupMagnitude = (extra: string) =>
   new Methods().method({ file: source(`class Box { magnitude(){return 1;} ${extra} }`), name: 'Box' }, 'magnitude');
 
 test('isolated calls reject an overwritten method and allow disjoint keys', () => {
-  expect(() => lookupMagnitude("'magnitude'(){return -1}")).toThrow('Expected a unique synchronous instance method');
-  expect(() => lookupMagnitude('[key](){return -1}')).toThrow('Expected a unique synchronous instance method');
+  expect(() => lookupMagnitude("'magnitude'(){return -1}")).toThrow('Expected a unique instance method');
+  expect(() => lookupMagnitude('[key](){return -1}')).toThrow('Expected a unique instance method');
   expect(lookupMagnitude("static magnitude(){} ['other'](){} *[Symbol.iterator](){}").name.getText()).toBe('magnitude');
 });

@@ -75,6 +75,7 @@ import {
   maybeOf,
   objectLeaves,
   padding,
+  pairShape,
   presentType,
   reading,
   recordShape,
@@ -142,8 +143,8 @@ const changeable = (checker: ts.TypeChecker, type: ts.Type, shape: Shape, path =
   });
 
 /**
- * The type of a result that is one object, for a type that admits null and for one with an array in a field. Other
- * results are elements of an array, which keep their identity. See `recordResult`.
+ * The type of a result that is one object, for a type that admits null, is an array with a fixed length or has an array
+ * in a field. Other results are elements of an array, which keep their identity. See `recordResult`.
  */
 export function objectResult(
   node: ts.SignatureDeclaration,
@@ -154,13 +155,11 @@ export function objectResult(
   if (!type) return;
   const whole = checker.getTypeFromTypeNode(type);
   const nil = nilOf(whole);
-  const own = nil.null || nil.undefined ? presentType(type, checker) : type;
-  if (!own) return;
-  if (nil.null) {
-    const sort = recordShape(own, checker, policy);
-    return sort && { sort, nil: nullable('boolean', nil) as Nullable };
-  }
-  if (nil.undefined || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
+  const missing = nil.null || nil.undefined;
+  const own = missing ? presentType(type, checker) : type;
+  const single = pairShape(own, checker, policy) ?? (nil.null ? recordShape(own, checker, policy) : undefined);
+  if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
+  if (missing || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
   const sort = recordShape(type, checker, policy, { ...reading(), arrays: true });
   if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;
   return { sort, made: changeable(checker, whole, sort) };

@@ -489,8 +489,9 @@ export function reading(keys?: () => Keys): Reading {
 /** Why a key of an index signature that a function reads is not in the shape. */
 const refused = new WeakMap<Shape, Map<string, string>>();
 export const explain = (shape: Shape, reasons: Map<string, string>) => refused.set(shape, reasons);
+export const reasonOf = (shape: Shape, key: string) => refused.get(shape)?.get(key);
 export function refuseKey(node: ts.Node, shape: Shape, key: string) {
-  const reason = refused.get(shape)?.get(key);
+  const reason = reasonOf(shape, key);
   if (reason) unsupported(node, reason);
 }
 
@@ -715,6 +716,25 @@ function recordField(
       : filledArray(member, propType, checker, policy);
     return { name, ...elements, array: true, ...(names && { nil: admit('boolean') as Nullable }), ...mark };
   }
+  return scalarField(name, propType, member, { written, names, admit, ...mark }, checker, policy, defaulted);
+}
+
+/** The field for a value that is no object, or an error. */
+function scalarField(
+  name: string,
+  propType: ts.TypeNode,
+  member: Partial<Member>,
+  {
+    written,
+    names,
+    admit,
+    ...mark
+  }: { written: ts.TypeNode | undefined; names: string; admit: (sort: Sort) => Sort; optional?: true; indexed?: true },
+  checker: ts.TypeChecker,
+  policy: Policy,
+  defaulted = false,
+): Shape[number] {
+  const whole = member.type ?? checker.getTypeFromTypeNode(propType);
   const refuseHidden = () => {
     const from = [...(member.from ?? []), propType];
     if (!written && from.some((type) => hidesNumeric(type, checker)))
@@ -722,7 +742,7 @@ function recordField(
   };
   if (onlyNil(whole) && !defaulted) {
     const nil = nilOf(whole);
-    const values = [nil.null && 'null', (nil.undefined || optional) && 'undefined'].filter(Boolean);
+    const values = [nil.null && 'null', (nil.undefined || mark.optional) && 'undefined'].filter(Boolean);
     if (values.length) return { name, sort: 'unknown', refinement: values.join('|'), ...mark };
   }
   const type = checker.getNonNullableType(whole);
@@ -744,16 +764,55 @@ function recordField(
       );
     return unsupported(
       propType,
-      'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
-        (checker.isArrayType(type) || checker.isTupleType(type)
-          ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes, or in an object that a function always returns. Give the function the array as a parameter of its own'
-          : ''),
+      !member.node
+        ? `An element of an array with a fixed length must be a number, a bigint, a boolean, a string, null or undefined, not ${propType.getText()}`
+        : 'Record fields must be number, int, float64, float32, bigint, boolean, string or a nested record' +
+            (checker.isArrayType(type) || checker.isTupleType(type)
+              ? '. An array in a field can be read only in a parameter that is always one plain object and that no call here changes, or in an object that a function always returns. Give the function the array as a parameter of its own'
+              : ''),
     );
   }
   if (base === 'number') refuseHidden();
   const own = declared(base, written, checker, policy);
   return { name, sort: admit(own), ...refined(literalValues(type), own), ...mark };
 }
+
+/**
+ * The fields 0, 1, … of an array with a fixed length, such as `readonly [number, number]`. Undefined for any other type.
+ * No other object has a field with such a name.
+ */
+export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+  if (!type) return;
+  if (
+    ts.isParenthesizedTypeNode(type) ||
+    (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword)
+  )
+    return pairShape(type.type, checker, policy);
+  if (!ts.isTupleTypeNode(type)) return pairShape(aliased(type, checker), checker, policy);
+  if (!type.elements.length) unsupported(type, 'An array that is always empty is unsupported');
+  return type.elements.map((element, i) => {
+    const named = ts.isNamedTupleMember(element);
+    if (
+      ts.isRestTypeNode(element) ||
+      ts.isOptionalTypeNode(element) ||
+      (named && (element.dotDotDotToken || element.questionToken))
+    )
+      unsupported(
+        element,
+        'An array type with an optional or a rest element is unsupported. Declare an array such as number[], or list each element',
+      );
+    const own = named ? element.type : element;
+    const name = String(i);
+    const { value, names, admit } = fieldType(element, name, own, { optional: false }, checker, unsupported);
+    const numericType = numericAnnotationName(value, checker);
+    const sort = numericSort(numericType);
+    if (sort) return { name, sort: admit(sort), ...refined(numericType) };
+    return scalarField(name, own, {}, { written: value, names, admit }, checker, policy);
+  });
+}
+
+/** Whether a shape is that of an array with a fixed length. */
+export const isPair = (sort: Sort | Shape): sort is Shape => typeof sort !== 'string' && sort[0]?.name === '0';
 
 const plainElements = 'An array in a field needs elements that are scalars or objects of one plain type';
 

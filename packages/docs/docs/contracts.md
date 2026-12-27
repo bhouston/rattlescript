@@ -201,6 +201,7 @@ A rule gives a fact only where Zod 3 and Zod 4 enforce the same thing. Where the
 | `z.string()` with `.max(n)`                                                              | `x.length <= 2 * n`. Zod 4 counts code points, and `'😀😀'.length` is 4.                                                                                                                                             |
 | `z.string()` with `.length(n)`                                                           | `n <= x.length && x.length <= 2 * n`, for the same reason.                                                                                                                                                           |
 | `z.boolean()`                                                                            | None beyond the type.                                                                                                                                                                                                |
+| `z.date()`                                                                               | `x instanceof Date`, and its time is not `NaN`. `.min(d)` and `.max(d)` are accepted and give no fact.                                                                                                               |
 | `z.literal(v)` with a string, a `bigint`, a boolean or a number other than 0             | `x === v`.                                                                                                                                                                                                           |
 | `z.enum(['a', 'b'])`, also with the name of a `const` list `as const`                    | `x === 'a' \|\| x === 'b'`.                                                                                                                                                                                          |
 | `.optional()`, `.nullable()`, `.nullish()` on a scalar, or on an object in a field       | `x` is `undefined`, `null` or either, or it meets the rules before.                                                                                                                                                  |
@@ -230,10 +231,11 @@ Everything else in a schema is an error where a function uses that field, and th
 The schema method .transform() is unsupported. It can change the value or its type after the rules before it were checked
 ```
 
-This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.record`, `z.tuple` and `z.lazy`, and the methods that make a schema from another, such as `.extend()`, `.partial()`, `.pick()` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
+This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.record`, `z.tuple` and `z.lazy`, and the methods that make a schema from another, such as `.extend()`, `.partial()`, `.pick()` and `.passthrough()`. So are the methods that change a string, such as `.trim()` and `.toLowerCase()`, and the formats, such as `.email()` and `.url()`. In Zod 4, `z.string().min(12).url()` accepts `' http://a.b '` and returns it without the spaces, which is shorter than 12.
 
-- `.refine(...)` on an object or an array is rejected, because its function gets the object and can change a field after the rules were checked.
+- `.refine(...)` on an object, an array or a `Date` is rejected, because its function gets the object and can change it after the rules were checked.
 - `.superRefine(...)` is rejected. In Zod 4 its function can assign to `ctx.value`, so `z.number().min(1).superRefine((n, ctx) => { ctx.value = -5; })` accepts 3 and returns -5.
+- A `Date` in an array is rejected, and so is `parseAsync` of a schema with `z.date`. Zod 4 gives the `Date` of the input, not a copy, so other code can change it during an `await`. After `parse` in an async function, read the time into a constant before the next `await`, as in `const time = Order.parse(input).at.getTime();`.
 - `z.literal(0)` is rejected, because Zod accepts `-0` for it.
 - An array inside a schema cannot be optional or nullable, and neither can an object in an array. An object that can be null or undefined cannot hold an array. An object or an array cannot be a member of a union, and an array cannot hold arrays.
 - `.default(...)` with another value than a literal, `null` or `[]` is rejected, because Zod 4 does not check it. `.default([])` is rejected for Zod 4 before 4.1.7, which gives the same array at each parse, so code that changes one result changes the next.
@@ -246,7 +248,7 @@ This includes `.catch()`, `.transform()`, `.pipe()`, `.brand()`, `z.date`, `z.re
 
 ### What is trusted
 
-For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
+For `parse` and the methods like it, RattleScript trusts that the installed library enforces its rules. It also trusts that no getter of the input and no function in a schema, such as one of `.refine` or `.transform`, changes a `Date` that Zod has already checked. With `--approved-contracts`, a function can use `parse` only if the list names `zod`. [`--assumptions`](#audit-the-inputs-to-a-proof) lists the schema of each `parse` that a proof depends on, with the package and its version. The `declaration` also has the text of each schema that the schema names:
 
 ```json
 {
@@ -347,9 +349,10 @@ The function has to be a top-level function declaration with a body, or a `const
 - Its parameters and result need [types that a package function can have](#what-is-supported). A parameter can also be a `Date` or have [any type](supported/values.md#values-of-any-type), and the result can be a `Date`. The caller can read that `Date` and cannot change it, because other code can hold the same object. To use a setter, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported/dates.md#return-a-new-date) if each call makes a new object. Without a guarantee, the date can be invalid, so `getTime()` can be `NaN`.
 - A type parameter needs a constraint that is a date, as in `<D extends Date>(date: D | number): D`. See [Dates](supported/dates.md).
 - A parameter that the contract does not mention can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`. The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
-- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function). A function that the caller makes is an error, because it could change something in the caller. So is a `Date`, array or collection that the caller makes itself, and an object that the caller [changes](rts/records.md#change-a-record), also inside a new object.
+- For such a parameter, a call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function) and [a function literal](#pass-a-function-literal) that changes nothing. A `Date`, array or collection that the caller makes itself is an error. So is an object that the caller [changes](rts/records.md#change-a-record), also inside a new object.
 - The body can contain any code, also with `@ts-ignore`. TypeScript still reports the errors that no comment hides, except with `--isolated`. There is one exception: `eval`, and code that can replace a built-in object, such as `Math.abs = () => 5`, are errors with `--isolated` and in a file that has a class with contracts.
 - A write in its body to a field or an element of a parameter, as in `m.id = 9` or `m.items.push(x)`, is an error, unless the function gives the parameter another value. A write through another name, in a function that it calls, as in `Object.assign(m, { id: 9 })`, or with `--isolated` is not found.
+- The same goes for a write through a variable of the module, as in `stash[0].id = 9`, because an argument can hold the same object. The function can write to an array, a `Map` or an object that only its file can hold, such as a cache: the variable is not exported, starts with a new value, and all code uses only its members.
 - `@decreases` on the function and `@assert` or `@invariant` in its body are errors, because nothing would check them.
 - A method cannot have the tag, and a method cannot call a trusted function.
 
@@ -381,7 +384,48 @@ The function has to be a top-level function declaration, or a `const` with an ar
 
 Other operators are errors, because `a < b` and `a + b` run the `valueOf` or `toString` of an object. So is a read such as `a.length`, because it can run a getter.
 
-With `--approved-contracts`, the function counts only if its file is named:
+#### Pass a function literal
+
+A call can also pass an arrow function or a function expression to a trusted function:
+
+```ts
+/**
+ * @trusted
+ * @ensures typeof result === 'boolean'
+ */
+function someItem(items: unknown, test: (item: unknown) => unknown): boolean {
+  return Array.isArray(items) && items.some((item) => test(item));
+}
+
+/** @ensures typeof result === 'boolean' */
+export function contains(items: unknown, wanted: unknown): boolean {
+  return someItem(items, (item) => item === wanted);
+}
+```
+
+The trusted function can call it with any arguments, at any time, also after the call has returned. So its body follows [the rules for a named function](#pass-a-named-function). It can also read these names of the code around it:
+
+- A constant of the module, a `const`, or a parameter that no code assigns to, with a number, bigint, boolean or string.
+- A parameter of type `unknown` or `any` that no code assigns to.
+
+It can use `-` on a number that is written out, as in `() => -1`, or on such a constant, `const` or parameter with a number.
+
+It can call functions that verify themselves. In such a call, a parameter of type `unknown` or `any` takes every value that the literal can use. A parameter of type `number`, `bigint`, `boolean` or `string` takes only a constant such as `1` or `'a'`, or one of the names above whose type the parameter accepts. So `() => half(n)` is accepted for a parameter `n: number` of the caller, and `(x: number) => half(x)` is an error, because the trusted function can call the literal with any value.
+
+Everything else is an error:
+
+- A write, as in `result[++index] = item`, `count++` or `items.push(item)`, and a call of a function that could write. The message shows that code.
+- A `let` or a loop counter, because the function could see another value later.
+- An array, a collection, a `Date` or an object with a known type, because the trusted function could change it or keep it.
+- A call of a function with `@requires`, or with a parameter of another type, such as `uint8`, because nothing proves there what it needs. A trusted function can have only parameters of type `unknown` or `any`.
+- A cast such as `x as number` or `x!`, except to `unknown`, `any` or `const`.
+- A name from a destructured parameter of the caller. Store the value in a `const` before the call and read that.
+- `this`, `async`, a generator, destructuring, a rest parameter and a function inside the literal.
+- An `@assert` in its body, because nothing would check it.
+
+Nothing is known of what the literal returns. The contract of the trusted function has to hold for every function that TypeScript accepts there. TypeScript also accepts a function that returns a value of type `any` where it wants a `number`, as in `(x: any) => x`, so the contract cannot rely on the result type of the function.
+
+With `--approved-contracts`, a trusted function counts only if its file is named:
 
 ```text
 Cannot trust toDate: the contracts of dates.ts are not approved
