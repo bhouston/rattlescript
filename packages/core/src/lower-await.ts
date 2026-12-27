@@ -25,6 +25,7 @@ import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode, Use } from './lowering.js';
 import { overloaded } from './module-scope.js';
 import type { Typed } from './scalar.js';
+import { resultType } from './signature-types.js';
 import { platformGlobal } from './library.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -70,8 +71,8 @@ export const immutable = (type: ts.Type): boolean =>
   type.isUnion() ? type.types.every(immutable) : !!(type.flags & values);
 
 /** The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. */
-export function resultAnnotation(node: ts.SignatureDeclaration): ts.TypeNode | undefined {
-  const written = node.type ?? ts.getJSDocReturnType(node);
+export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
+  const written = resultType(node, checker);
   if (!written || !isAsync(node)) return written;
   return promised(written) ?? fail(written, 'Write the result type of an async function as Promise<T>');
 }
