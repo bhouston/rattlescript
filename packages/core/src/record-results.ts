@@ -46,6 +46,7 @@ import { elementFields, fieldArrays, leaves, recordShape } from './records.js';
 import { numeric, type Typed } from './scalar.js';
 import { elementsShape, taggedShape } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
+import { unsupportedStyle } from './unsupported-styles.js';
 
 export const literalResult =
   'JSDoc functions cannot return a new object yet. TypeScript functions can: in a .ts file, declare the return type with readonly fields';
@@ -153,6 +154,8 @@ function created(
   const made: Stmt[] = [];
   const naming = chained(lowering, scope, made);
   if (ts.isObjectLiteralExpression(call) && !lowering.methods) {
+    const style = unsupportedStyle(call, lowering.checker);
+    if (style) fail(call, style);
     const { array: _, ...path } = listed(lowering, [call], call, name, scope, naming, made, declared);
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
   }

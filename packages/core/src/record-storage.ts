@@ -101,6 +101,11 @@ function stored(
   unread: Expr[],
   place: Expr[] = [],
 ): Expr[] {
+  if (type?.isClass() && ts.isObjectLiteralExpression(node))
+    fail(
+      node,
+      `${type.symbol.name} is a class, and an object literal is no instance of it. Give the value an object type`,
+    );
   const path = recordPath(lowering, node, scope, mode);
   const values = recordArgument(lowering, node, sort, scope, mode, undefined, unread);
   if (type) checkFields(lowering.checker, node, type);
