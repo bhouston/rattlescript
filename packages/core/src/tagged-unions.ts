@@ -193,7 +193,7 @@ export const present = (when: When, tag: Expr): Expr =>
     : predicate(when.values, tag, when.sort)!;
 
 /** A condition on a field that counts only if the field is present. `element` names the index in an array of records. */
-function ifPresent(when: When, condition: Expr, element?: string): Expr {
+export function ifPresent(when: When, condition: Expr, element?: string): Expr {
   const { loc } = condition;
   const tag: Expr = element
     ? { kind: 'index', name: when.tag, index: { kind: 'var', name: element, loc }, loc }

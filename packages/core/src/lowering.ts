@@ -264,6 +264,10 @@ export interface RecordPath {
   optional?: RecordPath;
 }
 
+/** The checks of a tag are on scalar fields, so an array behind one is read through a name that has the check. */
+export const unprovedArray = (node: ts.Expression) =>
+  `Read an array of a parse result through a name for its data, as in const data = result.data, where success is known to be true. ${node.getText()} is unsupported`;
+
 /** The declarations that every function of a module group is lowered with. */
 export interface Environment {
   signatures: Map<string, Signature>;
@@ -539,9 +543,40 @@ export class Lowering {
     return name;
   }
 
-  /** Whether an expression has an IR name: an identifier, or an array that got one. */
+  /** The array that a field of an object holds, as in `order.items`. */
+  fieldArray(node: ts.Expression): RecordPath | undefined {
+    if (!ts.isPropertyAccessExpression(node)) return;
+    const pathOf = (at: ts.Expression): RecordPath | undefined => {
+      if (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at)) return pathOf(at.expression);
+      const part = this.parts.get(at);
+      if (part) return part.records;
+      if (ts.isIdentifier(at)) return this.recordParams.get(this.checker.getSymbolAtLocation(at)!);
+      if (!ts.isPropertyAccessExpression(at) || at.questionDotToken) return;
+      const object = pathOf(at.expression);
+      if (!object || typeof object.sort === 'string' || object.array) return;
+      const field = object.sort.find(({ name }) => name === at.name.text);
+      const { state = object.name, nil } = object;
+      const when = field?.when ?? (nil ? whenThere(state, nil) : object.when);
+      return (
+        field && {
+          name: object.name + '.' + field.name,
+          sort: field.sort,
+          ...(field.array && { array: field.array }),
+          ...(field.nil && { nil: field.nil }),
+          ...(when && { when }),
+        }
+      );
+    };
+    const path = pathOf(node);
+    if (path?.array && path.when) fail(node, unprovedArray(node));
+    return path?.array && path;
+  }
+
+  /** Whether an expression has an IR name: an identifier, an array in a field, or an array that got a name. */
   isName(node: ts.Expression) {
-    return ts.isIdentifier(plainName(node)) || this.parts.has(node) || !!this.spreadSet(node);
+    return (
+      ts.isIdentifier(plainName(node)) || this.parts.has(node) || !!this.spreadSet(node) || !!this.fieldArray(node)
+    );
   }
 
   /** Whether an expression is the name of a parameter that is a Set. */
@@ -588,7 +623,7 @@ export class Lowering {
 
   /** The same for a look at what the name stands for, which reads nothing. */
   nameOf(node: ts.Expression): string {
-    const part = this.parts.get(node);
+    const part = this.parts.get(node) ?? this.fieldArray(node);
     if (part) return part.name;
     const set = this.spreadSet(node);
     if (set) return this.nameOf(set);
