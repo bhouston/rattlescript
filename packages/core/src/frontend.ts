@@ -2258,44 +2258,29 @@ export function lower(
   const prototypes = [...written.values()]
     .flatMap((writes) => ('foreign' in writes ? (writes.foreign.get('prototype') ?? []) : []))
     .map(codeOf);
-  /** Whether a type has a member only from a class, a constructor function or an object literal of the project. */
-  const ownMember = (d: ts.Declaration): boolean => {
-    if (d.getSourceFile().isDeclarationFile) return false;
-    if (ts.isClassLike(d.parent) || ts.isObjectLiteralExpression(d.parent)) return true;
-    // `this.size = 0` in JavaScript
-    const access = ts.isBinaryExpression(d) ? d.left : d;
-    const of = ts.isPropertyAccessExpression(access) && access.expression.kind === ts.SyntaxKind.ThisKeyword && access;
-    return !!of && !!ts.findAncestor(of, (n) => ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n));
-  };
-  const hasBase = (code: ts.Node) => ts.isClassLike(code) && !!code.heritageClauses;
   // Whether a write to a member in a file that no import leads to can replace that of a built-in. It cannot replace it on
-  // the prototype of a function or a class of the project, unless code gives that one another prototype. Nor can it on
-  // an object that is certainly new. The type of any other object is no proof: TypeScript accepts a Set for a class that
-  // has only some of its members.
-  const mayBeBuiltin = (given: ts.Expression, key: string) => {
+  // the prototype of a function or a class of the project, unless code gives that one another prototype, nor on a
+  // constant with an object literal. For any other object, neither its type nor `new` is a proof: TypeScript accepts a
+  // Set for a class with only some of its members, and a constructor can return one.
+  const mayBeBuiltin = (given: ts.Expression) => {
     const object = unwrap(given);
     const code = ts.isPropertyAccessExpression(object) && object.name.text === 'prototype' && codeOf(object.expression);
-    if (code && !hasBase(code)) return prototypes.some((other) => !other || other === code);
-    if (object.kind === ts.SyntaxKind.ThisKeyword) {
-      if (ts.findAncestor(object, ts.isClassLike)) return true;
-    } else {
-      const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
-      const constant =
-        declared && ts.isVariableDeclaration(declared) && ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const;
-      const value = constant && declared.initializer && unwrap(declared.initializer);
-      if (value && ts.isObjectLiteralExpression(value)) return false;
-      const made = value && ts.isNewExpression(value) && codeOf(value.expression);
-      if (!made || hasBase(made)) return true;
-    }
-    return !checker.getPropertyOfType(checker.getTypeAtLocation(object), key)?.declarations?.every(ownMember);
+    if (code)
+      return (ts.isClassLike(code) && !!code.heritageClauses) || prototypes.some((other) => !other || other === code);
+    const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
+    return !(
+      declared &&
+      ts.isVariableDeclaration(declared) &&
+      ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const &&
+      declared.initializer &&
+      ts.isObjectLiteralExpression(unwrap(declared.initializer))
+    );
   };
   const foreignNames = new Set(
     [...written].flatMap(([file, writes]) => {
       if (writes instanceof Unsupported) return [];
       const names = [...writes.foreign];
-      return (elsewhere.has(file) ? names.filter(([key, to]) => to.some((o) => mayBeBuiltin(o, key))) : names).map(
-        ([key]) => key,
-      );
+      return (elsewhere.has(file) ? names.filter(([, to]) => to.some(mayBeBuiltin)) : names).map(([key]) => key);
     }),
   );
   for (const name of foreignNames) replaced.add(name);
