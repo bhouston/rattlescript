@@ -731,6 +731,23 @@ test.each<Case>([
     () => [{ kind: 'a', v: 1 }],
     (o: { v: unknown }) => void (o.v = 2),
   ],
+  [
+    'an array that can be null',
+    '(xs: readonly bigint[] | null): Promise<boolean> { if (xs === null) return true; const n = xs.length; await load(1n); return xs.length === n; }',
+    '(xs: readonly bigint[] | null): Promise<boolean> { const none = xs === null; if (xs === null) return true; await load(1n); return xs.length >= 0 && none === (xs === null); }',
+    failed,
+    () => [[1n]],
+    (xs: bigint[]) => void xs.push(1n),
+  ],
+  [
+    'an object between a test for null and a read',
+    '(r: { p: P | null }): Promise<boolean> { if (r.p !== null) { await load(1n); return r.p.x === r.p.x; } return true; }',
+    '(p: P | null): Promise<boolean> { if (p !== null) { await load(1n); return p.x === p.x; } return true; }',
+    'r.p can be null',
+    () => [{ p: { x: 1n } }],
+    (r: { p: unknown }) => void (r.p = null),
+    TypeError,
+  ],
 ])('%s can change during an await', async (_, wrong, right, message, args, change, result = false) => {
   const report = await check(source(wrong));
   expect(report.verified).not.toContain('f');
@@ -1408,6 +1425,15 @@ async function get(url: string): Promise<{ readonly status: number }> { return {
 /** @trusted
  * @requires true */
 export async function save(o: { readonly x: bigint }): Promise<void> { Reflect.set(o, 'x', 0n); }
+/** @trusted
+ * @ensures result === null || result === x */
+async function find(x: bigint): Promise<bigint | null> { return x === 1n ? null : x; }
+/** @trusted
+ * @ensures x === null || result === x */
+async function orZero(x: bigint | null): Promise<bigint> { return x ?? 0n; }
+/** @trusted
+ * @ensures result.length === 1 */
+async function list(x: bigint): Promise<readonly (bigint | null)[]> { return x === 1n ? [null] : [x]; }
 `;
 
 test.each([
@@ -1430,6 +1456,27 @@ test.each([
   ],
   ['x: bigint', 'number', 'const ys = await pair(x); return ys.length;', ['result === 2', 'result === 3'], [1n]],
   ['x: bigint', 'number', "const r = await get('a'); return r.status;", ['result >= 0', 'result < 0'], [1n]],
+  [
+    'x: bigint',
+    'bigint',
+    'const y = await find(x); return y ?? 0n;',
+    ['result === x || result === 0n', 'result === x'],
+    [1n],
+  ],
+  [
+    'x: bigint',
+    'bigint',
+    'const y: bigint | null = x > 5n ? null : x; return await orZero(y);',
+    ['x > 5n || result === x', 'result === x'],
+    [9n],
+  ],
+  [
+    'x: bigint',
+    'number',
+    'const ys = await list(x); return ys[0] === null ? 0 : ys.length;',
+    ['result <= 1', 'result === 1'],
+    [1n],
+  ],
 ] as const)('a trusted async function has a contract, %#', async (params, result, body, [right, wrong], args) => {
   const source = (ensures: string) =>
     `${trusted}/** @requires x > 0n\n * @ensures ${ensures} */\nexport async function f(${params}): Promise<${result}> { ${body} }`;
@@ -1457,6 +1504,23 @@ export async function twice(x: bigint): Promise<boolean> { const a = await get('
     'after',
   );
   expect(await after({ x: 1n })).toBe(false);
+});
+
+test('a call of an async function can pass an object or an array that is null', async () => {
+  const text = (count: number) => `
+/** @ensures result === (old(o === null) ? 0 : 1) */
+export async function there(o: { v: bigint } | null): Promise<number> { return o === null ? 0 : 1; }
+/** @ensures result === (old(xs === null) ? 0 : 1) */
+export async function some(xs: readonly bigint[] | null): Promise<number> { return xs === null ? 0 : 1; }
+/** @ensures result === (old(o === null) ? ${count} : 1) */
+export async function f(o: { v: bigint } | null): Promise<number> {
+  const a = await there(o);
+  const b = await some(null);
+  return a + b;
+}`;
+  expect(await check(text(0))).toMatchObject({ verified: ['there', 'some', 'f'], messages: [] });
+  expect(await check(text(1))).toMatchObject({ verified: ['there', 'some'], messages: ['Postcondition failed'] });
+  expect(await run(text(1), 'f').f(null)).toBe(0);
 });
 
 test('two calls of a trusted async function can give different values', async () => {

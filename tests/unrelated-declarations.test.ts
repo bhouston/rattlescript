@@ -1068,7 +1068,8 @@ export class User {
     ],
   ])('%s', async (_, other) => {
     const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${other}\n` });
-    expect(verified).toEqual([]);
+    // Only the caller relies on the method that runs.
+    expect(verified).toEqual(['Counter.get']);
     expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
   });
 
@@ -1143,7 +1144,7 @@ export class User {
     ],
   ])('that comes from %s with a wider type', async (_, code, unknown = false) => {
     const { verified, messages } = await run({ 'a.ts': based, 'b.ts': loud(code) });
-    expect(verified).toEqual([]);
+    expect(verified).toEqual(['Counter.get']);
     expect(messages).toContainEqual(expect.stringMatching(/^Counter\.get is overridden in .*, at b\.ts:\d/));
     // The code shows that these derive from another class.
     if (!unknown)
@@ -1175,7 +1176,7 @@ export class User {
 
   test.each(['A extends A', 'A extends B { }\nclass B extends A'])('that derives from itself: %s', async (loop) => {
     const { verified, messages } = await run({ 'a.ts': counter, 'b.ts': `${load}export class ${loop} { ${get} }\n` });
-    expect(verified).toEqual([]);
+    expect(verified).toEqual(['Counter.get']);
     expect(messages).toContainEqual(expect.stringMatching(/^TS2506/));
   });
 
