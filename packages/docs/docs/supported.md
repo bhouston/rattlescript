@@ -814,14 +814,15 @@ Nothing else is known of the function, so a proof holds for each one that caller
 
 ## Classes
 
-| Feature                                    | Status      | Notes                                                                                                                      |
-| ------------------------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                   |
-| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                 |
-| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module). |
-| `extends`                                  | Partial     | Rejected by default. `--isolated` can check a subclass if it can resolve every base class.                                 |
-| Private `#fields` and static methods       | Unsupported | `Unsupported method expression: this.#balance`.                                                                            |
-| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                        |
+| Feature                                    | Status      | Notes                                                                                                                       |
+| ------------------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Methods that read and write numeric fields | Supported   | Use `old(this.count)` for the value on entry. See [classes](classes.md).                                                    |
+| Getters                                    | Partial     | One `return` over fields, with no calls. See [the rules](classes.md#getters-setters-and-replaced-methods).                  |
+| Class invariants                           | Partial     | `@invariant` holds between method calls. Constructors must [establish it](classes.md#check-a-class-in-an-ordinary-module).  |
+| `extends`                                  | Partial     | A [subclass](classes.md#subclasses) of a class of the project. Overridden methods that a checked method calls are rejected. |
+| Private `#fields` and `#methods`           | Supported   | [Like other members](classes.md#private-fields-and-methods). `#x in obj` is rejected.                                       |
+| Static methods and static private fields   | Unsupported | A method cannot call a static method or read a static field.                                                                |
+| `throw` and `try` in a method              | Supported   | [Invariants hold where a method throws](classes.md#throw-in-a-method), as they do where it returns.                         |
 
 ## Common rejections and what to do
 
@@ -900,13 +901,13 @@ export function halveToOne(n) {
 
 #### What `invariant` costs
 
-Loop comments cost nothing at runtime. You can also import `invariant` and `decreases` and call them at the start of the body. Those are real imports, and `invariant` throws at runtime if its condition is false. That has a price:
+Comments before a loop or before the callback of a [`reduce`](rts.md#fold-an-array-with-reduce) cost nothing at runtime. You can also import `invariant` and `decreases` and call them at the start of the body. Those are real imports, and `invariant` throws at runtime if its condition is false. That has a price:
 
 - `@rattlescript/core` moves from `devDependencies` to `dependencies`. It brings Z3 and TypeScript with it, about 64 MB installed.
 - Importing it loads the whole checker. On an Apple M3 with Node 26, the median startup of an empty script went from 0.03 s to 0.10 s. A separate test measured 0.05 s to 0.22 s.
 - It imports Node.js modules, so keep it out of browser code.
 
-Prefer comments, except for the invariant of a [`reduce`](rts.md#fold-an-array-with-reduce), which needs the import in JavaScript and TypeScript. A [`.rts` module](rts.md) has clauses for both, which are removed when it is built.
+Prefer comments. A [`.rts` module](rts.md) has clauses for both, which are removed when it is built.
 
 ### `Inconclusive solver result`
 

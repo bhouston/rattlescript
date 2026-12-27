@@ -28,7 +28,7 @@ RattleScript reports `Counter.increment`. Without the precondition, `this.count 
 
 Any class whose JSDoc mentions `@requires`, `@ensures`, `@invariant`, `@snapshot`, `@reads`, `@writes` or `@preserves` goes to the isolated method checker described in the rest of this page. A method can update numeric or string fields and return either a scalar or an object. A call to another method of the same class, such as `this.increment(step)`, expands the callee's body and checks its preconditions. A parameter of the class type can be the receiver itself, so `copyFrom(other)` must be correct when `other === this`. Counterexamples report this case as `alias.this.other`.
 
-Top-level functions in the same module keep the ordinary checker and its features. A class method can call a top-level helper only through the [isolated helper rules](#follow-calls-between-methods). The checker uses `float64` for plain `number`, unless you pass `--safe-integer`, and allows ten seconds per solver query. In TypeScript, type annotations become JSDoc types, and `public`, `private`, `protected`, `readonly`, `override` and `abstract` are dropped, as are type arguments in expressions such as `new Map<string, number>()`. A method can also use a class that the file imports from another TypeScript or JavaScript file of the project, also through a re-export or with `import type`. `implements` has no effect at run time, so a class can have it, but a method does not know a contract that stands in the interface. Classes with `extends`, decorators, static blocks or computed member names are reported as unsupported. A static field can have any initial value, such as `static readonly max = 60`. It runs when the module loads, so RattleScript treats it like the value of a module constant that is not checked: a method cannot read it, and code in it that may replace a method or a built-in is reported. Optional fields, parameter properties such as `constructor(private x: int)`, and other TypeScript syntax inside a class, such as `as` casts or type parameters, are rejected. A method cannot use such a class either, nor one to which an interface of the same name adds members. `x!` works if `x` is an element of an array, and where the code uses the value at once, as in `this.next!.count`, `x! < 3` or `x!()`. It proves nothing: the index must be below the length, and an object that can be null must be shown to be there.
+Top-level functions in the same module keep the ordinary checker and its features. A class method can call a top-level helper only through the [isolated helper rules](#follow-calls-between-methods). The checker uses `float64` for plain `number`, unless you pass `--safe-integer`, and allows ten seconds per solver query. In TypeScript, type annotations become JSDoc types, and `public`, `private`, `protected`, `readonly`, `override` and `abstract` are dropped, as are type arguments in expressions such as `new Map<string, number>()`. A method can also use a class that the file imports from another TypeScript or JavaScript file of the project, also through a re-export or with `import type`. `implements` has no effect at run time, so a class can have it, but a method does not know a contract that stands in the interface. A class can extend another class of the project, as described in [subclasses](#subclasses). Classes with decorators, static blocks or computed member names are reported as unsupported. A static field can have any initial value, such as `static readonly max = 60`. It runs when the module loads, so RattleScript treats it like the value of a module constant that is not checked: a method cannot read it, and code in it that may replace a method or a built-in is reported. Optional fields, parameter properties such as `constructor(private x: int)`, and other TypeScript syntax inside a class, such as `as` casts or type parameters, are rejected. A method cannot use such a class either, nor one to which an interface of the same name adds members. `x!` works if `x` is an element of an array, and where the code uses the value at once, as in `this.next!.count`, `x! < 3` or `x!()`. It proves nothing: the index must be below the length, and an object that can be null must be shown to be there.
 
 A parameter of a method can be optional, as in `step?: number`, `@param {number} [step]`, `@param {number=} step` or `@param {number|undefined} step`. A default in the tag, as in `[step=1]`, is only a comment:
 
@@ -36,7 +36,7 @@ A parameter of a method can be optional, as in `step?: number`, `@param {number}
 - For an object of a class, start the body with a default, as in `out ||= new Point();` or `out ??= new Point();`. It means the same as the parameter `out = new Point()`: the constructor may only store literals and its parameters, or `Number(x)` of one. No contract of the method can name `out`, and no statement before the default can.
 - A method with any other optional parameter cannot have a contract, and no checked method can call it. The other methods of the class are still checked. For a class with an `@invariant`, it is reported, because every method has to keep the invariant.
 
-For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. For a class with a constructor, RattleScript runs the constructor on an object without fields, for any arguments of the `@param` types, and checks each invariant at the end. It must establish the invariant for every argument that its `@requires` allows. RattleScript proves that `@requires` at each `new` in a checked method. If RattleScript cannot check a constructor, such as one that calls `super(...)`, it reports that and still checks the methods. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. This includes methods and accessors without a contract of their own. RattleScript reports each one that it cannot check, such as an `async` method. RattleScript does not check an instance created by other code, such as `Object.create`, which remains an obligation for the caller, as in isolated mode. A store outside a checked method to a field that an invariant reads, such as in a `static` method, a function, the value of a constant or a class expression, stops the methods that use the invariant: `Cannot use the invariant of Counter, because field count is changed in line 9 of main.ts by code that is not checked`. RattleScript looks for such a store in the files that it checks and those that they import, by the [rules of a project check](tsconfig.md).
+For a class with an `@invariant`, no constructor and no base class, RattleScript checks that the field initializers establish each invariant. They must be numeric literals or closed arithmetic, and the check is reported as `Counter.constructor`. For a class with a constructor, RattleScript runs the constructor on an object without fields, for any arguments of the `@param` types, and checks each invariant at the end. It must establish the invariant for every argument that its `@requires` allows. RattleScript proves that `@requires` at each `new` in a checked method. The constructor of a class with a base class starts with `super(...)`, as described in [subclasses](#subclasses). If RattleScript cannot check a constructor, such as one with a statement before `super(...)`, it reports that and still checks the methods. Every method may assume the invariant for its receiver and its arguments of that class on entry, and must restore it on exit. This includes methods and accessors without a contract of their own. RattleScript reports each one that it cannot check, such as an `async` method. RattleScript does not check an instance created by other code, such as `Object.create`, which remains an obligation for the caller, as in isolated mode. A store outside a checked method to a field that an invariant reads, such as in a `static` method, a function, the value of a constant or a class expression, stops the methods that use the invariant: `Cannot use the invariant of Counter, because field count is changed in line 9 of main.ts by code that is not checked`. RattleScript looks for such a store in the files that it checks and those that they import, by the [rules of a project check](tsconfig.md).
 
 A write can also break the invariant of an object that the method does not know, and RattleScript checks that no write does:
 
@@ -98,6 +98,70 @@ The error has to stand at the store, or where a variable that the value comes fr
 What TypeScript accepts is assumed to fit. Examples are a value of type `any`, such as an untyped parameter or a value from a package without type declarations, a read past the end of an array, a cast, `x!`, and a `number` in an `int` field. RattleScript reports one thing that TypeScript accepts: a number, a string or another primitive in a field of type `Object`, or of a class without members of its own, such as `class Box {}`. It finds the value directly, through a variable and as the result of a function, but not, among others, as an element of an array, as a default or through `Object.assign(this, …)`. A verified method is therefore only as good as the rest of its class: fix or remove every reported problem before you rely on it.
 
 TypeScript also accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. RattleScript rejects a store like this one if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`. It finds only a value that the function itself stores, and not one that it returns or passes on after such a call.
+
+### Subclasses
+
+A class with contracts can extend another class of the project, in the same file or in one that it imports. The base class can have type arguments and can be abstract.
+
+```ts
+/** @invariant this.count >= 0 */
+export class Counter {
+  count: number;
+  /** @requires start >= 0 */
+  constructor(start: number) {
+    this.count = start;
+  }
+  /** @ensures result >= 0 */
+  get(): number {
+    return this.count;
+  }
+}
+
+export class Stepper extends Counter {
+  step: number = 1;
+  /** @requires start >= 1 */
+  constructor(start: number) {
+    super(start - 1);
+  }
+  /** @ensures result >= 0 */
+  next(): number {
+    return this.count + 1;
+  }
+}
+```
+
+RattleScript reports `Counter.constructor`, `Counter.get`, `Stepper.constructor` and `Stepper.next`. With `super(start - 2)` the check fails with `Precondition failed calling Counter.constructor`, because `Counter.get` relies on the invariant for a `Stepper` too.
+
+- **Invariants are inherited.** An object of a subclass keeps the invariants of its base classes and its own. So every method, accessor and constructor of the subclass is checked, also without a contract, like those of a class that states an invariant itself.
+- **Constructors.** `super(...)` has to be the first statement and the only such call. It runs the constructor of the base class with these arguments, which must meet its `@requires`. Then the fields of the subclass get their values, then the rest of the body runs, and then every invariant must hold. The arguments cannot use `this`. A base class without a constructor and without a base class of its own only gives its fields their values, if it is in the same file. A subclass needs a constructor that is written out, as in `constructor() { super(); }`, wherever one is checked or a method creates an object with `new`.
+- **Inherited methods.** `this.get()` and `super.get()` run the method of the base class on the same object. Its class invariants must hold at the call.
+- **Overridden members.** A method or getter that a checked method uses and a subclass overrides is rejected with `Counter.get is overridden in Stepper`, also where the call goes through a parameter of type `Counter`. This includes a method that the constructor of the base class calls. An abstract method cannot be called. Call the method only where the class of the object is known not to have a subclass that overrides it, or give the subclass a method with another name.
+- **A field with the name of a field of the base class** is the same field. Its initializer runs after `super(...)` and replaces the value. Without an initializer, the field is `undefined` in a new object, and the methods that read it are [rejected](#set-a-field-before-you-read-it).
+- **Base classes that are not found** are rejected with `Cannot resolve Error, the base class of …`: built-in classes such as `Error` and `Array`, classes of packages, and expressions such as `mixin(Base)`.
+- **A class expression or a class in a function** that can extend a class with an `@invariant` stops the use of that invariant, with `Cannot use the invariant of Counter, because a class expression may extend Counter …`, unless all its members are static. Only the members of a class at the top level of a file are checked. Declare the subclass there, as in `class Stepper extends Counter { … }`.
+
+RattleScript looks for subclasses in the files that it checks and those that they import. A subclass in a file that only imports the checked one is not seen, so name that file in the check too. A check of a project without file names reads the files with a contract and those that they import, so it does not see a subclass in a file without a contract that none of them imports: it can override a method or break an inherited invariant, and the proofs of the base class do not hold for its objects.
+
+In a check of named files, a subclass needs a contract tag of its own, on the class or on one member. Without one it is reported as `Unsupported top-level class`, like any class without a contract.
+
+### Private fields and methods
+
+A field such as `#count` works like any other field, in TypeScript and in JavaScript, and so does a field with `private`. A contract and an invariant can name it:
+
+```ts
+export class Counter {
+  #n: bigint;
+  constructor() {
+    this.#n = 0n;
+  }
+  /** @ensures this.#n === k */
+  set(k: bigint): void {
+    this.#n = k;
+  }
+}
+```
+
+Another object of the class has the field too, as in `other.#n`, and it can be the receiver itself. A private method such as `#total()` is called like another method of the class. These are rejected: `#n in other`, static private members, a private setter, and a name such as `#n` that both a class and one of its base classes or subclasses declare, because an object then has two fields with that name. Give one of them another name.
 
 ### Objects of a class
 
@@ -450,11 +514,11 @@ A call such as `super.copy(source)` runs the method of the nearest base class th
 An object of a subclass can be passed, stored or returned where its base class is declared, as when `LineCurve.copy` passes a `LineCurve` to `Curve.copy`. It is rejected if:
 
 - The subclass overrides a method, getter or field that the code uses through the base class.
-- The subclass, the base class or a class between them has an `@invariant`. A subclass does not inherit the invariants of its base class.
+- The subclass, the base class or a class between them has an `@invariant`. The code would not check the invariants that the subclass adds.
 - The subclass or a class between them is in a file that the check does not search for overrides. Declare it in the checked file, or in one file with the base class and all classes above that.
 - They are the classes of the elements of two arrays. Arrays need the same class.
 
-A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. The class needs one constructor, no base class and `@param` types. RattleScript runs the constructor like a called method. The new object differs from every other object, the `@requires` of the constructor must hold for the arguments, and the class invariants must hold when the constructor returns. Reading a field that the object can lack is an error, as is `old(result.x)` for an object that did not exist on entry.
+A method can create an object with `new Point(x, y)`, or with `new this.constructor(x, y)` if no known class derives from its own. The class needs one constructor and `@param` types. RattleScript runs the constructor like a called method, and that of a [base class](#subclasses) where it calls `super(...)`. The new object differs from every other object, the `@requires` of the constructor must hold for the arguments, and the class invariants must hold when the constructor returns. Reading a field that the object can lack is an error, as is `old(result.x)` for an object that did not exist on entry.
 
 A parameter can have a new object as its default, as in `getPoint(t, target = new Point())`. The method is checked for any object of the class, and each call that omits the argument gets a new one. The default takes no arguments, and its constructor may only store literals and its own parameters, which need numeric defaults. The class cannot have a base class or an `@invariant`, and the method can use only the fields that the constructor or a property initializer sets.
 
@@ -591,7 +655,7 @@ Other ways to replace a built-in or a method, such as `target[key] = f`, are ass
 
 Annotate the accessor itself. A getter can use `@ensures Object.is(result, this.intensity * Math.PI)`. A setter takes a numeric parameter and specifies the updated field directly, for example `@ensures Object.is(this.intensity, power / Math.PI)`. Setters expose no `result`. RattleScript reports separate names such as `SpotLight.get.power` and `SpotLight.set.power`. A body can use the statements of a chainable method, such as constants, branches and field assignments, and it can write a field more than once. A setter needs no return. Other fields must be ordinary data properties.
 
-A field is a number unless its declaration says otherwise. Declare a flag with `/** @type {boolean} */` on the class field or on its constructor assignment. A getter can then use `@ensures result === this._reversedDepth`, and a setter can take `@param {boolean} value`. Booleans and numbers never mix: a getter documented as boolean that returns an undeclared field is rejected, as is storing a boolean in an undeclared field. Flags support `!`, `&&`, `||`, `===` and `!==`. A setter can guard a write, as in `if (value === true) this.version++;`. Specify both outcomes with `@ensures Object.is(this.version, value === true ? old(this.version) + 1 : old(this.version))`. Numbers compare with `<`, `>`, `<=`, `>=`, `===` and `!==` under binary64 rules, so a setter can count threshold crossings with `if (this._alphaTest > 0 !== value > 0) this.version++;` before `this._alphaTest = value;`. A later statement reads what an earlier one stored. Use `old(this._alphaTest)` for the entry value. Methods read and write declared boolean fields under the same rule. This does not model arbitrary property dispatch, proxies or chained accessors.
+A field is a number unless its declaration says otherwise. A field of type `bigint` holds an exact integer of any size, with the operators of a `bigint` in a function except `++` and `--`. Declare a flag with `/** @type {boolean} */` on the class field or on its constructor assignment. A getter can then use `@ensures result === this._reversedDepth`, and a setter can take `@param {boolean} value`. Booleans and numbers never mix: a getter documented as boolean that returns an undeclared field is rejected, as is storing a boolean in an undeclared field. Flags support `!`, `&&`, `||`, `===` and `!==`. A setter can guard a write, as in `if (value === true) this.version++;`. Specify both outcomes with `@ensures Object.is(this.version, value === true ? old(this.version) + 1 : old(this.version))`. Numbers compare with `<`, `>`, `<=`, `>=`, `===` and `!==` under binary64 rules, so a setter can count threshold crossings with `if (this._alphaTest > 0 !== value > 0) this.version++;` before `this._alphaTest = value;`. A later statement reads what an earlier one stored. Use `old(this._alphaTest)` for the entry value. Methods read and write declared boolean fields under the same rule. This does not model arbitrary property dispatch, proxies or chained accessors.
 
 An accessor can read through another object, as in `get count() { return this.data.count; }` with `@ensures Object.is(result, this.data.count)`. Declare the object field with a class type such as `/** @type {InterleavedBuffer} */`. The class must be in the same file or imported, or, with `--isolated`, in a sibling module of the same name. It must have no base class and must declare the field as data, with a class field or a top-level constructor assignment and no accessor or method of that name. Otherwise the read could call another getter, and RattleScript rejects it with `Delegated read`. Declared boolean fields of another object are not supported.
 
