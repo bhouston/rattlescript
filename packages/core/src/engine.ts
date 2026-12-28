@@ -2830,7 +2830,9 @@ class Execution {
               hint: e.hint,
               formula: path.and(safe(z).not()),
             });
-            return { sort: 'number', original: value, z, negativeZero };
+            // Keep the exact sum for the sign test of a later remainder.
+            // Reconstructing it from binary64 can exhaust the solver budget.
+            return { sort: 'number', z, negativeZero };
           }
           const product = source.sort === 'float64' && !this.quantifierDepth ? source.floorProduct : undefined;
           const guard =
@@ -4883,8 +4885,11 @@ class Execution {
     this.evidence = evidence;
     this.words = this.usesWords(fn);
     this.imagined = !!(fn.lemma || fn.spec);
+    let remainder = false;
     dependencies(fn, (e) => {
       if (e.kind === 'date' && e.of === 'own') this.wholeTimes = true;
+      if (e.kind === 'convert' && e.target === 'float64' && e.operand.kind === 'binary' && e.operand.op === '%')
+        remainder = true;
     });
     let path = this.ctx.Bool.val(true);
     // What the type alone says about each parameter.
@@ -4941,8 +4946,8 @@ class Execution {
         path = path.and(facts);
         return coll;
       }
-      // Time values are integers for the solver, which is slow to find the integer of a binary64 value.
-      if (sort === 'float64' && this.wholeTimes && this.integers.allowed && isWhole(fn.requires, name)) {
+      // Keep explicitly guarded integers exact when reasoning about dates or integer remainders.
+      if (sort === 'float64' && (this.wholeTimes || remainder) && this.integers.allowed && isWhole(fn.requires, name)) {
         this.integers.used = true;
         const integer = this.symbol('number', symbol) as IntegerTerm;
         narrow(safe(integer.z));

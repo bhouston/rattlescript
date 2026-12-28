@@ -701,6 +701,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     (child) => lowering.condition(child, scope, mode),
     fail,
     !mode.inContract && !mode.quantified && !mode.inCallback,
+    lowering.fn.requires,
   );
   if (simple) return simple;
   const string = text(lowering, node, scope, mode);
