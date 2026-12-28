@@ -101,11 +101,21 @@ test('a long array caps the listed cells with an ellipsis', async () => {
 });
 
 test('array literals in models replay element by element', () => {
-  expect(literal('bigint[]', '[1, -2]')).toBe('[1n, -2n]');
-  expect(literal('number[]', '[]')).toBe('[]');
-  expect(literal('number[]', '[1.5, NaN]')).toBe('[1.5, NaN]');
+  const strings = ['a, b', 'c"d', 'back\\slash'];
+  expect(
+    literal(
+      'string[]',
+      JSON.stringify(strings),
+      strings.map((s) => JSON.stringify(s)),
+    ),
+  ).toBe('[' + strings.map((s) => JSON.stringify(s)).join(', ') + ']');
+  expect(literal('float64[]', '[-0, Infinity]', ['-0', 'Infinity'])).toBe('[-0, Infinity]');
+  expect(literal('string[]', '["partial"]')).toBeUndefined();
+  expect(literal('bigint[]', '[1, -2]', ['1', '-2'])).toBe('[1n, -2n]');
+  expect(literal('number[]', '[]', [])).toBe('[]');
+  expect(literal('number[]', '[1.5, NaN]', ['1.5', 'NaN'])).toBe('[1.5, NaN]');
   expect(literal('number[]', '1')).toBeUndefined();
-  expect(literal('bigint[]', '[x]')).toBeUndefined();
+  expect(literal('bigint[]', '[x]', ['x'])).toBeUndefined();
 });
 
 test('loop state omits mutable local arrays', async () => {
