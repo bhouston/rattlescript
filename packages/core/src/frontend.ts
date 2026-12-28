@@ -350,7 +350,7 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
 }
 
 /** Whether evaluating a value creates a function or class that could be checked if it were declared as one. */
-function createsFunction(value: ts.Expression | undefined): boolean {
+export function createsFunction(value: ts.Expression | undefined): boolean {
   if (!value) return false;
   if (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) || ts.isSatisfiesExpression(value))
     return createsFunction(value.expression);
@@ -2160,6 +2160,7 @@ export function lower(
             unread.add(file);
             owner = '';
             if (ts.isEnumDeclaration(node) && !contracted(node, checker)) return;
+            if (ts.isExportAssignment(node) && createsFunction(node.expression)) skipped++;
             // There is nothing to add a contract to.
             if (
               ts.isClassDeclaration(node) &&

@@ -18,7 +18,7 @@ import {
   urlPaths,
   urlScripts,
 } from './extensions.js';
-import { contracted, lower, uncheckedUses } from './frontend.js';
+import { contracted, createsFunction, lower, uncheckedUses } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
 import { sourceProgram } from './class-types.js';
 import type { CheckedSignature } from './lowering.js';
@@ -59,16 +59,20 @@ interface Collectors {
 }
 type SkipReason = { diagnostic: number; reason: string };
 
-// Count declarations in a rejected group, including arrows that lowering does
-// not support. Nested functions and class methods have their own check paths.
-function topLevelFunctions(source: ts.SourceFile): number {
+// Rejected groups check class methods separately. In skipped project files
+// the class pass never runs, so count their concrete methods here too.
+function countFunctions(source: ts.SourceFile, includeMethods: boolean): number {
   let count = 0;
   for (const node of source.statements) {
     if (ts.isFunctionDeclaration(node) && node.body) count++;
-    else if (ts.isVariableStatement(node))
-      count += node.declarationList.declarations.filter(
-        (d) => d.initializer && ts.isArrowFunction(d.initializer),
-      ).length;
+    else if (ts.isVariableStatement(node)) {
+      for (const { initializer } of node.declarationList.declarations) if (createsFunction(initializer)) count++;
+    } else if (ts.isExportAssignment(node) && createsFunction(node.expression)) {
+      count++;
+    } else if (includeMethods && ts.isClassDeclaration(node)) {
+      for (const member of node.members)
+        if ((ts.isMethodDeclaration(member) || ts.isAccessor(member)) && member.body) count++;
+    }
   }
   return count;
 }
@@ -503,7 +507,7 @@ async function checkGroup(
     failures: [],
     unchecked: files.reduce((sum, file) => {
       const source = rejectedSources.get(file) ?? program.getSourceFile(file);
-      return sum + (source ? topLevelFunctions(source) : 0);
+      return sum + (source ? countFunctions(source, false) : 0);
     }, 0),
     withoutContract: 0,
     uncheckedCalls: [],
@@ -785,7 +789,8 @@ async function checkProgram(
     proposal,
     kinds,
     firstCase = 0,
-  }: { classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
+    countSkipped = false,
+  }: { countSkipped?: boolean; classes?: ClassInputs; proposal?: string; kinds?: boolean; firstCase?: number },
 ): Promise<Checked> {
   const { pass, tests } = collectors;
   const describe = !!(collectors.assumptions ?? collectors.evidence);
@@ -892,10 +897,12 @@ async function checkProgram(
   }
   // A file that imports several independent groups should be visited just once.
   const targets = new Set(groups.flatMap((group) => [...(group.preconditionTargets ?? [])]));
-  if (targets.size) {
+  if (targets.size || (countSkipped && config.otherFiles?.length)) {
     const provedFiles = new Set(sourcesOf(checked));
     const skipped = [...new Set(sourcesOf(config.otherFiles ?? []))].filter((source) => !provedFiles.has(source));
-    for (const call of uncheckedUses(skipped, loaded.checker, targets)) result.uncheckedCalls.push(call);
+    if (countSkipped) for (const file of skipped) result.unchecked += countFunctions(file, true);
+    if (targets.size)
+      for (const call of uncheckedUses(skipped, loaded.checker, targets)) result.uncheckedCalls.push(call);
   }
   const found = [...loaded.diagnostics, ...groups.flatMap((group) => group.diagnostics)];
   // These have positions in the original source already.
@@ -1314,6 +1321,7 @@ export async function analyze(
     checked,
     ...found
   } = await checkProgram(paths, checkSettings(config), collectors, {
+    countSkipped: !build && !config.isolated,
     proposal,
     kinds,
   });

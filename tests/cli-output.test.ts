@@ -305,6 +305,38 @@ export function other(): number { return 2; }`,
   expect(run('0')).toMatchObject({ status: 1, output: 'verified=0\ntrusted=0\nchecked=1\ncoverage=0\n' });
 }, 60000);
 
+test('moving an unverified function to a separate project file cannot bypass the threshold', () => {
+  const cwd = project('split-coverage', {
+    'tsconfig.json': '{"compilerOptions":{"strict":true,"target":"es2022","types":[]}}',
+    'main.ts': source('1n'),
+    'unrelated.ts': 'export function other() { return 2n; }',
+    'main.test.ts': 'export function testOnly() { return 3n; }',
+  });
+  const run = (...files: string[]) =>
+    spawnSync(process.execPath, [...cli, 'check', '--format', 'github', ...files], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, RTS_MINIMUM_COVERAGE: '100', GITHUB_OUTPUT: '', GITHUB_STEP_SUMMARY: '' },
+    });
+  expect(run()).toMatchObject({ status: 1, stdout: expect.stringContaining('1 skipped. Verified coverage 50%') });
+  expect(run('main.ts')).toMatchObject({ status: 0, stdout: expect.stringContaining('Verified coverage 100%') });
+  writeFileSync(join(cwd, 'unrelated.ts'), 'export default (() => 1);');
+  writeFileSync(join(cwd, 'main.ts'), source('1n') + '\nexport default () => 2;');
+  expect(run()).toMatchObject({ status: 1, stdout: expect.stringContaining('2 skipped. Verified coverage 33.33%') });
+  writeFileSync(join(cwd, 'unrelated.ts'), 'const f = () => 1; export default f;');
+  expect(run()).toMatchObject({ status: 1, stdout: expect.stringContaining('2 skipped. Verified coverage 33.33%') });
+  writeFileSync(join(cwd, 'main.ts'), "import { helper } from './helper.js';\n" + source('helper()'));
+  writeFileSync(join(cwd, 'helper.ts'), 'export function helper() { return 1n; }');
+  writeFileSync(
+    join(cwd, 'unrelated.ts'),
+    'export const arrow = (() => 0), expr = function() {}; export class C { get x() {return 1;} f() {} }',
+  );
+  expect(run()).toMatchObject({
+    status: 1,
+    stdout: expect.stringContaining('2 checked, 4 skipped. Verified coverage 33.33%'),
+  });
+}, 60000);
+
 test('a project without null checks gets a warning', () => {
   const run = (name: string, options: string, ...args: string[]) => {
     const cwd = project(name, {

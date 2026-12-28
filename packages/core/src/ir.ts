@@ -753,7 +753,7 @@ export interface Report {
   diagnostics: Diagnostic[];
   /** The names in `verified` whose code can throw, itself or in a call. Their postconditions hold whenever they return. */
   mayThrow?: string[];
-  /** Top-level functions that were not checked: components without a contract, and all of a module group that could not be checked. */
+  /** Functions and methods skipped in other project files, components without a contract and functions in rejected groups. */
   unchecked?: number;
   /** With `contractsOnly`, how many functions have no contract, are not needed by one that has, and were not checked. */
   withoutContract?: number;
