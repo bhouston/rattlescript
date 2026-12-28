@@ -4,7 +4,7 @@ title: Case studies
 
 # Case studies
 
-Each study adds contracts to code that was not written for a verifier, and reports two results: how much of the code verifies, and which bugs the work found. Each page has the same form: how RattleScript was integrated, what it verified, the bugs, or two or three of them, each with the contract, the error and the correct behavior, and where the contracts and fixes are.
+How much of a project can we verify, and which bugs do we find along the way? We checked the projects below with [RattleScript 0.0.18](https://github.com/bhouston/rattlescript/releases/tag/v0.0.18). The studies distinguish failures of a contract from bugs we reproduced while reading or testing the surrounding code. Checkout is a worked example with planted bugs.
 
 | Project                                                | How it was integrated                                     | Verified                                    | Bugs found                                                                                                                                                  |
 | ------------------------------------------------------ | --------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,7 +25,7 @@ Each study adds contracts to code that was not written for a verifier, and repor
 | [fastify-file-router](ci.md#fastify-file-router)       | JSDoc in CI                                               | 8 of 30 functions                           | Excluded routes could be registered. Mounts gained a second slash.                                                                                          |
 | [jest-gpu](ci.md#jest-gpu)                             | JSDoc in CI                                               | 3 of 26 functions                           | An unmap failure leaked a staging buffer.                                                                                                                   |
 | [tanstack-router-ga4](ci.md#tanstack-router-ga4)       | JSDoc in CI                                               | 4 of 11 functions                           | Page views could reach a previously configured stream.                                                                                                      |
-| [RattleScript](ci.md#rattlescripts-own-coverage-check) | Self-check in CI                                          | 33 of 1,754 declarations                    | Moving an unverified function could raise coverage to 100%.                                                                                                 |
+| [RattleScript](ci.md#rattlescripts-own-coverage-check) | Self-check in CI                                          | 33 of 1,799 declarations                    | Moving an unverified function could raise coverage to 100%.                                                                                                 |
 | [Checkout](checkout.md)                                | Five functions written for this site, with contracts      | 5 of 5 functions                            | 5 that we planted. A worked example, not someone else's code                                                                                                |
 
 The Three.js results are called findings on their page, because the maintainers of Three.js may not consider each case a bug. The projects from date-fns through Recharts share [one page](open-source.md): together, 530 of their 5,500 functions verify.
@@ -48,5 +48,5 @@ Each page has the call to run.
 
 The [inventories](inventories.md) hold the tables behind these studies, and two smaller checks:
 
-- [A fixed sample](inventories.md#a-fixed-sample). Twelve functions from d3-ease, simple-statistics and lodash-es, chosen before we looked at their implementations. Seven verified, four used unsupported constructs, and the study found no new bugs in these packages.
-- [RattleScript itself](inventories.md#checking-its-own-helpers). The earlier v0.0.11 inventory counted 27 proofs among 1,148 declarations.
+- [A fixed sample](inventories.md#a-fixed-sample). Twelve functions from d3-ease, simple-statistics and lodash-es, chosen before we looked at their implementations. Seven verified under the original protocol. In [a second pass](inventories.md#a-second-pass-with-stronger-contracts), eleven verified with extra annotations and the default numeric mode.
+- [RattleScript itself](inventories.md#checking-its-own-helpers). The 33 proofs contain 163 goals, including 50 with independently checked arithmetic certificates.

@@ -9,7 +9,7 @@ Checkout is a worked example, not someone else's project. We wrote five short fu
 - **Verified:** all five functions, in their fixed versions.
 - **Found:** the five bugs that we planted, each with an input that shows it. This study found no bug in anyone else's code, because it checked none.
 
-**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract. The counterexamples on this page are real output from RattleScript 0.0.11.
+**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract. The counterexamples on this page are real output from RattleScript 0.0.18.
 
 ## How it was integrated
 
@@ -267,5 +267,9 @@ The proofs cover every permitted input, not a sample, under the [stated model an
 - **These bugs are not beyond testing.** One more well-chosen test would catch each of them, and so might a property-based test. The contract saves you from having to think of the input.
 - **A proof is only as good as its contract.** A function that must only return at least zero could always return zero. `rts check --review` looks for [simple replacements like that](../diagnostics.md#check-whether-a-contract-permits-a-simpler-implementation).
 - **Only these functions are covered.** `discountShare` rounds each share down, so the shares can add up to less than the discount. Its contract says nothing about who gets the leftover cents. Databases, currencies, concurrent requests and unverified callers are also outside the proof.
+
+From `examples/checkout`, run `rts check --require-clause-coverage --json checkout.js split.ts`. The [clause report](../diagnostics.md#find-clauses-that-did-not-get-a-proof) lists 13 proved postconditions and six preconditions that callers must meet.
+
+After reviewing the examples, try `rts replay failing/*.js failing/split.ts`. [Replay](../cli-guide.md#replay-a-counterexample) executes code in Node. It confirms the percentage, refund and reservation failures. It skips the division by zero and the predicate on the two fields of the split result. All five still fail the static check.
 
 The [test for this page](https://github.com/bhouston/rattlescript/blob/main/tests/checkout-example.test.ts) runs the unit tests above against both versions, and checks that each buggy version fails at the contract shown.

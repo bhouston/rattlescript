@@ -234,7 +234,7 @@ Five more functions pass the built-in checks without a contract of their own. Th
 
 ## A fixed sample
 
-To avoid picking only code that works, we chose twelve functions from three npm packages before looking at their implementations. The function bodies are unchanged copies of the published source. The results are from RattleScript 0.0.11.
+To avoid picking only code that works, we chose twelve functions from three npm packages before looking at their implementations. The function bodies are unchanged copies of the published source. RattleScript 0.0.18 reproduced the original 0.0.11 results with the same contracts and `--float64` setting.
 
 | Package                 | Selected | Verified | Unsupported | No contract |
 | ----------------------- | -------: | -------: | ----------: | ----------: |
@@ -249,10 +249,69 @@ The most common blocker was array parameters in `float64` mode, the mode the stu
 
 Twelve functions are too few to estimate how much of a package RattleScript can handle. The [full report](https://github.com/bhouston/rattlescript/blob/main/studies/libraries/README.md) has the protocol, every blocker and the commands to rerun it.
 
+### A second pass with stronger contracts
+
+**11 of the same 12 bodies verify** in the default numeric mode with extra annotations. The original count above stays separate because this pass changes both the mode and the specifications. `quadInOut` still uses the value of `t *= 2` inside a comparison.
+
+To reproduce the second pass, copy [the twelve excerpts](https://github.com/bhouston/rattlescript/tree/v0.0.18/studies/libraries/samples) to a new directory. Keep their executable code intact. Make these four changes to comments and run `rts check *.js` there.
+
+**`min` and `max`.** In `min.js`, replace the two contract tags below the types and put the second comment immediately before the `for` loop. The minimum must be a lower bound and must occur in the array. The loop proves both facts for the prefix it has visited.
+
+```js
+// Replace @requires and @ensures in the function's JSDoc.
+/**
+ * @requires x.length > 0 && x.every(v => !Number.isNaN(v))
+ * @ensures x.every(v => result <= v) && x.some(v => result === v)
+ */
+
+// Before the loop
+/** @invariant 1 <= i && i <= x.length
+ * @invariant forall(0, i, j => value <= x[j])
+ * @invariant exists(0, i, j => value === x[j]) */
+```
+
+In `max.js`, use the same annotations with `result >= v` and `value >= x[j]`. Keep the index bounds unchanged. These guarantees apply to every nonempty dense number array without `NaN`. The original contracts covered only `[3, -2]`.
+
+**`sumSimple`.** Replace the two contract tags as shown. Type the accumulator as a JavaScript number and describe the three possible positions of the loop. The initial zero matters for signed zero. `Object.is` distinguishes the zeros and accepts matching `NaN` results.
+
+```js
+/**
+ * @requires x.length === 2
+ * @ensures Object.is(result, (0 + x[0]) + x[1])
+ */
+
+// Before let value = 0
+/** @type {number} */
+
+// Before the loop
+/** @invariant 0 <= i && i <= x.length && Object.is(value, i === 0 ? 0 : i === 1 ? 0 + x[0] : (0 + x[0]) + x[1]) */
+```
+
+**`isNil`.** Give the previously unannotated function a contract for numbers and the two missing values.
+
+```js
+/**
+ * @param {number|null|undefined} value
+ * @returns {boolean}
+ * @ensures result === (value === null || value === undefined)
+ */
+```
+
+We also reversed the comparison in each extremum, changed addition to subtraction in `sumSimple` and changed `==` to `!=` in `isNil`. All four changes failed verification. The three loops failed to preserve an invariant. `isNil` failed its postcondition.
+
+### What the original tests missed
+
+We tried a stronger guarantee on the private `sign` helper from simple-statistics. Add `@ensures result !== 1 || x > 0` to its comment and check the file. RattleScript reports `x = NaN, $result = 1`. Node confirms it. Both `NaN < 0` and `NaN === 0` are false, so execution reaches the positive branch. The [upstream description](https://unpkg.com/simple-statistics@7.8.8/src/sign.js) specifies real inputs, so this is a boundary of the guarantee. We did not count it as a library bug.
+
+Two other checks can be strengthened without restricting the input to a few examples. In separate copies, keep the return types and replace the original requirements and guarantees with these:
+
+- **`linear`** verifies `@ensures Object.is(result, t)` for every number, including `NaN` and negative zero.
+- **`defaultTo`** with `@param {number|null|undefined} value` and a numeric fallback verifies `@ensures Object.is(result, value === null || value === undefined || Number.isNaN(value) ? defaultValue : value)`.
+
 ## Checking its own helpers
 
-CI runs RattleScript on some of its own production code: interval arithmetic, range checks, time budgets and `float32` rounding. At tag [v0.0.11](https://github.com/bhouston/rattlescript/tree/v0.0.11), it verifies 22 of 1,125 declarations in the core package and 5 of 23 in the CLI.
+CI runs RattleScript on some of its own production code: interval arithmetic, range checks, time budgets and `float32` rounding. At tag [v0.0.18](https://github.com/bhouston/rattlescript/tree/v0.0.18), it verifies 28 of 1,774 declarations in the core package and 5 of 25 in the CLI.
 
-Those 27 proofs contain 135 separate goals. For 50 of them, a second checker confirmed a linear arithmetic certificate, so they do not rest on the solver's answer alone. A further 7 only needed one valid input, which was replayed independently. The other 78 rely on the solver.
+Those 33 proofs contain 163 separate goals. For 50 of them, a second checker confirmed a linear arithmetic certificate, so they do not rest on the solver's answer alone. A further 7 only needed one valid input, which was replayed independently. The other 106 rely on the solver.
 
 This does not verify RattleScript. The parser, the translation to solver queries, the compiler and the rest of the certificate checker are trusted. [How verification works](https://github.com/bhouston/rattlescript/blob/main/docs/engineering-notes.md#how-rattlescript-checks-its-own-arithmetic) explains the self-check. Run it from a checkout with `pnpm check:core`.
