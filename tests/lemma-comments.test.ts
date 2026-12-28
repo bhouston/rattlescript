@@ -80,7 +80,7 @@ test('a lemma proves what the solver does not find alone', async () => {
   expect(await check(spread(use))).toMatchObject({ verified: ['ordered', 'spread'], problems: [] });
   const alone = await check(spread(''));
   expect(alone.verified).toEqual(['ordered']);
-  expect(alone.problems.join()).toMatch(/^14:13 Inconclusive solver result for Postcondition failed/);
+  expect(alone.problems.join()).toMatch(/^14:13 Inconclusive solver result for unproved postcondition/);
 }, 120_000);
 
 test('a JavaScript file states and uses a lemma', async () => {

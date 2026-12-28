@@ -74,7 +74,7 @@ const heavy = (name: string) => `/** @param {float64} a
 export function ${name}(a, b, c) { return a * (1 / (Math.sqrt(a * a + b * b + c * c) || 1)); }
 `;
 const exhausted =
-  'Inconclusive solver result for Postcondition failed. The solver ran out of memory while checking heavy. A smaller function may help';
+  'Inconclusive solver result for unproved postcondition. The solver ran out of memory while checking heavy. A smaller function may help';
 
 test('running out of memory leaves one function inconclusive and keeps the other results', async () => {
   const file = save(

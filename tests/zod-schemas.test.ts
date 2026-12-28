@@ -234,7 +234,7 @@ export function shadowed(input: unknown, order: number): number {
   expect(verified.toSorted()).toEqual(['caught', 'shadowed']);
   expect(messages.map((message) => message.split('.')[0])).toEqual([
     'Postcondition failed',
-    expect.stringMatching(/^(?:Postcondition failed|Inconclusive solver result for Postcondition failed)$/),
+    expect.stringMatching(/^(?:Postcondition failed|Inconclusive solver result for unproved postcondition)$/),
   ]);
   // Zod throws for an input that breaks a rule.
   const Order = zod4.object({ total: zod4.number().positive(), quantity: zod4.number().int().min(1) });

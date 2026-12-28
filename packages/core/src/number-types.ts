@@ -80,10 +80,15 @@ export function wholeType(name: string, requires: Expr[]): string | undefined {
 }
 
 /** For a check without an answer: a type can be easier to prove than the same fact in a precondition. */
-export function suggestWhole({ params, requires }: Fn): string | undefined {
+export function suggestWhole({ params, requires, loc }: Fn): string | undefined {
   for (const { name, sort } of params) {
     const type = sort === 'float64' ? wholeType(name, requires) : undefined;
-    if (type) return `The preconditions say that ${name} is whole. Declare it as ${type}, which can be easier to prove`;
+    if (type) {
+      const syntax = /\.[cm]?tsx?$/i.test(loc.file)
+        ? `. Use import type { ${type} } from '@rattlescript/core' and write ${name}: ${type}`
+        : '';
+      return `The preconditions say that ${name} is whole. Declare it as ${type}, which can be easier to prove${syntax}`;
+    }
   }
   return undefined;
 }

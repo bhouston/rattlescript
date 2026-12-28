@@ -333,7 +333,7 @@ describe('a string that is too long', () => {
     );
     expect(verified).toEqual(['size', 'runs', 'kept']);
     expect(messages).toEqual([
-      expect.stringMatching(/^Inconclusive solver result for Postcondition failed/),
+      expect.stringMatching(/^Inconclusive solver result for unproved postcondition/),
       expect.stringMatching(/^Only code that runs can call size, which throws/),
     ]);
   });

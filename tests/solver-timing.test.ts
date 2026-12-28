@@ -125,7 +125,7 @@ test('a resource limit stops the same query at the same step whatever ran before
   const first = await trace({ queryResourceLimit: 200000 });
   expect(first.report.verified).toEqual([]);
   expect(first.report.diagnostics.map((d) => d.message)).toEqual([
-    'Inconclusive solver result for Postcondition failed. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help',
+    'Inconclusive solver result for unproved postcondition. The solver reached its resource limit, so the same run gives the same answer. Tighter bounds may help',
   ]);
   expect(first.main).toMatchObject({ outcome: 'unknown', resourceLimit: 200000, resources: 200000 });
   // The context counts every query, but each check has its own limit.
@@ -139,7 +139,7 @@ test('the time limit is reported separately from the resource limit', async () =
   const { report, main } = await trace({ queryResourceLimit: 2147483647, queryTimeoutMs: 50 });
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.message)).toEqual([
-    'Inconclusive solver result for Postcondition failed. The solver used its processor time before its resource limit. Tighter bounds may help',
+    'Inconclusive solver result for unproved postcondition. The solver used its processor time before its resource limit. Tighter bounds may help',
   ]);
   expect(main.outcome).toBe('unknown');
   expect(main.resources).toBeLessThan(main.resourceLimit);
@@ -309,7 +309,9 @@ export function one(): int { return pick(some()); }`,
   const { diagnostics } = await verify([file], { queryResourceLimit: 100_000, onQuery: (event) => events.push(event) });
   expect(events).toContainEqual(expect.objectContaining({ strategy: 'retry', outcome: 'sat' }));
   expect(diagnostics).toEqual([
-    expect.objectContaining({ message: expect.stringMatching(/^Inconclusive solver result for Postcondition failed/) }),
+    expect.objectContaining({
+      message: expect.stringMatching(/^Inconclusive solver result for unproved postcondition/),
+    }),
   ]);
   expect(diagnostics[0]).not.toHaveProperty('counterexample');
 });

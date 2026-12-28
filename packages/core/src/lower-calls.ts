@@ -4,6 +4,7 @@ import { declared, holdsAny, primitive, scalarAnnotation } from './declared-sort
 import { errorChecks } from './error-budget.js';
 import { canRunFirst } from './evaluation-order.js';
 import { parameterCall } from './function-parameters.js';
+import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue } from './inner-functions.js';
 import { functionArgument } from './local-functions.js';
@@ -250,17 +251,47 @@ function arrayFact(lowering: Lowering, node: ts.CallExpression, op: string, scop
   };
 }
 
-/** The parameters that a precondition `uintRange(p, n)` makes integers. */
+/** Recognize uintRange and its explicit equivalent in a conjunction of entry requirements. */
 export function rangedParameters(node: CheckedFunction, checker: ts.TypeChecker) {
-  const found = new Set<ts.Node | undefined>();
+  const found = new Set<ts.Node>();
+  const safe = new Set<ts.Node>();
+  const lower = new Set<ts.Node>();
+  const upper = new Set<ts.Node>();
+  const record = (set: Set<ts.Node>, arg: ts.Expression | undefined) => {
+    const binding = arg && ts.isIdentifier(arg) && checker.getSymbolAtLocation(arg)?.valueDeclaration;
+    if (binding) set.add(binding);
+  };
+  const read = (clause: ts.Expression): void => {
+    if (ts.isParenthesizedExpression(clause)) return read(clause.expression);
+    if (ts.isBinaryExpression(clause)) {
+      const { left, right, operatorToken } = clause;
+      if (operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+        read(left);
+        read(right);
+      }
+      if (!ts.isNumericLiteral(right) || !Number.isSafeInteger(Number(right.text))) return;
+      if (operatorToken.kind === ts.SyntaxKind.GreaterThanEqualsToken && Number(right.text) === 0) record(lower, left);
+      if (operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken) record(upper, left);
+    }
+    if (!ts.isCallExpression(clause)) return;
+    const [arg] = clause.arguments;
+    if (marker(checker, clause) === 'uintRange') record(found, arg);
+    const access = clause.expression;
+    if (
+      ts.isPropertyAccessExpression(access) &&
+      access.name.text === 'isSafeInteger' &&
+      ts.isIdentifier(access.expression) &&
+      access.expression.text === 'Number' &&
+      builtIn(checker.getSymbolAtLocation(access.expression)?.valueDeclaration)
+    )
+      record(safe, arg);
+  };
   for (const stmt of ts.isBlock(node.body!) ? node.body.statements : []) {
     if (!ts.isExpressionStatement(stmt) || !ts.isCallExpression(stmt.expression)) break;
     const [clause] = stmt.expression.arguments;
-    if (marker(checker, stmt.expression) !== 'requires' || !clause || !ts.isCallExpression(clause)) continue;
-    const [arg] = clause.arguments;
-    if (marker(checker, clause) === 'uintRange' && arg) found.add(checker.getSymbolAtLocation(arg)?.valueDeclaration);
+    if (marker(checker, stmt.expression) === 'requires' && clause) read(clause);
   }
-  return node.parameters.filter((p) => found.has(p));
+  return node.parameters.filter((p) => found.has(p) || (safe.has(p) && lower.has(p) && upper.has(p)));
 }
 
 // A call of the callback parameter.

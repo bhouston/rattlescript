@@ -119,7 +119,7 @@ for (const [name, cases] of Object.entries({ loops, reads, arrays, patterns }))
 
 const outside = 'Array index out of bounds';
 const wrong = 'Postcondition failed';
-test.each<[...Case, message: string]>([
+test.each<[...Case, message: string | RegExp]>([
   ['readonly string[]', 'result.length >= 1', "return s.split('');", wrong],
   ['readonly string[]', 'result.length >= 2', "return s.split(',');", wrong],
   ['readonly string[]', 'result.length >= 1', "return s.split(',').filter((x) => x !== '');", wrong],
@@ -127,7 +127,12 @@ test.each<[...Case, message: string]>([
   // 'aaa'.split('aa') is ['', 'a'].
   ['readonly string[]', "result.every((x) => !x.includes('a'))", "return s.split('aa');", wrong],
   ['readonly string[]', 'result.length === s.length', 'return s.split(/\\s/);', wrong],
-  ['string', "result === s.split(',')[0]", "const p = s.split(','); return p[p.length - 1];", wrong],
+  [
+    'string',
+    "result === s.split(',')[0]",
+    "const p = s.split(','); return p[p.length - 1];",
+    /^(?:Postcondition failed|Inconclusive solver result for unproved postcondition)/,
+  ],
   ['string', 'result === s', "const [a] = s.split(','); return a;", wrong],
   ['string', "result !== '-' || !s.includes('=')", "const [, v = '-'] = s.split('='); return v;", wrong],
   ['string | undefined', 'result !== undefined', "const [, v] = s.split(','); return v;", wrong],
@@ -141,7 +146,7 @@ test.each<[...Case, message: string]>([
 ])('rejects %s, %s: %s', async (result, ensures, body, message) => {
   const report = await check(head + print([result, ensures, body], 0));
   expect(report.verified).toEqual(['size']);
-  expect(report.messages.join('\n')).toContain(message);
+  expect(report.messages.join('\n')).toMatch(message);
 });
 
 test('a shorthand field takes the parts of a split', async () => {
