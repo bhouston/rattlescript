@@ -11,6 +11,7 @@
   border-top: 1px solid var(--ifm-color-emphasis-300);
 }
 .page h2 {
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 1rem);
   font-size: clamp(1.6rem, 3vw, 2.1rem);
   letter-spacing: -0.03em;
 }
