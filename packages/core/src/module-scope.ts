@@ -40,10 +40,54 @@ export function namedConstant(node: ts.Node, checker: ts.TypeChecker, constants:
   return declaration && constants.has(declaration) ? (declaration as ts.VariableDeclaration) : undefined;
 }
 
+// Resolve only numeric literals. A literal *type* can lie (a cast or a declaration
+// file), and running arbitrary expressions here would bypass the numeric policy.
+function moduleTable(
+  d: ts.VariableDeclaration,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  files?: ReadonlySet<ts.SourceFile>,
+) {
+  return tableOf(d, (key) => {
+    let value = unwrap(key);
+    if (ts.isIdentifier(value)) {
+      const declaration = resolveSymbol(value, checker)?.valueDeclaration;
+      if (
+        !declaration ||
+        !ts.isVariableDeclaration(declaration) ||
+        !ts.isIdentifier(declaration.name) ||
+        !declaration.initializer ||
+        !(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)
+      )
+        return;
+      // Imports can precede their source file in the project file list.
+      const source = declaration.getSourceFile();
+      if (
+        !constants.has(declaration) &&
+        !(
+          files?.has(source) &&
+          source !== d.getSourceFile() &&
+          !source.isDeclarationFile &&
+          ts.isSourceFile(declaration.parent.parent.parent) &&
+          !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient)
+        )
+      )
+        return;
+      value = unwrap(declaration.initializer);
+    }
+    const negative =
+      ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.MinusToken ? value.operand : undefined;
+    const digits = negative ?? value;
+    if (!ts.isNumericLiteral(digits)) return;
+    const n = Number(digits.text);
+    return Number.isSafeInteger(n) ? String(negative ? -n : n) : undefined;
+  });
+}
+
 /** The contents of a constant that is a lookup table. */
 export function constantTable(node: ts.Node, checker: ts.TypeChecker, constants: Constants): Table | undefined {
   const d = namedConstant(node, checker, constants);
-  const table = d && tableOf(d);
+  const table = d && moduleTable(d, checker, constants);
   return typeof table === 'object' ? table : undefined;
 }
 
@@ -160,7 +204,8 @@ export function moduleValue(
   if (problem) return problem;
   const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostConstantType(statement);
   if (lost) return lost;
-  const table = kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && tableOf(declaration);
+  const table =
+    kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && moduleTable(declaration, checker, constants);
   const regex = isRegex(declaration) && regexProblem(declaration as ts.VariableDeclaration, checker);
   if (regex) return regex;
   const contents = table && unknownTable(declaration as ts.VariableDeclaration, table, checker, constants);
@@ -460,6 +505,7 @@ export function constant(
   checker: ts.TypeChecker,
   constants: Constants,
   unknown: (d: ts.VariableDeclaration, reason: string) => void,
+  files?: ReadonlySet<ts.SourceFile>,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
@@ -467,7 +513,7 @@ export function constant(
     if (inertArrowBinding(d)) continue;
     const known = !!d.initializer && closed(d.initializer, checker, constants);
     const type = d.type ?? ts.getJSDocType(d);
-    const table = !known && tableOf(d);
+    const table = !known && moduleTable(d, checker, constants, files);
     if (kind === ts.NodeFlags.Let) {
       if (!ts.isIdentifier(d.name) || (d.initializer && !known))
         unknown(d, 'Top-level let bindings need an initializer without effects or exceptions');

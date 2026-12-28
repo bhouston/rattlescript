@@ -470,6 +470,31 @@ const unknownType = (reason: () => string): Distrust =>
     { last: true as const },
   );
 
+function canonicalInferredType(type: string) {
+  const file = ts.createSourceFile('type.ts', 'type T = ' + type, ts.ScriptTarget.Latest);
+  const ranges: [number, number, string][] = [];
+  visitAll(file, (node) => {
+    if (ts.isUnionTypeNode(node) && node.types.every(ts.isLiteralTypeNode))
+      ranges.push([
+        node.getStart(file),
+        node.end,
+        node.types
+          .map((t) => t.getText(file))
+          .toSorted()
+          .join(' | '),
+      ]);
+  });
+  return ranges.toReversed().reduce((s, [start, end, union]) => s.slice(0, start) + union + s.slice(end), file.text);
+}
+
+// Independent checkers can intern literals in different orders. Normalize only
+// literal unions, preserving all other syntax, including a possible undefined.
+export function sameInferredType(a: string, b: string | undefined): boolean {
+  if (a === b) return true;
+  if (!b || a.length !== b.length || !a.includes('|') || !b.includes('|')) return false;
+  return canonicalInferredType(a) === canonicalInferredType(b);
+}
+
 /** Each type that a statement gives to other code, as text: of its names, of the members of a class and of `typeof x`. */
 function givenTypes(statement: ts.Node, checker: ts.TypeChecker): [node: ts.Node, type: string][] {
   const found: [ts.Node, string][] = [];
@@ -621,7 +646,9 @@ export function untrustedStatements(
   }
   for (const statement of indexed ? files.flatMap((file) => [...file.statements]) : []) {
     const types = givenTypes(statement, checker);
-    const wrong = givenTypes(statement, indexed!).flatMap(([node, type], k) => (type === types[k]?.[1] ? [] : [node]));
+    const wrong = givenTypes(statement, indexed!).flatMap(([node, type], k) =>
+      sameInferredType(type, types[k]?.[1]) ? [] : [node],
+    );
     if (!wrong.length) continue;
     const distrust: Distrust = (name) => ({
       ...location(wrong[0]!),

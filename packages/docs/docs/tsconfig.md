@@ -189,7 +189,7 @@ These options are fixed, because proofs rely on them:
 
 A proof reads every type as `strict` does. In a project without `strictNullChecks`, `tsc` accepts `null` for a parameter `x: number`. No proof covers such a call. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on in the project, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
 
-With `noUncheckedIndexedAccess`, the type that TypeScript infers from a read such as `list[0]` includes `undefined`. RattleScript rejects a function that uses such an inferred type without the option on, as in `x: typeof first` after `const first = list[0]`, or a class with the field `first = list[0]`. Declare the type there. In code and contracts, `list[0]` has the type of an element, and RattleScript proves that the element exists.
+With `noUncheckedIndexedAccess`, the type that TypeScript infers from a read such as `list[0]` includes `undefined`. RattleScript rejects a function that uses such an inferred type without the option on, as in `x: typeof first` after `const first = list[0]`, or a class with the field `first = list[0]`. Declare the type there. A difference in the order of literal union members alone, such as `"lx" | "fc"` versus `"fc" | "lx"`, does not trigger this diagnostic. In code and contracts, `list[0]` has the type of an element, and RattleScript proves that the element exists.
 
 All other options have no effect. They fall into three groups:
 

@@ -981,6 +981,35 @@ function returnsNothing({ fn }: Lowering, loc: Location): Stmt {
 
 const errors = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
 
+function standardError(node: ts.Expression, checker: ts.TypeChecker) {
+  return (
+    ts.isIdentifier(node) && errors.includes(node.text) && builtIn(checker.getSymbolAtLocation(node)?.valueDeclaration)
+  );
+}
+
+// Only an empty, undecorated subclass has the inherited constructor and
+// no field initializers or other application code to run on the throw path.
+function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
+  const call = node.parent;
+  if (!ts.isNewExpression(call) || call.expression !== node || !ts.isThrowStatement(call.parent)) return;
+  const cls = resolveSymbol(node, checker)?.valueDeclaration;
+  if (
+    !cls ||
+    !ts.isClassDeclaration(cls) ||
+    !cls.name ||
+    !ts.isSourceFile(cls.parent) ||
+    cls.parent.isDeclarationFile ||
+    cls.members.length ||
+    ts.getDecorators(cls)?.length ||
+    cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
+  )
+    return;
+  const base = cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  if (!base || !standardError(base, checker)) return;
+  if (foreignWrites(cls.parent).bindings.has(cls.name.text)) return;
+  return cls;
+}
+
 function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt {
   const { checker, fn } = lowering;
   if (fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
@@ -991,8 +1020,7 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
   if (
     !ts.isNewExpression(error) ||
     !ts.isIdentifier(error.expression) ||
-    !errors.includes(error.expression.text) ||
-    !builtIn(checker.getSymbolAtLocation(error.expression)?.valueDeclaration) ||
+    !(standardError(error.expression, checker) || inheritedError(error.expression, checker)) ||
     others.length ||
     (message && ts.isSpreadElement(message))
   )
@@ -1888,6 +1916,7 @@ export function lower(
   // Constants first, so a default can name one declared later in the file.
   // Any other value is an error only where a function uses it. In a .rts file every declaration has to be supported.
   const constants: Constants = new Set();
+  const files = new Set(sources);
   let skipped = 0;
   // Files with code that this check does not read.
   const unread = new Set<ts.SourceFile>();
@@ -1895,17 +1924,23 @@ export function lower(
     for (const node of file.statements)
       if (ts.isVariableStatement(node)) {
         const unknown = new Set<ts.Node>();
-        constant(node, checker, constants, (d, reason) => {
-          unknown.add(d);
-          attempt(() => {
-            if (isNative(file)) fail(d, reason);
-            owner = '';
-            if (contracted(d, checker))
-              fail(d, 'Contracts are unsupported here. Declare a function, or a const with an arrow function');
-            if (d.initializer) unread.add(file);
-            if (createsFunction(d.initializer)) skipped++;
-          });
-        });
+        constant(
+          node,
+          checker,
+          constants,
+          (d, reason) => {
+            unknown.add(d);
+            attempt(() => {
+              if (isNative(file)) fail(d, reason);
+              owner = '';
+              if (contracted(d, checker))
+                fail(d, 'Contracts are unsupported here. Declare a function, or a const with an arrow function');
+              if (d.initializer) unread.add(file);
+              if (createsFunction(d.initializer)) skipped++;
+            });
+          },
+          files,
+        );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
         const unsafe =
@@ -1921,7 +1956,6 @@ export function lower(
   const externals = new Map<ts.Node, LibraryImport>();
   // A package function has a name of its own, whatever the project calls its functions.
   const names = new Map(allNames);
-  const files = new Set(sources);
   // The files behind type imports. They are not checked, but their types are read.
   const types = library?.types ?? [];
   const noTypeError = (d: ts.Declaration) => {
@@ -1953,6 +1987,14 @@ export function lower(
       // The methods of a class do not matter to a function that reads its fields.
       for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
+    const error = inheritedError(node, checker);
+    if (error && files.has(error.getSourceFile())) {
+      // Changing the class's prototype can replace the constructor that super calls.
+      for (const file of [...sources, ...loaded, ...elsewhere]) {
+        if (foreignWrites(file).changesPrototype) fail(node, 'The constructor of this error may have changed');
+      }
+      return;
+    }
     const use = importUse(node, [...sources, ...types], checker);
     if (inTypeQuery(node))
       for (const d of (use ? use.symbol : resolveSymbol(node, checker))?.declarations ?? [])
@@ -2766,6 +2808,19 @@ export function lower(
       ts.isObjectLiteralExpression(unwrap(declared.initializer))
     );
   };
+  // Ordinary assignment cannot replace the inherited, getter-only length of
+  // a typed array. A deletion or a reflective definition can, even via an alias.
+  const onlyAssignsLength = [...written.values()].every(
+    (writes) =>
+      !(writes instanceof Unsupported) &&
+      (writes.foreign.get('length') ?? []).every(
+        ({ parent }) =>
+          (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+          ts.isBinaryExpression(parent.parent) &&
+          parent.parent.left === parent &&
+          parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken,
+      ),
+  );
   const foreignNames = new Set(
     [...written.values()].flatMap((writes) =>
       writes instanceof Unsupported
@@ -2919,7 +2974,7 @@ export function lower(
       const parts = readParts(declaration);
       const find = (names?: ReadonlySet<string>) => {
         for (const part of parts) {
-          const found = builtinUse(part, checker, constants, names);
+          const found = builtinUse(part, checker, constants, names, onlyAssignsLength);
           if (found) return found;
         }
         return;

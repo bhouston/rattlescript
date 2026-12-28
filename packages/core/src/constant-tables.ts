@@ -29,7 +29,10 @@ const ofObject = (callee: ts.Expression) =>
   globalName(callee.expression) === 'Object';
 
 /** The table that an initializer creates, or why its contents are unknown. Any other value is undefined. */
-export function tableOf({ initializer }: ts.VariableDeclaration): Table | string | undefined {
+export function tableOf(
+  { initializer }: ts.VariableDeclaration,
+  numericKey?: (key: ts.Expression) => string | undefined,
+): Table | string | undefined {
   let node = initializer && unwrap(initializer);
   let frozen = false;
   if (node && reflected(node) === 'freeze') {
@@ -61,7 +64,12 @@ export function tableOf({ initializer }: ts.VariableDeclaration): Table | string
   if (ts.isObjectLiteralExpression(node)) {
     const entries = node.properties.flatMap((field) => {
       // `__proto__: x` sets the prototype.
-      if (!ts.isPropertyAssignment(field) || ts.isComputedPropertyName(field.name)) return [];
+      if (!ts.isPropertyAssignment(field)) return [];
+      if (ts.isComputedPropertyName(field.name)) {
+        const key = field.name.expression;
+        const name = numericKey?.(key);
+        return name === undefined ? [] : [{ name, value: field.initializer }];
+      }
       if (ts.isBigIntLiteral(field.name) || memberKey(field.name) === '__proto__') return [];
       const { text } = field.name;
       return [{ name: ts.isNumericLiteral(field.name) ? String(Number(text)) : text, value: field.initializer }];
