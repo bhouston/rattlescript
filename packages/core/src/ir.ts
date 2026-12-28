@@ -126,7 +126,10 @@ export interface Diagnostic extends Location {
   /** Description of the problem or failed obligation. */
   message: string;
   /** Contracts that this error in a separate declaration prevents the verifier from checking. */
-  affected?: (Location & { name: string })[];
+  affected?: (Location & {
+    /** The qualified name of the function or method with the contract. */
+    name: string;
+  })[];
   /** Label of the failing postcondition, when named in the source. */
   clause?: string;
   /** True when a model may describe an unreachable state, for example after a loop. */
