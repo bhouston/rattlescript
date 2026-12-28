@@ -1,0 +1,12 @@
+name: Publish RattleScript coverage badge
+description: Publish verified coverage to the rattlescript-badges branch on default branch pushes.
+inputs:
+  coverage:
+    description: Numeric coverage output of the RattleScript check
+    required: true
+  token:
+    description: Repository token with contents write access
+    default: ${{ github.token }}
+runs:
+  using: node24
+  main: index.mjs
