@@ -1,98 +1,54 @@
 ---
-title: 'Three.js: when the output is also an input'
+title: 'Three.js: 881 of 3,909 declarations'
 ---
 
-# Three.js: when the output is also an input
+# Three.js: 881 of 3,909 declarations
 
-**The midpoint of 1 and 5 came out as 4.** The call is `line.at( 0.5, line.start )` on a line from 1 to 5: it asks Three.js to store the midpoint in the line's own start point. With a new vector as the destination, the same call gives 3.
+We added contracts, as JSDoc comments, to a [fork of Three.js](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72) and checked its source files with RattleScript.
 
-Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Reusing an input as that destination is what triggers the result: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
+- **Verified:** 881 of 3,909 eligible declarations (22.5%), among them 376 of the 541 functions and methods in `src/math` (69.5%).
+- **Found:** 41 methods that give a wrong result when an input is also the output, 2 other wrong results with ordinary numbers (`BezierInterpolant.evaluate` and `Object3D.add`), and 26 cases that mostly take extreme numbers. It also found parameters that the documentation wrongly marks as optional. That correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146).
 
-RattleScript found this while we wrote contracts for the Three.js math classes: the contract of the method does not verify with the original code. The same work found other methods with this problem, an [animation error on Bézier tracks with flat time handles](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md#animation-near-a-flat-time-handle), and that `Object3D.add` accepts an ancestor as a child, which can disconnect a subtree.
+RattleScript found all of them while we wrote the contracts: a contract that states the expected result does not verify with the original code. We call them findings, because we do not speak for the Three.js maintainers, who may not consider each case a bug. A library can reasonably require a separate target. This page shows three of the findings. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every one with a program to run.
 
-We call 3 the expected result. That is our reading, not a guarantee that Three.js gives. We do not speak for the Three.js maintainers, who may not consider these cases bugs. A library can reasonably require a separate target. The contracts and fixes live on [our fork](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72). None of the fixes for shared vectors has been proposed upstream.
+The counts and solver results are from RattleScript 0.0.15. The findings happen in unmodified Three.js at [66e8c9b](https://github.com/mrdoob/three.js/tree/66e8c9b1d96946332886b8d14f13aff911b8efc1), from 26 December 2026.
 
-The runtime results are from unmodified Three.js at [a691def](https://github.com/mrdoob/three.js/tree/a691def3a43c3a367765b47fba569a3f0a1097bb), from 21 December 2026, on Node 26.3. The solver results and counts on this page are from RattleScript 0.0.15. [Run it yourself](#run-it-yourself) has the commands, and the [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every finding.
+## How it was integrated
 
-## Two results you can reproduce
+The fork is the branch `proofscript-math` of [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), and a submodule of the RattleScript repository. Three.js is plain JavaScript with JSDoc, so the integration is comments:
 
-Save this as `replay.mjs` in the root of an unmodified Three.js checkout and run `node replay.mjs`. The script also tries a ray.
+- **Contracts.** The fork's `src` has 3,101 `@ensures` and 556 `@requires` lines, next to the existing JSDoc of each method.
+- **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
+- **The check.** `rts check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `pnpm check:three` checks the whole fork.
 
-```js
-import { Line3, Ray, Vector3 } from './src/Three.Core.js';
+The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) changes code so that 21 more functions verify.
 
-const segment = () => new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
-const ray = () => new Ray(new Vector3(2, 0, 0), new Vector3(1, 0, 0));
+Of the 881, 408 are among the 3,178 functions and methods outside math, and 97 among the 190 accessors. Constructors, static members and members with computed names are not counted. Read the figures with these limits in mind:
 
-// The midpoint of 1 and 5.
-const a = segment();
-console.log(a.at(0.5, new Vector3()).x);
-const b = segment();
-console.log(b.at(0.5, b.start).x);
+- **The contracts were written for this project, not inferred by RattleScript.** Upstream Three.js has none of them.
+- **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
+- **Some proofs need extra conditions.** Several require distinct objects. `Line3.set`, for example, requires its own start and end to be different vectors.
+- **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
+- **The object model is simplified.** Getters that only return an expression over fields are expanded, and other getters are rejected. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
 
-// Three units along +x from 2.
-const c = ray();
-console.log(c.at(3, new Vector3()).x);
-const d = ray();
-console.log(d.at(3, d.direction).x);
-```
+## What it found
 
-```text
-3
-4
-5
-8
-```
+Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Most of the findings come from reusing an input as that destination: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
-The first and third calls use a new vector and are right. The second moves the start of a line to its midpoint and gets 4 instead of 3. The fourth reuses the ray's direction for the result and gets 8 instead of 5.
+### The midpoint of 1 and 5 comes out as 4
 
-Moving an endpoint is a natural way to shorten a line. Reusing a ray's direction is less common.
-
-## Why it happens
-
-Here is the upstream `Line3.at`:
+`Line3.at` returns the point at a position along a segment. Storing the midpoint in the segment's own start is a natural way to shorten a line:
 
 ```js
-at( t, target ) {
+import { Line3, Vector3 } from './src/Three.Core.js';
 
-	return this.delta( target ).multiplyScalar( t ).add( this.start );
-
-}
+const a = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
+console.log(a.at(0.5, new Vector3()).x); // 3
+const b = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
+console.log(b.at(0.5, b.start).x); // 4
 ```
 
-`delta( target )` writes `end - start` into `target`. When `target` is `this.start`, the start is gone before `add( this.start )` reads it. `Ray.at` has the same problem: it copies the origin into the target, then reads the direction.
-
-## How the fork avoids it
-
-On the fork, `Line3.at` calls a method that reads each component before overwriting it:
-
-```js
-return target.lerpVectors(this.start, this.end, t);
-```
-
-`Ray.at` works out all three components before writing any:
-
-```js
-return target.set(
-  this.origin.x + this.direction.x * t,
-  this.origin.y + this.direction.y * t,
-  this.origin.z + this.direction.z * t,
-);
-```
-
-Neither allocates. Both verify against [the contract below](#the-contract), for separate and shared targets alike:
-
-```console
-$ pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
-✓ Line3.at
-  0 preconditions, 4 postconditions, 0 return refinements, built-in checks passed, number defaults to float64
-```
-
-That output is trimmed to one of the twelve methods the command verifies.
-
-## The contract
-
-A contract can refer to a value before the call with `old(...)`. This is the `x` clause of `Line3.at` on the fork. The `y` and `z` clauses match it.
+**The contract.** A contract can refer to a value before the call with `old(...)`. This is the `x` clause of `Line3.at` on the fork. The `y` and `z` clauses match it.
 
 ```js
 /**
@@ -101,11 +57,13 @@ A contract can refer to a value before the call with `old(...)`. This is the `x`
  */
 ```
 
-In words: the answer is computed from the line as it was when the method was called. The special cases at 0 and 1 ask for exact endpoints, which is a separate floating-point question. Nothing in the contract mentions sharing. RattleScript considers whether any of the objects might be the same one.
+In words: the answer is computed from the line as it was when the method was called. Nothing in the contract mentions sharing. RattleScript considers whether any of the objects might be the same one.
 
-## What the solver reports
+**The error.** This is the upstream body of `at`, and the `Line3.at` part of the output when it is checked under that contract. The long source line is cut.
 
-We put the upstream body of `at` back under the fork's contract and ran the checker. This is the `Line3.at` part of the output, with the long source line cut:
+```js
+return this.delta(target).multiplyScalar(t).add(this.start);
+```
 
 ```console
 $ pnpm rts check --isolated --float64 build/three/math/Line3.js
@@ -115,52 +73,15 @@ build/three/math/Line3.js:160:14  Postcondition failed
   Counterexample  t = 1, this.end.x = 1, this.start.x = 1, this.end.y = 1, this.start.y = 1, this.end.z = 1, this.start.z = 1, alias.target.this.start = true
 ```
 
-The useful part is `alias.target.this.start = true`: the target is the start. The line runs from (1, 1, 1) to (1, 1, 1), so every point on it is (1, 1, 1). On unmodified upstream, `line.at( 1, line.start )` returns (0, 0, 0).
+The useful part is `alias.target.this.start = true`: the target is the start. `delta(target)` writes `end - start` into the start, which is gone before `add(this.start)` reads it. In the counterexample the line runs from (1, 1, 1) to (1, 1, 1), and upstream returns (0, 0, 0).
 
-With the coordinates fixed to the first example by extra `@requires` lines, the solver makes the same choice: `t = 0.5`, start 1, end 5, `alias.target.this.start = true`.
-
-`Ray.at` is harder. With no restriction on the inputs, the check ends as `Inconclusive solver result`, which is neither a proof nor a bug. With the origin, direction and distance fixed to the example above, the solver found the sharing: `alias.target.this.direction = true`.
-
-## Parameters that only look optional
-
-Our contract for `Matrix3.set` says that each argument ends up in its element of the matrix. It looks trivial, but it does not verify with the original JSDoc of the method. We had to correct the JSDoc first, and that is how we found this mistake.
-
-The Three.js documentation marks all nine arguments of `Matrix3.set` and all sixteen of `Matrix4.set` as optional. In JSDoc, the brackets around a name mean that a caller may leave the argument out:
+**The correct behavior.** The midpoint is 3, whichever vector receives it. On the fork, `at` calls a method that reads each component before overwriting it, and it verifies for separate and shared targets alike:
 
 ```js
-/**
- * @param {number} [n11] - 1-1 matrix element.
- * ...
- */
-set( n11, n12, n13, n21, n22, n23, n31, n32, n33 ) {
-
-	const te = this.elements;
-
-	te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
+return target.lerpVectors(this.start, this.end, t);
 ```
 
-The method has no defaults and stores whatever it gets. A caller who trusts the documentation gets a broken matrix, and nothing throws:
-
-```js
-const m = new Matrix3().set();
-console.log(m.elements[0], m.determinant()); // undefined NaN
-```
-
-RattleScript reads the brackets as they are written, so an argument can be `undefined`. The contract fails at the first store:
-
-```text
-Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
-  114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
-      | 		          ^
-```
-
-Seven other methods of `Matrix3` that call `set`, such as `invert` and `identity`, are then rejected too, because their proofs depend on it.
-
-Without the brackets, the contract verifies, and so do the seven methods. The code stays as it is. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. It is the one correction we proposed upstream. The matrix constructors keep their optional arguments, because they test whether the first one is there.
-
-## Reversing a segment
-
-Reversing a segment looks harmless:
+### Reversing a segment collapses it
 
 ```js
 const line = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
@@ -168,28 +89,106 @@ line.set(line.end, line.start);
 console.log(line.start.x, line.end.x); // 5 5
 ```
 
-The expected result is `5 1`. Upstream copies the new start first, which overwrites the vector it is about to read as the new end. With the upstream body under the fork's contract, the solver reports `alias.end.this.start = true`: the incoming end is the current start. The fork saves the incoming end before writing, and that version verifies.
+**The contract.** `Line3.set` copies the two given vectors. On the fork:
 
-To try shared objects at runtime on your own code, `rts explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
+```js
+/**
+ * @requires this.start !== this.end
+ * @ensures result === this
+ * @ensures Object.is( this.start.x, old( start.x ) )
+ * @ensures Object.is( this.start.y, old( start.y ) )
+ * @ensures Object.is( this.start.z, old( start.z ) )
+ * @ensures Object.is( this.end.x, old( end.x ) )
+ * @ensures Object.is( this.end.y, old( end.y ) )
+ * @ensures Object.is( this.end.z, old( end.z ) )
+ */
+```
 
-## How much of Three.js was checked
+**The error.** The upstream body copies the start first:
 
-RattleScript verifies **881 of 3,909 eligible declarations (22.5%)** on the fork. Of these, 376 are among the 541 functions and methods in `src/math` (69.5%). Outside math, it verifies 408 of 3,178 functions and methods. It also verifies 97 of 190 accessors. Constructors, static members and members with computed names are not counted.
+```js
+this.start.copy(start);
+this.end.copy(end);
+```
 
-Read those figures with these limits in mind:
+```console
+$ pnpm rts check --isolated --float64 build/three/math/Line3.js
+build/three/math/Line3.js:55:14  Postcondition failed
+  55 | 	 * @ensures Object.is( this.end.x, old( end.x ) )
+     | 	            ^
+  Counterexample  start.x = 0, start.y = 1, start.z = 1, end.x = 1, end.y = 1, end.z = 1, alias.end.this.start = true
+```
 
-- **The contracts were written for this project on a fork, not inferred by RattleScript.** Upstream Three.js has none of them.
-- **Many contracts restate the formula.** The contract for `addVectors` says that `x` is the sum of the two `x` values. Such a proof shows that the original inputs are used, even when objects are shared. It does not show that the formula is the right one.
-- **Some proofs need extra conditions.** Several require distinct objects. `Line3.set`, for example, requires its own start and end to be different vectors.
-- **The arithmetic is modeled.** Rounding, NaN and infinities follow 64-bit floating point. Square root is assumed to be correctly rounded, and sine and cosine are abstract functions with no accuracy claim.
-- **The object model is simplified.** Getters that only return an expression over fields are expanded, and other getters are rejected. The model assumes that there are no proxies, that code in other modules does not replace methods or redefine fields, and that callbacks behave as declared.
+`alias.end.this.start = true` says that the incoming end is the line's current start. The first copy overwrites it, so the line's end gets `x = 0` instead of 1.
+
+**The correct behavior.** `5 1`: each endpoint gets the value that its argument had when the method was called. The fork saves the incoming end before writing, and that version verifies:
+
+```js
+const x = end.x,
+  y = end.y,
+  z = end.z;
+
+this.start.copy(start);
+this.end.set(x, y, z);
+```
+
+### Parameters that only look optional
+
+The Three.js documentation marked all nine arguments of `Matrix3.set` and all sixteen of `Matrix4.set` as optional. In JSDoc, the brackets around a name mean that a caller may leave the argument out. The method has no defaults and stores whatever it gets:
+
+```js
+const m = new Matrix3().set();
+console.log(m.elements[0], m.determinant()); // undefined NaN
+```
+
+**The contract.** Each argument ends up in its element of the matrix. These are its first lines, with the original brackets:
+
+```js
+/**
+ * @param {float64} [n11] - 1-1 matrix element.
+ * @param {float64} [n12] - 1-2 matrix element.
+ * ...
+ * @requires this.elements.length === 9
+ * @ensures result === this
+ * @ensures Object.is( this.elements[ 0 ], n11 )
+ * @ensures Object.is( this.elements[ 1 ], n21 )
+ * ...
+ */
+```
+
+**The error.** RattleScript reads the brackets as they are written, so an argument can be `undefined`. The check fails at the first store:
+
+```console
+$ pnpm rts check --isolated --float64 build/three/math/Matrix3.js
+build/three/math/Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
+  114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
+      | 		          ^
+build/three/math/Matrix3.js:138:2  Unverified callee Matrix3.set
+  138 | 	identity() {
+      | 	^
+```
+
+Seven methods of `Matrix3` that call `set`, such as `identity` and `invert`, are rejected with `Unverified callee`, because their proofs depend on it.
+
+**The correct behavior.** The code is right for every caller in the library, and the documentation was wrong. Without the brackets, the contract verifies, and so do the seven methods. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors keep their optional arguments, because they test whether the first one is there.
+
+## Where the contracts and fixes are
+
+The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. This page describes it at [b17c999](https://github.com/bhouston/three.js/tree/b17c9990551e132d17ff0a7039971d5fd3751a72).
+
+- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) says for each finding whether the fork fixes it.
+- **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
+- **Patches against the original code,** without contracts, are pull requests on the fork: [#395](https://github.com/bhouston/three.js/pull/395) for `Line3`, [#396](https://github.com/bhouston/three.js/pull/396) for `Ray`, [#397](https://github.com/bhouston/three.js/pull/397) for `BezierInterpolant` and [#378](https://github.com/bhouston/three.js/pull/378) for the other shared vectors.
+
+Only the correction of the optional parameters has been proposed to Three.js. [Issue #871](https://github.com/bhouston/rattlescript/issues/871) tracks every fix.
 
 ## What was not proved
 
 - The other 3,028 eligible declarations, which include most of the code outside math.
 - That anything renders correctly.
 - That these failures happen in real applications. We have no usage data, and many of the findings need an unusual shared object or extreme numbers.
-- That the fork is free of the remaining problems. The Bézier error and the scene graph cycle are open there.
+
+To try shared objects at runtime on your own code, `rts explore-aliases` runs a fixture in Node and tries pairs of its objects as one shared object. See [Explore aliases at runtime](../verification.md#explore-aliases-at-runtime).
 
 ## Run it yourself
 
@@ -202,6 +201,6 @@ pnpm build
 pnpm rts check --isolated --float64 submodules/three.js/src/math/Line3.js
 ```
 
-To see the failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` in `build/three/math/Line3.js` with the upstream body above, and check that file with the same flags.
+It verifies twelve methods of `Line3`. To see a failure, copy `submodules/three.js/src` to `build/three`, replace the body of `at` or `set` in `build/three/math/Line3.js` with the upstream body above, or put the brackets back in `build/three/math/Matrix3.js`, and check that file with the same flags.
 
-`pnpm check:three` checks the whole fork and takes much longer. The [full report](https://github.com/bhouston/rattlescript/blob/main/packages/three/threejs-formal-verification.md) lists every finding, including the ones that need extreme inputs.
+`pnpm check:three` checks the whole fork and takes much longer.

@@ -24,7 +24,7 @@ The project numbers are from RattleScript [0.0.15](https://github.com/bhouston/r
 
 **Two functions are trusted, and nothing checks them.** `toDate` and `constructFrom` can call a function of the user, `options.in`, or the constructor of a subclass of `Date`, to make the date. Their contracts say that the new date has the time of the argument. So the proofs hold if each such function and each subclass keeps that time, as `UTCDate` and `TZDate` of date-fns do.
 
-A proof that did not succeed here led to [a real case in `getDaysInMonth`](open-source.md#a-failed-proof-that-pointed-at-a-real-case).
+A contract that did not verify here led to [the bug in `getDaysInMonth`](open-source.md#getdaysinmonth-returns-1-for-a-month-of-30-days).
 
 We tested each contract in two ways, and nothing wrong was verified. Before the check, we tried each change to the code in Node.js, and kept it only if some call breaks the contract:
 

@@ -4,26 +4,34 @@ title: 'Checkout: money that has to add up'
 
 # Checkout: money that has to add up
 
-**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract.
+Checkout is a worked example, not someone else's project. We wrote five short functions for this page, put a contract on each, and planted one bug in each.
 
-**We planted five bugs,** one in each of five functions that we wrote for this page. This is a constructed example. The counterexamples are real output from RattleScript 0.0.11.
+- **Verified:** all five functions, in their fixed versions.
+- **Found:** the five bugs that we planted, each with an input that shows it. This study found no bug in anyone else's code, because it checked none.
 
-A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. The functions are each one to three lines long. Each buggy version passes the unit tests shown beside it.
+**Split a one-cent bill between two people, and each of them pays nothing.** The function gives each payer half, the tests pass, and a cent is lost. RattleScript finds that input from one line of contract. The counterexamples on this page are real output from RattleScript 0.0.11.
 
-The split comes first. Then pick the rule closest to your own code:
+## How it was integrated
+
+A checkout does simple arithmetic with rules that are easy to state: the shares add up to the total, a refund never exceeds the payment, a reservation is never negative. Each rule is a line of contract in the comment above a function, in JavaScript or TypeScript. There is no configuration: `rts check` takes the file.
+
+`@requires` is what the caller must provide. `@ensures` is what the function promises, and a name such as `addsUp` before a promise is optional. Money is held in whole cents as `bigint`, so nothing here is about floating-point rounding.
+
+The functions are each one to three lines long, and each buggy version passes the unit tests shown beside it. To try one, [install the CLI](../tutorial.md#1-install), save the file and run the command shown. The solver may print different inputs from the ones below. The line numbers are those of the files in `failing/`, which start with a comment.
+
+## What it found
+
+Each example shows the contract with the buggy code, the error, and the correct behavior with its fix.
 
 | Business rule                                                           | Example                                                         |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The two shares of a bill add up to the total                            | [Split a bill](#split-a-bill)                                   |
 | A discount is the exact percentage, rounded down to a cent              | [Take a percentage off](#take-a-percentage-off)                 |
 | A line gets its share of an order discount, also when the order is free | [Share a discount across lines](#share-a-discount-across-lines) |
 | A refund never exceeds what was paid and not yet refunded               | [Refund a payment](#refund-a-payment)                           |
 | A reservation is never negative and never oversells                     | [Reserve stock](#reserve-stock)                                 |
 
-The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout), with the buggy versions in `failing/`. To try one, [install the CLI](../tutorial.md#1-install), save the file and run the command shown. The solver may print different inputs from the ones below. The line numbers are those of the files in `failing/`, which start with a comment. After the five examples, [all five fixes verify](#check-the-fixes), and the page ends with [what this does not show](#what-this-does-not-show).
-
-Money is held in whole cents as `bigint`, so nothing here is about floating-point rounding.
-
-## Split a bill
+### Split a bill
 
 Two people split a total. This version gives each of them half.
 
@@ -40,7 +48,7 @@ export function splitInTwo(total: bigint): { readonly first: bigint; readonly se
 }
 ```
 
-`@requires` is what the caller must provide. `@ensures` is what the function promises, and `addsUp` and `fair` are optional names for the promises. These tests pass:
+These tests pass:
 
 ```ts
 expect(splitInTwo(1000n)).toEqual({ first: 500n, second: 500n });
@@ -63,7 +71,7 @@ const second = total / 2n;
 return { first: total - second, second };
 ```
 
-## Take a percentage off
+### Take a percentage off
 
 ```js
 /**
@@ -104,7 +112,7 @@ Dividing first throws away the cents. The counterexample is tiny, but the same b
 return price - (price * percent) / 100n;
 ```
 
-## Share a discount across lines
+### Share a discount across lines
 
 An order-level discount has to be attributed to individual lines, for example to work out a partial refund.
 
@@ -147,7 +155,7 @@ if (order === 0n) return 0n;
 return (discount * line) / order;
 ```
 
-## Refund a payment
+### Refund a payment
 
 ```js
 /**
@@ -190,7 +198,7 @@ const remaining = paid - refunded;
 return requested < remaining ? requested : remaining;
 ```
 
-## Reserve stock
+### Reserve stock
 
 Counts are JavaScript numbers. The `int` type means a safe integer.
 
@@ -233,7 +241,9 @@ const available = Math.max(0, onHand - held);
 return Math.min(wanted, available);
 ```
 
-## Check the fixes
+## Where the contracts and fixes are
+
+The code is in [examples/checkout](https://github.com/bhouston/rattlescript/tree/main/examples/checkout) of the RattleScript repository: the fixed versions with their contracts in `checkout.js` and `split.ts`, and the buggy versions in `failing/`. All five fixes verify:
 
 ```console
 $ rts check checkout.js split.ts
