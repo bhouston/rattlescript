@@ -244,3 +244,49 @@ describe('a subclass whose base class is in another TypeScript file', () => {
     expect(run(base + derived('this.x = -1;'), 'const d = new D(); d.set(); return d.get();')).toBe(-1);
   });
 });
+
+// The write happens under a type that does not fit B directly. The value got there in several steps.
+test.each([
+  'const m: Sized = b; const low = (o: { x: number; id?: string }) => { o.x = -1; }; low(m);',
+  'const m: Sized = b; const o = m as E; o.x = -1;',
+  'const m: Sized = b; function isE(p: Sized): p is E { return true; } if (isE(m)) m.x = -1;',
+  'const list: E[] = [GIVEN]; list[0]!.x = -1;',
+  'const box: { p: E } = { p: GIVEN }; box.p.x = -1;',
+  'const list: E[] = [...[GIVEN]]; list[0]!.x = -1;',
+  '[GIVEN].forEach((o: E) => { o.x = -1; });',
+  'const make = (): E => GIVEN; make().x = -1;',
+  'function low<U extends E>(o: U) { o.x = -1; } low(GIVEN);',
+  '(h.o as Sized) = b; h.o.x = -1;',
+  '(h.o as unknown) = b; h.o.x = -1;',
+  '(h.o as object) = b; h.o.x = -1;',
+  '(h.l as unknown as B[]) = [b]; h.l[0]!.x = -1;',
+  '[...(h.l as unknown as B[])] = [b]; h.l[0]!.x = -1;',
+  'let k = { o: new Q() }; (k as unknown as { o: B }) = { o: b }; k.o.x = -1;',
+  '(h as unknown as { o: B }).o = b; h.o.x = -1;',
+  'function set<U>(u: U) { (h.o as unknown as U) = u; } set(b); h.o.x = -1;',
+  "(h.o as unknown as string) = b as unknown as 'a'; h.o.x = -1;",
+  'const n = ((h.b as null) = h.c as any); (n as unknown as Q).x = -1;',
+  'const p: { z: Q } = q; p.z.x = -1;',
+  'const { z }: { z: Q } = q; z.x = -1;',
+  'let z = new Q(); ({ z } = q); z.x = -1;',
+  'let z = new Q(); ({ z: z } = q); z.x = -1;',
+  'const p: Q[] = ks; p[0]!.x = -1;',
+  'let z = new Q(); [z] = ks; z.x = -1;',
+  'let z = new Q(); for (z of ks) z.x = -1;',
+])('a store through another type still breaks an invariant: %s', async (body) => {
+  const source =
+    base.replace('x: number = 0;', 'x: number = 0; id = 1;') +
+    `
+interface Sized { x: number }
+interface E extends Sized { extra: string }
+class Q { x = 0; }
+const b = new B();
+const h = { o: new Q(), l: [new Q()], b: null, c: b };
+const q = { z: b }, ks = [b];
+${body.replace('GIVEN', "Object.assign(b, { extra: '' })")}
+`;
+  expect(run(source, 'return b.get();')).toBe(-1);
+  const report = await check({ 'main.ts': source });
+  expect(report.messages.join('\n')).toMatch(unusable);
+  expect(report.verified).not.toContain('B.get');
+});
