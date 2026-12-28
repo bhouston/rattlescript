@@ -196,6 +196,8 @@ export function usedClasses(user: ts.ClassDeclaration, checker: ts.TypeChecker, 
 
 /** A class in another file that overrides a member. */
 export interface Overrider {
+  /** The original source shows that this class directly extends the member's owner. */
+  direct?: boolean;
   file: string;
   name: string;
   /** What to say about a use of the member, if the two contracts cannot be compared. */
@@ -251,7 +253,11 @@ function assignable({ name }: { name?: ts.Node }) {
 }
 
 /** The argument that a call of a mixin extends, as in `mix(One)` with `const mix = (Base) => class extends Base {}`. */
-function mixedIn({ expression: callee, arguments: args }: ts.CallExpression, checker: ts.TypeChecker) {
+function mixedIn(
+  { expression: callee, arguments: args }: ts.CallExpression,
+  checker: ts.TypeChecker,
+  seen: readonly ts.Node[] = [],
+): ts.Expression | undefined {
   // The type of another object says nothing about the function that it holds.
   if (ts.isPropertyAccessExpression(callee) ? !namesModule(callee.expression, checker) : !ts.isIdentifier(callee))
     return;
@@ -259,7 +265,13 @@ function mixedIn({ expression: callee, arguments: args }: ts.CallExpression, che
   const d = all.length === 1 ? all[0]! : undefined;
   const constant = d && ts.isVariableDeclaration(d) && ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const;
   const fn = constant ? d.initializer && unwrap(d.initializer) : d;
-  if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn)) || !fn.body) return;
+  if (
+    !fn ||
+    seen.includes(fn) ||
+    !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) ||
+    !fn.body
+  )
+    return;
   if (ts.isFunctionDeclaration(fn) && assignable(fn)) return;
   const statements = ts.isBlock(fn.body) ? fn.body.statements : [];
   const last = statements.at(-1);
@@ -273,7 +285,10 @@ function mixedIn({ expression: callee, arguments: args }: ts.CallExpression, che
       : statements.length < 2 && result && ts.isClassExpression(result) && result;
   if (!cls || replaced(cls)) return;
   const base = baseOf(cls)?.expression;
-  const from = base && resolveSymbol(unwrap(base), checker)?.valueDeclaration;
+  if (!base) return;
+  const expression = unwrap(base);
+  const argument = ts.isCallExpression(expression) ? mixedIn(expression, checker, [...seen, fn]) : expression;
+  const from = argument && resolveSymbol(unwrap(argument), checker)?.valueDeclaration;
   const at = fn.parameters.findIndex((param) => param === from);
   const param = fn.parameters[at];
   // No argument belongs to a parameter `this`.
@@ -302,6 +317,62 @@ function namesModule(node: ts.Expression, checker: ts.TypeChecker): boolean {
   );
 }
 
+/** A fresh registry immediately before its use as a base. Neither const nor readonly
+ * prevents an alias from replacing a member, so allow no intervening code. */
+function freshBase(node: ts.PropertyAccessExpression, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(node.expression) || !ts.isExpressionWithTypeArguments(node.parent)) return;
+  const cls = node.parent.parent.parent;
+  if (!ts.isClassDeclaration(cls) || !ts.isSourceFile(cls.parent) || baseOf(cls)?.expression !== node || decorated(cls))
+    return;
+  const statements = cls.parent.statements;
+  let i = statements.indexOf(cls) - 1;
+  while (i >= 0 && ts.isEmptyStatement(statements[i]!)) i--;
+  const before = statements[i];
+  const owner = resolveSymbol(node.expression, checker)?.valueDeclaration;
+  if (!before || !owner) return;
+  if (ts.isClassDeclaration(owner) && before === owner && !decorated(owner) && !baseOf(owner)) {
+    const [field, ...others] = owner.members;
+    if (
+      !field ||
+      others.length ||
+      !ts.isPropertyDeclaration(field) ||
+      decorated(field) ||
+      !ts.isIdentifier(field.name) ||
+      field.name.text !== node.name.text
+    )
+      return;
+    const flags = ts.getCombinedModifierFlags(field);
+    if (
+      flags & ts.ModifierFlags.Static &&
+      flags & ts.ModifierFlags.Readonly &&
+      field.initializer &&
+      ts.isIdentifier(field.initializer)
+    )
+      return field.initializer;
+  }
+  if (
+    !ts.isVariableDeclaration(owner) ||
+    !ts.isVariableStatement(before) ||
+    owner.parent !== before.declarationList ||
+    !(owner.parent.flags & ts.NodeFlags.Const) ||
+    owner.parent.declarations.length !== 1 ||
+    !ts.isIdentifier(owner.name) ||
+    !owner.initializer ||
+    !ts.isObjectLiteralExpression(owner.initializer)
+  )
+    return;
+  let found: ts.Identifier | undefined;
+  for (const field of owner.initializer.properties) {
+    if (!ts.isShorthandPropertyAssignment(field) && !ts.isPropertyAssignment(field)) return;
+    const value = ts.isShorthandPropertyAssignment(field) ? field.name : field.initializer;
+    if (!ts.isIdentifier(value) || !ts.isIdentifier(field.name) || field.name.text === '__proto__') return;
+    if (field.name.text !== node.name.text) continue;
+    if (found) return;
+    found = value;
+  }
+  return found;
+}
+
 /**
  * The classes that an expression can give, or undefined if the code does not show them. A class of the language or of a
  * package is `other`, since it does not derive from those of the program. A type does not count, because it can be
@@ -324,7 +395,11 @@ export function classesIn(
     const base = mixedIn(node, checker);
     return base && classesIn(base, checker, seen);
   }
-  if (ts.isPropertyAccessExpression(node) ? !namesModule(node.expression, checker) : !ts.isIdentifier(node)) return;
+  if (ts.isPropertyAccessExpression(node) && !namesModule(node.expression, checker)) {
+    const value = freshBase(node, checker);
+    return value && classesIn(value, checker, seen);
+  }
+  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return;
   const symbol = resolveSymbol(node, checker);
   const d = symbol?.valueDeclaration ?? symbol?.declarations?.find(ts.isExportAssignment);
   if (!d || seen.includes(d)) return;

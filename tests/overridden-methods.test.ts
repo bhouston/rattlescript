@@ -1012,7 +1012,9 @@ describe('an object of a subclass stands where the type names another subclass',
       '/** @ensures result >= 0 */\n  v(): number { return 5; }',
       'v(): number { return -5; }',
     );
-    expect((await check({ 'a.ts': none })).verified).not.toContain('H.f');
+    const rejected = await check({ 'a.ts': none });
+    expect(rejected.verified).not.toContain('H.f');
+    expect(rejected.messages.join('\n')).toContain('D is a sibling of M below B');
   });
 
   test.each([

@@ -11,7 +11,7 @@ import { classPlace, misfitOf, type ClassRef } from './methods.js';
 import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import type { MethodSources, Misfit } from './method-source.js';
 import { anyArguments, changes, keyOf, outsideStores } from './outside-stores.js';
-import { derivedClasses, mayDerive } from './patches.js';
+import { derivedClasses, mayDerive, unseenBase } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { hiddenIn, typeErrors, unsetField, unsetNames } from './undone-checks.js';
 import type { Location } from './ir.js';
@@ -295,7 +295,9 @@ export function wrongStores(
       const broken = cls && (outside.breaks(cls) ?? elsewhere?.breaks(cls));
       if (!broken) return;
       const what = broken.key === undefined ? 'an array, a Map or a Set' : 'field ' + broken.key;
-      return `Cannot use the invariant of ${name}, because ${what} is changed ${at(broken.node)}. Move the change to a method of a class with contracts`;
+      const owner = ts.isClassLike(broken.node) ? broken.node : ts.findAncestor(broken.node, ts.isClassLike);
+      const reason = owner && owner !== cls && mayDerive(owner, cls, checker) ? unseenBase(owner, checker) : '';
+      return `Cannot use the invariant of ${name}, because ${what} is changed ${at(broken.node)}${reason}. Move the change to a method of a class with contracts`;
     }
     const property = checker.getPropertyOfType(shape?.type ?? checker.getTypeAtLocation(cls!), key);
     const target = property && checker.getTypeOfSymbol(property);

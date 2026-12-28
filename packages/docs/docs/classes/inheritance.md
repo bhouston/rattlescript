@@ -52,11 +52,13 @@ RattleScript reports `Counter.constructor`, `Counter.get`, `Stepper.constructor`
 
 RattleScript looks for subclasses in the files that it checks and those that they import. A subclass in a file that only imports the checked one is not seen, so name that file in the check too. A check of a project without file names reads the files with a contract and those that they import, so it does not see a subclass in a file without a contract that none of them imports: it can override a method or break an inherited invariant, and the proofs of the base class do not hold for its objects.
 
+When looking for overrides or stores that could break an invariant, RattleScript follows a simple mixin such as `const mix = function (X) { return class extends X {} }` to the argument in `extends mix(Base)`. The returned class can also extend `anotherMix(X)`. For a top-level `class Stepper extends registry.Base`, RattleScript follows `const registry = { Base }` immediately before it. The same holds for `class Registry { static readonly Base = Counter }` followed by `class Stepper extends Registry.Base`. Intervening code could change the property through an alias. If the base remains unknown, the message names the expression in `extends`.
+
 In a check of named files, a subclass needs a contract tag of its own, on the class or on one member. Without one it is reported as `Unsupported top-level class`, like any class without a contract.
 
 ## Override a method
 
-An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. If the declared class only inherits the method, the overrides in the other subclasses of its base class count too, because TypeScript accepts their objects there. Each override in the checked files then has to keep that contract:
+An object of a subclass can stand wherever its base class is declared. So a call of a method that a subclass overrides uses the contract of the method that the declared class has. If the declared class only inherits the method, overrides in sibling classes count too. For example, if `M` and `D` extend `B`, a call on an `M` that inherits `B.v` also checks `D.v`. This rule applies even if a private field on `M` prevents a direct assignment of a `D` to an `M`. Each override in the checked files then has to keep that contract:
 
 ```js
 export class Shape {
