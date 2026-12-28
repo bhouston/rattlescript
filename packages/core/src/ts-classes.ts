@@ -320,6 +320,14 @@ export function classesAsJavaScript(
       const same = (program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration).members[
         cls.members.indexOf(member)
       ] as typeof method;
+      // In JavaScript the first @param or inline @type wins over the generated tag.
+      // Keep the description separate from any preceding contract clause.
+      for (const node of [method, ...method.parameters]) {
+        for (const tag of ts.getJSDocTags(node)) {
+          if (node === method ? ts.isJSDocParameterTag(tag) : ts.isJSDocTypeTag(tag))
+            edits.push({ start: tag.tagName.getStart(), end: tag.tagName.end, text: 'remarks' });
+        }
+      }
       for (const [i, param] of method.parameters.entries()) {
         const optional = param.questionToken;
         if (optional) remove(optional);
