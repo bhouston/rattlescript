@@ -986,3 +986,19 @@ export function change(s: Box) { ${body} }`;
   expect(result.verified, JSON.stringify(result.problems)).toEqual(valid ? ['Box.read'] : []);
   if (!valid) expect(result.problems).toContainEqual(contains('Field n is given a value'));
 });
+
+test.each([true, false])(
+  'a numeric field is independent of the same name on the other side of the class (static %s)',
+  async (isStatic) => {
+    const source = (value: number) => `import type { uint8 } from '@rattlescript/core';
+export class Byte {
+  ${isStatic ? 'static ' : ''}n: uint8 = ${value};
+  ${isStatic ? '' : 'static '}n: number = 300;
+}
+type Same<T> = { [K in keyof T]: T[K] };
+/** @ensures result <= 255 */
+export function read(p: Same<${isStatic ? 'typeof ' : ''}Byte>): number { return p.n; }`;
+    expect((await check({ 'a.ts': source(300) })).problems).toContainEqual(contains('can break the range'));
+    expect((await check({ 'a.ts': source(1) })).verified).toEqual(['read']);
+  },
+);
