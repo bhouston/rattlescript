@@ -72,25 +72,26 @@ Exit codes: 0 verified, 1 failed check, 2 usage error.
 - For an `Inconclusive solver result` that needs a fact with a proof of its own, state a lemma: a top-level `function` with `@lemma` alone on a line of its comment, `@requires`, `@ensures`, a `void` result and the proof as its body. It can call itself with `@decreases`. Use it with `/** @lemma name(a, b) */` on its own line before a statement. Never call it in code. Not in classes or with `--isolated`.
 - Recursion needs `@decreases expression`. `old(this.count)` is a field's value on entry to a class method.
 - `try`, `catch` and `throw new RangeError(...)` are supported. An `async` function is supported with `await` of a `Promise<T>` parameter or of a call of a checked async function, or of a function with `@trusted` or of a package that returns `Promise<T>` and has a contract, or with `const [a, b] = await Promise.all([f(x), g(y)])` and `await Promise.all(xs.map((x) => f(x)))`. It can read the objects and arrays that it gets, but every `await` forgets their fields and elements, so read them into constants first. The result of `S.parse(x)` keeps its facts. Its `@ensures` reads them in `old(...)`. An `async` method of a class can also write fields. Each class `@invariant` has to hold at every `await`, and afterwards only the invariants are known, so write `this.x = await e` or test the fields again after the `await`. State what the object keeps in the `@invariant`, not in `@ensures`.
-- Not supported: `?.`, arrays of objects in class methods, changing parameters, most library calls, `Promise.race`, `.then` and promises in locals.
+- Use `?.` for supported reads such as `s?.length` or a field of a nullable record. In function bodies, `flatMap` supports fixed-length array literals and splitting on a nonempty string literal. A split can produce empty parts.
+- Not supported: arrays of objects in class methods, changing parameters, most library calls, `Promise.race`, `.then` and promises in locals.
 - An isolated function can call only helpers that have contracts, in the same file.
 - `rts check --gen-tests name.test.mjs file.js` saves counterexamples as Node tests, for exported functions in the default mode. The file must not exist yet.
 
 ## Run in GitHub Actions
 
-After checkout, Node.js setup (22.12 or later) and project dependency installation, use the [RattleScript GitHub Action](https://github.com/bhouston/rattlescript/blob/main/action.yml). Choose a [release](https://github.com/bhouston/rattlescript/releases) with coverage support and replace both placeholders with the matching tag and npm version.
+After checkout, Node.js setup (22.12 or later) and project dependency installation, use the [RattleScript GitHub Action](https://github.com/bhouston/rattlescript/blob/main/action.yml). Keep the action and npm CLI on the same [release](https://github.com/bhouston/rattlescript/releases).
 
 ```yaml
-- uses: bhouston/rattlescript@<tag>
+- uses: bhouston/rattlescript@v0.0.17
   id: verify
   with:
-    version: '<version>'
+    version: '0.0.17'
     minimum-coverage: 0
 ```
 
 Omit `files` to check the current project. For a monorepo, use `args: --project packages/core` with the actual package path. Report the scope alongside `verified`, `trusted`, `checked` and `coverage`. The minimum is a percentage and defaults to zero. Verification errors still fail CI. Preserve existing thresholds and tests.
 
-See the [CI tutorial](https://bhouston.github.io/rattlescript/docs/tutorial#8-run-it-in-ci) for the outputs. To [publish a badge](https://github.com/bhouston/rattlescript/blob/main/badge/README.md), pass the coverage output to `bhouston/rattlescript/badge@<tag>` in a separate job with write access only on default-branch pushes.
+See the [CI tutorial](https://bhouston.github.io/rattlescript/docs/tutorial#8-run-it-in-ci) for the outputs. To [publish a badge](https://github.com/bhouston/rattlescript/blob/main/badge/README.md), pass the coverage output to `bhouston/rattlescript/badge@v0.0.17` in a separate job with write access only on default-branch pushes.
 
 ## More
 

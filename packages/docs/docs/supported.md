@@ -69,6 +69,8 @@ Each row links to the rules and a runnable example. **Supported** means that the
 | `bigint`                     | Supported   | [Exact](supported/values.md). Division needs a divisor that is not zero.                                                                                              |
 | `boolean`                    | Supported   | [Values and types](supported/values.md)                                                                                                                               |
 | `string`                     | Partial     | [Supported operations](strings.md#supported-operations)                                                                                                               |
+| `encodeURIComponent`         | Partial     | [Length, safe characters and possible encoding errors](strings.md#encode-a-uri-component).                                                                            |
+| `toFixed`                    | Partial     | [Precision bounds and nonempty text](strings.md#convert-integers-to-strings). Exact decimal digits remain unspecified.                                                |
 | Regular expressions          | Partial     | A [subset of patterns](strings.md#regular-expressions)                                                                                                                |
 | `null` and `undefined`       | Partial     | [Beside a scalar](supported/values.md#values-that-can-be-null-or-undefined), and for [arrays and objects](supported/values.md#arrays-and-objects-that-can-be-missing) |
 | Optional parameters          | Partial     | Scalars, [defaults](supported/functions.md#parameter-defaults) and [records](rts/records.md#pass-a-record-that-can-be-missing)                                        |
@@ -87,22 +89,23 @@ Each row links to the rules and a runnable example. **Supported** means that the
 
 ### Arrays and collections
 
-| Feature                                                                            | Status      | Details                                                                                                 |
-| ---------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------- |
-| Reading `xs[i]`                                                                    | Supported   | The index must be [provably valid](supported/arrays.md).                                                |
-| `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](rts/collections.md#check-array-callbacks)                                 |
-| `includes`, `indexOf`, `slice`, `join`, array spread                               | Supported   | [The rules](rts/collections.md#search-copy-and-join-arrays)                                             |
-| `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](rts/collections.md#fold-an-array-with-reduce)      |
-| Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](rts/collections.md#build-an-array-with-push)                            |
-| Arrays of objects                                                                  | Partial     | [Reads, searches, `filter`, `slice`, `map` and `toSorted`](rts/collections.md#read-an-array-of-records) |
-| Arrays of `unknown` or `any`                                                       | Partial     | [Arrays of any values](supported/values.md#arrays-of-any-values)                                        |
-| Arrays with a fixed length                                                         | Partial     | [Parameters and results](supported/arrays.md#arrays-with-a-fixed-length) of functions                   |
-| Changing an array parameter                                                        | Unsupported | Read it, and [build a new array](supported/arrays.md) to return.                                        |
-| `sort`, `concat` and others                                                        | Unsupported | Use [spread](supported/arrays.md) instead of `concat`.                                                  |
-| Arrays with holes                                                                  | Unsupported | [On purpose](supported/older-javascript.md#arrays-with-holes). Write a value for every element.         |
-| Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](supported/arrays.md#lookup-tables)                       |
-| `Map` and `Set`                                                                    | Partial     | [Reads, and updates to a local](rts/collections.md#use-map-and-set). `forEach` is rejected.             |
-| Typed arrays                                                                       | Partial     | Some [buffer patterns](api.md#strided-writes-in-isolated-javascript)                                    |
+| Feature                                                                            | Status      | Details                                                                                                                                    |
+| ---------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Reading `xs[i]`                                                                    | Supported   | The index must be [provably valid](supported/arrays.md).                                                                                   |
+| `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](rts/collections.md#check-array-callbacks)                                                                    |
+| `includes`, `indexOf`, `slice`, `join`, array spread                               | Supported   | [The rules](rts/collections.md#search-copy-and-join-arrays)                                                                                |
+| `flatMap`                                                                          | Partial     | [Fixed-length array literals or a split on a nonempty literal separator](rts/collections.md#flatten-an-array-of-parts) in executable code. |
+| `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](rts/collections.md#fold-an-array-with-reduce)                                         |
+| Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](rts/collections.md#build-an-array-with-push)                                                               |
+| Arrays of objects                                                                  | Partial     | [Reads, searches, `filter`, `slice`, `map` and `toSorted`](rts/collections.md#read-an-array-of-records)                                    |
+| Arrays of `unknown` or `any`                                                       | Partial     | [Arrays of any values](supported/values.md#arrays-of-any-values)                                                                           |
+| Arrays with a fixed length                                                         | Partial     | [Parameters and results](supported/arrays.md#arrays-with-a-fixed-length) of functions                                                      |
+| Changing an array parameter                                                        | Unsupported | Read it, and [build a new array](supported/arrays.md) to return.                                                                           |
+| `sort`, `concat` and others                                                        | Unsupported | Use [spread](supported/arrays.md) instead of `concat`.                                                                                     |
+| Arrays with holes                                                                  | Unsupported | [On purpose](supported/older-javascript.md#arrays-with-holes). Write a value for every element.                                            |
+| Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](supported/arrays.md#lookup-tables)                                                          |
+| `Map` and `Set`                                                                    | Partial     | [Reads, and updates to a local](rts/collections.md#use-map-and-set). `forEach` is rejected.                                                |
+| Typed arrays                                                                       | Partial     | Some [buffer patterns](api.md#strided-writes-in-isolated-javascript)                                                                       |
 
 ### Statements and functions
 

@@ -2,7 +2,7 @@
 
 The badge shows the percentage from the last successful default branch verification published by this workflow. A failed check leaves the previous badge in place. Click the badge to see the latest runs.
 
-Save this as `.github/workflows/verify.yml`. Replace both `<tag>` placeholders with the same RattleScript release containing both actions. Use the coverage-capable CLI from that release or later. Change `main` if your default branch has another name.
+Save this as `.github/workflows/verify.yml`. The example uses [v0.0.17](https://github.com/bhouston/rattlescript/releases/tag/v0.0.17) for both actions and the CLI. Update all three together. Change `main` if your default branch has another name.
 
 ```yaml
 name: Verify
@@ -31,9 +31,10 @@ jobs:
         with:
           node-version: 22
       # Install project dependencies here if needed for type resolution.
-      - uses: bhouston/rattlescript@<tag>
+      - uses: bhouston/rattlescript@v0.0.17
         id: check
         with:
+          version: '0.0.17'
           minimum-coverage: 0
 
   badge:
@@ -43,7 +44,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: bhouston/rattlescript/badge@<tag>
+      - uses: bhouston/rattlescript/badge@v0.0.17
         with:
           coverage: ${{ needs.verify.outputs.coverage }}
 ```

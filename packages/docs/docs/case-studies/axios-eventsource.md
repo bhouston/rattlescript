@@ -1,17 +1,17 @@
 ---
-title: 'axios-eventsource: 5 of 29 functions in the checked files'
+title: 'axios-eventsource: 6 of 30 functions'
 ---
 
-# axios-eventsource: 5 of 29 functions in the checked files
+# axios-eventsource: 6 of 30 functions
 
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends. We added JSDoc contracts to its TypeScript source and followed the retry delay from a server message to the timer.
 
-- **Verified:** 5 of 29 functions in the files selected by the project check (17%). One other project file was outside the check.
-- **Found:** four reconnect bugs. Reviewing the callers and running tests exposed all four. The solver verified the helpers but did not produce counterexamples for these bugs.
+- **Verified** 6 of 30 functions (20%) across the client package.
+- **Found** five reconnect bugs while reviewing the callers and testing timing behavior. The solver verified the helpers but did not produce counterexamples for these bugs.
 
 ## How it was integrated
 
-The package uses its own `tsconfig.json`. The root `verify` script runs `rts check --project packages/axios-eventsource` with RattleScript 0.0.16. To repeat the study, run these commands from the root of [revision d70defac](https://github.com/bhouston/axios-eventsource/tree/d70defac9046d869329ac62cf0e83ad344cbf6d0) with Node.js 26 and pnpm.
+The package uses its own `tsconfig.json`. The root `verify` script runs `rts check --project packages/axios-eventsource` with RattleScript 0.0.17. To repeat the study, run these commands from the root of [the measured revision](https://github.com/bhouston/axios-eventsource/tree/71cc4b4207a3af42d2c1219378a397c0c918c752) with Node.js 26 and pnpm.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -19,17 +19,32 @@ pnpm verify
 pnpm exec vitest run packages/axios-eventsource/src
 ```
 
-The check reported `5 verified, 0 diagnostics`. All 72 package tests passed. The five proofs cover different parts of a connection.
+The check reported `6 verified, 0 diagnostics`. The [first upgrade](https://github.com/bhouston/axios-eventsource/pull/106/files) added the delay pair and strengthened the media type check. The [updated contracts](https://github.com/bhouston/axios-eventsource/pull/108/files) cover delay selection as well as individual retry steps.
 
-| Function                   | What the contract guarantees                                                                                                                    |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `getNextDelay`             | A delay in range doubles up to the maximum.                                                                                                     |
-| `timerDelay`               | Missing and `NaN` delays use a valid fallback. Other delays stay within the timer range, with valid values unchanged.                           |
-| `retryLimitReached`        | An omitted limit permits another attempt. A specified limit stops retries when the failure count reaches it.                                    |
-| `toParsedEvent`            | An event keeps its data, defaults a missing type to `message` and inherits the previous ID when its ID is absent.                               |
-| `isEventStreamContentType` | The helper accepts `text/event-stream` with or without a semicolon suffix and rejects `application/json`. Other media types remain unspecified. |
+| Function                   | What the contract guarantees                                                                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reconnectDelays`          | The effective initial delay is nonnegative and no larger than the effective maximum, which fits the timer range.                                                               |
+| `getNextDelay`             | A delay in range doubles up to the maximum.                                                                                                                                    |
+| `timerDelay`               | Missing and `NaN` delays use a valid fallback. Other delays stay within the timer range, with valid values unchanged.                                                          |
+| `retryLimitReached`        | An omitted limit permits another attempt. A specified limit stops retries when the failure count reaches it.                                                                   |
+| `toParsedEvent`            | An event keeps its data, defaults a missing type to `message` and inherits the previous ID when its ID is absent.                                                              |
+| `isEventStreamContentType` | The helper accepts `text/event-stream` with or without a semicolon suffix and rejects `application/json`. A match requires at least as many characters as `text/event-stream`. |
 
 ## What it found
+
+### A 100 ms maximum becomes one second
+
+**The contract.** When the caller supplies a valid maximum and omits the initial delay, the maximum should survive configuration unchanged. The first delay should be the shorter of one second and the maximum.
+
+```ts
+/**
+ * @ensures initial !== undefined || result.initialDelayMs === Math.min(DEFAULT_RECONNECT_INITIAL_DELAY_MS, result.maxDelayMs)
+ */
+```
+
+**The error.** With `reconnect: { maxDelayMs: 100 }`, the default initial delay of 1,000 ms raised the effective maximum to 1,000 ms. Both numbers still satisfied the earlier guarantee that the initial delay was at most the maximum. That guarantee alone allowed the bug.
+
+**The correct behavior.** [PR #108](https://github.com/bhouston/axios-eventsource/pull/108/files) caps the default before choosing the effective maximum. With a server message of `retry: 5000`, the regression test observes retries at 100 and 200 ms. An explicitly supplied initial delay still takes precedence if the caller supplies two conflicting values.
 
 ### A five-second wait with a 100 ms maximum
 
@@ -98,4 +113,4 @@ reconnectDelay = getNextDelay(reconnectDelay, reconnect.maxDelayMs);
 
 ## Limits of this study
 
-The checker reported three calls from unchecked code to helpers with preconditions. A proof about a delay cannot tell us when the client starts a timer. A proof about `previousId` cannot tell us which ID the caller passed. The tests exercise both sides of those calls.
+The caller of `getNextDelay` still has an unchecked precondition. A proof about a delay cannot tell us when the client starts a timer. A proof about `previousId` cannot tell us which ID the caller passed. The tests exercise both sides of those calls.

@@ -211,14 +211,16 @@ jobs:
 
 Keep the tests. They run the code you ship, and RattleScript checks a [model of it](verification.md#what-you-still-have-to-trust).
 
-The repository also has an action that installs the CLI for you. Replace `<tag>` with a [release](https://github.com/bhouston/rattlescript/releases).
+The repository also has an action that installs the CLI for you. This example pins the action and CLI to [v0.0.17](https://github.com/bhouston/rattlescript/releases/tag/v0.0.17).
 
 ```yaml
 - uses: actions/setup-node@v6
   with:
     node-version: 22
-- uses: bhouston/rattlescript@<tag>
+- uses: bhouston/rattlescript@v0.0.17
+  id: verify
   with:
+    version: '0.0.17'
     files: src/pages.js src/prices.js
     args: --isolated
     minimum-coverage: 80
@@ -226,7 +228,7 @@ The repository also has an action that installs the CLI for you. Replace `<tag>`
 
 The action needs Node.js 22.12 or later from `actions/setup-node`. `files` accepts globs, but paths cannot contain spaces and `**` needs bash 4 or later. It installs the latest CLI unless you set `version`.
 
-Omit `files` and `args` to check the current TypeScript project. Use a CLI release that supports coverage. The action writes a job summary and four outputs. Give the step `id: verify` to read them as `${{ steps.verify.outputs.coverage }}`, for example.
+Omit `files` and `args` to check the current TypeScript project. The action writes a job summary and four outputs. Read the percentage as `${{ steps.verify.outputs.coverage }}`, for example.
 
 - `checked` counts functions submitted for verification, including failures.
 - `verified` counts the subset that passed. A function can pass built-in checks without an explicit postcondition.
