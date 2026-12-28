@@ -33,7 +33,11 @@ interface MissingValues {
   /** For a member of an interface or of a type such as `{ x: number }`. */
   member: (declaration: ts.Node) => string | undefined;
 }
-type FieldQuestion = (cls: ts.ClassDeclaration | ts.InterfaceDeclaration, key: string) => string | undefined;
+type FieldQuestion = (
+  cls: ts.ClassDeclaration | ts.InterfaceDeclaration,
+  key: string,
+  isStatic?: boolean,
+) => string | undefined;
 const wrongValues = new WeakMap<ts.TypeChecker, FieldQuestion>();
 /** Give what finds the code of a program that stores a value of another type in a field of a class. */
 export const registerWrong = (checker: ts.TypeChecker, found: FieldQuestion) => wrongValues.set(checker, found);
@@ -223,5 +227,5 @@ export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeC
       if (why) return why;
     }
   }
-  return wrongValues.get(checker)?.(cls, key);
+  return wrongValues.get(checker)?.(cls, key, has(field, ts.SyntaxKind.StaticKeyword));
 }

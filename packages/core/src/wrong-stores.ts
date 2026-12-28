@@ -23,6 +23,7 @@ import type { Location } from './ir.js';
 export type WrongStore = (
   type: ts.ClassDeclaration | ts.InterfaceDeclaration | ClassRef,
   key?: string,
+  isStatic?: boolean,
 ) => string | undefined;
 
 // For a store in a field or an array that is read-only, or a `delete` of such a field, TypeScript reports only that.
@@ -322,16 +323,13 @@ export function wrongStores(
     }
     return shapes.get(id);
   };
-  const numeric = (cls: ts.ClassDeclaration, key: string) =>
-    checker
-      .getTypeAtLocation(cls)
-      .getProperty(key)
-      ?.declarations?.some((d) =>
-        wordsOf(ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isClassElement(node)) ?? d).some(
-          (word) => word !== 'float64' && knownNumericType(word),
-        ),
-      );
-  return (given, key) => {
+  const numeric = (property: ts.Symbol | undefined) =>
+    property?.declarations?.some((d) =>
+      wordsOf(ts.findAncestor(d, (node) => ts.isStatement(node) || ts.isClassElement(node)) ?? d).some(
+        (word) => word !== 'float64' && knownNumericType(word),
+      ),
+    );
+  return (given, key, isStatic = false) => {
     const [from, name] = 'file' in given ? [given.file, given.name] : [given.getSourceFile(), given.name?.text];
     const source = program.getSourceFile(resolve(written(resolve(from.fileName))));
     if (!source) return;
@@ -348,7 +346,10 @@ export function wrongStores(
       const reason = owner && owner !== cls && mayDerive(owner, cls, checker) ? unseenBase(owner, checker) : '';
       return `Cannot use the invariant of ${name}, because ${what} is changed ${at(broken.node)}${reason}. Move the change to a method of a class with contracts`;
     }
-    const property = checker.getPropertyOfType(shape?.type ?? checker.getTypeAtLocation(cls!), key);
+    // A static field belongs to the constructor. The instance can have an unrelated field with the same name.
+    const ctor = isStatic && cls?.name && checker.getSymbolAtLocation(cls.name);
+    const owner = shape?.type ?? (ctor ? checker.getTypeOfSymbol(ctor) : checker.getTypeAtLocation(cls!));
+    const property = checker.getPropertyOfType(owner, key);
     const target = property && checker.getTypeOfSymbol(property);
     all ??= [...files, ...apart].map((source) => ({ source, stores: fieldChanges(source) }));
     extending ??= [...files, ...apart].flatMap(derivedClasses);
@@ -420,8 +421,14 @@ export function wrongStores(
         const place = placeOf(source, node.getStart());
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
+    const ignored = (change: FieldChange) =>
+      small(change) ||
+      (ts.isPropertyDeclaration(change.node) &&
+        !!(ts.getCombinedModifierFlags(change.node) & ts.ModifierFlags.Static) !== isStatic);
     const store =
-      cls && numeric(cls, key) && (outside.storeFrom(cls, key, small) ?? elsewhere?.storeFrom(cls, key, small));
+      cls &&
+      numeric(property) &&
+      (outside.storeFrom(cls, owner, key, ignored) ?? elsewhere?.storeFrom(cls, owner, key, ignored));
     if (store)
       return `Field ${key} is changed ${at(store)}, which can break the range of its type. Move the change to a method with a contract`;
   };
