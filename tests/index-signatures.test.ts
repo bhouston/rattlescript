@@ -625,3 +625,50 @@ test('inline readonly string results preserve the returned value', async () => {
     messages: ['Postcondition failed'],
   });
 });
+
+test('an index runs once across the presence test and fields of an object argument', async () => {
+  const source = `import type { int } from '@rattlescript/core';
+interface User { readonly id: bigint; readonly name: string }
+/** @ensures result >= 0 */
+export function ix(): int { return 0; }
+/** @ensures result === (p.a === undefined ? 'none' : p.a.name) */
+export function two(p: { a: User | undefined }): string { return p.a === undefined ? 'none' : p.a.name; }
+/** @ensures result.value === (u === undefined ? 'none' : u.name) */
+export function box(u: User | undefined): { readonly value: string } { return { value: u === undefined ? 'none' : u.name }; }
+/** @ensures result.length === 1 */
+export function list(u: User | undefined): readonly string[] { return [u === undefined ? 'none' : u.name]; }
+/** @ensures us.length > 0 || result === 'none' */
+export function literal(us: readonly User[]): string { return two({ a: us[ix()] }); }
+/** @ensures us.length > 0 || result === 'none' */
+export function record(us: readonly User[]): string { const b = box(us[ix()]); return b.value; }
+/** @ensures result.length === 1 */
+export function array(us: readonly User[]): readonly string[] { return list(us[ix()]); }`;
+  const helpers = ['ix', 'two', 'box', 'list'];
+  expect(await check(source)).toEqual({ verified: [...helpers, 'literal', 'record', 'array'], messages: [] });
+  expect(
+    await check(
+      source
+        .replaceAll("us.length > 0 || result === 'none'", "result !== 'none'")
+        .replace('result.length === 1 */\nexport function array', 'result.length === 0 */\nexport function array'),
+    ),
+  ).toEqual({ verified: helpers, messages: Array(3).fill('Postcondition failed') });
+});
+
+test('an index inside a literal follows the written order even when the fields are declared in reverse', async () => {
+  const source = (fields: string) => `import type { int } from '@rattlescript/core';
+interface U { n: int }
+/** @requires y >= 0
+ * @ensures result === y */
+export function g(y: int): int { return y; }
+/** @ensures y >= 0 && result === 0 */
+export function z(y: int): int { if (y < 0) throw new RangeError(); return 0; }
+/** @ensures result === p.k */
+export function read(p: { u: U | undefined; k: int }): int { return p.k; }
+/** @ensures result === y */
+export function f(y: int, us: readonly U[]): int { return read({${fields}}); }`;
+  expect(await check(source('k: g(y), u: us[z(y)]'))).toEqual({
+    verified: ['g', 'z', 'read'],
+    messages: ['Precondition failed calling g'],
+  });
+  expect(await check(source('u: us[z(y)], k: g(y)'))).toEqual({ verified: ['g', 'z', 'read', 'f'], messages: [] });
+});

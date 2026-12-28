@@ -50,8 +50,9 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
     types: {},
     bind: 'r',
     callback: { name: 'b', loc },
-    args: [],
-    functions: { g: { params: [], body: c } },
+    args: [{ kind: 'var', name: 'i', loc }],
+    indices: [{ name: 'i', value: c, at: 0 }],
+    functions: { g: { params: [], body: call('d') } },
   },
   elements: { values: [a, b], sort: 'number[]' },
   join: { arrays: [a, b], sort: 'number[]' },
@@ -94,7 +95,7 @@ test.each(Object.entries(nested))('finds and replaces every call inside %s', (ki
   const names = (e: Expr) => [
     ...dependencies({ loc, name: 'f', params: [], sort: 'number', requires: [e], ensures: [], body: [] }).keys(),
   ];
-  const present = ['a', 'b', 'c'].filter((name) => JSON.stringify(expr).includes(`"name":"${name}"`));
+  const present = ['a', 'b', 'c', 'd'].filter((name) => JSON.stringify(expr).includes(`"name":"${name}"`));
   expect(names(expr)).toEqual(present);
   if (kind === 'call') return;
   const replaced = rewrite(expr, (e) => (e.kind === 'call' ? { ...e, name: e.name + '2' } : undefined));

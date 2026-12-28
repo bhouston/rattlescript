@@ -2377,6 +2377,7 @@ class Execution {
     const arrays: typeof caller = new Map();
     const { params } = fn;
     const argument = (x: Expr, i: number): AnyTerm | Coll => {
+      for (const index of e.indices ?? []) if (index.at === i) env.set(index.name, evaluate(index.value));
       const param = params[i];
       if (param && isCollection(param.sort)) {
         // The callee cannot keep the collection, so it reads the current state.
@@ -2400,6 +2401,7 @@ class Execution {
     // Only these and the fields of a record can be written in another order than the parameters.
     const more = e.args.length > params.length;
     const args = fn.records || more ? this.inOrder(e.args, argument).slice(0, params.length) : e.args.map(argument);
+    for (const index of e.indices ?? []) env.delete(index.name);
     // JavaScript finds the method through the object, so null throws also if the body reads no field of it.
     const [receiver] = e.args;
     if (params[0]?.name === 'this' && !(receiver!.kind === 'var' && receiver!.name === 'this'))
