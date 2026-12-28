@@ -1830,6 +1830,8 @@ export function lower(
   builtinWrites: BuiltinWrite[];
   /** With `contractsOnly`, how many functions were left out. */
   withoutContract: number;
+  /** Declarations to look for in project files outside the proof groups. */
+  preconditionTargets?: ReadonlySet<ts.Node>;
   /** Where code that was left out names a function or method with a precondition. */
   uncheckedCalls: (Location & { name: string })[];
 } {
@@ -2956,28 +2958,17 @@ export function lower(
     const limits = ({ refinement: type }: Param) => !!type && !!knownNumericType(type.replace('[]', ''));
     for (const { fn, preconditions } of signatures.values())
       if ((preconditions || fn.params.some(limits)) && !fn.trusted && !unsupported.has(fn.name)) strict.add(fn.name);
-    const members = new Set<ts.Node>(
+    const preconditionTargets = new Set<ts.Node>(
       checkedClasses.flatMap((cls) =>
         cls.members.filter((m) => ts.getJSDocTags(m).some(({ tagName }) => tagName.text === 'requires')),
       ),
     );
-    const uncheckedCalls: (Location & { name: string })[] = [];
-    const visit = (node: ts.Node): void => {
+    for (const [declaration, name] of names) if (strict.has(name)) preconditionTargets.add(declaration);
+    const uncheckedCalls = uncheckedUses(sources, checker, preconditionTargets, (node) => {
       const name = names.get(node as ts.Declaration);
-      if (contractClass(node) || (name && !isLeftOut(name))) return;
-      if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
-      ts.forEachChild(node, visit);
-      const made =
-        ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword);
-      if (made && members.has(checker.getResolvedSignature(node)?.declaration as ts.Node))
-        uncheckedCalls.push({ ...location(node), name: node.expression.getText() });
-      if (!ts.isIdentifier(node)) return;
-      const d = resolveSymbol(node, checker)?.valueDeclaration;
-      const called = d && (members.has(d) || strict.has(names.get(d) ?? ''));
-      if (called) uncheckedCalls.push({ ...location(node), name: node.text });
-    };
-    if (strict.size || members.size) sources.forEach((file) => ts.forEachChild(file, visit));
-    return { withoutContract, uncheckedCalls };
+      return contractClass(node) || (!!name && !isLeftOut(name));
+    });
+    return { withoutContract, uncheckedCalls, preconditionTargets };
   }
   // A function inside a function with statements is listed after the functions of the module, whose calls run it.
   for (const entry of signatures.values())
@@ -3005,4 +2996,28 @@ export function lower(
     builtinWrites,
     ...rest,
   };
+}
+
+/** Find references to declarations with preconditions, excluding code already checked. */
+export function uncheckedUses(
+  sources: ts.SourceFile[],
+  checker: ts.TypeChecker,
+  targets: ReadonlySet<ts.Node>,
+  skip: (node: ts.Node) => boolean = () => false,
+) {
+  const uncheckedCalls: (Location & { name: string })[] = [];
+  const visit = (node: ts.Node): void => {
+    if (skip(node)) return;
+    if (ts.isTypeNode(node) || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    ts.forEachChild(node, visit);
+    const made =
+      ts.isNewExpression(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword);
+    if (made && targets.has(checker.getResolvedSignature(node)?.declaration as ts.Node))
+      uncheckedCalls.push({ ...location(node), name: node.expression.getText() });
+    if (!ts.isIdentifier(node)) return;
+    const d = resolveSymbol(node, checker)?.valueDeclaration;
+    if (d && targets.has(d)) uncheckedCalls.push({ ...location(node), name: node.text });
+  };
+  if (targets.size) sources.forEach((file) => ts.forEachChild(file, visit));
+  return uncheckedCalls;
 }

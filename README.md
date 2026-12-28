@@ -103,6 +103,12 @@ Plain `number` means a real JavaScript number, including fractions, NaN and infi
 
 In an existing JavaScript file, `rts check --isolated file.js` checks only the functions that carry contracts. In a TypeScript project, `rts check` without files uses your [`tsconfig.json`](https://bhouston.github.io/rattlescript/docs/tsconfig) and checks the functions with contracts and the code that their proofs use. Add `--watch` to check again whenever a file changes, or [see failures in your editor](packages/docs/docs/editor.md). Failed checks exit with code 1, and `--format github` adds annotations to pull requests in GitHub Actions. [Add a verified coverage badge](badge/README.md) to your README. The [JSDoc guide](packages/docs/docs/jsdoc.md) covers loops, arrays and helper functions.
 
+In a monorepo, point `--project` at the package that contains your code. For example, from the workspace root, run this to check the files selected by `packages/core/tsconfig.json`:
+
+```sh
+rts check --project packages/core
+```
+
 ## Or write a `.rts` module
 
 RattleScript modules put the clauses in the syntax. `rts build checkout.rts` verifies the module, then writes plain JavaScript and a `.d.ts` file to `build/`, with the contracts as JSDoc comments. It writes nothing if a check fails.

@@ -163,6 +163,19 @@ export function hasContract(file: string): boolean {
     );
 }
 
+// Suggest a nearby package without making it part of the check.
+function projectHint(config: string) {
+  const [candidate] = ts.sys.readDirectory(
+    dirname(config),
+    ['.json'],
+    ['**/node_modules', '**/dist', '**/build'],
+    ['*/tsconfig.json', '*/*/tsconfig.json'],
+    3,
+  );
+  const example = candidate ? ' For example, rts check --project ' + relative(process.cwd(), dirname(candidate)) : '';
+  return '\nUse --project to select a package folder or tsconfig.json.' + example;
+}
+
 function read(path: string, overrides: ts.CompilerOptions, named: boolean) {
   const errors: ts.Diagnostic[] = [];
   const parsed = ts.getParsedCommandLineOfConfigFile(
@@ -179,7 +192,10 @@ function read(path: string, overrides: ts.CompilerOptions, named: boolean) {
       (e) => !named || (e.code !== 18002 && e.code !== 18003),
     ),
   );
-  if (errors.length) throw new Error(describe(errors));
+  if (errors.length) {
+    const empty = errors.every((e) => e.code === 18002 || e.code === 18003);
+    throw new Error(describe(errors) + (empty ? projectHint(path) : ''));
+  }
   return parsed!;
 }
 
@@ -280,7 +296,8 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
   if (!checked.length)
     throw new Error(
       `No ${settings.only ? settings.only + ' ' : ''}file with contracts in ${relative(process.cwd(), config)}. ` +
-        `It includes ${left} source file${left === 1 ? '' : 's'}`,
+        `It includes ${left} source file${left === 1 ? '' : 's'}` +
+        (left ? '' : projectHint(config)),
     );
   return { files: [...checked, ...declarations], compilerOptions, skipped, tests, configFiles };
 }

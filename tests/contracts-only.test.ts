@@ -578,6 +578,29 @@ export class Queue {
   });
 });
 
+test('project files without contracts still report unchecked calls across proof groups', async () => {
+  const lib = '/** @requires n > 0\n * @ensures result > 0 */\nexport function positive(n: number) { return n; }';
+  const caller = `import { positive } from './lib.js';
+import { positive as other } from './other.js';
+export function caller() { return positive(-1) + other(-2); }
+export function local(positive: () => number) { return positive(); }
+`;
+  for (const extra of ['', one]) {
+    const dir = project({ 'lib.ts': lib, 'other.ts': lib, 'caller.ts': caller + extra, 'caller.test.ts': caller });
+    const { files, compilerOptions, skipped } = loadProject([], { project: dir });
+    const report = await verify(files, { compilerOptions, contractsOnly: true, otherFiles: skipped });
+    expect(report.diagnostics).toEqual([]);
+    expect(report.verified).toHaveLength(extra ? 3 : 2);
+    expect(report.uncheckedCalls).toMatchObject(
+      ['positive', 'other'].map((name) => ({
+        file: join(dir, 'caller.ts'),
+        line: 3,
+        name,
+      })),
+    );
+  }
+}, 60000);
+
 test('a call that breaks a precondition is counted, and checked with all functions', async () => {
   const files = {
     'a.ts':

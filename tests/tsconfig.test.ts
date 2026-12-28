@@ -480,6 +480,27 @@ test('finds the files with contracts in a project', () => {
   expect(loadProject([join(root, 'none.ts')])).toMatchObject({ compilerOptions: {}, configFiles: [] });
 });
 
+test.each([
+  ['{"files":[]}', 'TS18002'],
+  ['{"files":[],"include":[]}', 'TS18002'],
+  ['{"files":["globals.d.ts"]}', 'It includes 0 source files'],
+  ['{"include":["missing"]}', 'TS18003'],
+])('an empty workspace config %s suggests a package without checking it', (settings, message) => {
+  const dir = write({
+    'tsconfig.json': settings,
+    'globals.d.ts': 'declare const x: number;',
+    'node_modules/dep/tsconfig.json': config(),
+    'packages/core/tsconfig.json': config(),
+    'packages/core/src/index.ts': id1,
+  });
+  using _cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir);
+  expect(() => loadProject()).toThrow(message);
+  expect(() => loadProject()).toThrow('rts check --project ' + join('packages', 'core'));
+  expect(loadProject([], { project: join(dir, 'packages/core') }).files).toEqual([
+    join(dir, 'packages/core/src/index.ts'),
+  ]);
+});
+
 test('explains configurations that cannot be used', () => {
   const dir = write({
     'one/tsconfig.json': config({}, { files: ['a.ts'] }),
@@ -499,7 +520,7 @@ test('explains configurations that cannot be used', () => {
   const project = (name: string) => () => loadProject([], { project: join(dir, name) });
   expect(project('bad')).toThrow(/TS5025.*Did you mean 'strict'/);
   expect(project('broken')).toThrow(/TS1005/);
-  expect(project('empty')).toThrow(/TS18002/);
+  expect(project('empty')).toThrow(/TS18002[\s\S]*--project/);
   {
     const readFile = ts.sys.readFile.bind(ts.sys);
     using _unreadable = vi
