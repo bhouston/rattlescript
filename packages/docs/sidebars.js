@@ -17,6 +17,7 @@ module.exports = {
           label: 'Case studies',
           link: { type: 'doc', id: 'case-studies/index' },
           items: [
+            'case-studies/ci',
             'case-studies/open-source',
             'case-studies/lodash',
             'case-studies/threejs',
