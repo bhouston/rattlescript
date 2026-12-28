@@ -294,8 +294,8 @@ export function assign(lowering: Lowering, update: ts.Expression, node: ts.Node,
     // Exactly the lowering of `x = x op e`, so every obligation of the long form applies.
     const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator)!;
     const one: Typed =
-      sort === 'bigint'
-        ? { sort, expr: { loc, kind: 'literal', value: 1n } }
+      sortParts(sort).base === 'bigint'
+        ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
         : {
             sort: float64 && !mixed ? 'float64' : 'number',
             expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
